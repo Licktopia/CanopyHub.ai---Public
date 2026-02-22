@@ -1,0 +1,67 @@
+[project]
+name = "sip-document-analyzer"
+version = "0.1.0"
+description = "RAG-powered document analysis tool for environmental lawyers working with SIP documents"
+requires-python = ">=3.11"
+dependencies = [
+    # Web framework
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",  # File upload support for FastAPI
+
+    # Configuration
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+    "python-dotenv>=1.0.0",
+
+    # PDF processing
+    "pymupdf>=1.25.0",       # fitz — text extraction, structure, image detection
+    "pdfplumber>=0.11.0",    # Table extraction
+
+    # Embeddings (Phase 1-3: local GPU)
+    "sentence-transformers>=3.0.0",  # BAAI/bge-m3 and other HuggingFace models
+    "torch>=2.5.0",                  # PyTorch — see [tool.uv.sources] for CUDA build
+
+    # Vector store
+    "chromadb>=0.6.0",
+
+    # Keyword search
+    "rank-bm25>=0.2.2",
+
+    # Token counting (for chunk size enforcement)
+    "tiktoken>=0.8.0",
+
+    # HTTP client (for LLM calls via LiteLLM)
+    "httpx>=0.27.0",
+
+    # LLM abstraction — single interface for Claude, OpenAI, Gemini, etc.
+    "litellm>=1.55.0",
+]
+
+[tool.uv.sources]
+# Use the PyTorch CUDA 12.4 build for RTX 4090 GPU support.
+# If running on CPU-only, comment this section out and uv will install the default CPU build.
+torch = { index = "pytorch-cu124" }
+
+[[tool.uv.index]]
+name = "pytorch-cu124"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true
+
+[tool.hatch.build.targets.wheel]
+# Our package lives in app/, not a directory named after the project
+packages = ["app"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+markers = [
+    "slow: marks tests as slow (run with: pytest -m slow)",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+]

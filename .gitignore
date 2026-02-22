@@ -1,0 +1,36 @@
+# Environment
+.env
+.env.local
+
+# Virtual environment
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Data (PDFs and vector DB are not committed; .gitkeep preserves empty dirs)
+data/documents/*
+data/chroma/*
+!data/documents/.gitkeep
+!data/chroma/.gitkeep
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# uv
+uv.lock
+
+# Logs
+*.log

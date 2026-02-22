@@ -1,0 +1,92 @@
+# Environmental Law Glossary
+# Definitions injected into Claude's system prompt to activate domain awareness.
+# Maintained in collaboration with the environmental lawyer.
+# Start small — expand based on what queries reveal as gaps.
+
+terms:
+  - term: SIP
+    full_name: State Implementation Plan
+    definition: >
+      A state's plan for implementing Clean Air Act requirements, submitted to EPA for
+      approval. Regional Haze SIPs must address BART, reasonable progress, and long-term
+      strategy for restoring natural visibility conditions.
+
+  - term: BART
+    full_name: Best Available Retrofit Technology
+    definition: >
+      Required under Section 169A of the Clean Air Act for major sources that may cause
+      or contribute to visibility impairment at Class I areas. The four statutory BART
+      factors are: (1) cost of compliance, (2) energy and non-air quality environmental
+      impacts, (3) existing pollution control technology in use, (4) remaining useful
+      life of the source.
+
+  - term: Four-Factor Analysis
+    definition: >
+      An analysis of potential emission reduction measures evaluated against the four
+      "reasonable progress" factors under 40 CFR 51.308(f)(2): (1) cost of compliance,
+      (2) time necessary for compliance, (3) energy and non-air quality environmental
+      impacts of compliance, (4) remaining useful life of the source. Used to determine
+      whether emission reduction measures are necessary to make reasonable progress.
+      May be conducted by the facility owner, the state agency, or both.
+
+  - term: Class I Area
+    definition: >
+      National parks and wilderness areas given special visibility protection under the
+      Clean Air Act (e.g., Grand Canyon, Shenandoah). Federal Land Managers (FLMs) have
+      an affirmative responsibility to protect air quality related values (AQRVs) in
+      these areas.
+
+  - term: Reasonable Progress
+    definition: >
+      The requirement under 40 CFR 51.308(d)(1) for states to make reasonable progress
+      toward natural visibility conditions at Class I areas by 2064.
+
+  - term: RPG
+    full_name: Reasonable Progress Goal
+    definition: >
+      The visibility improvement target a state commits to for each Class I area in a
+      given planning period.
+
+  - term: URP
+    full_name: Uniform Rate of Progress
+    definition: >
+      The "glide path" from current visibility conditions to natural conditions by 2064,
+      used as a benchmark for evaluating whether a state's reasonable progress goals
+      are adequate.
+
+  - term: FLM
+    full_name: Federal Land Manager
+    definition: >
+      Typically the National Park Service or US Fish & Wildlife Service. FLMs must be
+      consulted during SIP development and can submit formal comments on whether a
+      state's plan adequately protects Class I areas.
+
+  - term: EPA Proposal
+    definition: >
+      An EPA notice of proposed rulemaking proposing to approve, partially approve, or
+      disapprove a state's SIP submission. Published in the Federal Register with a
+      public comment period.
+
+  - term: EPA Final Rule / Final Action
+    definition: >
+      EPA's final decision on a SIP submission, issued after considering public comments
+      on the proposal. Includes a Response to Comments (RTC) document.
+
+  - term: RTC
+    full_name: Response to Comments
+    definition: >
+      The document in which EPA responds to public comments received on a proposed rule.
+      Often published alongside or as part of the final rule.
+
+  - term: AQRV
+    full_name: Air Quality Related Value
+    definition: >
+      Resources in Class I areas that are sensitive to air quality impacts, including
+      visibility, vegetation, soils, surface waters, and cultural resources. FLMs are
+      responsible for protecting AQRVs.
+
+  - term: Regional Haze Rule
+    definition: >
+      EPA regulations under 40 CFR 51.308-309 requiring states to develop SIPs
+      addressing visibility impairment caused by air pollution. Requires BART
+      determinations and reasonable progress analyses.

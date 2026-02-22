@@ -1,0 +1,779 @@
+# SIP Document Analyzer — Project Plan
+
+## Overview
+
+A RAG-powered tool that enables environmental lawyers to upload and query State Implementation Plan (SIP) documents — particularly Regional Haze SIPs — and related EPA documents (proposals, final rules, final actions, and response to comments documents). The tool returns precise answers with exact citations (page numbers, section references, quoted source text) so attorneys can quickly find relevant factual information, digest what's in a document, identify regulatory requirements, and locate relevant passages without reading hundreds of pages manually.
+
+**Document scope:** SIPs (particularly Regional Haze SIPs), EPA proposals to act on state SIPs, EPA final rules and final actions on SIPs, and EPA response to comments (RTC) documents. While the architecture could be adapted to other areas of environmental law in the future, this project is specifically tailored to SIP documents.
+
+### Primary Use Case: Document Digestion and Information Extraction
+
+The lawyer works to protect clean air and deals almost exclusively with SIP documents. These documents are often hundreds of pages long, and the lawyer needs to quickly understand what they say about specific topics, facilities, and analyses. The tool's primary job is to help the lawyer **digest document content efficiently** — surfacing the relevant factual information so the lawyer can then apply their own legal expertise to develop arguments.
+
+The lawyer does the legal reasoning. The tool does the reading.
+
+Example real-world queries:
+- "Did the facility owner and/or the state agency do a Four-Factor Analysis of potential emission reduction measures for [specific facility]?"
+- "Did those Four-Factor Analyses show or determine that any of the analyzed emission reduction measures would be reasonable based on the four reasonable progress factors?"
+- "What does this document say about visibility impairment at [specific Class I area]?"
+- "What emission limits does this SIP propose for [specific facility] and for which pollutants?"
+- "How does EPA characterize the state's reasonable progress goals in this proposal?"
+- "What comments did EPA receive on [specific topic] and how did EPA respond in the RTC?"
+
+### Future Adaptability
+
+The architecture is designed so it could be forked or adapted for other types of environmental law documents (EIS documents, permit applications, etc.) in the future, but the current scope, glossary, templates, and chunking strategies are all tailored specifically to SIP documents.
+
+## Problem Statement
+
+Environmental lawyers routinely work with SIP documents and related EPA actions that are 100-500+ pages long. These documents contain a mix of legal reasoning, technical data, regulatory citations, and policy arguments. Currently, attorneys must manually read and annotate these documents to find relevant content — a process that can take days per document.
+
+### Key Requirements
+
+- **Precision over creativity**: Answers must be grounded in the source document. No hallucination.
+- **Exact citations**: Every assertion in the tool's response must reference specific page numbers and quote the source text, so the lawyer can verify.
+- **Factual information extraction**: The tool should accurately report what the document says about a given topic — the lawyer will handle the legal analysis and argument development themselves.
+- **Regulatory awareness**: Understanding of environmental law terminology (BART, reasonable progress, Class I areas, visibility impairment, Four-Factor Analysis, SIP requirements, etc.)
+- **Document structure preservation**: Must handle tables, footnotes, cross-references, section hierarchies.
+
+---
+
+## Tech Stack
+
+| Component | Technology | Rationale |
+|-----------|-----------|-----------|
+| Backend | Python + FastAPI | Industry standard for AI/ML APIs |
+| Frontend | React | Developer has prior experience |
+| PDF Processing | PyMuPDF (fitz) + pdfplumber | PyMuPDF for text/structure, pdfplumber for tables |
+| Embeddings (Phase 1-3) | `BAAI/bge-m3` via sentence-transformers (local on RTX 4090) | Free, fast, 8192 token context, supports dense+sparse retrieval natively |
+| Embeddings (Phase 4+) | `voyage-law-2` (Voyage AI API) | Legal-specific model, tops legal retrieval benchmarks, 16K context, 50M free tokens |
+| Reranker (Phase 4+) | Voyage `rerank-2.5` or Cohere `rerank-english-v3.0` | Cross-encoder reranking reduces hallucinations ~35%, major quality boost |
+| Vector Database | ChromaDB (dev) → pgvector or Pinecone (prod) | ChromaDB is zero-config for local dev |
+| LLM | Claude API (Anthropic) via LiteLLM | Strong reasoning, long context, good at following citation instructions |
+| LLM Abstraction | LiteLLM | Unified interface over 100+ models — swap between Claude, GPT-4o, Gemini, local models by changing a config string. Enables provider A/B testing without code changes. |
+| Search | Hybrid: semantic (vector) + keyword (BM25 via rank_bm25) | Legal docs need both semantic understanding and exact term matching |
+| GPU | RTX 4090 (local dev) | Embedding generation, potential local model experimentation |
+
+### Key Python Packages
+
+```
+fastapi
+uvicorn
+anthropic
+chromadb
+sentence-transformers
+PyMuPDF (fitz)
+pdfplumber
+rank_bm25
+python-multipart
+pydantic
+torch
+voyageai                          # Phase 4: legal-specific embeddings + reranking
+litellm                           # LLM provider abstraction — unified interface for Claude, OpenAI, Gemini, etc.
+mcp                               # Phase 6: MCP server SDK
+```
+
+---
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                     React Frontend                          │
+│  ┌──────────┐  ┌──────────────┐  ┌───────────────────────┐  │
+│  │  Upload   │  │  Chat/Query  │  │  Source Citation Panel │  │
+│  │  Interface│  │  Interface   │  │  (highlighted passages)│  │
+│  └──────────┘  └──────────────┘  └───────────────────────┘  │
+└──────────────────────┬──────────────────────────────────────┘
+                       │ REST API
+┌──────────────────────┴──────────────────────────────────────┐
+│                    FastAPI Backend                           │
+│                                                             │
+│  ┌─────────────────┐  ┌──────────────────────────────────┐  │
+│  │  Ingestion       │  │  Query Engine                    │  │
+│  │  Pipeline        │  │                                  │  │
+│  │  ┌────────────┐  │  │  1. Embed query                  │  │
+│  │  │ PDF Parse  │  │  │  2. Hybrid search (vector + BM25)│  │
+│  │  │ → Chunk    │  │  │  3. Re-rank results              │  │
+│  │  │ → Embed    │  │  │  4. Send to Claude with context  │  │
+│  │  │ → Store    │  │  │  5. Return answer + citations    │  │
+│  │  └────────────┘  │  │                                  │  │
+│  └─────────────────┘  └──────────────────────────────────┘  │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐   │
+│  │  ChromaDB (Vector Store) + BM25 Index                │   │
+│  │  Metadata: page_num, section_title, doc_id, chunk_id │   │
+│  └──────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Phased Implementation Plan
+
+### Phase 1: Document Ingestion Pipeline (Week 1-2)
+
+**Goal:** Upload a PDF → parse it → chunk it intelligently → embed → store in vector DB.
+
+#### Tasks:
+1. **Project setup**: Python project with FastAPI, virtual environment, dependencies
+2. **PDF parsing module** (`app/ingestion/pdf_parser.py`):
+   - Extract text with page number tracking using PyMuPDF
+   - Preserve section headers and hierarchy
+   - Extract tables separately using pdfplumber
+   - Handle multi-column layouts
+   - **Figure handling (Phase 1 — caption/context extraction)**:
+     - PyMuPDF identifies content blocks as text or image — when an image block is encountered, record its page number and bounding box but do not attempt to process pixel content
+     - Extract the figure caption (text block immediately following the image) and store it with the chunk
+     - Extract any `Figure X-X` references from surrounding paragraphs — the surrounding text in regulatory documents typically describes what the figure shows
+     - For likely non-data images (e.g., full-page images near document start suggesting cover photos or facility photographs), insert a placeholder `[Figure: photograph, page X — no data extracted]` in the chunk rather than skipping silently
+     - Store `has_figure: true` and `figure_caption: "..."` in chunk metadata so callers know a figure is present
+3. **Chunking module** (`app/ingestion/chunker.py`):
+   - Section-aware chunking (don't split mid-section when possible)
+   - Target chunk size: ~500-800 tokens with ~100 token overlap
+   - Each chunk carries metadata: page_number(s), section_title, document_id
+   - Special handling for tables (keep as complete units)
+4. **Embedding module** (`app/ingestion/embedder.py`):
+   - **Design as a swappable interface** — abstract base class so you can swap models easily later
+   - Load `BAAI/bge-m3` via sentence-transformers on GPU (8192 token context, supports dense+sparse)
+   - Batch embedding generation
+   - This model is the best local starting point: free, long context for legal chunks, and natively supports both dense and sparse retrieval
+   - In Phase 4, you'll add a `VoyageLawEmbedder` implementation that calls the voyage-law-2 API instead
+5. **Storage module** (`app/ingestion/store.py`):
+   - ChromaDB collection setup
+   - Store chunks with embeddings and metadata
+   - BM25 index creation for keyword search
+6. **Ingestion API endpoint**: `POST /api/documents/upload`
+
+#### Definition of Done:
+- Upload a Regional Haze SIP PDF
+- Verify chunks make sense (no mid-sentence splits, correct page numbers)
+- Run a simple similarity search and get relevant chunks back
+
+#### Key Learning Concepts:
+- How embeddings represent semantic meaning
+- Why chunking strategy matters (garbage in = garbage out)
+- Vector database fundamentals
+- Trade-offs in chunk size (too small = no context, too large = noise)
+
+---
+
+### Phase 2: Query Engine & Claude Integration (Week 2-3)
+
+**Goal:** Ask a question → retrieve relevant chunks → get a precise, cited answer from Claude, with domain-aware prompting that understands environmental law concepts.
+
+#### Tasks:
+1. **Retrieval module** (`app/query/retriever.py`):
+   - Embed the user's query
+   - Vector similarity search (top-k from ChromaDB)
+   - BM25 keyword search
+   - Merge and re-rank results (Reciprocal Rank Fusion)
+   - Return top N chunks with metadata
+2. **Domain glossary and context** (`app/query/domain_context.py`):
+   - Build a glossary of SIP-related terms, abbreviations, and their regulatory significance
+   - This gets injected into the prompt alongside retrieved chunks to help Claude interpret domain jargon
+   - Examples:
+     ```
+     BART = Best Available Retrofit Technology — required under Section 169A of the Clean Air Act
+       for major sources that may cause or contribute to visibility impairment at Class I areas.
+       The four statutory BART factors are: (1) cost of compliance, (2) energy and non-air quality
+       environmental impacts, (3) existing pollution control technology in use, (4) remaining useful life.
+     
+     Four-Factor Analysis = An analysis of potential emission reduction measures evaluated
+       against the four "reasonable progress" factors under 40 CFR 51.308(f)(2): (1) cost of
+       compliance, (2) time necessary for compliance, (3) energy and non-air quality environmental
+       impacts of compliance, (4) remaining useful life of the source. Used to determine whether
+       emission reduction measures are necessary to make reasonable progress. May be conducted by
+       the facility owner, the state agency, or both.
+     
+     Class I Area = National parks and wilderness areas given special visibility protection under the
+       Clean Air Act (e.g., Grand Canyon, Shenandoah). Federal Land Managers (FLMs) have an
+       affirmative responsibility to protect air quality related values (AQRVs) in these areas.
+     
+     SIP = State Implementation Plan — a state's plan for implementing Clean Air Act requirements,
+       submitted to EPA for approval. Regional Haze SIPs must address BART, reasonable progress,
+       and long-term strategy for restoring natural visibility conditions.
+     
+     EPA Proposal = An EPA notice of proposed rulemaking proposing to approve, partially approve,
+       or disapprove a state's SIP submission. Published in the Federal Register with a public
+       comment period.
+     
+     EPA Final Rule / Final Action = EPA's final decision on a SIP submission, issued after
+       considering public comments on the proposal. Includes a Response to Comments (RTC) document.
+     
+     RTC = Response to Comments — the document in which EPA responds to public comments received
+       on a proposed rule. Often published alongside or as part of the final rule.
+     
+     Reasonable Progress = The requirement under 40 CFR 51.308(d)(1) for states to make
+       reasonable progress toward natural visibility conditions at Class I areas by 2064.
+     
+     FLM = Federal Land Manager — typically National Park Service or US Fish & Wildlife Service.
+       FLMs must be consulted during SIP development and can submit formal comments on whether
+       a state's plan adequately protects Class I areas.
+     
+     RPG = Reasonable Progress Goal — the visibility improvement target a state commits to for
+       each Class I area in a given planning period.
+     
+     URP = Uniform Rate of Progress — the "glide path" from current visibility conditions to
+       natural conditions by 2064, used as a benchmark for evaluating reasonable progress.
+     ```
+   - **This glossary should be developed with the lawyer** — they know which terms and relationships matter most
+   - Start small (20-30 key terms), expand based on what queries reveal as gaps
+   - Stored as a structured file (JSON or YAML) so it's easy to maintain and extend
+3. **Prompt engineering** (`app/query/prompts.py`):
+   - **This is where most of the "regulatory awareness" lives — invest heavily here**
+   - System prompt with three components:
+     a. **Role and domain expertise** — tells Claude what it is and what it knows about SIPs
+     b. **Citation rules** — enforces grounded, verifiable answers
+     c. **Domain glossary** — injected from `domain_context.py`
+   - Query types the tool should handle well:
+     - **Factual extraction**: "What emission limits does this SIP propose for [facility]?"
+     - **Analysis identification**: "Did the state do a Four-Factor Analysis for [facility]? What did it find?"
+     - **Topic summary**: "What does this document say about visibility impairment at [Class I area]?"
+     - **EPA characterization**: "How does EPA characterize the state's reasonable progress goals in this proposal?"
+     - **Comment/response extraction**: "What comments did EPA receive on [topic] and how did EPA respond?"
+     - **Completeness check**: "Does this SIP's BART analysis address all four statutory factors for [facility]?"
+     - **Cross-reference**: "Which facilities are discussed in this document and what analyses were done for each?"
+   - Prompt template that includes retrieved chunks with clear source markers
+   - **Iterate with the lawyer** — test queries, review answers, refine prompts based on what's missing or wrong
+4. **Specialized query templates** (`app/query/templates.py`):
+   - Pre-built query templates that help the lawyer quickly extract structured information from SIP documents
+   - These are **information extraction templates**, not argument generators — the lawyer does the legal reasoning
+   - **SIP analysis templates:**
+     ```
+     Four-Factor Analysis Summary:
+       "For {facility}, extract from the document:
+        1. Was a Four-Factor Analysis of potential emission reduction measures conducted?
+           If so, by whom (facility owner, state agency, or both)?
+        2. What emission reduction measures were analyzed?
+        3. For each measure, what did the analysis determine regarding the four
+           reasonable progress factors (cost of compliance, time necessary for
+           compliance, energy and non-air quality environmental impacts, remaining
+           useful life)?
+        4. Which measures, if any, were determined to be reasonable and necessary
+           to make reasonable progress?
+        5. What emission limits or controls were ultimately proposed or required?
+        Cite the exact page and passage for each finding."
+     
+     BART Determination Summary:
+       "For the BART determination for {facility}, extract from the document:
+        1. Which pollutants are addressed?
+        2. What is discussed regarding each of the four statutory BART factors
+           (cost of compliance, energy and non-air quality environmental impacts,
+           existing pollution control technology, remaining useful life)?
+        3. What control technologies were considered?
+        4. What emission limits are proposed?
+        5. What is the cost-effectiveness analysis ($/ton)?
+        Cite the exact page and passage for each finding."
+     
+     Reasonable Progress Summary:
+       "For the reasonable progress analysis, extract from the document:
+        1. What reasonable progress goals (RPGs) are established for each Class I area?
+        2. How do the RPGs compare to the Uniform Rate of Progress (URP)?
+        3. What sources were evaluated for additional controls?
+        4. Were Federal Land Manager (FLM) comments addressed? If so, how?
+        5. If RPGs fall below the URP, what justification does the state provide?
+        Cite the exact page and passage for each finding."
+     
+     Facility Overview:
+       "List all facilities discussed in this document and for each one, summarize:
+        1. What type of facility is it and where is it located?
+        2. What analyses were conducted (BART, Four-Factor, other)?
+        3. What emission limits or controls are proposed or required?
+        4. What is the current status or disposition?
+        Cite the exact page and passage for each finding."
+     
+     EPA Proposal Summary:
+       "For this EPA proposal/final action, extract:
+        1. What is EPA proposing to approve or disapprove, and why?
+        2. What are EPA's key findings or determinations?
+        3. What specific elements of the state's SIP does EPA address?
+        4. What conditions or requirements does EPA impose, if any?
+        Cite the exact page and passage for each finding."
+     
+     Response to Comments Summary:
+       "For the response to comments on {topic}:
+        1. What comments were received on this topic?
+        2. How did EPA respond to each comment?
+        3. Did EPA make any changes based on the comments?
+        Cite the exact page and passage for each finding."
+     ```
+   - These templates are exposed in the UI so the lawyer can select one or use free-form queries
+   - **The lawyer should help design and refine these** — they represent the actual information the lawyer needs to extract
+   - Free-form queries are equally important — the templates are shortcuts, not constraints
+5. **LLM integration** (`app/query/llm.py`):
+   - **Design as a swappable interface** — abstract base class with concrete implementations, same pattern as the embedder
+   - Use LiteLLM as the underlying abstraction layer — single call works for Anthropic, OpenAI, Gemini, and 100+ other models
+   - Two model tiers controlled by env vars:
+     - `CLAUDE_MODEL_HEAVY` (default: `claude-sonnet-4-6`) — main RAG answer generation, where accuracy is non-negotiable
+     - `CLAUDE_MODEL_LIGHT` (default: `claude-haiku-4-5`) — lightweight tasks: query classification, figure description, chunk summarization
+   - Send query + retrieved context + domain glossary to the LLM
+   - Parse response to extract citations
+   - Streaming support for long answers
+   - **Important caveat**: switching LLM providers is not just a config change — different models behave differently on the same prompt. Always re-run the evaluation suite when swapping models to verify citation quality hasn't degraded.
+6. **Query API endpoint**: `POST /api/query`
+   - Accepts: `{ document_id, query, template?: string }`
+   - `template` optionally selects a pre-built query template
+7. **Evaluation harness** (`app/eval/`):
+   - Use sample desired outcomes to test retrieval quality
+   - Measure: Are the right chunks being retrieved? Are citations accurate?
+   - Test domain awareness: Does Claude correctly interpret BART, RPG, FLM, etc. in context?
+   - Test extraction accuracy: Does Claude accurately report what the document says vs adding its own interpretation?
+
+#### System Prompt Design (Critical):
+
+```
+You are a legal research assistant specializing in Clean Air Act compliance and
+State Implementation Plans (SIPs), particularly Regional Haze SIPs. You have
+particular expertise in:
+- Regional Haze Rule requirements (40 CFR 51.308-309)
+- BART determinations and the four statutory factors
+- Four-Factor Analysis of emission reduction measures for reasonable progress
+- Reasonable progress goals and long-term visibility strategies
+- State Implementation Plans (SIPs) and EPA approval/disapproval processes
+- EPA proposals, final rules, final actions, and response to comments documents
+- Federal Land Manager consultation requirements
+- Visibility impairment analysis at Class I areas
+
+You are helping an environmental attorney digest and extract information from
+SIP documents and related EPA actions. Your job is to accurately report what
+the document says so the attorney can apply their own legal expertise.
+
+RULES:
+1. ONLY use information from the provided document excerpts. Report what the
+   document says — do not add your own legal analysis or conclusions.
+2. EVERY assertion must cite the specific page number(s) and quote the relevant text.
+3. If the document excerpts don't contain enough information to answer, say so
+   explicitly — never speculate or fill gaps with outside knowledge.
+4. Use the format: [Page X] "quoted text" for all citations.
+5. Be thorough — if multiple sections of the document address the query, report
+   all of them, not just the first match.
+6. If the document appears to be missing information that would normally be expected
+   (e.g., a Four-Factor Analysis that doesn't address one of the four factors),
+   note what appears to be absent from the excerpts provided.
+7. Use precise regulatory terminology as it appears in the document.
+
+DOMAIN REFERENCE:
+{domain_glossary}
+
+DOCUMENT EXCERPTS:
+{retrieved_chunks}
+
+USER QUERY:
+{query}
+```
+
+#### How Regulatory Awareness Is Distributed Across the System:
+
+| Layer | What It Handles | How |
+|-------|----------------|-----|
+| **System Prompt** | Claude's role, SIP expertise, information extraction approach | Prompt text in `prompts.py` |
+| **Domain Glossary** | Term definitions, abbreviations, regulatory relationships | Structured data in `domain_context.py`, injected into prompt |
+| **Query Templates** | Structured information extraction for common SIP analysis tasks | Pre-built templates in `templates.py` |
+| **Chunking** | Recognizing SIP document structure (BART sections, facility analyses, Four-Factor Analyses) | Section-header pattern matching in `chunker.py` |
+| **Claude's Training** | General knowledge of environmental law, Clean Air Act, EPA processes | Already present — no training needed |
+
+The key insight: **you don't train or fine-tune a model for domain awareness**. Instead, you encode domain expertise into the prompt layer through collaboration with the lawyer. This is cheaper, faster to iterate, and easier to maintain than any model training approach.
+
+#### Definition of Done:
+- Ask "Did the state do a Four-Factor Analysis for [facility]?" and get an accurate, cited answer reporting what the document says
+- Ask "What emission limits does this SIP propose for [facility]?" and get precise, cited facts
+- Use the Four-Factor Analysis Summary template and get a structured extraction covering all relevant elements
+- Claude correctly interprets domain abbreviations (BART, RPG, FLM, Four-Factor Analysis, etc.) without confusion
+- Claude reports what the document says without adding its own legal conclusions
+- Citations are verifiable — page numbers match the actual document
+
+#### Key Learning Concepts:
+- RAG pipeline architecture
+- Hybrid search and re-ranking
+- Prompt engineering for grounded/cited responses — **the most important skill in applied AI**
+- How domain expertise gets encoded into AI systems without model training
+- Building evaluation frameworks for domain-specific AI tools
+- The value of iterating with a domain expert (the lawyer)
+
+---
+
+### Phase 3: React Frontend (Week 3-4)
+
+**Goal:** A usable web interface with document upload, query chat, and citation verification.
+
+#### Tasks:
+1. **Project setup**: React app with TypeScript, Tailwind CSS
+2. **Document upload page**:
+   - Drag-and-drop PDF upload
+   - Upload progress indicator
+   - Ingestion status (parsing, chunking, embedding, done)
+   - Document library showing uploaded documents
+3. **Query interface**:
+   - Chat-style input for questions
+   - Streaming response display
+   - Suggested query templates for common legal analysis patterns
+4. **Citation panel**:
+   - When Claude cites [Page 47], user can click to see that passage
+   - Side panel showing source chunks with highlighting
+   - Option to view original PDF at the cited page
+5. **Document management**:
+   - List uploaded documents
+   - Select which document(s) to query against
+   - Delete documents
+
+#### Definition of Done:
+- Full workflow: upload PDF → wait for processing → ask questions → see cited answers → verify citations
+- Responsive design that works on desktop
+
+#### Key Learning Concepts:
+- Building AI-powered UIs
+- Streaming API responses to frontend
+- Designing for trust (citation verification is key for legal users)
+
+---
+
+### Phase 4: Refinement, Model Comparison & Evaluation (Week 4-5)
+
+**Goal:** Improve quality based on real usage, benchmark embedding models, add reranking, and build a systematic evaluation framework.
+
+#### Tasks:
+1. **Evaluation suite**:
+   - Create test cases from sample desired outcomes
+   - Measure retrieval precision/recall
+   - Measure answer accuracy and citation correctness
+   - Track failure modes
+2. **Chunking improvements**:
+   - Refine chunk boundaries based on observed failures
+   - Add overlapping context windows
+   - Better table handling
+   - **Figure handling (Phase 4 — vision processing for data-bearing figures)**:
+     - For figures identified as charts, graphs, or maps (as opposed to photographs), send the image to Claude Vision with a prompt instructing it to describe the figure precisely, including specific values, trends, units, and axis labels
+     - The generated text description is treated as a regular chunk: embedded, stored, and retrievable
+     - Chunk metadata: `chunk_type: figure_description`, `page_number`, `figure_caption`
+     - Only add this if evaluation reveals figure content is a meaningful retrieval gap — defer until real failure cases are observed
+     - Figure types by legal value: charts/graphs (high — visibility trends, emission rates, cost-effectiveness), maps (medium-high — Class I area locations, source-receptor relationships), technical diagrams (medium), facility photographs (low — skip)
+3. **Embedding model comparison** (key learning exercise):
+   - Benchmark `BAAI/bge-m3` (your Phase 1 local model) against `voyage-law-2` (legal-specific API model)
+   - Use the same test queries and measure retrieval precision/recall for both
+   - `voyage-law-2` outperforms general-purpose models by ~6% on legal retrieval benchmarks and has 16K token context — perfect for long legal sections
+   - Voyage offers 50M free tokens for `voyage-law-2`, enough to re-embed your test documents
+   - Also consider testing `BAAI/bge-large-en-v1.5` and `voyage-3-large` as additional comparison points
+   - Document findings — this comparison is valuable portfolio material
+4. **Add reranking layer**:
+   - After initial retrieval (top 20-50 chunks), add a cross-encoder reranker to re-score and select top 3-5
+   - Options: Voyage `rerank-2.5` (200M free tokens), Cohere `rerank-english-v3.0`, or open-source `BAAI/bge-reranker-v2-m3`
+   - Reranking has been shown to reduce LLM hallucinations by ~35% and is particularly impactful for legal documents where precise relevance matters
+   - Measure impact: compare answer quality with and without reranking
+5. **Retrieval improvements**:
+   - Tune hybrid search weights (semantic vs keyword)
+   - Based on model comparison results, select the best embedding model for production
+6. **Prompt refinements**:
+   - Handle edge cases (ambiguous queries, insufficient context)
+   - Add query classification (factual vs argumentative vs comparative)
+   - Improve citation formatting
+7. **Multi-document support**:
+   - Query across multiple documents
+   - Cross-document comparison
+
+#### Key Learning Concepts:
+- LLM evaluation methodology
+- How domain-specific models compare to general-purpose models on real data
+- The role of rerankers in production RAG pipelines
+- Iterative improvement of RAG systems
+- Understanding failure modes
+
+---
+
+### Phase 5: Cloud Deployment (Week 5-7)
+
+**Goal:** Deploy as a web application accessible from anywhere.
+
+#### Tasks:
+1. **Containerization**: Docker + docker-compose
+2. **Cloud infrastructure**:
+   - Backend: AWS ECS/Fargate or GCP Cloud Run
+   - Vector DB: Managed Pinecone or pgvector on managed Postgres
+   - Document storage: S3 or GCS
+   - Embeddings: Can run on CPU in cloud (slower but cheaper), or use API-based embeddings
+3. **Authentication**: Simple auth (JWT-based) for the lawyer user(s)
+4. **CI/CD pipeline**: GitHub Actions → build → deploy
+5. **Monitoring**: Basic logging, error tracking, usage metrics
+
+#### Key Learning Concepts:
+- Productionizing AI applications
+- Cost optimization (API costs, compute costs)
+- Security considerations for legal documents
+
+---
+
+### Phase 6: MCP Server Integration (Week 8-9)
+
+**Goal:** Expose the document analysis system as an MCP (Model Context Protocol) server, so it can be used as a tool inside Claude Desktop, Claude Code, or any MCP-compatible AI client.
+
+#### Why This Matters:
+MCP is Anthropic's open standard for connecting AI models to external tools and data. By wrapping your tool as an MCP server, the environmental lawyer can query their documents directly from Claude Desktop — no need to switch to a separate web app. This also positions the tool as a **plugin** that works inside any MCP-compatible client, opening a second distribution channel beyond the standalone web UI.
+
+#### Background — How MCP Works:
+- An **MCP server** exposes **tools** (functions the AI can call) and **resources** (data the AI can read)
+- An **MCP client** (Claude Desktop, Claude Code, custom apps) discovers available tools and calls them
+- Communication happens over stdio (local) or HTTP with SSE (remote/cloud)
+- The protocol handles tool discovery, parameter schemas, and response formatting
+
+#### Tasks:
+1. **Learn MCP fundamentals**:
+   - Read the MCP specification: https://modelcontextprotocol.io
+   - Study existing MCP server examples (Anthropic provides reference implementations)
+   - Understand the difference between tools (actions) vs resources (data) vs prompts (templates)
+2. **Design the MCP tool interface**:
+   - Define which capabilities to expose as MCP tools:
+     ```
+     Tool: query_documents
+       - Input: { query: string, document_id?: string }
+       - Output: { answer: string, citations: [...] }
+     
+     Tool: list_documents
+       - Input: {}
+       - Output: { documents: [{ id, name, page_count, upload_date }] }
+     
+     Tool: get_document_sections
+       - Input: { document_id: string }
+       - Output: { sections: [{ title, page_range, summary }] }
+     
+     Tool: upload_document
+       - Input: { file_path: string, document_name?: string }
+       - Output: { document_id: string, status: string, page_count: number }
+     
+     Tool: find_arguments
+       - Input: { document_id: string, position: string, side: "for" | "against" | "both" }
+       - Output: { arguments: [{ summary, citations, strength }] }
+     
+     Tool: compare_sections
+       - Input: { document_id: string, topic_a: string, topic_b: string }
+       - Output: { comparison: string, citations: [...] }
+     ```
+   - These tools reuse your existing FastAPI backend logic — MCP is an interface layer, not a rewrite
+3. **Implement the MCP server** (`app/mcp/server.py`):
+   - Use the official `mcp` Python SDK
+   - Register tools with proper JSON schemas for parameters
+   - Wire each tool handler to call your existing query/ingestion modules
+   - Handle streaming responses for long answers
+4. **Local testing with Claude Desktop**:
+   - Configure Claude Desktop to connect to your MCP server
+   - Test the full workflow: Claude Desktop → MCP server → your RAG pipeline → cited answer
+   - Verify tool discovery, parameter validation, and error handling
+5. **Remote MCP server (cloud deployment)**:
+   - Adapt from stdio transport (local) to HTTP+SSE transport (remote)
+   - Add authentication layer (API key or OAuth) for the remote endpoint
+   - Deploy alongside your existing cloud infrastructure
+6. **MCP resources** (optional enhancement):
+   - Expose document metadata as MCP resources (not just tools)
+   - This lets the AI client browse available documents and their structure before querying
+
+#### Example User Experience:
+```
+Lawyer (in Claude Desktop): "I uploaded the Oklahoma Regional Haze SIP last week. 
+What arguments does the state make for their BART determination for Unit 5 at 
+the Muskogee power plant?"
+
+Claude Desktop automatically:
+1. Calls list_documents → finds the Oklahoma SIP
+2. Calls find_arguments with the specific facility and "for" side
+3. Returns a detailed answer with page citations from the SIP
+```
+
+#### Definition of Done:
+- Claude Desktop can discover and call all defined tools
+- Lawyer can query indexed documents entirely from within Claude Desktop
+- Citations and page references work correctly through the MCP interface
+- Error handling for edge cases (document not found, query too vague, etc.)
+
+#### Key Learning Concepts:
+- MCP protocol architecture (client/server, tools/resources/prompts)
+- Designing good tool interfaces for AI consumption (clear schemas, good descriptions)
+- The difference between building a UI for humans vs building tools for AI
+- Remote vs local MCP deployment patterns
+- How AI agents compose multiple tool calls to answer complex questions
+
+---
+
+## Project Structure
+
+```
+env-legal-analyzer/
+├── CLAUDE.md                    # Claude Code project context
+├── PROJECT_PLAN.md              # This file
+├── requirements.txt
+├── docker-compose.yml
+├── .env.example                 # API keys, config
+│
+├── app/
+│   ├── main.py                  # FastAPI app entry point
+│   ├── config.py                # Settings and configuration
+│   │
+│   ├── ingestion/
+│   │   ├── __init__.py
+│   │   ├── pdf_parser.py        # PDF text/structure extraction
+│   │   ├── chunker.py           # Intelligent chunking
+│   │   ├── embedder.py          # Embedding generation (GPU)
+│   │   └── store.py             # Vector DB storage
+│   │
+│   ├── query/
+│   │   ├── __init__.py
+│   │   ├── retriever.py         # Hybrid search + re-ranking
+│   │   ├── llm.py               # Claude API integration
+│   │   ├── prompts.py           # System prompts and citation rules
+│   │   ├── templates.py         # Specialized analysis templates (BART review, RP eval, etc.)
+│   │   └── domain_context.py    # Environmental law glossary and term definitions
+│   │
+│   ├── eval/
+│   │   ├── __init__.py
+│   │   ├── test_cases.py        # Evaluation test cases
+│   │   └── evaluator.py         # Evaluation runner
+│   │
+│   ├── api/
+│   │   ├── __init__.py
+│   │   ├── documents.py         # Document upload/management endpoints
+│   │   └── queries.py           # Query endpoints
+│   │
+│   ├── mcp/                     # Phase 6: MCP server
+│   │   ├── __init__.py
+│   │   ├── server.py            # MCP server entry point and tool registration
+│   │   └── tools.py             # Tool handler implementations (wrappers around existing logic)
+│   │
+│   └── models/
+│       ├── __init__.py
+│       └── schemas.py           # Pydantic models
+│
+├── frontend/                    # React app (Phase 3)
+│   ├── package.json
+│   ├── src/
+│   │   ├── App.tsx
+│   │   ├── components/
+│   │   │   ├── DocumentUpload.tsx
+│   │   │   ├── QueryChat.tsx
+│   │   │   └── CitationPanel.tsx
+│   │   └── api/
+│   │       └── client.ts
+│   └── ...
+│
+├── data/
+│   ├── documents/               # Uploaded PDFs
+│   ├── chroma/                  # ChromaDB persistence
+│   └── domain/                  # Domain knowledge files
+│       ├── glossary.yaml        # Environmental law terms and definitions
+│       └── sip_structure.yaml   # Common SIP document section patterns (for chunking hints)
+│
+└── tests/
+    ├── test_pdf_parser.py
+    ├── test_chunker.py
+    ├── test_retriever.py
+    └── test_integration.py
+```
+
+---
+
+## Environment Variables
+
+```env
+ANTHROPIC_API_KEY=sk-ant-...
+
+# LLM model selection — uses LiteLLM format: "anthropic/claude-sonnet-4-6", "openai/gpt-4o", etc.
+CLAUDE_MODEL_HEAVY=anthropic/claude-sonnet-4-6   # Main RAG answer generation — accuracy-critical
+CLAUDE_MODEL_LIGHT=anthropic/claude-haiku-4-5    # Query classification, figure description, summaries
+
+# Embedding configuration — swap between local and API models
+EMBEDDING_PROVIDER=local                          # "local" or "voyage"
+LOCAL_EMBEDDING_MODEL=BAAI/bge-m3                  # Phase 1-3: local model on GPU
+VOYAGE_API_KEY=pa-...                              # Phase 4+: for voyage-law-2
+VOYAGE_EMBEDDING_MODEL=voyage-law-2                # Legal-specific embeddings
+VOYAGE_RERANK_MODEL=rerank-2.5                     # Phase 4+: reranker
+
+CHROMA_PERSIST_DIR=./data/chroma
+UPLOAD_DIR=./data/documents
+CHUNK_SIZE=600
+CHUNK_OVERLAP=100
+TOP_K_RETRIEVAL=20                                 # Initial broad retrieval
+TOP_K_RERANK=5                                     # After reranking (Phase 4+)
+TOP_K_RESULTS=10                                   # Without reranking (Phase 1-3)
+```
+
+---
+
+## Future Enhancements (Post-MVP)
+
+- **Annotation system**: Lawyer can highlight and annotate passages, saved alongside the document
+- **Comparison mode**: Upload two versions of a SIP and highlight differences
+- **Template queries**: Pre-built query templates for common environmental law analyses (BART review, reasonable progress, visibility analysis)
+- **Export**: Generate a research memo from query results
+- **Multi-user**: Team collaboration with shared document libraries
+- **Fine-tuned embeddings**: Train domain-specific embeddings on environmental law corpus for better retrieval
+
+---
+
+## Embedding Model Strategy
+
+The embedding model is the most impactful component in a RAG system — it determines whether the right chunks are retrieved. The architecture is designed to make the embedding model easily swappable so you can benchmark alternatives.
+
+### Phase 1-3: Local Model (BAAI/bge-m3)
+- **Why**: Free, runs on your RTX 4090, 8192 token context (important for longer legal sections), supports both dense and sparse retrieval natively
+- **Trade-off**: General-purpose — doesn't understand legal jargon as deeply as a domain-specific model
+- **How**: Via `sentence-transformers` library, loaded on GPU
+
+### Phase 4+: Legal-Specific Model (voyage-law-2)
+- **Why**: Purpose-built for legal retrieval, trained on massive legal corpora, 16K token context, outperforms general models by ~6% on legal benchmarks
+- **Trade-off**: API-based (requires network, has per-token cost), but 50M tokens free to start
+- **How**: Via `voyageai` Python SDK
+
+### Phase 4+: Reranker (voyage rerank-2.5 or Cohere rerank-english-v3.0)
+- **Why**: Cross-encoders examine query-document pairs together for deeper relevance scoring. Studies show ~35% reduction in hallucinations. Particularly impactful for legal documents.
+- **Pattern**: Retrieve 20-50 chunks broadly → reranker scores and selects top 3-5 → send to Claude
+- **How**: Simple API call after initial retrieval, minimal code change
+
+### Other Models Worth Testing
+| Model | Type | Notes |
+|-------|------|-------|
+| `BAAI/bge-large-en-v1.5` | Local, open-source | Strong English-only model, smaller than bge-m3 |
+| `Qwen3-Embedding-8B` | Local, open-source | Current MTEB multilingual leader, 32K context, but requires ~16GB VRAM |
+| `voyage-3-large` | API (Voyage) | Voyage's best general-purpose model, good comparison point vs voyage-law-2 |
+| `text-embedding-3-large` | API (OpenAI) | Industry standard, good baseline comparison |
+| `Cohere embed-v4` | API (Cohere) | Current MTEB English leader |
+
+### Key Principle
+Always benchmark on YOUR data. Generic benchmark scores don't always translate to your specific domain. The swappable embedder interface makes this easy — re-embed the same documents, run the same test queries, compare precision/recall.
+
+---
+
+## LLM Model Strategy
+
+The LLM layer uses LiteLLM as a provider-agnostic abstraction. Like the embedder, it is designed as a swappable interface so models can be changed by config, not code.
+
+### Model Tiers
+
+Not every task requires the most capable model. Two tiers keep costs down without sacrificing accuracy where it matters:
+
+| Tier | Env Var | Default | Used For |
+|------|---------|---------|----------|
+| Heavy | `CLAUDE_MODEL_HEAVY` | `anthropic/claude-sonnet-4-6` | Main RAG answer generation — citation-critical, legal accuracy |
+| Light | `CLAUDE_MODEL_LIGHT` | `anthropic/claude-haiku-4-5` | Query classification, figure description, chunk summarization |
+
+Haiku is ~20x cheaper than Sonnet. Using it for lightweight tasks significantly reduces cost at scale without affecting answer quality.
+
+### Provider Switching via LiteLLM
+
+LiteLLM provides a single unified interface over 100+ models using the OpenAI-compatible format. Changing provider is a config change, not a code change:
+
+```
+CLAUDE_MODEL_HEAVY=anthropic/claude-sonnet-4-6   # Anthropic
+CLAUDE_MODEL_HEAVY=openai/gpt-4o                 # OpenAI
+CLAUDE_MODEL_HEAVY=gemini/gemini-2.0-flash        # Google
+```
+
+### Important Caveat
+
+Switching providers is not purely mechanical. Different models respond differently to the same prompt — especially for structured tasks like citation formatting and instruction following. **Always re-run the evaluation suite after swapping models** to verify output quality has not degraded. The abstraction makes swapping *possible*; the evaluation framework makes it *safe*.
+
+### LLM Models Worth Testing
+
+| Model | Provider | Notes |
+|-------|----------|-------|
+| `claude-sonnet-4-6` | Anthropic | Default heavy model — strong instruction following, good citation formatting |
+| `claude-haiku-4-5` | Anthropic | Default light model — fast, cheap, good for classification tasks |
+| `gpt-4o` | OpenAI | Strong baseline comparison for main answer generation |
+| `gemini-2.0-flash` | Google | Fast and cheap, good light-task alternative |
+| `gpt-4o-mini` | OpenAI | OpenAI's light-tier equivalent to Haiku |

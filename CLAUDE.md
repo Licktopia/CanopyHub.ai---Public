@@ -1,0 +1,203 @@
+# CLAUDE.md — SIP Document Analyzer
+
+## Project Overview
+
+This is a RAG-powered document analysis tool for environmental lawyers who work with State Implementation Plans (SIPs), particularly Regional Haze SIPs. It allows users to upload SIP documents and related EPA documents (proposals, final rules, final actions, response to comments) and query them with natural language. The tool returns precise answers with exact citations (page numbers, quoted source text).
+
+**Primary use case: Document digestion and information extraction.** The lawyer needs to quickly understand what a 300-page SIP or EPA action says about specific facilities, analyses, and requirements. The tool helps the lawyer digest document content efficiently — surfacing relevant factual information with citations so the lawyer can then apply their own legal expertise to develop arguments. The lawyer does the legal reasoning; the tool does the reading.
+
+**Document scope:** SIPs (particularly Regional Haze SIPs), EPA proposals to act on state SIPs, EPA final rules and final actions, and EPA response to comments (RTC) documents. The architecture could be adapted for other environmental law document types in the future, but this project is specifically tailored to SIP documents.
+
+**See `PROJECT_PLAN.md` for the full detailed plan, architecture, and phased implementation guide.**
+
+## Tech Stack
+
+- **Backend**: Python 3.11+, FastAPI
+- **Frontend**: React with TypeScript
+- **PDF Processing**: PyMuPDF (fitz) + pdfplumber
+- **Embeddings (Phase 1-3)**: `BAAI/bge-m3` via sentence-transformers (local GPU) — 8192 token context, dense+sparse retrieval
+- **Embeddings (Phase 4+)**: `voyage-law-2` via Voyage AI API — legal-specific, 16K context, tops legal retrieval benchmarks
+- **Reranker (Phase 4+)**: Voyage `rerank-2.5` or Cohere `rerank-english-v3.0` — cross-encoder reranking for precision
+- **Vector DB**: ChromaDB (local dev), pgvector or Pinecone (production)
+- **LLM**: Claude via LiteLLM (provider-agnostic abstraction) — Haiku for lightweight tasks, Sonnet for main answer generation; swap to OpenAI/Gemini/etc. by changing a config string
+- **Search**: Hybrid — semantic (vector similarity) + keyword (BM25 via rank_bm25)
+
+## Code Conventions
+
+- Use Python type hints everywhere
+- Pydantic models for all data structures and API schemas
+- Async FastAPI endpoints
+- Docstrings on all public functions explaining what they do AND why
+- Environment variables for all configuration (never hardcode API keys)
+- Use `logging` module, not print statements
+
+## Project Structure
+
+```
+app/
+├── main.py              # FastAPI app entry
+├── config.py            # Pydantic Settings
+├── ingestion/           # PDF parsing, chunking, embedding, storage
+├── query/               # Retrieval, Claude integration, prompts
+├── eval/                # Evaluation framework
+├── api/                 # API route handlers
+└── models/              # Pydantic schemas
+frontend/                # React app
+data/                    # PDFs and ChromaDB persistence
+tests/                   # pytest tests
+```
+
+## Critical Design Decisions
+
+### Chunking Strategy
+- Section-aware chunking that respects document structure (don't split mid-section)
+- Target: ~500-800 tokens per chunk with ~100 token overlap
+- Tables are kept as complete units
+- Every chunk carries metadata: page_number(s), section_title, document_id, chunk_id
+
+### Citation Requirements
+- This is for lawyers — accuracy is non-negotiable
+- Every answer must reference specific page numbers
+- Source text must be quoted so the lawyer can verify
+- If the retrieved context is insufficient, say so rather than guessing
+
+### Domain Awareness (Regulatory Knowledge)
+- **We do NOT fine-tune or train models** for environmental law knowledge
+- Instead, domain expertise is encoded across four layers:
+  1. **System Prompt** (`app/query/prompts.py`) — Claude's role as a SIP document research assistant, focused on accurate information extraction (not argument generation)
+  2. **Domain Glossary** (`app/query/domain_context.py`, data in `data/domain/glossary.yaml`) — definitions of BART, Four-Factor Analysis, RPG, FLM, Class I areas, EPA proposals/final rules, RTC, etc., injected into prompts
+  3. **Query Templates** (`app/query/templates.py`) — pre-built information extraction templates (Four-Factor Analysis Summary, BART Determination Summary, Facility Overview, EPA Proposal Summary, etc.)
+  4. **Chunking hints** (`data/domain/sip_structure.yaml`) — patterns for recognizing SIP document structure during parsing
+- Claude already has substantial environmental law knowledge from training — the prompt layer activates and focuses it
+- **Key principle: the tool extracts information, the lawyer does the legal reasoning**
+- The lawyer is the key collaborator for building and refining domain content
+- See `PROJECT_PLAN.md` Phase 2 for full details and examples
+
+### Retrieval
+- Hybrid search: combine vector similarity with BM25 keyword search
+- Legal documents use specific terms of art — keyword search catches these when semantic search might miss
+- Use Reciprocal Rank Fusion to merge results from both methods
+- Phase 4 adds a reranker step: retrieve broadly (top 20-50), then rerank to select top 3-5 for Claude
+
+### Embedding Model Strategy
+- **The embedder is a swappable interface** — abstract base class with concrete implementations
+- Phase 1-3: `LocalEmbedder` using `BAAI/bge-m3` on local GPU (free, fast iteration)
+- Phase 4+: `VoyageLawEmbedder` using `voyage-law-2` API (legal-specific, superior for legal docs)
+- Controlled by `EMBEDDING_PROVIDER` env var ("local" or "voyage")
+- This design allows easy A/B comparison of models on the same data
+- See `PROJECT_PLAN.md` "Embedding Model Strategy" section for full details and model comparison table
+
+## Environment Setup
+
+```bash
+# Install dependencies (uv manages the .venv automatically)
+uv sync
+
+# Copy and configure environment
+cp .env.example .env
+# Edit .env with your ANTHROPIC_API_KEY
+
+# Run the backend
+uv run uvicorn app.main:app --reload --port 8000
+
+# Run tests
+uv run pytest
+```
+
+## Current Phase
+
+**Phase 2: Query Engine & Claude Integration** — Building hybrid retrieval (vector + BM25), Reciprocal Rank Fusion, the Claude query pipeline with domain-aware prompts, and the `/api/query` endpoint.
+
+## Key Files to Understand
+
+When starting work on this project:
+1. `PROJECT_PLAN.md` — Full architecture and implementation details
+2. `app/config.py` — All configuration settings
+3. `app/ingestion/pdf_parser.py` — How PDFs are processed
+4. `app/ingestion/chunker.py` — How text is split into retrievable chunks
+5. `app/query/prompts.py` — System prompts that enforce citation behavior and domain expertise
+6. `app/query/domain_context.py` — Environmental law glossary injected into prompts
+7. `app/query/templates.py` — Specialized analysis templates (BART review, reasonable progress, etc.)
+8. `app/query/retriever.py` — The hybrid search pipeline
+9. `data/domain/glossary.yaml` — Environmental law term definitions (maintained with lawyer input)
+10. `app/mcp/server.py` — (Phase 6) MCP server exposing tools for Claude Desktop integration
+
+## Testing
+
+**Policy: write tests immediately after each module, before moving on.**
+Tests are not an afterthought — they are the verification step that closes out each build task.
+
+### When to test
+- After `pdf_parser.py` → test with a real SIP PDF: verify page numbers, section headers, table extraction
+- After `chunker.py` → verify chunk boundaries, token counts, metadata, no mid-sentence splits
+- After `embedder.py` → verify embedding shape, GPU usage, batch processing
+- After the repository layer → verify store/retrieve roundtrip
+- After each API endpoint → verify request/response contracts
+
+### Test file locations
+Each module in `app/` has a corresponding test file in `tests/`:
+- `tests/test_pdf_parser.py`
+- `tests/test_chunker.py`
+- `tests/test_embedder.py`
+- `tests/test_vector_store.py`
+- `tests/test_ingestion_service.py`
+- `tests/test_integration.py` — end-to-end: upload PDF → query → verify citations
+
+### Running tests
+```bash
+# Run all tests
+uv run pytest
+
+# Run a specific file
+uv run pytest tests/test_pdf_parser.py -v
+```
+
+### What makes a good test here
+- Use real SIP document PDFs (place samples in `data/documents/`) — synthetic data won't catch real parsing failures
+- Assert on specifics: exact page numbers, section titles, chunk counts — not just "it didn't crash"
+- For the ingestion pipeline, the most important invariant is: **every chunk must have accurate page_numbers in its metadata**, because the entire citation system depends on it
+
+## Common Tasks
+
+- **Add a new document**: `POST /api/documents/upload` with multipart form data
+- **Query a document**: `POST /api/query` with `{ "document_id": "...", "query": "..." }`
+- **Run evaluation**: `python -m app.eval.evaluator`
+- **Run MCP server locally** (Phase 6): `python -m app.mcp.server` (connects via stdio for Claude Desktop)
+
+## Service Layer Architecture
+
+The project follows strict separation of concerns. Each layer has a single responsibility and must not reach into another layer's domain.
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Interface Layer  app/api/  app/mcp/                        │
+│  Thin entry points only — no business logic here            │
+├─────────────────────────────────────────────────────────────┤
+│  Service Layer    app/ingestion/  app/query/                 │
+│  All business logic and orchestration lives here            │
+├─────────────────────────────────────────────────────────────┤
+│  Repository Layer  app/db/                                   │
+│  All database/vector store access — ChromaDB, BM25          │
+├─────────────────────────────────────────────────────────────┤
+│  Helpers  app/utils/                                         │
+│  Pure, stateless utility functions — no side effects        │
+├─────────────────────────────────────────────────────────────┤
+│  Models  app/models/                                         │
+│  Pydantic schemas only — no logic                           │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Rules to enforce:**
+- **Interface layer** (`app/api/`, `app/mcp/`): Route/tool handlers call service functions and return responses. If a handler has more than ~10 lines of logic, that logic belongs in the service layer. No FastAPI `Request`/`Response` objects outside this layer.
+- **Service layer** (`app/ingestion/`, `app/query/`): Orchestrates between repositories, external APIs, and other services. No raw database calls — always go through the repository layer.
+- **Repository layer** (`app/db/`): All ChromaDB, BM25, and future vector store interactions are encapsulated here. Services never call ChromaDB directly.
+- **Helpers** (`app/utils/`): Pure functions only — text processing, token counting, format conversion. No state, no I/O, no dependencies on services or repositories.
+- **Models** (`app/models/`): Pydantic schemas for data structures and API contracts. No methods that perform business logic.
+
+## Architecture Notes
+
+The project is structured so that core logic lives in `app/ingestion/` and `app/query/`, and interface layers (FastAPI REST API, MCP server) are thin wrappers that call into that shared logic. This means:
+- `app/api/` — REST API interface (for React frontend and direct API consumers)
+- `app/mcp/` — MCP interface (for Claude Desktop, Claude Code, and MCP-compatible clients)
+- Both call the same underlying ingestion, retrieval, and query modules
+- New interfaces can be added without duplicating business logic
