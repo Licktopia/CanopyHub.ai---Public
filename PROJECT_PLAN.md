@@ -109,6 +109,50 @@ mcp                               # Phase 6: MCP server SDK
 
 ---
 
+## Document Bundle Model
+
+SIP filings are not single documents. A state's Regional Haze SIP submission typically consists of a main document plus multiple appendices (A–Y or more), sometimes delivered as separate PDFs and sometimes combined. Related EPA actions (proposal, final rule, RTC) are filed separately but belong to the same legal proceeding. The bundle model groups related documents so they can be queried together as a unit.
+
+### Data Model
+
+**Bundle** — the logical filing package:
+```
+bundle_id: UUID
+title: str             # e.g., "Hawaii 2024 Regional Haze SIP"
+created_at: datetime
+```
+
+**Document** — a single ingested PDF with an optional pointer to its bundle:
+```
+document_id: UUID
+bundle_id: UUID | None    # None = standalone / unassigned
+role: str | None          # Free text: "main", "Appendix C — Traffic Analysis", "supporting", etc.
+```
+
+**Chunk** (ChromaDB metadata) — includes `bundle_id` so bundle-scoped searches can filter at the vector store level without a two-step lookup.
+
+### Query Scoping
+
+| Scope | How |
+|-------|-----|
+| Single document | `document_id=X` |
+| Entire bundle (primary use case) | `bundle_id=Y` |
+| All documents / cross-bundle | no filter |
+
+### Design Notes
+
+- **Appendices as physical PDFs vs. embedded**: Sometimes all appendices are in one PDF; sometimes each is a separate file. The bundle model handles both — a document's `role` describes its logical place in the filing regardless of physical delivery.
+- **Supporting documents**: Non-appendix documents belonging to the same filing (technical memos, reference documents) are assigned to the bundle with an appropriate `role` label.
+- **Standalone documents**: A document can exist without a bundle (`bundle_id=None`) — useful before a bundle has been assigned.
+- **Cross-bundle queries**: Not needed initially but supported by design — omit the filter to search across all ingested documents.
+- **`role` is free text**: Labels like `"Appendix C — Traffic Analysis"` are more useful in citations than an opaque enum. Filtering *by* role is not a primary use case.
+
+### Storage
+
+Bundles are tracked in a `bundle_registry.json` file alongside the existing `document_registry.json`. The `bundle_id` is stored in each chunk's ChromaDB metadata so bundle-scoped filtering happens at the vector store level.
+
+---
+
 ## Phased Implementation Plan
 
 ### Phase 1: Document Ingestion Pipeline (Week 1-2)
@@ -312,7 +356,8 @@ mcp                               # Phase 6: MCP server SDK
    - Streaming support for long answers
    - **Important caveat**: switching LLM providers is not just a config change — different models behave differently on the same prompt. Always re-run the evaluation suite when swapping models to verify citation quality hasn't degraded.
 6. **Query API endpoint**: `POST /api/query`
-   - Accepts: `{ document_id, query, template?: string }`
+   - Accepts: `{ query, template?: string, document_id?: string, bundle_id?: string }`
+   - `document_id` scopes search to a single document; `bundle_id` scopes to all documents in a bundle; omitting both searches everything
    - `template` optionally selects a pre-built query template
 7. **Evaluation harness** (`app/eval/`):
    - Use sample desired outcomes to test retrieval quality
@@ -413,9 +458,10 @@ The key insight: **you don't train or fine-tune a model for domain awareness**. 
    - Side panel showing source chunks with highlighting
    - Option to view original PDF at the cited page
 5. **Document management**:
-   - List uploaded documents
-   - Select which document(s) to query against
-   - Delete documents
+   - List uploaded documents and bundles
+   - Create a bundle (give it a title), assign documents to it, set each document's role
+   - Select a bundle or individual document as the query scope
+   - Delete documents or bundles
 
 #### Definition of Done:
 - Full workflow: upload PDF → wait for processing → ask questions → see cited answers → verify citations

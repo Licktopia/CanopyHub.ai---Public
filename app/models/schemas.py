@@ -170,3 +170,39 @@ class ErrorResponse(BaseModel):
     """Standard error response shape for API errors."""
     error: str
     detail: str | None = None
+
+
+# ── Query Schemas ─────────────────────────────────────────────────────────────
+
+class SourceChunk(BaseModel):
+    """
+    A retrieved chunk returned alongside the answer for citation verification.
+
+    Lawyers need to verify every assertion Claude makes, so we return the full
+    source passage and its precise location (page numbers, section title).
+    """
+    chunk_id: str
+    document_id: str
+    document_name: str
+    page_numbers: list[int]
+    doc_page_numbers: list[str] | None
+    section_title: str | None
+    text: str
+    chunk_type: ChunkType
+
+
+class QueryRequest(BaseModel):
+    """Incoming query from the user."""
+    query: str
+    document_id: str | None = None      # None = search across all documents
+    template_key: str | None = None     # Optional pre-built template name
+    n_results: int = Field(default=10, ge=1, le=50)
+
+
+class QueryResponse(BaseModel):
+    """Full answer + source chunks returned to the client."""
+    answer: str
+    sources: list[SourceChunk]
+    model: str
+    query: str
+    document_id: str | None

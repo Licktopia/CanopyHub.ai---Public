@@ -366,6 +366,32 @@ class ChromaVectorStore:
             for rec in self._registry.values()
         ]
 
+    def get_chunks_by_ids(self, chunk_ids: list[str]) -> list[DocumentChunk]:
+        """
+        Retrieve specific chunks by their IDs.
+
+        Used by the retriever to hydrate BM25 results into full DocumentChunk
+        objects. BM25 returns (chunk_id, score) tuples; this method fetches
+        the text and metadata so both retrieval paths return the same type.
+
+        Args:
+            chunk_ids: List of chunk IDs to fetch.
+
+        Returns:
+            DocumentChunk objects in the same order as chunk_ids.
+            IDs that don't exist in the collection are silently skipped.
+        """
+        if not chunk_ids:
+            return []
+        results = self._collection.get(
+            ids=chunk_ids,
+            include=["documents", "metadatas"],
+        )
+        chunks: list[DocumentChunk] = []
+        for text, meta in zip(results["documents"], results["metadatas"]):
+            chunks.append(DocumentChunk(text=text, metadata=_chroma_to_metadata(meta)))
+        return chunks
+
     def get_chunk_count(self, document_id: str) -> int:
         """
         Return the number of chunks stored for a specific document.
