@@ -19,6 +19,7 @@ data/documents/*
 data/chroma/*
 !data/documents/.gitkeep
 !data/chroma/.gitkeep
+tests/test_documents/*
 
 # IDE
 .idea/
@@ -34,3 +35,7 @@ uv.lock
 
 # Logs
 *.log
+
+# Frontend
+frontend/node_modules/
+frontend/dist/

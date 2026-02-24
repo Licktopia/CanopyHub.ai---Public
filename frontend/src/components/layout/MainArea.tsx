@@ -1,0 +1,49 @@
+/**
+ * Main content area: conversation thread (top) + query bar (bottom).
+ * A vertical Group lets the user drag the handle to resize both panels.
+ */
+import { Group, Panel, Separator } from 'react-resizable-panels'
+import type { DocumentRecord } from '@/types/api'
+import type { Message } from '@/hooks/useConversation'
+import type { TemplateDefinition } from '@/hooks/useTemplates'
+import { ConversationThread } from '@/components/conversation/ConversationThread'
+import { QueryBar } from '@/components/query/QueryBar'
+
+interface MainAreaProps {
+  messages: Message[]
+  documents: DocumentRecord[]
+  templates: TemplateDefinition[]
+  isQuerying: boolean
+  isIngesting: boolean
+  onSend: (
+    query: string,
+    templateKey?: string,
+    templateParams?: Record<string, string>,
+    documentId?: string | null,
+  ) => void
+  onClear: () => void
+}
+
+export function MainArea({ messages, documents, templates, isQuerying, isIngesting, onSend, onClear }: MainAreaProps) {
+  return (
+    <Group orientation="vertical" className="h-full">
+
+      <Panel minSize="100px" className="flex flex-col overflow-hidden">
+        <ConversationThread messages={messages} onClear={onClear} />
+      </Panel>
+
+      <Separator className="h-1.5 cursor-row-resize bg-slate-200 transition-colors hover:bg-blue-400" />
+
+      <Panel defaultSize="28%" minSize="80px" maxSize="70%" className="flex flex-col">
+        <QueryBar
+          documents={documents}
+          templates={templates}
+          onSend={onSend}
+          isQuerying={isQuerying}
+          isIngesting={isIngesting}
+        />
+      </Panel>
+
+    </Group>
+  )
+}

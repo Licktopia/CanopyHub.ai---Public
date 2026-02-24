@@ -370,7 +370,7 @@ class TestIngestionService:
 
 # ── Integration Test ───────────────────────────────────────────────────────────
 
-HAWAII_SIP = Path("data/documents/Hawaii-2024-SIP-Revision.pdf")
+HAWAII_SIP = Path("tests/test_documents/Hawaii-2024-SIP-Revision.pdf")
 
 
 @pytest.mark.slow

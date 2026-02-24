@@ -480,9 +480,9 @@ class TestHawaiiSIPIntegration:
         from pathlib import Path
         from app.ingestion.pdf_parser import PDFParser
 
-        pdf_path = Path("data/documents/Hawaii-2024-SIP-Revision.pdf")
+        pdf_path = Path("tests/test_documents/Hawaii-2024-SIP-Revision.pdf")
         if not pdf_path.exists():
-            pytest.skip("Hawaii SIP PDF not found in data/documents/")
+            pytest.skip("Hawaii SIP PDF not found in tests/test_documents/")
 
         parser = PDFParser()
         parsed = parser.parse(

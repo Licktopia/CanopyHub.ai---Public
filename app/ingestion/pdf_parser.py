@@ -25,6 +25,7 @@ Why dynamic font thresholds?
 import logging
 import re
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import fitz  # PyMuPDF
@@ -75,6 +76,7 @@ class PDFParser:
         document_id: str,
         document_name: str,
         document_type: DocumentType = DocumentType.UNKNOWN,
+        on_page_progress: Callable[[int, int], None] | None = None,
     ) -> ParsedDocument:
         """
         Parse a PDF file into a ParsedDocument.
@@ -92,10 +94,13 @@ class PDFParser:
         if not pdf_path.exists():
             raise FileNotFoundError(f"PDF not found: {pdf_path}")
 
-        logger.info(f"Parsing PDF: {pdf_path.name} (id={document_id})")
+        file_size_mb = pdf_path.stat().st_size / (1024 * 1024)
+        logger.info("Parsing PDF: %s (%.1f MB, id=%s)", pdf_path.name, file_size_mb, document_id)
 
+        logger.info("Opening PDF with PyMuPDF…")
         with fitz.open(str(pdf_path)) as fitz_doc:
             page_count = fitz_doc.page_count
+            logger.info("PDF opened: %d pages", page_count)
 
             # Determine section structure from TOC if available
             section_map = self._build_section_map(fitz_doc)
@@ -112,14 +117,29 @@ class PDFParser:
                 f"header threshold={header_min_size:.1f}pt"
             )
 
+            logger.info("Opening PDF with pdfplumber for table extraction…")
             with pdfplumber.open(str(pdf_path)) as plumber_doc:
+                logger.info("pdfplumber ready — starting page-by-page extraction")
                 all_blocks: list[ParsedBlock] = []
                 # Track current section as we walk through pages —
                 # TOC sections are page-anchored, so we update as we go
                 current_section: str | None = None
 
+                # Log every 25 pages for large docs, every 10 for small docs.
+                # A 3000-page SIP at 100-page intervals means many minutes of silence;
+                # 25-page intervals keep the terminal active every ~30-60 seconds.
+                log_interval = 10 if page_count <= 200 else 25
+
                 for page_idx in range(page_count):
                     page_number = page_idx + 1  # 1-indexed throughout
+
+                    if page_number == 1 or page_number % log_interval == 0:
+                        logger.info(
+                            "Parsing page %d / %d (%.0f%%)",
+                            page_number, page_count, 100 * page_number / page_count,
+                        )
+                        if on_page_progress:
+                            on_page_progress(page_number, page_count)
 
                     # Update section from TOC if this page starts a new section
                     if use_toc and page_number in section_map:
@@ -155,6 +175,9 @@ class PDFParser:
             f"{sum(1 for b in all_blocks if b.block_type == 'image')} images)"
         )
 
+        abbreviations = self._extract_abbreviations(all_blocks)
+        logger.info("Extracted %d abbreviations", len(abbreviations))
+
         return ParsedDocument(
             document_id=document_id,
             filename=pdf_path.name,
@@ -162,7 +185,213 @@ class PDFParser:
             page_count=page_count,
             document_type=document_type,
             blocks=all_blocks,
+            abbreviations=abbreviations,
         )
+
+    # ── Abbreviation extraction ───────────────────────────────────────────────
+
+    def _extract_abbreviations(self, blocks: list[ParsedBlock]) -> dict[str, str]:
+        """
+        Extract document-specific abbreviations from front-matter sections.
+
+        Scans all blocks where the content looks like an abbreviation list —
+        either by section_title (TOC-driven) or by the block's own first line
+        (handles SIPs where the abbreviation table embeds its title as the
+        first cell, and TOC-based section tracking doesn't reach front matter).
+
+        Table blocks (markdown from pdfplumber) use a column splitter; plain
+        text blocks use a regex for "ABBR – Definition" patterns.
+
+        Returns a merged dict of abbreviation → definition for all matching
+        blocks. Returns an empty dict when no abbreviation section is found.
+        """
+        result: dict[str, str] = {}
+        for block in blocks:
+            title = (block.section_title or "").lower()
+            # For TABLE blocks only: also check the first row of the table text.
+            # pdfplumber embeds the section heading as the first cell when the PDF
+            # uses a merged header row rather than a standalone text heading
+            # (e.g. Hawaii SIP — the abbreviation table has no TOC entry, so
+            # section_title is None, but the first markdown row is
+            # "| List of Acronyms and Definitions |  |").
+            # We restrict this fallback to TABLE blocks to avoid false positives
+            # from body text paragraphs that merely mention "abbreviations".
+            first_line = block.text.split("\n")[0].lower() if block.block_type == "table" else ""
+            is_abbrev_block = (
+                "abbreviation" in title or "acronym" in title
+                or "abbreviation" in first_line or "acronym" in first_line
+            )
+            if not is_abbrev_block:
+                continue
+            if block.block_type == "table":
+                self._parse_table_abbreviations(block.text, result)
+            else:
+                self._parse_text_abbreviations(block.text, result)
+        return result
+
+    @staticmethod
+    def _parse_table_abbreviations(markdown_text: str, result: dict[str, str]) -> None:
+        """
+        Parse abbreviation key-value pairs from a Markdown table block.
+
+        Iterates lines produced by _rows_to_markdown(), skips the header and
+        separator rows, then splits each data row on "|" to extract the first
+        two columns as abbreviation and definition. Rows whose first column
+        looks like a column header (e.g. "Abbreviation") are skipped.
+
+        Mutates result in place.
+        """
+        for line in markdown_text.splitlines():
+            line = line.strip()
+            if not line.startswith("|"):
+                continue
+            # Skip separator rows like "| --- | --- |"
+            if re.match(r"^\|[\s\-|]+\|$", line):
+                continue
+            parts = [p.strip() for p in line.strip("|").split("|")]
+            if len(parts) < 2:
+                continue
+            abbrev, definition = parts[0].strip(), parts[1].strip()
+            if not abbrev or not definition:
+                continue
+            # Skip column header rows (e.g. "Abbreviation", "Acronym", "Term")
+            if abbrev.lower() in {"abbreviation", "acronym", "term", "symbol"}:
+                continue
+            result[abbrev] = definition
+
+    @staticmethod
+    def _parse_text_abbreviations(text: str, result: dict[str, str]) -> None:
+        """
+        Parse abbreviation key-value pairs from a plain text block.
+
+        Three formats are handled, tried in order:
+
+        Strategy 1 — separator-based (Hawaii-style, multi-entry block):
+            HRS – Hawaii Revised Statutes
+            TPY: Tons per year
+        Separators accepted: em-dash (–), hyphen (-), colon (:).
+
+        Strategy 2 — leading-number lines (number at start of each line):
+            7 AQCB Albuquerque – Bernalillo County Air Quality Control Board
+            2 2SLB RICE Two-Stroke Lean Burn Reciprocating Internal Combustion Engine
+        Abbreviation = leading tokens with no lowercase; definition = the rest.
+
+        Strategy 3 — single-entry block, trailing number (NM SIP actual format):
+            PyMuPDF collapses the multi-column PDF layout into one text block per
+            entry, appending the next row's line number at the end:
+                "AQCB Albuquerque – Bernalillo County Air Quality Control Board 7"
+                "2SLB RICE Two-Stroke Lean Burn Reciprocating Internal Combustion Engine 2"
+            Applied only to single-line blocks; uses _parse_single_entry().
+
+        Mutates result in place.
+        """
+        # Strategy 1: separator-based
+        sep_pattern = re.compile(
+            r"^([A-Z][A-Z0-9/\-]{0,20})\s*[–\-:]\s*(.+)$",
+            re.MULTILINE,
+        )
+        found_any = False
+        for match in sep_pattern.finditer(text):
+            abbrev = match.group(1).strip()
+            definition = match.group(2).strip()
+            if abbrev and definition:
+                result[abbrev] = definition
+                found_any = True
+        if found_any:
+            return
+
+        # Strategy 2: leading numbered lines (multi-line blocks only).
+        # Abbreviation = leading tokens with no lowercase letters.
+        # Definition = first token containing a lowercase letter, plus the rest.
+        # Guard: only applied to multi-line blocks. Single-line blocks like
+        # "40 CFR § 51.308 Title 40 of the Code..." start with what looks like
+        # a line number ("40") but is actually part of the abbreviation — Strategy 3
+        # handles those correctly by using _parse_single_entry().
+        num_line_pattern = re.compile(r"^\d+\s+(.+)$", re.MULTILINE)
+        found_any = False
+        for match in num_line_pattern.finditer(text) if "\n" in text else []:
+            content = match.group(1).strip()
+            words = content.split()
+            split_idx = len(words)
+            for i, word in enumerate(words):
+                if re.search(r"[a-z]", word):
+                    split_idx = i
+                    break
+            if split_idx == 0 or split_idx >= len(words):
+                continue
+            abbrev = " ".join(words[:split_idx]).strip()
+            definition = " ".join(words[split_idx:]).strip()
+            if abbrev and definition:
+                result[abbrev] = definition
+                found_any = True
+        if found_any:
+            return
+
+        # Strategy 3: single-entry block with trailing line number.
+        # Only applied to single-line blocks (multi-line blocks would be misread
+        # as one giant entry). Each text block from the NM SIP is one line.
+        if "\n" not in text.strip():
+            parsed = PDFParser._parse_single_entry(text.strip())
+            if parsed:
+                abbrev, definition = parsed
+                result[abbrev] = definition
+
+    @staticmethod
+    def _parse_single_entry(text: str) -> tuple[str, str] | None:
+        """
+        Parse a single "{abbreviation} {definition} {optional_trailing_number}" line.
+
+        Used for PDFs (e.g. New Mexico SIP) where PyMuPDF collapses the three-column
+        abbreviation table layout (line-number | abbreviation | definition) into a
+        single text block per row, with the next row's line number appended at the end:
+            "BART Best Available Retrofit Technology 11"
+            "2SLB RICE Two-Stroke Lean Burn Reciprocating Internal Combustion Engine 2"
+            "CAA or Act Clean Air Act 14"
+            "Fed. Reg. Federal Register 25"
+            "dv Deciview(s) 19"
+
+        Split algorithm:
+        - Strip the trailing line number.
+        - Walk tokens left to right. Split at the first token that looks like the
+          start of an English definition phrase: Title Case (starts uppercase) with
+          ≥ 2 lowercase letters, and not ending with a period (which would indicate
+          an abbreviated word like "Fed." or "U.S.").
+        - Skip the split if the immediately preceding token is a connector word
+          (or, and, of, the, a, an, in, for, to) — that signals the current token
+          is still part of the abbreviation (e.g. "CAA or Act").
+
+        Returns (abbreviation, definition) or None if no valid split is found.
+        """
+        # Strip trailing line number appended by PyMuPDF column merging
+        content = re.sub(r"\s+\d+\s*$", "", text.strip())
+        words = content.split()
+        if len(words) < 2:
+            return None
+
+        _CONNECTORS = frozenset({"or", "and", "of", "the", "a", "an", "in", "for", "to"})
+
+        for i in range(1, len(words)):
+            # Skip this position if the previous token is a connector — it means
+            # the current token is still part of the abbreviation (e.g. "CAA or Act")
+            if words[i - 1].lower() in _CONNECTORS:
+                continue
+
+            word = words[i]
+            # Strip trailing punctuation before classifying the word
+            clean = word.rstrip(".,;:")
+            if not clean or not clean[0].isupper():
+                continue
+
+            # Require ≥ 2 lowercase letters — filters out "U.S." (1 lowercase) and
+            # all-caps tokens; 2 lets through "New" (2), "Act" (2) etc.
+            lower_count = sum(1 for c in clean if c.islower())
+            if lower_count >= 2 and not word.endswith("."):
+                abbrev = " ".join(words[:i]).strip()
+                definition = " ".join(words[i:]).strip()
+                if abbrev and definition:
+                    return abbrev, definition
+
+        return None
 
     # ── Section mapping ───────────────────────────────────────────────────────
 
@@ -456,6 +685,17 @@ class PDFParser:
         PyMuPDF returns: block → lines → spans → text.
         Lines are joined with spaces (soft wraps in PDFs are not real newlines);
         paragraph breaks are preserved as actual newlines.
+
+        Left-margin line numbers are stripped automatically. Some regulatory PDFs
+        (e.g. NM SIP) have a 1–2 digit line number at the far-left of every line,
+        positioned at x ≈ 48–54pt — well left of the content margin (~72–90pt).
+        These appear as standalone integer lines in PyMuPDF's block output and add
+        noise without contributing meaning. The x < 70 threshold safely catches them
+        while never reaching real content at standard margins.
+
+        The printed page number in the footer is not affected: it is extracted by
+        _extract_doc_page_number() directly from raw_blocks before this method is
+        called, and is then filtered out by _is_numeric_only / _is_marginal_text.
         """
         lines = []
         for line in raw_block.get("lines", []):
@@ -464,8 +704,17 @@ class PDFParser:
                 for span in line.get("spans", [])
                 if span.get("text", "").strip()
             )
-            if line_text.strip():
-                lines.append(line_text.strip())
+            line_text = line_text.strip()
+            if not line_text:
+                continue
+
+            # Skip left-margin line numbers: a standalone 1–2 digit integer
+            # in the far-left column (x0 < 70pt) is a formatting artifact, not content.
+            line_x0 = line.get("bbox", (999, 0, 0, 0))[0]
+            if re.match(r"^\d{1,2}$", line_text) and line_x0 < 70:
+                continue
+
+            lines.append(line_text)
         return " ".join(lines)
 
     def _is_header(self, raw_block: dict, header_min_size: float) -> bool:

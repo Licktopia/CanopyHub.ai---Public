@@ -20,6 +20,7 @@ Why a separate registry file instead of a second ChromaDB collection?
 
 import json
 import logging
+import os
 from pathlib import Path
 
 import chromadb
@@ -202,11 +203,14 @@ class ChromaVectorStore:
         return {}
 
     def _save_registry(self) -> None:
-        """Persist the document registry to disk."""
+        """Persist the document registry to disk atomically."""
         if not self._persist_registry:
             return
-        with open(self._registry_path(), "w") as f:
+        path = self._registry_path()
+        tmp_path = path.with_suffix(".json.tmp")
+        with open(tmp_path, "w") as f:
             json.dump(self._registry, f, indent=2)
+        os.replace(tmp_path, path)
 
     # ── Write Operations ───────────────────────────────────────────────────────
 
@@ -246,6 +250,7 @@ class ChromaVectorStore:
         document_type: str,
         page_count: int,
         chunk_count: int,
+        abbreviations: dict[str, str] | None = None,
     ) -> None:
         """
         Record document-level metadata in the registry for listing purposes.
@@ -261,6 +266,9 @@ class ChromaVectorStore:
             document_type: DocumentType enum value string.
             page_count:    Total pages in the PDF.
             chunk_count:   Number of chunks stored for this document.
+            abbreviations: Document-specific abbreviations extracted from
+                           front-matter (e.g. {"HRS": "Hawaii Revised Statutes"}).
+                           Stored for injection into query prompts. Defaults to {}.
         """
         self._registry[document_id] = {
             "document_id":   document_id,
@@ -269,11 +277,13 @@ class ChromaVectorStore:
             "document_type": document_type,
             "page_count":    page_count,
             "chunk_count":   chunk_count,
+            "abbreviations": abbreviations or {},
         }
         self._save_registry()
         logger.info(
-            "Registered document %s (%s, %d pages, %d chunks)",
+            "Registered document %s (%s, %d pages, %d chunks, %d abbreviations)",
             document_id, filename, page_count, chunk_count,
+            len(abbreviations or {}),
         )
 
     # ── Read Operations ────────────────────────────────────────────────────────
@@ -391,6 +401,58 @@ class ChromaVectorStore:
         for text, meta in zip(results["documents"], results["metadatas"]):
             chunks.append(DocumentChunk(text=text, metadata=_chroma_to_metadata(meta)))
         return chunks
+
+    def get_document_abbreviations(self, document_id: str) -> dict[str, str]:
+        """
+        Return the document-specific abbreviations stored at ingestion time.
+
+        Used by the query pipeline (Phase 2 Task 3+) to inject document-scoped
+        abbreviation definitions into prompts alongside the global glossary.
+
+        Args:
+            document_id: The document to look up.
+
+        Returns:
+            Dict of abbreviation → definition, or an empty dict if the document
+            is not registered or has no abbreviations.
+        """
+        rec = self._registry.get(document_id)
+        if rec is None:
+            return {}
+        return rec.get("abbreviations", {})
+
+    def get_documents_abbreviations(self, document_ids: list[str]) -> dict[str, str]:
+        """
+        Merge abbreviations from multiple documents into a single dict.
+
+        Used by the query pipeline when a query spans more than one document —
+        most commonly a bundle query (main SIP + appendices + EPA actions).
+        Each document's abbreviations are fetched from the registry and merged.
+
+        Conflict handling: if the same abbreviation is defined differently across
+        documents, the last definition in document_ids wins and a warning is logged.
+        This is intentional — the caller controls priority by ordering document_ids.
+
+        Args:
+            document_ids: Ordered list of document IDs to aggregate. Pass a
+                          single-element list for single-document queries.
+
+        Returns:
+            Merged dict of abbreviation → definition. Empty if none of the
+            documents have registered abbreviations.
+        """
+        merged: dict[str, str] = {}
+        for doc_id in document_ids:
+            doc_abbrevs = self.get_document_abbreviations(doc_id)
+            for abbrev, definition in doc_abbrevs.items():
+                if abbrev in merged and merged[abbrev] != definition:
+                    logger.warning(
+                        "Abbreviation conflict for %r in document %s: "
+                        "%r → %r (overriding with new value)",
+                        abbrev, doc_id, merged[abbrev], definition,
+                    )
+                merged[abbrev] = definition
+        return merged
 
     def get_chunk_count(self, document_id: str) -> int:
         """

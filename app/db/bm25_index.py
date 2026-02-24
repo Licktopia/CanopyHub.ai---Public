@@ -25,6 +25,7 @@ Design:
 """
 
 import logging
+import os
 import pickle
 import re
 from pathlib import Path
@@ -58,15 +59,28 @@ class BM25Index:
 
     _PERSIST_FILE = "bm25_index.pkl"
 
-    def __init__(self, persist_dir: str = settings.chroma_persist_dir) -> None:
+    def __init__(
+        self,
+        persist_dir: str = settings.chroma_persist_dir,
+        k1: float = settings.bm25_k1,
+        b: float = settings.bm25_b,
+    ) -> None:
         """
         Initialize the BM25 index and load any previously persisted data.
 
         Args:
             persist_dir: Directory for the pickle file. Same as the ChromaDB
                          persist_dir so all retrieval data lives in one place.
+            k1: Term frequency saturation parameter. Higher values give more weight
+                to repeated terms. BM25Okapi default is 1.5. Try 1.2–2.0.
+            b:  Document length normalization. 0 = no normalization, 1 = full.
+                BM25Okapi default is 0.75. Legal docs are long and variable in
+                length, so lower values (0.5–0.6) can help avoid penalizing
+                large SIP chunks.
         """
         self._persist_dir = Path(persist_dir)
+        self._k1 = k1
+        self._b = b
 
         # Parallel arrays: _corpus[i] corresponds to _chunk_ids[i]
         self._corpus: list[list[str]] = []        # tokenized document i
@@ -118,7 +132,7 @@ class BM25Index:
             self._bm25 = None
         else:
             logger.debug("Building BM25 index over %d documents", len(self._corpus))
-            self._bm25 = BM25Okapi(self._corpus)
+            self._bm25 = BM25Okapi(self._corpus, k1=self._k1, b=self._b)
         self._dirty = False
 
     # ── Write Operations ──────────────────────────────────────────────────────
@@ -257,13 +271,18 @@ class BM25Index:
         """
         self._persist_dir.mkdir(parents=True, exist_ok=True)
         path = self._persist_dir / self._PERSIST_FILE
+        tmp_path = path.with_suffix(".pkl.tmp")
         data = {
             "corpus":     self._corpus,
             "chunk_ids":  self._chunk_ids,
             "doc_index":  self._doc_index,
         }
-        with open(path, "wb") as f:
+        # Write to a temp file first, then atomically rename.
+        # os.replace() is atomic on both POSIX and Windows — if the process is
+        # killed mid-write the original .pkl is untouched; the .tmp is discarded.
+        with open(tmp_path, "wb") as f:
             pickle.dump(data, f)
+        os.replace(tmp_path, path)
         logger.info(
             "BM25 index saved: %s (%d docs, %d chunks)",
             path, len(self._doc_index), len(self._corpus),

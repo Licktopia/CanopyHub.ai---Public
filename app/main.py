@@ -14,15 +14,41 @@ Lifespan:
 """
 
 import logging
+import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import documents
+# ── Logging configuration ──────────────────────────────────────────────────────
+# uvicorn configures only its own loggers; the root logger defaults to WARNING
+# with no handlers, so all our logger.info() calls in app.* would be dropped.
+# We add our own handler on the "app" namespace logger so progress is visible.
+_app_logger = logging.getLogger("app")
+if not _app_logger.handlers:
+    _h = logging.StreamHandler(sys.stderr)
+    _h.setFormatter(logging.Formatter(
+        "%(asctime)s  %(levelname)-8s  %(name)s  %(message)s",
+        datefmt="%H:%M:%S",
+    ))
+    _app_logger.addHandler(_h)
+    _app_logger.setLevel(logging.INFO)
+    _app_logger.propagate = False  # don't double-log if root ever gets a handler
+
+# Silence noisy third-party libraries
+logging.getLogger("chromadb").setLevel(logging.WARNING)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
+# ──────────────────────────────────────────────────────────────────────────────
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api import documents_api, queries_api
 from app.db.bm25_index import BM25Index
 from app.db.vector_store import ChromaVectorStore
 from app.ingestion.embedder import get_embedder
 from app.ingestion.ingestion_service import IngestionService
+from app.query.llm import get_llm_client
+from app.query.query_service import QueryService
+from app.query.retriever import HybridRetriever
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +70,11 @@ async def lifespan(app: FastAPI):
     """
     logger.info("SIP Document Analyzer starting up")
 
+    # In-memory registry for background ingestion jobs.
+    # Each entry is a plain dict updated in-place by the upload background task.
+    # Keys are job_id UUIDs; values are dicts consumed by IngestionJobResponse.
+    app.state.ingestion_jobs: dict[str, dict] = {}
+
     vector_store = ChromaVectorStore()
     bm25_index = BM25Index()
     embedder = get_embedder()
@@ -52,6 +83,19 @@ async def lifespan(app: FastAPI):
         vector_store=vector_store,
         bm25_index=bm25_index,
         embedder=embedder,
+    )
+
+    # Phase 2: query pipeline
+    llm_client = get_llm_client()
+    retriever = HybridRetriever(
+        vector_store=vector_store,
+        bm25_index=bm25_index,
+        embedder=embedder,
+    )
+    app.state.query_service = QueryService(
+        retriever=retriever,
+        llm_client=llm_client,
+        vector_store=vector_store,
     )
 
     logger.info("SIP Document Analyzer ready")
@@ -66,11 +110,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.include_router(documents.router, prefix="/api")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type"],
+)
 
-# Phase 2: query router will be added here
-# from app.api import queries
-# app.include_router(queries.router, prefix="/api")
+app.include_router(documents_api.router, prefix="/api")
+app.include_router(queries_api.router, prefix="/api")
 
 
 @app.get("/health")

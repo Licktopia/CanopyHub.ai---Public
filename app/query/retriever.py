@@ -18,6 +18,7 @@ Reciprocal Rank Fusion (RRF):
 import logging
 from typing import TYPE_CHECKING
 
+from app.config import settings
 from app.models.schemas import ChunkType, SourceChunk
 
 if TYPE_CHECKING:
@@ -27,9 +28,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# RRF damping constant — 60 is the standard value from the original RRF paper
-# (Cormack et al., 2009). Lower values amplify rank differences; 60 is a safe default.
-_RRF_K = 60
+# RRF damping constant — exposed as a module-level name so tests can reference
+# it directly rather than duplicating the magic number.
+_RRF_K: int = settings.rrf_k
 
 
 class HybridRetriever:

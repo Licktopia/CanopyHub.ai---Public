@@ -26,14 +26,22 @@ class Settings(BaseSettings):
     # LiteLLM model strings — format: "provider/model-id"
     # Haiku for lightweight tasks (~20x cheaper than Sonnet), Sonnet for
     # citation-critical answer generation where accuracy is non-negotiable.
-    claude_model_heavy: str = "anthropic/claude-sonnet-4-6"
-    claude_model_light: str = "anthropic/claude-haiku-4-5"
+    # Named by tier (not provider) so swapping to OpenAI/Gemini is just a
+    # config change: MODEL_HEAVY="openai/gpt-4o" MODEL_LIGHT="openai/gpt-4o-mini"
+    model_heavy: str = "anthropic/claude-sonnet-4-6"
+    model_light: str = "anthropic/claude-haiku-4-5"
 
     # ── Embeddings ────────────────────────────────────────────────────────────
     # "local" = BAAI/bge-m3 on GPU (Phase 1-3, free)
     # "voyage" = voyage-law-2 API (Phase 4+, legal-specific)
     embedding_provider: str = "local"
     local_embedding_model: str = "BAAI/bge-m3"
+    # bge-m3 supports up to 8192 tokens, but very long chunks (large tables)
+    # cause extreme padding overhead: one 6000-token table chunk in a batch of 32
+    # forces ALL 32 chunks to run at 6000-token length, making the batch ~12x slower.
+    # 4096 tokens ≈ 3000 words — captures the full content of all but the largest
+    # appendix tables. Raise this in .env if truncation hurts retrieval quality.
+    embedding_max_seq_length: int = 4096
 
     voyage_api_key: str = ""
     voyage_embedding_model: str = "voyage-law-2"
@@ -57,6 +65,17 @@ class Settings(BaseSettings):
     # Phase 4+: retrieve broadly first, then rerank down to a smaller set
     top_k_retrieval: int = 20  # broad initial retrieval
     top_k_rerank: int = 5      # after reranking
+
+    # BM25 tuning — see app/db/bm25_index.py
+    # k1: term frequency saturation (1.2–2.0 typical). Higher = more weight on repeated terms.
+    # b:  length normalization (0 = none, 1 = full). Lower values (0.5–0.6) help avoid
+    #     penalizing long SIP chunks. BM25Okapi defaults: k1=1.5, b=0.75.
+    bm25_k1: float = 1.5
+    bm25_b: float = 0.75
+
+    # RRF damping constant — 60 is the standard from Cormack et al. (2009).
+    # Lower values amplify rank differences between vector and BM25 results.
+    rrf_k: int = 60
 
 
 # Module-level singleton — import this everywhere instead of instantiating Settings directly.

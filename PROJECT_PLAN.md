@@ -516,6 +516,23 @@ The key insight: **you don't train or fine-tune a model for domain awareness**. 
 7. **Multi-document support**:
    - Query across multiple documents
    - Cross-document comparison
+8. **Evaluation process refinement**:
+   - Replace upfront chunk ID annotation with **retrospective annotation**:
+     - Run queries, see results, grade retrieved chunks and answers
+     - More tractable than manually hunting through 300-page documents for relevant chunks
+   - Shift from `expected_chunk_ids` (fragile, break on chunking changes) to `expected_pages` (stable across re-chunking):
+     - Lawyer identifies relevant page numbers from the retrieved results
+     - Evaluation checks if retrieved chunks cover those pages
+   - Build an **interactive annotation CLI tool** (`scripts/annotate_eval.py`):
+     - Loads queries from `test_cases.yaml` without expected values
+     - Runs each query, displays retrieved chunks + LLM answer with formatting
+     - Prompts lawyer to grade each chunk (relevant/not relevant) and the answer (correct/partial/wrong)
+     - Automatically saves grades back to `test_cases.yaml` as ground truth
+     - Future runs compare against these saved expectations
+   - Implement **LLM-as-Judge approach** for continuous evaluation:
+     - Use Claude to score retrieval quality (faithfulness, context relevance, answer relevance) without ground truth annotation
+     - Good for regression testing and catching quality degradation after pipeline changes
+   - Document the evaluation workflow in `EVALUATION.md` so the lawyer can contribute test cases without writing code
 
 #### Key Learning Concepts:
 - LLM evaluation methodology

@@ -355,3 +355,81 @@ class TestDeleteDocument:
     def test_delete_nonexistent_document_does_not_raise(self, store):
         """Deleting a document that doesn't exist should be a silent no-op."""
         store.delete_document("does_not_exist")  # should not raise
+
+
+# ── register_document with abbreviations / get_document_abbreviations ─────────
+
+class TestDocumentAbbreviations:
+    """Tests for abbreviation storage in the document registry."""
+
+    def test_register_with_abbreviations_stores_them(self, store):
+        """Abbreviations passed to register_document() appear in the registry."""
+        abbrevs = {"HRS": "Hawaii Revised Statutes", "EPA": "Environmental Protection Agency"}
+        store.register_document(
+            document_id="doc1",
+            filename="hawaii.pdf",
+            document_name="Hawaii SIP",
+            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+            page_count=156,
+            chunk_count=400,
+            abbreviations=abbrevs,
+        )
+        result = store.get_document_abbreviations("doc1")
+        assert result == abbrevs
+
+    def test_register_without_abbreviations_stores_empty_dict(self, store):
+        """When abbreviations is omitted, an empty dict is stored (not None)."""
+        store.register_document(
+            document_id="doc1",
+            filename="test.pdf",
+            document_name="Test Document",
+            document_type=DocumentType.UNKNOWN.value,
+            page_count=10,
+            chunk_count=20,
+        )
+        result = store.get_document_abbreviations("doc1")
+        assert result == {}
+
+    def test_register_with_none_abbreviations_stores_empty_dict(self, store):
+        """Passing abbreviations=None is treated the same as omitting it."""
+        store.register_document(
+            document_id="doc1",
+            filename="test.pdf",
+            document_name="Test Document",
+            document_type=DocumentType.UNKNOWN.value,
+            page_count=10,
+            chunk_count=20,
+            abbreviations=None,
+        )
+        result = store.get_document_abbreviations("doc1")
+        assert result == {}
+
+    def test_get_abbreviations_unknown_document_returns_empty(self, store):
+        """Requesting abbreviations for a document that was never registered returns {}."""
+        result = store.get_document_abbreviations("does_not_exist")
+        assert result == {}
+
+    def test_abbreviations_survive_registry_roundtrip(self, store, tmp_path):
+        """Abbreviations must persist to disk and reload correctly.
+
+        Creates a PersistentClient-backed store (persist_registry=True), registers
+        a document with abbreviations, then constructs a new store instance pointed
+        at the same directory to verify the JSON was written and re-read correctly.
+        """
+        import chromadb
+        abbrevs = {"BART": "Best Available Retrofit Technology", "SIP": "State Implementation Plan"}
+        # Use a real PersistentClient so _persist_registry=True and the JSON is written
+        persistent_store = ChromaVectorStore(persist_dir=str(tmp_path))
+        persistent_store.register_document(
+            document_id="doc_persist",
+            filename="sip.pdf",
+            document_name="Test SIP",
+            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+            page_count=50,
+            chunk_count=100,
+            abbreviations=abbrevs,
+        )
+        # Create a fresh instance reading the same directory
+        store2 = ChromaVectorStore(persist_dir=str(tmp_path))
+        result = store2.get_document_abbreviations("doc_persist")
+        assert result == abbrevs

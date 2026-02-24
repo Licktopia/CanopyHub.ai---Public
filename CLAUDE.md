@@ -10,6 +10,8 @@ This is a RAG-powered document analysis tool for environmental lawyers who work 
 
 **See `PROJECT_PLAN.md` for the full detailed plan, architecture, and phased implementation guide.**
 
+**See `BUGS.md` for a log of bugs found during development, their root causes, and the fixes applied.**
+
 ## Tech Stack
 
 - **Backend**: Python 3.11+, FastAPI
@@ -21,6 +23,19 @@ This is a RAG-powered document analysis tool for environmental lawyers who work 
 - **Vector DB**: ChromaDB (local dev), pgvector or Pinecone (production)
 - **LLM**: Claude via LiteLLM (provider-agnostic abstraction) — Haiku for lightweight tasks, Sonnet for main answer generation; swap to OpenAI/Gemini/etc. by changing a config string
 - **Search**: Hybrid — semantic (vector similarity) + keyword (BM25 via rank_bm25)
+
+## Bug Tracking
+
+Whenever a bug is found and fixed during development, add an entry to `BUGS.md` before closing out the task. Each entry must include:
+
+- **BUG-NNN** — sequential ID (increment from the last entry in the file)
+- **Status** — Fixed / Open / Investigating
+- **Discovered** — when/where it was found
+- **Symptom** — what the user or developer actually observed
+- **Root cause** — the technical explanation of why it happened
+- **Fix** — what was changed and in which files, including any trade-offs
+
+Add the entry even for bugs that were minor or self-evident — the log is most useful when it's complete. If a bug is discovered but not yet fixed, add it with `Status: Open`.
 
 ## Code Conventions
 
@@ -107,6 +122,27 @@ uv run pytest
 ## Current Phase
 
 **Phase 2: Query Engine & Claude Integration** — Building hybrid retrieval (vector + BM25), Reciprocal Rank Fusion, the Claude query pipeline with domain-aware prompts, and the `/api/query` endpoint.
+
+## Current Tasks
+
+### Phase 2 In Progress
+**Lawyer tasks:**
+- [ ] Validate retrieval quality on 5-10 representative queries (identify relevant docs in top 20)
+- [ ] Build domain glossary (`data/domain/glossary.yaml`) — environmental law regulatory terms (BART, Four-Factor Analysis, FLM, Class I areas, etc.)
+- [ ] Curate 10-15 example queries and expected answers for evaluation dataset (`data/eval/test_cases.yaml`)
+- [ ] Review and refine the 6 query templates (FOUR_FACTOR_ANALYSIS, BART_DETERMINATION, etc.) — are they extracting the right information?
+
+**Claude tasks:**
+- [ ] Phase 4 preparation: Research and mock Voyage `voyage-law-2` API integration (`VoyageLawEmbedder`)
+- [ ] Phase 4 preparation: Implement reranker stub (Voyage `rerank-2.5` or Cohere)
+- [ ] Phase 3 blocker: Build React frontend (`frontend/`)
+- [ ] Figure extraction fix (Phase 4+): Implement vision pipeline to extract figure content
+
+### Backlog
+- [ ] Phase 3: React frontend (search UI, document upload, query interface, results display with citations)
+- [ ] Phase 4: Refinement & Evaluation (voyage-law-2 embedder, reranker, vision pipeline, eval harness)
+- [ ] Phase 5: Cloud Deployment (database migration, API hosting, frontend deployment)
+- [ ] Phase 6: MCP Server Integration (Claude Desktop, Claude Code integration)
 
 ## Key Files to Understand
 

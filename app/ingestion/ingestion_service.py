@@ -22,6 +22,7 @@ Architecture note:
 
 import logging
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from app.db.bm25_index import BM25Index
@@ -70,6 +71,8 @@ class IngestionService:
         file_path: str | Path,
         document_name: str | None = None,
         document_type: DocumentType = DocumentType.UNKNOWN,
+        document_id: str | None = None,
+        on_progress: Callable[[str, str, int, int], None] | None = None,
     ) -> DocumentUploadResponse:
         """
         Ingest a PDF document through the full pipeline and store it for retrieval.
@@ -97,11 +100,16 @@ class IngestionService:
         if not file_path.exists():
             raise FileNotFoundError(f"PDF file not found: {file_path}")
 
-        document_id = str(uuid.uuid4())
+        if document_id is None:
+            document_id = str(uuid.uuid4())
         filename = file_path.name
 
         if document_name is None:
             document_name = file_path.stem
+
+        def report(status: str, label: str, progress: int = 0, total: int = 0) -> None:
+            if on_progress:
+                on_progress(status, label, progress, total)
 
         logger.info(
             "Starting ingestion: %s (id=%s, type=%s)",
@@ -109,14 +117,14 @@ class IngestionService:
         )
 
         # ── Step 1: Parse ──────────────────────────────────────────────────────
-        # PDFParser extracts text, tables, and images block by block, preserving
-        # page numbers, section headers (from TOC), and bounding boxes.
         logger.info("[1/4] Parsing PDF: %s", filename)
+        report("parsing", "Opening and reading PDF…")
         parsed_doc = self._parser.parse(
             pdf_path=file_path,
             document_id=document_id,
             document_name=document_name,
             document_type=document_type,
+            on_page_progress=lambda p, t: report("parsing", f"Parsing page {p:,} / {t:,}", p, t),
         )
         logger.info(
             "[1/4] Parsed %d blocks from %d pages",
@@ -124,27 +132,36 @@ class IngestionService:
         )
 
         # ── Step 2: Chunk ──────────────────────────────────────────────────────
-        # Chunker groups blocks into chunks of ~500-800 tokens, respecting section
-        # boundaries and keeping tables as single units. Each chunk carries full
-        # citation metadata (page numbers, section title, bounding boxes).
         logger.info("[2/4] Chunking document")
+        report("chunking", f"Chunking {len(parsed_doc.blocks):,} blocks…")
         chunks = self._chunker.chunk(parsed_doc)
         logger.info("[2/4] Created %d chunks", len(chunks))
 
         # ── Step 3: Embed ──────────────────────────────────────────────────────
-        # Embedder runs neural inference to produce a dense 1024-dim vector for
-        # each chunk. These vectors capture semantic meaning so similarity search
-        # can find relevant passages even when query terms don't match exactly.
         logger.info("[3/4] Embedding %d chunks", len(chunks))
-        embedded_chunks = self._embedder.embed_chunks(chunks)
+        report("embedding", f"Embedding {len(chunks):,} chunks…")
+        embedded_chunks = self._embedder.embed_chunks(
+            chunks,
+            on_batch_progress=lambda b, t: report("embedding", f"Embedding batch {b} / {t}", b, t),
+        )
 
         # ── Step 4: Store ──────────────────────────────────────────────────────
-        # Store in both retrieval systems:
-        #   - ChromaDB: enables fast approximate nearest-neighbor vector search
-        #   - BM25: enables exact keyword matching for regulatory terms of art
-        logger.info("[4/4] Storing in vector DB and BM25 index")
+        # ChromaDB's HNSW index construction is CPU-intensive — inserting 7,000+
+        # vectors in one call causes a long silent CPU spike with no visibility.
+        # Batching into groups of _STORE_BATCH_SIZE spreads the work and keeps
+        # progress visible in both the terminal and the UI progress bar.
+        _STORE_BATCH_SIZE = 500
+        n = len(embedded_chunks)
+        logger.info("[4/4] Storing %d chunks in ChromaDB (batches of %d)", n, _STORE_BATCH_SIZE)
+        report("storing", f"Storing {n:,} chunks…", 0, n)
 
-        self._vector_store.add_chunks(embedded_chunks)
+        for start in range(0, n, _STORE_BATCH_SIZE):
+            batch = embedded_chunks[start : start + _STORE_BATCH_SIZE]
+            self._vector_store.add_chunks(batch)
+            stored = min(start + _STORE_BATCH_SIZE, n)
+            logger.info("[4/4] Stored %d / %d chunks in ChromaDB", stored, n)
+            report("storing", f"Storing chunk {stored:,} / {n:,}", stored, n)
+
         self._vector_store.register_document(
             document_id=document_id,
             filename=filename,
@@ -152,8 +169,11 @@ class IngestionService:
             document_type=document_type.value,
             page_count=parsed_doc.page_count,
             chunk_count=len(chunks),
+            abbreviations=parsed_doc.abbreviations,
         )
 
+        logger.info("[4/4] Building BM25 keyword index…")
+        report("storing", "Building keyword index…", n, n)
         self._bm25_index.add_chunks(chunks)
         self._bm25_index.save()
 

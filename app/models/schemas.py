@@ -34,6 +34,17 @@ class DocumentType(str, Enum):
     UNKNOWN = "unknown"
 
 
+class IngestionJobStatus(str, Enum):
+    """Lifecycle states for a background ingestion job."""
+    QUEUED     = "queued"
+    PARSING    = "parsing"
+    CHUNKING   = "chunking"
+    EMBEDDING  = "embedding"
+    STORING    = "storing"
+    COMPLETE   = "complete"
+    ERROR      = "error"
+
+
 class ChunkType(str, Enum):
     """
     What kind of content a chunk contains.
@@ -82,6 +93,10 @@ class ParsedDocument(BaseModel):
     page_count: int
     document_type: DocumentType = DocumentType.UNKNOWN
     blocks: list[ParsedBlock]
+    abbreviations: dict[str, str] = Field(default_factory=dict)
+    # Document-specific abbreviations extracted from the front-matter
+    # abbreviation/acronym section. Stored in document registry for
+    # injection into query prompts. Empty dict if no section found.
 
 
 # ── Chunking Schemas ──────────────────────────────────────────────────────────
@@ -172,6 +187,39 @@ class ErrorResponse(BaseModel):
     detail: str | None = None
 
 
+class UploadAcceptedResponse(BaseModel):
+    """
+    202 response returned immediately when a PDF is uploaded.
+
+    Ingestion runs in the background — poll GET /api/documents/jobs/{job_id}
+    to track progress and learn when the document is ready for querying.
+    """
+    job_id: str
+    document_id: str
+    filename: str
+
+
+class IngestionJobResponse(BaseModel):
+    """
+    Current state of a background ingestion job.
+
+    Returned by GET /api/documents/jobs/{job_id}.
+    Poll this endpoint every 2–5 seconds while status is not 'complete' or 'error'.
+
+    progress / total are 0 when unknown (e.g. before the first page is parsed).
+    When both are non-zero a percentage bar can be displayed.
+    """
+    job_id: str
+    document_id: str
+    filename: str
+    status: IngestionJobStatus
+    stage_label: str
+    progress: int = 0       # current step (page number or batch number)
+    total: int = 0          # total steps (page count or batch count)
+    elapsed_seconds: float = 0.0
+    error: str | None = None
+
+
 # ── Query Schemas ─────────────────────────────────────────────────────────────
 
 class SourceChunk(BaseModel):
@@ -195,7 +243,11 @@ class QueryRequest(BaseModel):
     """Incoming query from the user."""
     query: str
     document_id: str | None = None      # None = search across all documents
-    template_key: str | None = None     # Optional pre-built template name
+    template_key: str | None = None     # Optional pre-built template name (see TemplateID)
+    template_params: dict[str, str] = Field(default_factory=dict)
+    # Placeholder values for the selected template (e.g. {"facility": "AES Hawaii"}).
+    # Required when template_key refers to a parameterised template such as
+    # four_factor_analysis or bart_determination; ignored otherwise.
     n_results: int = Field(default=10, ge=1, le=50)
 
 

@@ -1,0 +1,74 @@
+# SIP Document Analyzer — Evaluation Test Cases
+#
+# Add test cases here as you validate the system against real queries.
+# Each case can define retrieval checks (fast, no LLM) and/or answer checks
+# (full pipeline, requires LLM). Retrieval checks are the primary signal
+# during development — they run in seconds and tell you whether the right
+# passages are being surfaced before Claude ever sees them.
+#
+# ── Schema ───────────────────────────────────────────────────────────────────
+#
+# id:             string — unique identifier (e.g. "tc001")
+# description:    string — what this case is testing
+# query:          string — natural language query
+# document_id:    string | null — restrict search to one document (null = all)
+# n_results:      int — how many chunks to retrieve (default: 10)
+# template_key:   string | null — optional query template key (see TemplateID)
+# template_params: dict — params for the template, e.g. {facility: "AES Hawaii"}
+#
+# Retrieval checks (optional — omit fields or leave as [] to skip):
+#   expected_chunk_ids:  list[str] — chunk IDs that must appear in top-n
+#                        Use the chunk_id from the vector store.
+#   expected_pages:      list[int] — doc page numbers where relevant content
+#                        lives. Any retrieved chunk covering those pages passes.
+#                        Use the printed page number from the document, not PDF
+#                        page offset. E.g. page 3 of the doc = expected_pages: [3]
+#
+# Answer checks (full mode only — omit or leave [] to skip):
+#   expected_answer_contains: list[str] — phrases that must appear in the
+#                        LLM answer (case-insensitive substring match).
+#   expect_answer:       bool — set to false when the correct response is
+#                        "I don't have enough context" (default: true)
+#
+# ── How to find chunk IDs and page numbers ───────────────────────────────────
+#
+# Run the interactive retrieval script to find what the system retrieves:
+#   uv run python scripts/llm_query.py
+#
+# The script prints chunk IDs, doc page numbers, and section titles for every
+# retrieved chunk. Copy the relevant chunk ID or page number into this file.
+#
+# ── Running the evaluator ────────────────────────────────────────────────────
+#
+#   uv run python -m app.eval.evaluator               # retrieval checks only
+#   uv run python -m app.eval.evaluator --mode=full   # include LLM answers
+#   uv run python -m app.eval.evaluator --id=tc001    # run one case
+#
+# ─────────────────────────────────────────────────────────────────────────────
+
+test_cases: []
+
+# ── Example (uncomment and fill in real values to use) ───────────────────────
+#
+# - id: "tc001"
+#   description: "Find BART determination for AES Hawaii power plant"
+#   query: "What is the BART determination for AES Hawaii?"
+#   document_id: null
+#   n_results: 10
+#   expected_chunk_ids: []
+#   expected_pages: []
+#   expected_answer_contains: ["BART", "AES Hawaii"]
+#   expect_answer: true
+#
+# - id: "tc002"
+#   description: "Four-Factor Analysis template for AES Hawaii"
+#   query: "Summarize the Four-Factor Analysis for AES Hawaii"
+#   document_id: null
+#   n_results: 15
+#   template_key: "four_factor_analysis"
+#   template_params:
+#     facility: "AES Hawaii"
+#   expected_chunk_ids: []
+#   expected_pages: []
+#   expected_answer_contains: ["four factor", "cost effectiveness"]
+#   expect_answer: true

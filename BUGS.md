@@ -1,0 +1,95 @@
+# Bug Log
+
+Tracks bugs found during development, their root causes, and the fixes applied.
+
+---
+
+## BUG-001 — App logger output not visible in terminal
+**Status:** Fixed
+**Discovered:** Phase 3 frontend development
+
+**Symptom:** `logger.info()` calls in `app.*` modules produced no output. Only PyMuPDF's raw C-library warnings (FontBBox lines) appeared.
+
+**Root cause:** uvicorn configures only its own loggers (`uvicorn.*`). The Python root logger defaults to WARNING level with no handlers, so all `logger.info()` calls in `app.*` were silently dropped.
+
+**Fix:** Added an explicit StreamHandler on the `app` namespace logger in `app/main.py`, with `propagate = False` to prevent double-logging. Also silenced noisy third-party loggers (`chromadb`, `httpx`, `sentence_transformers`).
+
+---
+
+## BUG-002 — Silent gaps during PDF parsing of large documents
+**Status:** Fixed
+**Discovered:** Ingesting the New Mexico SIP (318 MB, ~3,000 pages)
+
+**Symptom:** After the initial "Parsing PDF" log line, the terminal went silent for several minutes. No indication whether the process was running or stuck.
+
+**Root cause:** Three silent gaps:
+1. `fitz.open()` on a 318 MB file takes 1–2 minutes with no log output
+2. `pdfplumber.open()` on the same file (opened separately after fitz) also runs silent
+3. The 100-page log interval meant up to ~4 minutes of silence between log lines on a 3,000-page document
+
+**Fix (`app/ingestion/pdf_parser.py`):**
+- Log file size before opening: `"Parsing PDF: nm_sip.pdf (318.4 MB)"`
+- Log `"Opening PDF with PyMuPDF…"` before `fitz.open()` and `"PDF opened: 3024 pages"` after
+- Log `"Opening PDF with pdfplumber…"` and `"pdfplumber ready"` around `pdfplumber.open()`
+- Reduced log interval from every 100 pages to every 25 pages for large documents (>200 pages)
+
+---
+
+## BUG-003 — Ingestion blocks concurrent queries
+**Status:** Fixed
+**Discovered:** Phase 3, user submitted a query while NM SIP was ingesting
+
+**Symptom:** Queries hung indefinitely while the embedding model was processing ingestion batches.
+
+**Root cause:** PyTorch CUDA is not thread-safe. `embed_chunks()` (ingestion thread) and `embed_query()` (query request thread) both called `self._model.encode()` on the same GPU model concurrently, causing silent deadlocks or data corruption.
+
+**Fix (`app/ingestion/embedder.py`):**
+- Added `threading.Lock` on `LocalEmbedder`
+- Changed `embed_chunks()` from a single large `encode()` call to a manual batch loop, acquiring and releasing the lock per batch. This means queries wait at most one batch duration (~1–3s) rather than the entire ingestion.
+
+---
+
+## BUG-004 — Kill safety: corrupt BM25 / document registry on server shutdown
+**Status:** Fixed
+**Discovered:** Phase 3, user killed server mid-ingestion on large document
+
+**Symptom (potential):** If the server was killed while writing the BM25 pickle or document registry JSON, the file could be left in a partially-written corrupt state, causing failures on next startup.
+
+**Root cause:** Both writes used direct file writes with no atomicity guarantee. A kill mid-write leaves a truncated file.
+
+**Fix:**
+- `app/db/bm25_index.py`: Write to `.pkl.tmp`, then `os.replace()` to atomically swap
+- `app/db/vector_store.py`: Same pattern for `document_registry.json` → `.json.tmp` → `os.replace()`
+
+`os.replace()` is atomic on both POSIX and Windows — the original file is untouched if the process is killed mid-write.
+
+---
+
+## BUG-005 — No ingestion progress feedback in UI
+**Status:** Fixed
+**Discovered:** Phase 3, NM SIP ingestion taking 1+ hour with no UI feedback
+
+**Symptom:** The UI showed a static spinner for the entire ingestion duration. No way to tell which stage was running, how far along it was, or whether it was stuck.
+
+**Fix:**
+- **Backend:** Changed `POST /api/documents/upload` to return immediately (202) with a `job_id`. Ingestion runs in a background `asyncio` task that updates a job dict in `app.state.ingestion_jobs` at each stage. Added `GET /api/documents/jobs/{job_id}` polling endpoint.
+- **Progress callbacks:** Wired `on_page_progress` through `PDFParser.parse()` and `on_batch_progress` through `LocalEmbedder.embed_chunks()`, feeding into the job dict via `IngestionService.ingest_document()`.
+- **Frontend:** `useDocuments` hook polls the job endpoint every 2s after upload. `DocumentUpload` component renders a colour-coded progress panel with stage label, progress bar (exact % when page/batch counts are known), elapsed time, and estimated time remaining.
+
+---
+
+## BUG-006 — Embedding stalls on large table chunks (extreme padding overhead)
+**Status:** Fixed
+**Discovered:** NM SIP ingestion — batch 229/256 took 5+ minutes; prior batches ~1 second each
+
+**Symptom:** Embedding throughput dropped from ~1 batch/second to 1 batch per several minutes starting around batch 229. VRAM was 21.8 GB free / 25.8 GB total — not an OOM issue.
+
+**Root cause:** SentenceTransformer pads every text in a batch to the length of the longest sequence. The NM SIP contains very large table chunks (large appendix tables kept as single units by the chunker). When one of these lands in a batch of 32 chunks, all 32 are padded to e.g. 6,000+ tokens, making the batch 10–12× slower than a normal 500-token batch.
+
+**Fix (`app/ingestion/embedder.py` + `app/config.py`):**
+- Added `EMBEDDING_MAX_SEQ_LENGTH` config setting (default 4096 tokens)
+- Applied as `self._model.max_seq_length = settings.embedding_max_seq_length` after model load — SentenceTransformer silently truncates inputs beyond this length
+- Added per-batch character-count logging (`avg N chars, max N chars`) with a `*** LONG BATCH` warning flag when `max > 8000 chars`, making it easy to identify offending chunks in future runs
+- Added CUDA VRAM logging at the start of embedding to distinguish memory pressure from content-length issues
+
+**Trade-off:** Chunks longer than ~3,000 words have their tail truncated. For regulatory tables this is acceptable — the key data (column headers, first rows) is preserved. Raise `EMBEDDING_MAX_SEQ_LENGTH` in `.env` if truncation hurts retrieval quality on specific documents.

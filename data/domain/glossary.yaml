@@ -9,21 +9,20 @@ terms:
     definition: >
       A state's plan for implementing Clean Air Act requirements, submitted to EPA for
       approval. Regional Haze SIPs must address BART, reasonable progress, and long-term
-      strategy for restoring natural visibility conditions.
+      strategy for restoring natural visibility conditions, in addition to other required elements.
 
   - term: BART
     full_name: Best Available Retrofit Technology
     definition: >
-      Required under Section 169A of the Clean Air Act for major sources that may cause
-      or contribute to visibility impairment at Class I areas. The four statutory BART
-      factors are: (1) cost of compliance, (2) energy and non-air quality environmental
-      impacts, (3) existing pollution control technology in use, (4) remaining useful
-      life of the source.
+      An analysis of potential emission reduction measures evaluated against the five statutory BART
+      factors under 42 USC 7491(g)(2) and 40 CFR 51.308(e)(1)(A): (1) cost of compliance, (2) energy and non-air quality environmental
+      impacts of compliance, (3) any existing pollution control technology in use at the source, (4) remaining useful
+      life of the source, and (5) the degree of improvement in visibility which may reasonably be anticipated to result from the use of the technology being analyzed.
 
   - term: Four-Factor Analysis
     definition: >
       An analysis of potential emission reduction measures evaluated against the four
-      "reasonable progress" factors under 40 CFR 51.308(f)(2): (1) cost of compliance,
+      statutory "reasonable progress" factors under 42 USC 7491(g)(1) and 40 CFR 51.308(f)(2): (1) cost of compliance,
       (2) time necessary for compliance, (3) energy and non-air quality environmental
       impacts of compliance, (4) remaining useful life of the source. Used to determine
       whether emission reduction measures are necessary to make reasonable progress.
@@ -38,21 +37,19 @@ terms:
 
   - term: Reasonable Progress
     definition: >
-      The requirement under 40 CFR 51.308(d)(1) for states to make reasonable progress
-      toward natural visibility conditions at Class I areas by 2064.
+      The requirement under 42 USC 7491(b)(2) and 40 CFR 51.308(d)(1) for states to make reasonable progress
+      toward natural visibility conditions at Class I areas
 
   - term: RPG
     full_name: Reasonable Progress Goal
     definition: >
-      The visibility improvement target a state commits to for each Class I area in a
-      given planning period.
+      The projected visibility conditions, stated in deciviews, at a Class I area that will be achieved by measures in the long-term strategy at the end of a given planning period.
 
   - term: URP
     full_name: Uniform Rate of Progress
     definition: >
-      The "glide path" from current visibility conditions to natural conditions by 2064,
-      used as a benchmark for evaluating whether a state's reasonable progress goals
-      are adequate.
+      The "glide path" from baseline visibility conditions to natural conditions by 2064,
+      used as a benchmark for evaluating whether a Class I area is on track to achieve natural visibility conditions by 2064.
 
   - term: FLM
     full_name: Federal Land Manager
@@ -63,14 +60,14 @@ terms:
 
   - term: EPA Proposal
     definition: >
-      An EPA notice of proposed rulemaking proposing to approve, partially approve, or
+      An EPA notice of proposed rulemaking proposing to approve, partially approve and disapprove, or
       disapprove a state's SIP submission. Published in the Federal Register with a
       public comment period.
 
   - term: EPA Final Rule / Final Action
     definition: >
       EPA's final decision on a SIP submission, issued after considering public comments
-      on the proposal. Includes a Response to Comments (RTC) document.
+      on the proposal. Typically includes a Response to Comments (RTC) document.
 
   - term: RTC
     full_name: Response to Comments
@@ -90,3 +87,28 @@ terms:
       EPA regulations under 40 CFR 51.308-309 requiring states to develop SIPs
       addressing visibility impairment caused by air pollution. Requires BART
       determinations and reasonable progress analyses.
+
+  - term: CEPCI
+    full_name: Chemical Engineering Plant Cost Index
+    definition: >
+      A monthly-published, composite indicator that is typically used to adjust capital costs for industrial plants from one period to another.
+
+  - term: EPA
+    full_name: Environmental Protection Agency
+    definition: >
+      The federal agency that promulgates the Regional Haze Rule and that reviews regional haze state implementation plans to ensure the plans meet the requirements of the Clean Air Act.
+
+  - term: FIP
+    full_name: Federal Implementation Plan
+    definition: >
+      An EPA-developed implementation plan under the Clean Air Act that the agency develops when a state fails to submit an adequate plan. EPA typically develops a FIP after disapproving or partially disapproving a state's state implementation plan.
+
+  - term: tpy
+    full_name: tons per year
+    definition: >
+      The total amount of a certain pollutant that a facility, or specific unit or piece of equipment at a facility, emits annually.
+
+  - term: RPO
+    full_name: Regional Planning Organization
+    definition: >
+      A multi-jurisdictional group of states, tribes, and federal agencies authorized by the EPA to address visibility impairment. RPOs conduct required consultations and evaluate technical information to assist states in developing regional haze SIP.

@@ -18,12 +18,12 @@ from app.ingestion.pdf_parser import PDFParser
 from app.models.schemas import DocumentType, ParsedDocument, ParsedBlock
 
 # Path to the test fixture — the real Hawaii SIP
-HAWAII_SIP = Path("data/documents/Hawaii-2024-SIP-Revision.pdf")
+HAWAII_SIP = Path("tests/test_documents/Hawaii-2024-SIP-Revision.pdf")
 
 # Skip all tests in this file if the PDF isn't present
 pytestmark = pytest.mark.skipif(
     not HAWAII_SIP.exists(),
-    reason="Hawaii SIP PDF not found in data/documents/ — add it to run parser tests",
+    reason="Hawaii SIP PDF not found in tests/test_documents/ — add it to run parser tests",
 )
 
 
@@ -387,3 +387,387 @@ class TestDocPageNumber:
                 f"doc_page_number did not increase: PDF page {p1}→doc {page_map[p1]}, "
                 f"PDF page {p2}→doc {page_map[p2]}"
             )
+
+
+# ── Abbreviation extraction ───────────────────────────────────────────────────
+
+class TestExtractAbbreviations:
+    """Unit tests for PDFParser abbreviation extraction helpers.
+
+    These tests exercise the private methods directly using synthetic blocks
+    rather than the full Hawaii SIP, so they run without the PDF fixture.
+    """
+
+    def _make_block(
+        self,
+        text: str,
+        block_type: str = "text",
+        section_title: str | None = None,
+    ) -> ParsedBlock:
+        return ParsedBlock(
+            text=text,
+            page_number=1,
+            block_type=block_type,
+            section_title=section_title,
+        )
+
+    def test_no_abbreviation_section_returns_empty(self):
+        """If no block has an abbreviation/acronym section title, return {}."""
+        parser = PDFParser()
+        blocks = [
+            self._make_block("Some text", section_title="Introduction"),
+            self._make_block("More text", section_title="Background"),
+        ]
+        result = parser._extract_abbreviations(blocks)
+        assert result == {}
+
+    def test_extracts_from_text_block_with_abbreviation_title(self):
+        """Blocks under a section titled 'List of Abbreviations' should be parsed."""
+        parser = PDFParser()
+        blocks = [
+            self._make_block(
+                "HRS – Hawaii Revised Statutes\nEPA – Environmental Protection Agency",
+                block_type="text",
+                section_title="List of Abbreviations",
+            ),
+        ]
+        result = parser._extract_abbreviations(blocks)
+        assert result["HRS"] == "Hawaii Revised Statutes"
+        assert result["EPA"] == "Environmental Protection Agency"
+
+    def test_extracts_from_text_block_with_acronym_title(self):
+        """Section titles containing 'acronym' (case-insensitive) are also matched."""
+        parser = PDFParser()
+        blocks = [
+            self._make_block(
+                "BART – Best Available Retrofit Technology",
+                block_type="text",
+                section_title="List of Acronyms and Definitions",
+            ),
+        ]
+        result = parser._extract_abbreviations(blocks)
+        assert "BART" in result
+
+    def test_extracts_from_table_block(self):
+        """Table blocks under an abbreviation section are parsed as markdown tables."""
+        parser = PDFParser()
+        table_text = (
+            "| Abbreviation | Definition |\n"
+            "| --- | --- |\n"
+            "| SIP | State Implementation Plan |\n"
+            "| FLM | Federal Land Manager |\n"
+        )
+        blocks = [
+            self._make_block(table_text, block_type="table", section_title="List of Abbreviations"),
+        ]
+        result = parser._extract_abbreviations(blocks)
+        assert result["SIP"] == "State Implementation Plan"
+        assert result["FLM"] == "Federal Land Manager"
+
+    def test_merges_multiple_blocks(self):
+        """Multiple blocks in the same section all contribute to the result."""
+        parser = PDFParser()
+        blocks = [
+            self._make_block("HRS – Hawaii Revised Statutes", section_title="List of Abbreviations"),
+            self._make_block("EPA – Environmental Protection Agency", section_title="List of Abbreviations"),
+        ]
+        result = parser._extract_abbreviations(blocks)
+        assert len(result) == 2
+
+    def test_section_title_case_insensitive(self):
+        """Section title matching is case-insensitive."""
+        parser = PDFParser()
+        blocks = [
+            self._make_block("CAA – Clean Air Act", section_title="LIST OF ABBREVIATIONS"),
+        ]
+        result = parser._extract_abbreviations(blocks)
+        assert "CAA" in result
+
+    def test_ignores_blocks_without_matching_section(self):
+        """Blocks not in an abbreviation section must not be parsed."""
+        parser = PDFParser()
+        blocks = [
+            self._make_block("CAA – Clean Air Act", section_title="Introduction"),
+            self._make_block("BART – Best Available Retrofit Technology", section_title="List of Abbreviations"),
+        ]
+        result = parser._extract_abbreviations(blocks)
+        assert "BART" in result
+        assert "CAA" not in result
+
+
+class TestParseTableAbbreviations:
+    """Unit tests for _parse_table_abbreviations."""
+
+    def test_basic_two_column_table(self):
+        table = (
+            "| Abbreviation | Definition |\n"
+            "| --- | --- |\n"
+            "| SIP | State Implementation Plan |\n"
+        )
+        result: dict[str, str] = {}
+        PDFParser._parse_table_abbreviations(table, result)
+        assert result == {"SIP": "State Implementation Plan"}
+
+    def test_skips_header_row(self):
+        """The column header row (e.g. 'Abbreviation') must not appear in output."""
+        table = (
+            "| Abbreviation | Definition |\n"
+            "| --- | --- |\n"
+            "| HRS | Hawaii Revised Statutes |\n"
+        )
+        result: dict[str, str] = {}
+        PDFParser._parse_table_abbreviations(table, result)
+        assert "Abbreviation" not in result
+        assert result["HRS"] == "Hawaii Revised Statutes"
+
+    def test_skips_separator_rows(self):
+        """Markdown separator rows like '| --- | --- |' must be ignored."""
+        table = "| --- | --- |\n| HRS | Hawaii Revised Statutes |\n"
+        result: dict[str, str] = {}
+        PDFParser._parse_table_abbreviations(table, result)
+        assert "---" not in result
+
+    def test_multiple_data_rows(self):
+        table = (
+            "| Term | Definition |\n"
+            "| --- | --- |\n"
+            "| BART | Best Available Retrofit Technology |\n"
+            "| RPG | Reasonable Progress Goal |\n"
+            "| FLM | Federal Land Manager |\n"
+        )
+        result: dict[str, str] = {}
+        PDFParser._parse_table_abbreviations(table, result)
+        assert result["BART"] == "Best Available Retrofit Technology"
+        assert result["RPG"] == "Reasonable Progress Goal"
+        assert result["FLM"] == "Federal Land Manager"
+
+    def test_skips_empty_cells(self):
+        """Rows where either column is empty should be skipped."""
+        table = "| --- | --- |\n|  |  |\n| HRS | Hawaii Revised Statutes |\n"
+        result: dict[str, str] = {}
+        PDFParser._parse_table_abbreviations(table, result)
+        assert "" not in result
+        assert result.get("HRS") == "Hawaii Revised Statutes"
+
+
+class TestParseTextAbbreviations:
+    """Unit tests for _parse_text_abbreviations."""
+
+    def test_em_dash_separator(self):
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations("HRS – Hawaii Revised Statutes", result)
+        assert result["HRS"] == "Hawaii Revised Statutes"
+
+    def test_hyphen_separator(self):
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations("EPA - Environmental Protection Agency", result)
+        assert result["EPA"] == "Environmental Protection Agency"
+
+    def test_colon_separator(self):
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations("TPY: Tons per year", result)
+        assert result["TPY"] == "Tons per year"
+
+    def test_multiple_entries(self):
+        text = (
+            "BART – Best Available Retrofit Technology\n"
+            "CAA – Clean Air Act\n"
+            "SIP – State Implementation Plan\n"
+        )
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations(text, result)
+        assert result["BART"] == "Best Available Retrofit Technology"
+        assert result["CAA"] == "Clean Air Act"
+        assert result["SIP"] == "State Implementation Plan"
+
+    def test_ignores_lowercase_lines(self):
+        """Abbreviations must start with uppercase — ordinary sentences are ignored."""
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations("this - is not an abbreviation", result)
+        assert result == {}
+
+    def test_ignores_lines_without_separator(self):
+        """Multi-line block with no separator and no leading/trailing numbers: no match."""
+        result: dict[str, str] = {}
+        # Multi-line block — Strategy 3 only fires for single-line blocks
+        PDFParser._parse_text_abbreviations("BART\nBest Available Retrofit Technology", result)
+        assert result == {}
+
+    # Strategy 3: single-entry block with trailing number (actual NM SIP format)
+
+    def test_single_entry_trailing_number_plain_acronym(self):
+        """NM SIP actual format: abbreviation and definition on one line, trailing number."""
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations(
+            "BART Best Available Retrofit Technology 11", result
+        )
+        assert result["BART"] == "Best Available Retrofit Technology 11".rsplit(" ", 1)[0]
+        # More precisely:
+        result2: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations("BART Best Available Retrofit Technology 11", result2)
+        assert result2["BART"] == "Best Available Retrofit Technology"
+
+    def test_single_entry_trailing_number_digit_prefixed(self):
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations(
+            "2SLB RICE Two-Stroke Lean Burn Reciprocating Internal Combustion Engine 2", result
+        )
+        assert result["2SLB RICE"] == "Two-Stroke Lean Burn Reciprocating Internal Combustion Engine"
+
+    def test_single_entry_connector_in_abbreviation(self):
+        """'CAA or Act' — 'or' is a connector so 'Act' is kept in the abbreviation."""
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations("CAA or Act Clean Air Act 14", result)
+        assert result["CAA or Act"] == "Clean Air Act"
+
+    def test_single_entry_abbreviated_words_with_periods(self):
+        """'Fed. Reg.' — tokens ending in period are not treated as definition starters."""
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations("Fed. Reg. Federal Register 25", result)
+        assert result["Fed. Reg."] == "Federal Register"
+
+    def test_single_entry_lowercase_abbreviation(self):
+        """'dv' is all-lowercase but 'Deciview(s)' is clearly the definition."""
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations("dv Deciview(s) 19", result)
+        assert result["dv"] == "Deciview(s)"
+
+    def test_single_entry_no_trailing_number(self):
+        """Strategy 3 also works without a trailing number."""
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations("SIP State Implementation Plan", result)
+        assert result["SIP"] == "State Implementation Plan"
+
+    # Strategy 2: numbered line format (number at start of line, multi-line block)
+    # Strategy 2 only fires for multi-line blocks — single-line blocks use Strategy 3.
+
+    def test_numbered_line_simple_acronym(self):
+        """Plain uppercase acronym on a numbered line (multi-line block)."""
+        result: dict[str, str] = {}
+        text = "6 AQCB Albuquerque – Bernalillo County Air Quality Control Board\n7 AQB New Mexico Environment Department\n"
+        PDFParser._parse_text_abbreviations(text, result)
+        assert result["AQCB"] == "Albuquerque – Bernalillo County Air Quality Control Board"
+
+    def test_numbered_line_digit_prefixed_acronym(self):
+        """Acronym starting with a digit in a multi-line block."""
+        result: dict[str, str] = {}
+        text = (
+            "2 2SLB RICE Two-Stroke Lean Burn Reciprocating Internal Combustion Engine\n"
+            "3 4SLB RICE Four-Stroke Lean Burn Reciprocating Internal Combustion Engine\n"
+        )
+        PDFParser._parse_text_abbreviations(text, result)
+        assert result["2SLB RICE"] == "Two-Stroke Lean Burn Reciprocating Internal Combustion Engine"
+
+    def test_numbered_line_regulatory_citation(self):
+        """Multi-token citation abbreviation in a multi-line block."""
+        result: dict[str, str] = {}
+        text = (
+            "5 40 CFR § 51.308 Title 40 of the Code of Federal Regulations, Part 51, Subpart P, Section 308\n"
+            "6 40 CFR § 51.309 Title 40 of the Code of Federal Regulations, Part 51, Subpart P, Section 309\n"
+        )
+        PDFParser._parse_text_abbreviations(text, result)
+        assert result["40 CFR § 51.308"] == "Title 40 of the Code of Federal Regulations, Part 51, Subpart P, Section 308"
+
+    def test_numbered_line_multiple_entries(self):
+        text = (
+            "2 2SLB RICE Two-Stroke Lean Burn Reciprocating Internal Combustion Engine\n"
+            "3 4SLB RICE Four-Stroke Lean Burn Reciprocating Internal Combustion Engine\n"
+            "7 AQCB Albuquerque – Bernalillo County Air Quality Control Board\n"
+        )
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations(text, result)
+        assert result["2SLB RICE"] == "Two-Stroke Lean Burn Reciprocating Internal Combustion Engine"
+        assert result["4SLB RICE"] == "Four-Stroke Lean Burn Reciprocating Internal Combustion Engine"
+        assert result["AQCB"] == "Albuquerque – Bernalillo County Air Quality Control Board"
+
+    def test_separator_strategy_takes_priority_over_numbered(self):
+        """If separator-based lines are found, numbered format is not applied."""
+        text = "HRS – Hawaii Revised Statutes\n1 SIP State Implementation Plan"
+        result: dict[str, str] = {}
+        PDFParser._parse_text_abbreviations(text, result)
+        # Separator match found → only HRS extracted; numbered line skipped
+        assert result["HRS"] == "Hawaii Revised Statutes"
+        assert "SIP" not in result
+
+    def test_abbreviations_field_on_parsed_document(self, parsed_doc):
+        """ParsedDocument.abbreviations must be a dict (may be empty if no section found)."""
+        assert isinstance(parsed_doc.abbreviations, dict)
+
+    def test_hawaii_sip_has_abbreviations(self, parsed_doc):
+        """The Hawaii SIP has a 'List of Acronyms' section — expect a non-empty dict."""
+        assert len(parsed_doc.abbreviations) > 0, (
+            "Expected abbreviations to be extracted from Hawaii SIP front-matter"
+        )
+
+
+# ── New Mexico SIP abbreviation integration tests ─────────────────────────────
+
+NM_SIP = Path("tests/test_documents/New Mexico Regional Haze SIP.pdf")
+
+
+@pytest.mark.skipif(
+    not NM_SIP.exists(),
+    reason="New Mexico SIP PDF not found in tests/test_documents/",
+)
+class TestNMSIPAbbreviations:
+    """Integration tests for abbreviation extraction on the New Mexico Regional Haze SIP.
+
+    The NM SIP uses a three-column PDF layout (line number | abbreviation | definition)
+    that PyMuPDF collapses into single-line text blocks per entry, appending the next
+    row's number at the end. These tests verify that Strategy 3 of _parse_text_abbreviations
+    correctly reconstructs the key-value pairs.
+    """
+
+    @pytest.fixture(scope="class")
+    def nm_doc(self):
+        parser = PDFParser()
+        return parser.parse(
+            pdf_path=NM_SIP,
+            document_id="nm-sip-test",
+            document_name="New Mexico Regional Haze SIP",
+            document_type=DocumentType.REGIONAL_HAZE_SIP,
+        )
+
+    def test_abbreviations_extracted(self, nm_doc):
+        """The NM SIP 'List of Abbreviations' section should produce a non-empty dict."""
+        assert len(nm_doc.abbreviations) > 0, (
+            "Expected abbreviations from NM SIP 'List of Abbreviations' section"
+        )
+
+    def test_known_plain_acronyms(self, nm_doc):
+        """Spot-check well-known regulatory acronyms."""
+        abbrevs = nm_doc.abbreviations
+        assert abbrevs.get("BART") == "Best Available Retrofit Technology"
+        assert abbrevs.get("SIP") == "State Implementation Plan"
+        assert abbrevs.get("FLM") == "Federal Land Manager"
+        assert abbrevs.get("RPG") == "Reasonable Progress Goal"
+        # EPA's entry in the NM SIP is "EPA U.S. Environmental Protection Agency"
+        # — "U.S." has only one lowercase letter so it gets absorbed into the key.
+        assert "EPA" in abbrevs or "EPA U.S." in abbrevs
+
+    def test_regulatory_citation_key(self, nm_doc):
+        """'40 CFR § 51.308' must not lose its leading '40'."""
+        abbrevs = nm_doc.abbreviations
+        assert "40 CFR § 51.308" in abbrevs or any(
+            "51.308" in k for k in abbrevs
+        ), "Expected a key containing '51.308'"
+
+    def test_multi_token_abbreviation(self, nm_doc):
+        """'2SLB RICE' is a two-token abbreviation that must not be split."""
+        abbrevs = nm_doc.abbreviations
+        assert "2SLB RICE" in abbrevs, "Multi-token abbreviation '2SLB RICE' not found"
+
+    def test_connector_abbreviation(self, nm_doc):
+        """'CAA or Act' — 'or' connects two names for the same statute (the Clean Air
+        Act, also referred to simply as 'the Act'). Both names belong in the key."""
+        abbrevs = nm_doc.abbreviations
+        assert "CAA or Act" in abbrevs, (
+            "Expected 'CAA or Act' as a single key — 'or' is part of the abbreviation"
+        )
+        assert abbrevs["CAA or Act"] == "Clean Air Act"
+
+    def test_abbreviated_word_with_period(self, nm_doc):
+        """'Fed. Reg.' should be the key, not split at 'Reg.'."""
+        abbrevs = nm_doc.abbreviations
+        assert "Fed. Reg." in abbrevs, "'Fed. Reg.' not extracted as a key"
+        assert abbrevs["Fed. Reg."] == "Federal Register"

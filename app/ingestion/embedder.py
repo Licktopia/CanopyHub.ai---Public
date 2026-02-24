@@ -16,7 +16,11 @@ without any code changes. See PROJECT_PLAN.md "Embedding Model Strategy" for det
 """
 
 import logging
+import threading
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+
+import numpy as np
 
 from app.config import settings
 from app.models.schemas import DocumentChunk, EmbeddedChunk
@@ -47,7 +51,11 @@ class BaseEmbedder(ABC):
         ...
 
     @abstractmethod
-    def embed_chunks(self, chunks: list[DocumentChunk]) -> list[EmbeddedChunk]:
+    def embed_chunks(
+        self,
+        chunks: list[DocumentChunk],
+        on_batch_progress: Callable[[int, int], None] | None = None,
+    ) -> list[EmbeddedChunk]:
         """
         Embed a batch of document chunks.
 
@@ -128,15 +136,37 @@ class LocalEmbedder(BaseEmbedder):
         self._batch_size = batch_size
         self._device = device
 
+        # Serializes concurrent encode() calls from different threads.
+        # PyTorch CUDA is not thread-safe when multiple threads call into the
+        # same model simultaneously — concurrent ingestion + query would cause
+        # hangs or silent data corruption. The lock ensures each encode() call
+        # completes its current batch before the next one starts.
+        # Queries wait at most one batch duration (~2-5s for 32 chunks on RTX 4090).
+        self._lock = threading.Lock()
+
         logger.info("Loading embedding model %s on device=%s", model_name, device)
         self._model = SentenceTransformer(model_name, device=device)
-        logger.info("Embedding model loaded (dim=%d, device=%s)", self._EMBEDDING_DIM, device)
+
+        # Cap max sequence length to avoid extreme padding overhead when a
+        # large table chunk (e.g. 6000+ tokens) lands in a batch of 32 normal
+        # chunks — SentenceTransformer pads the entire batch to the longest
+        # sequence, making that batch 10-12x slower. Controlled by
+        # EMBEDDING_MAX_SEQ_LENGTH in .env (default 4096).
+        self._model.max_seq_length = settings.embedding_max_seq_length
+        logger.info(
+            "Embedding model loaded (dim=%d, device=%s, max_seq_length=%d)",
+            self._EMBEDDING_DIM, device, self._model.max_seq_length,
+        )
 
     @property
     def embedding_dim(self) -> int:
         return self._EMBEDDING_DIM
 
-    def embed_chunks(self, chunks: list[DocumentChunk]) -> list[EmbeddedChunk]:
+    def embed_chunks(
+        self,
+        chunks: list[DocumentChunk],
+        on_batch_progress: Callable[[int, int], None] | None = None,
+    ) -> list[EmbeddedChunk]:
         """
         Embed a list of document chunks in batches.
 
@@ -145,7 +175,10 @@ class LocalEmbedder(BaseEmbedder):
         what ChromaDB's cosine distance metric computes.
 
         Args:
-            chunks: Chunks from the Chunker.
+            chunks:             Chunks from the Chunker.
+            on_batch_progress:  Optional callback invoked after each batch with
+                                (batch_num, total_batches). Used by the API layer
+                                to update the ingestion progress job entry.
 
         Returns:
             EmbeddedChunk list in the same order as the input.
@@ -154,17 +187,62 @@ class LocalEmbedder(BaseEmbedder):
             return []
 
         texts = [chunk.text for chunk in chunks]
-        logger.info("Embedding %d chunks (batch_size=%d, device=%s)", len(texts), self._batch_size, self._device)
-
-        # encode() returns a numpy ndarray of shape (n, 1024).
-        # .tolist() converts each row to a plain Python list[float], which is
-        # required for Pydantic model validation and ChromaDB storage.
-        vectors = self._model.encode(
-            texts,
-            batch_size=self._batch_size,
-            normalize_embeddings=True,
-            show_progress_bar=len(texts) > 50,  # only show bar for large batches
+        total_batches = (len(texts) + self._batch_size - 1) // self._batch_size
+        logger.info(
+            "Embedding %d chunks in %d batches (batch_size=%d, device=%s)",
+            len(texts), total_batches, self._batch_size, self._device,
         )
+        if self._device == "cuda":
+            import torch
+            free, total_vram = torch.cuda.mem_get_info()
+            logger.info(
+                "  CUDA VRAM: %.1f GB free / %.1f GB total",
+                free / 1e9, total_vram / 1e9,
+            )
+
+        # Process one batch at a time so we can log progress and release the
+        # lock between batches, giving concurrent query embeddings a chance to
+        # run between batches rather than waiting for the entire document.
+        #
+        # CUDA memory management: after many batches PyTorch's CUDA allocator
+        # accumulates fragmented free blocks. When it can't find a contiguous
+        # block for the next batch tensor, it triggers a compaction/GC cycle
+        # that can stall for tens of seconds. Calling empty_cache() every
+        # _CACHE_CLEAR_INTERVAL batches releases the allocator's cache back
+        # to the CUDA driver, preventing fragmentation buildup.
+        _CACHE_CLEAR_INTERVAL = 50  # tune down if OOM still occurs
+        batch_vectors: list[np.ndarray] = []
+        for batch_idx in range(0, len(texts), self._batch_size):
+            batch_num = batch_idx // self._batch_size + 1
+            batch = texts[batch_idx: batch_idx + self._batch_size]
+            batch_lengths = [len(t) for t in batch]
+            max_chars = max(batch_lengths)
+            avg_chars = sum(batch_lengths) // len(batch_lengths)
+            # Flag batches with outlier-length chunks — these dominate batch time
+            # due to SentenceTransformer padding everything to the longest sequence.
+            length_note = f"  *** LONG BATCH — max {max_chars:,} chars" if max_chars > 8000 else ""
+            logger.info(
+                "  batch %d/%d — chunks %d–%d  [avg %d chars, max %d chars]%s",
+                batch_num, total_batches,
+                batch_idx + 1, min(batch_idx + len(batch), len(texts)),
+                avg_chars, max_chars, length_note,
+            )
+
+            # Proactively clear the CUDA allocator cache to prevent
+            # fragmentation stalls on long-running ingestion jobs.
+            if self._device == "cuda" and batch_num % _CACHE_CLEAR_INTERVAL == 0:
+                import torch
+                torch.cuda.empty_cache()
+                logger.debug("  CUDA cache cleared at batch %d", batch_num)
+
+            with self._lock:
+                vecs = self._model.encode(batch, normalize_embeddings=True)
+            batch_vectors.append(vecs)
+            if on_batch_progress:
+                on_batch_progress(batch_num, total_batches)
+
+        vectors = np.vstack(batch_vectors)
+        logger.info("Embedding complete: %d chunks", len(texts))
 
         return [
             EmbeddedChunk(chunk=chunk, embedding=vector.tolist())
@@ -184,10 +262,11 @@ class LocalEmbedder(BaseEmbedder):
         Returns:
             1024-dimensional L2-normalized embedding vector.
         """
-        vector = self._model.encode(
-            query,
-            normalize_embeddings=True,
-        )
+        with self._lock:
+            vector = self._model.encode(
+                query,
+                normalize_embeddings=True,
+            )
         return vector.tolist()
 
 
@@ -224,7 +303,11 @@ class VoyageLawEmbedder(BaseEmbedder):
     def embedding_dim(self) -> int:
         return self._EMBEDDING_DIM
 
-    def embed_chunks(self, chunks: list[DocumentChunk]) -> list[EmbeddedChunk]:
+    def embed_chunks(
+        self,
+        chunks: list[DocumentChunk],
+        on_batch_progress: Callable[[int, int], None] | None = None,
+    ) -> list[EmbeddedChunk]:
         raise NotImplementedError("Phase 4+")
 
     def embed_query(self, query: str) -> list[float]:
