@@ -27,6 +27,7 @@ Why get abbreviations from retrieved chunks (step 2-3) rather than upfront?
 
 import json
 import logging
+import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
@@ -41,6 +42,56 @@ if TYPE_CHECKING:
     from app.query.retriever import HybridRetriever
 
 logger = logging.getLogger(__name__)
+
+# Matches [Excerpt N] exactly as instructed in the system prompt.
+# Case-insensitive and allows optional whitespace between "Excerpt" and the number.
+_EXCERPT_CITATION_RE = re.compile(r'\[Excerpt\s+(\d+)\]', re.IGNORECASE)
+
+
+def _parse_cited_excerpts(
+    answer: str,
+    sources: list[SourceChunk],
+) -> list[SourceChunk]:
+    """
+    Return only the source chunks that Claude cited in its answer.
+
+    Parses every [Excerpt N] marker from the answer text and maps the 1-indexed
+    excerpt number back to the corresponding SourceChunk. Sources are returned
+    in their original retrieval order (most-relevant first) so the UI ordering
+    is stable.
+
+    Safe fallback: if no citations are found — either because Claude didn't
+    follow the format or the answer is a "no information found" reply — all
+    sources are returned so the lawyer always has access to the full evidence set.
+    """
+    matches = _EXCERPT_CITATION_RE.findall(answer)
+    if not matches:
+        logger.warning(
+            "_parse_cited_excerpts: no [Excerpt N] markers in answer; returning all %d sources",
+            len(sources),
+        )
+        return sources
+
+    # Convert 1-indexed excerpt numbers to 0-indexed positions; deduplicate.
+    cited_indices = {int(n) - 1 for n in matches}
+
+    used = [s for i, s in enumerate(sources) if i in cited_indices]
+
+    if not used:
+        logger.warning(
+            "_parse_cited_excerpts: cited indices %s are all out of bounds (only %d sources); "
+            "returning all sources",
+            cited_indices,
+            len(sources),
+        )
+        return sources
+
+    logger.info(
+        "_parse_cited_excerpts: %d/%d sources cited",
+        len(used),
+        len(sources),
+    )
+    return used
 
 
 class QueryService:
@@ -141,17 +192,20 @@ class QueryService:
         system_prompt, user_message = self._prepare(request, sources)
         answer = self._llm_client.query(system_prompt, user_message)
 
+        used_sources = _parse_cited_excerpts(answer, sources)
+
         logger.info(
-            "QueryService.query: query=%r doc_id=%s → %d sources, %d answer chars",
+            "QueryService.query: query=%r doc_id=%s → %d/%d sources cited, %d answer chars",
             request.query[:60],
             request.document_id,
+            len(used_sources),
             len(sources),
             len(answer),
         )
 
         return QueryResponse(
             answer=answer,
-            sources=sources,
+            sources=used_sources,
             model=self._llm_client.get_model_name("heavy"),
             query=request.query,
             document_id=request.document_id,
@@ -199,14 +253,35 @@ class QueryService:
 
         system_prompt, user_message = self._prepare(request, sources)
 
-        for token in self._llm_client.stream_query(system_prompt, user_message):
-            yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+        # Accumulate tokens so we can parse [Excerpt N] citations after streaming.
+        # The token strings themselves are yielded immediately — no buffering of
+        # visible content, only a cheap string append per chunk.
+        accumulated: list[str] = []
+        try:
+            for token in self._llm_client.stream_query(system_prompt, user_message):
+                accumulated.append(token)
+                yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+        except Exception as exc:
+            # Emit an error event so the frontend can display a message rather than
+            # leaving the UI in an infinite streaming state. Common causes: API
+            # overload (transient — user should retry), auth failure, rate limit.
+            logger.exception("LLM streaming failed: %s", exc)
+            yield f"data: {json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+            return
+
+        # Parse which excerpts Claude actually cited and emit a filter event.
+        # The frontend updates the source panel from the full list to just these.
+        full_answer = "".join(accumulated)
+        used_sources = _parse_cited_excerpts(full_answer, sources)
+        used_data = [s.model_dump() for s in used_sources]
+        yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 
         yield 'data: {"type": "done"}\n\n'
 
         logger.info(
-            "QueryService.stream_query: query=%r doc_id=%s → %d sources streamed",
+            "QueryService.stream_query: query=%r doc_id=%s → %d/%d sources cited",
             request.query[:60],
             request.document_id,
+            len(used_sources),
             len(sources),
         )

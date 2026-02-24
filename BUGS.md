@@ -93,3 +93,18 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 - Added CUDA VRAM logging at the start of embedding to distinguish memory pressure from content-length issues
 
 **Trade-off:** Chunks longer than ~3,000 words have their tail truncated. For regulatory tables this is acceptable — the key data (column headers, first rows) is preserved. Raise `EMBEDDING_MAX_SEQ_LENGTH` in `.env` if truncation hurts retrieval quality on specific documents.
+
+---
+
+## BUG-007 — Streaming LLM errors crash the ASGI app with an unhandled ExceptionGroup
+**Status:** Fixed
+**Discovered:** Phase 3 — Anthropic API returned `AnthropicError - Overloaded` during a streaming query
+
+**Symptom:** A transient Anthropic API overload caused a full server-side traceback (`ExceptionGroup: unhandled errors in a TaskGroup`). The frontend was left in an infinite streaming state (spinner never stopped); the error was invisible to the user.
+
+**Root cause:** `QueryService.stream_query()` is a sync generator wrapped by Starlette's `iterate_in_threadpool`. When `LiteLLMClient.stream_query()` raised `InternalServerError` mid-iteration, the exception propagated up through Starlette's task group machinery rather than being caught and converted to a graceful response. The non-streaming path had a proper try/except; the streaming path did not.
+
+**Fix (`app/query/query_service.py`, `frontend/src/`):**
+- Wrapped the token iteration loop in `stream_query()` with `try/except Exception`. On error, yields `data: {"type": "error", "message": "..."}` SSE event and returns early.
+- Added `SseErrorEvent` type to `frontend/src/types/api.ts`.
+- Wired `error` event to the existing `onError` callback in `frontend/src/api/streaming.ts` — the frontend already handles `onError` by marking the message as failed and stopping the spinner.

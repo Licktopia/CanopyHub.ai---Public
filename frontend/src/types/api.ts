@@ -96,7 +96,19 @@ export interface SseDoneEvent {
   type: 'done'
 }
 
-export type SseEvent = SseSourcesEvent | SseTokenEvent | SseDoneEvent
+/** Emitted after all tokens — contains only the excerpts Claude actually cited. */
+export interface SseSourcesFilterEvent {
+  type: 'sources_filter'
+  sources: SourceChunk[]
+}
+
+/** Emitted when the LLM call fails mid-stream (e.g. API overload, rate limit). */
+export interface SseErrorEvent {
+  type: 'error'
+  message: string
+}
+
+export type SseEvent = SseSourcesEvent | SseTokenEvent | SseDoneEvent | SseSourcesFilterEvent | SseErrorEvent
 
 // ── Errors ───────────────────────────────────────────────────────────────────
 

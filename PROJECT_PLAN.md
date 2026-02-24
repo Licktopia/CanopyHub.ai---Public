@@ -420,6 +420,46 @@ USER QUERY:
 
 The key insight: **you don't train or fine-tune a model for domain awareness**. Instead, you encode domain expertise into the prompt layer through collaboration with the lawyer. This is cheaper, faster to iterate, and easier to maintain than any model training approach.
 
+#### Domain Entity Taxonomy
+
+SIP documents contain a rich set of named entities beyond just facilities. Extracting and indexing these at ingestion time enables precise query routing, chunk pre-filtering, and exhaustive enumeration queries (e.g., "list all Class I areas affected by this SIP").
+
+**This taxonomy should be refined with the lawyer** — they know which entity types appear in practice and which matter most for their work. The canonical taxonomy definition lives in `data/domain/entity_taxonomy.yaml`, which also contains extraction prompts and known values for each entity type.
+
+| Entity Type | Description | Examples |
+|---|---|---|
+| **Facilities / Emission Sources** | Named industrial facilities subject to analysis or regulation | Huntington Power Equip LLC, AES Shady Point, Muskogee Power Plant Unit 4 |
+| **Class I Areas** | Designated wilderness areas, national parks, and national monuments given special visibility protection under the Clean Air Act | Caney Creek Wilderness, Upper Buffalo Wilderness, Guadalupe Mountains National Park |
+| **Geographic Locations** | States, counties, cities — both where sources are located and where receptors are affected | Arkansas, Sebastian County, Shreveport Louisiana |
+| **Air Quality Regions** | Air quality control regions (AQCRs) and airsheds | Central States Air Quality Study region |
+| **Pollutants** | Named air pollutants and their abbreviations | SO₂, NOx, PM₁₀, PM₂.₅, VOC, ammonia |
+| **Agencies** | Regulatory agencies and Federal Land Managers involved in the SIP process | EPA Region 6, ADEQ, U.S. Forest Service, National Park Service |
+| **Regulatory Programs** | Named programs, analyses, or requirements applied to facilities | BART, Four-Factor Analysis, Reasonable Progress, Long-Term Strategy |
+| **Source Categories** | Industry/equipment types used in grouping sources | Electric generating units (EGUs), industrial boilers, cement kilns, glass furnaces |
+
+**How entity metadata is used:**
+
+- **Document-level index**: aggregated roster of all entities found across all chunks — enables direct lookup ("list all facilities") without vector search
+- **Chunk-level tags**: each chunk carries the entities found within it — enables pre-filtering retrieval to only chunks that mention a specific Class I area, facility, or pollutant before running vector similarity
+- **Query routing**: detecting entity type in a user's query (e.g., "Mesa Verde" → Class I area) allows the system to bias retrieval toward chunks tagged with that entity
+
+**Storage structure (document metadata):**
+```json
+{
+  "document_id": "abc123",
+  "entities": {
+    "facilities": ["Huntington Power Equip LLC", "AES Shady Point"],
+    "class_i_areas": ["Caney Creek Wilderness", "Upper Buffalo Wilderness"],
+    "locations": ["Arkansas", "Sebastian County"],
+    "pollutants": ["SO2", "NOx", "PM10"],
+    "agencies": ["ADEQ", "EPA Region 6"],
+    "source_categories": ["electric generating units", "industrial boilers"]
+  }
+}
+```
+
+**Implementation note**: Entity extraction is planned for Phase 4+ (see Task 7 in Phase 4). Until then, the entity index is populated at query time using a two-pass Light model approach rather than at ingestion time.
+
 #### Definition of Done:
 - Ask "Did the state do a Four-Factor Analysis for [facility]?" and get an accurate, cited answer reporting what the document says
 - Ask "What emission limits does this SIP propose for [facility]?" and get precise, cited facts
@@ -479,12 +519,27 @@ The key insight: **you don't train or fine-tune a model for domain awareness**. 
 **Goal:** Improve quality based on real usage, benchmark embedding models, add reranking, and build a systematic evaluation framework.
 
 #### Tasks:
-1. **Evaluation suite**:
+
+**Immediate priorities (Phase 3 → 4 transition):**
+
+1. **Multi-query retrieval**: Modify `QueryService` to accept a list of sub-queries (one per template sub-question), run a separate hybrid retrieval for each, union and deduplicate the resulting chunks, then build a single prompt with the merged context. This dramatically improves coverage for broad template questions — a "Facility Overview" with 4 sub-questions retrieves ~4× more relevant chunks than a single combined query.
+   - New field on `QueryRequest`: `sub_queries: list[str] | None` — if present, retrieval runs once per sub-query; if absent, falls back to single-query behavior (backwards compatible)
+   - Deduplication by `chunk_id` before building the prompt
+   - Total chunk count cap to avoid exceeding Claude's context window (e.g., max 40 merged chunks)
+
+2. **Template decomposition in frontend**: Display each template sub-question visibly in the UI so the lawyer can see what is being asked and, optionally, run sub-questions individually with separate answer panels. Decomposed view helps lawyers focus on one analytical dimension at a time rather than reading a single long combined answer.
+   - Show the sub-question list as labeled sections above the answer
+   - "Run all" mode (default): multi-query retrieval, single consolidated answer
+   - "Run individually" mode (optional): one query per sub-question, stacked answer panels
+
+**Phase 4 refinement tasks:**
+
+3. **Evaluation suite**:
    - Create test cases from sample desired outcomes
    - Measure retrieval precision/recall
    - Measure answer accuracy and citation correctness
    - Track failure modes
-2. **Chunking improvements**:
+4. **Chunking improvements**:
    - Refine chunk boundaries based on observed failures
    - Add overlapping context windows
    - Better table handling
@@ -494,29 +549,38 @@ The key insight: **you don't train or fine-tune a model for domain awareness**. 
      - Chunk metadata: `chunk_type: figure_description`, `page_number`, `figure_caption`
      - Only add this if evaluation reveals figure content is a meaningful retrieval gap — defer until real failure cases are observed
      - Figure types by legal value: charts/graphs (high — visibility trends, emission rates, cost-effectiveness), maps (medium-high — Class I area locations, source-receptor relationships), technical diagrams (medium), facility photographs (low — skip)
-3. **Embedding model comparison** (key learning exercise):
+5. **Embedding model comparison** (key learning exercise):
    - Benchmark `BAAI/bge-m3` (your Phase 1 local model) against `voyage-law-2` (legal-specific API model)
    - Use the same test queries and measure retrieval precision/recall for both
    - `voyage-law-2` outperforms general-purpose models by ~6% on legal retrieval benchmarks and has 16K token context — perfect for long legal sections
    - Voyage offers 50M free tokens for `voyage-law-2`, enough to re-embed your test documents
    - Also consider testing `BAAI/bge-large-en-v1.5` and `voyage-3-large` as additional comparison points
    - Document findings — this comparison is valuable portfolio material
-4. **Add reranking layer**:
-   - After initial retrieval (top 20-50 chunks), add a cross-encoder reranker to re-score and select top 3-5
+6. **Add reranking layer**:
+   - Retrieve broadly (top 50 chunks), then use a cross-encoder reranker to re-score and select top 15 for the Claude prompt
    - Options: Voyage `rerank-2.5` (200M free tokens), Cohere `rerank-english-v3.0`, or open-source `BAAI/bge-reranker-v2-m3`
    - Reranking has been shown to reduce LLM hallucinations by ~35% and is particularly impactful for legal documents where precise relevance matters
    - Measure impact: compare answer quality with and without reranking
-5. **Retrieval improvements**:
+7. **Entity extraction and indexing** (enables exhaustive enumeration queries like "list all facilities"):
+   - Standard RAG retrieval is not suitable for "list all X" queries — it finds the most relevant chunks, not all chunks containing X
+   - Extract all entity types defined in the **Domain Entity Taxonomy** (see Phase 2 domain section) at ingestion time, storing results in both chunk metadata and a document-level entity index
+   - **Ingestion-time extraction**: for each chunk, run a Light model call — "Extract all named facilities, Class I areas, locations, pollutants, and agencies from this text. Return as structured JSON." Aggregate into the document entity index.
+   - **Query-time fallback** (before ingestion extraction is built): two-pass approach:
+     - Pass 1 (entity discovery): retrieve 50-100 chunks with BM25, send to Light model to extract entity names
+     - Pass 2 (per-entity detail): for each entity from Pass 1, run a targeted `QueryRequest` with the name injected into the template (e.g., `BART_DETERMINATION` with `{facility}`)
+   - Return results as a structured list: one answer block per entity with its own citations
+   - Trigger condition: detect "list all," "enumerate," "every facility," or similar patterns in the query, or add an explicit "Enumerate All" mode in the UI
+8. **Retrieval improvements**:
    - Tune hybrid search weights (semantic vs keyword)
    - Based on model comparison results, select the best embedding model for production
-6. **Prompt refinements**:
+9. **Prompt refinements**:
    - Handle edge cases (ambiguous queries, insufficient context)
    - Add query classification (factual vs argumentative vs comparative)
    - Improve citation formatting
-7. **Multi-document support**:
+10. **Multi-document support**:
    - Query across multiple documents
    - Cross-document comparison
-8. **Evaluation process refinement**:
+11. **Evaluation process refinement**:
    - Replace upfront chunk ID annotation with **retrospective annotation**:
      - Run queries, see results, grade retrieved chunks and answers
      - More tractable than manually hunting through 300-page documents for relevant chunks

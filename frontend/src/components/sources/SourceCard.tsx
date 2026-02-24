@@ -21,10 +21,7 @@ export function SourceCard({ source, index }: SourceCardProps) {
   const isLong = source.text.length > PREVIEW_LENGTH
   const displayText = expanded || !isLong ? source.text : source.text.slice(0, PREVIEW_LENGTH) + '…'
 
-  // Prefer doc_page_numbers (printed page) over PDF page numbers
-  const pageLabel = source.doc_page_numbers
-    ? `p. ${source.doc_page_numbers.join('–')}`
-    : `PDF p. ${source.page_numbers.join('–')}`
+  const pageLabel = `p. ${source.page_numbers.join('–')}`
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-sm">

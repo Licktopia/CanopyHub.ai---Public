@@ -24,7 +24,14 @@ export interface Message {
   role: 'user' | 'assistant'
   query?: string
   answer?: string
+  /** Displayed sources — filtered to only the excerpts Claude cited after streaming completes. */
   sources?: SourceChunk[]
+  /**
+   * Original retrieved sources in retrieval order (never replaced after initial set).
+   * Used to resolve [Excerpt N] numbers in the answer text — the N refers to the
+   * original 1-indexed position, which stays stable even after sources is filtered.
+   */
+  allSources?: SourceChunk[]
   isStreaming?: boolean
   error?: string
   templateKey?: string
@@ -123,6 +130,16 @@ export function useConversation(): UseConversation {
         },
         {
           onSources(sources) {
+            // Store as both the displayed set and the stable lookup table.
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, sources, allSources: sources } : m,
+              ),
+            )
+          },
+          onSourcesFilter(sources) {
+            // Only update the displayed set — allSources stays as the original
+            // retrieval order so [Excerpt N] indices in the answer remain valid.
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, sources } : m)),
             )

@@ -15,6 +15,8 @@ import type { QueryRequest, SourceChunk, SseEvent } from '@/types/api'
 export interface StreamCallbacks {
   onSources: (sources: SourceChunk[]) => void
   onToken: (content: string) => void
+  /** Called after all tokens with only the excerpts Claude actually cited. */
+  onSourcesFilter: (sources: SourceChunk[]) => void
   onDone: () => void
   onError: (error: Error) => void
 }
@@ -38,6 +40,10 @@ export async function streamQuery(
           callbacks.onSources(payload.sources)
         } else if (payload.type === 'token') {
           callbacks.onToken(payload.content)
+        } else if (payload.type === 'sources_filter') {
+          callbacks.onSourcesFilter(payload.sources)
+        } else if (payload.type === 'error') {
+          callbacks.onError(new Error(payload.message))
         } else if (payload.type === 'done') {
           callbacks.onDone()
         }

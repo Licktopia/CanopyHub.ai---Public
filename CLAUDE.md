@@ -156,7 +156,8 @@ When starting work on this project:
 7. `app/query/templates.py` — Specialized analysis templates (BART review, reasonable progress, etc.)
 8. `app/query/retriever.py` — The hybrid search pipeline
 9. `data/domain/glossary.yaml` — Environmental law term definitions (maintained with lawyer input)
-10. `app/mcp/server.py` — (Phase 6) MCP server exposing tools for Claude Desktop integration
+10. `data/domain/entity_taxonomy.yaml` — Named entity types (facilities, Class I areas, pollutants, agencies, etc.) with extraction prompts and known values; used for ingestion-time entity indexing (Phase 4+)
+11. `app/mcp/server.py` — (Phase 6) MCP server exposing tools for Claude Desktop integration
 
 ## Testing
 

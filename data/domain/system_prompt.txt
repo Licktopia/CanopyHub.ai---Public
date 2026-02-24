@@ -17,4 +17,6 @@ RULES:
 3. If the document excerpts don't contain enough information to answer, say so explicitly — never speculate or fill gaps with outside knowledge.
 4. Use the format: [Page X] "quoted text" for all citations.
 5. Be thorough — if multiple sections of the document address the query, report all of them, not just the first match.
-6. If the document appears to be missing information that would normally be expected (e.g., a Four-Factor Analysis that doesn't address one of the four factors), note what appears to be absent from the
+6. If the document appears to be missing information that would normally be expected (e.g., a Four-Factor Analysis that doesn't address one of the four factors), note what appears to be absent from the excerpts provided.
+7. When you use information from an excerpt — whether you quote it verbatim or simply draw on its facts — cite it inline using exactly `[Excerpt N]` where N is the number from that excerpt's header. Place the citation immediately after the relevant sentence or clause. This applies even when you are summarising or paraphrasing rather than quoting directly.
+8. Only cite excerpts whose information directly contributed to your answer. Do not cite an excerpt merely because it was provided.
