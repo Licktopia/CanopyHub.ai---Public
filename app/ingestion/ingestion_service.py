@@ -2,14 +2,16 @@
 Ingestion service — orchestrates the full document processing pipeline.
 
 This is the service layer: it coordinates the repository layer (VectorStore,
-BM25Index) with the processing modules (PDFParser, Chunker, Embedder) to
-ingest a PDF from upload to searchable storage.
+BM25Index) with the processing modules (PDFParser, Chunker, FigureExtractor,
+Embedder) to ingest a PDF from upload to searchable storage.
 
 Pipeline:
   PDF file
-    → PDFParser  → ParsedDocument (list of ParsedBlocks with metadata)
-    → Chunker    → list[DocumentChunk] (section-aware, token-counted chunks)
-    → Embedder   → list[EmbeddedChunk] (each chunk paired with its dense vector)
+    → PDFParser       → ParsedDocument (list of ParsedBlocks with metadata)
+    → Chunker         → list[DocumentChunk] (section-aware, token-counted chunks)
+    → FigureExtractor → list[DocumentChunk] (vision-generated figure descriptions)
+    → merge           → combined chunk list (text + tables + figure descriptions)
+    → Embedder        → list[EmbeddedChunk] (each chunk paired with its dense vector)
     → VectorStore.add_chunks()   (stores vectors + text + metadata in ChromaDB)
     → BM25Index.add_chunks()     (adds tokenized text to keyword index)
     → BM25Index.save()           (persists to disk so restarts don't lose the index)
@@ -29,8 +31,9 @@ from app.db.bm25_index import BM25Index
 from app.db.vector_store import ChromaVectorStore
 from app.ingestion.chunker import Chunker
 from app.ingestion.embedder import BaseEmbedder
+from app.ingestion.figure_extractor import FigureExtractor
 from app.ingestion.pdf_parser import PDFParser
-from app.models.schemas import DocumentRecord, DocumentType, DocumentUploadResponse
+from app.models.schemas import ChunkType, DocumentRecord, DocumentType, DocumentUploadResponse
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +68,7 @@ class IngestionService:
         self._embedder = embedder
         self._parser = PDFParser()
         self._chunker = Chunker()
+        self._figure_extractor = FigureExtractor()
 
     def ingest_document(
         self,
@@ -117,7 +121,7 @@ class IngestionService:
         )
 
         # ── Step 1: Parse ──────────────────────────────────────────────────────
-        logger.info("[1/4] Parsing PDF: %s", filename)
+        logger.info("[1/5] Parsing PDF: %s", filename)
         report("parsing", "Opening and reading PDF…")
         parsed_doc = self._parser.parse(
             pdf_path=file_path,
@@ -127,39 +131,67 @@ class IngestionService:
             on_page_progress=lambda p, t: report("parsing", f"Parsing page {p:,} / {t:,}", p, t),
         )
         logger.info(
-            "[1/4] Parsed %d blocks from %d pages",
+            "[1/5] Parsed %d blocks from %d pages",
             len(parsed_doc.blocks), parsed_doc.page_count,
         )
 
         # ── Step 2: Chunk ──────────────────────────────────────────────────────
-        logger.info("[2/4] Chunking document")
+        logger.info("[2/5] Chunking document")
         report("chunking", f"Chunking {len(parsed_doc.blocks):,} blocks…")
         chunks = self._chunker.chunk(parsed_doc)
-        logger.info("[2/4] Created %d chunks", len(chunks))
+        logger.info("[2/5] Created %d chunks", len(chunks))
 
-        # ── Step 3: Embed ──────────────────────────────────────────────────────
-        logger.info("[3/4] Embedding %d chunks", len(chunks))
-        report("embedding", f"Embedding {len(chunks):,} chunks…")
+        # ── Step 3: Extract figures ────────────────────────────────────────────
+        # The chunker produces placeholder FIGURE_DESCRIPTION chunks with text
+        # like "[Figure, page 17]" — these have no retrieval value. Filter them
+        # out and replace with vision-generated descriptions from FigureExtractor.
+        text_and_table_chunks = [
+            c for c in chunks
+            if c.metadata.chunk_type != ChunkType.FIGURE_DESCRIPTION
+        ]
+        filtered_count = len(chunks) - len(text_and_table_chunks)
+        if filtered_count:
+            logger.info("[3/5] Filtered %d placeholder image chunks", filtered_count)
+
+        image_page_count = len({
+            b.page_number for b in parsed_doc.blocks if b.block_type == "image"
+        })
+        logger.info("[3/5] Extracting figures from %d image pages", image_page_count)
+        report("extracting_figures", f"Extracting figures from {image_page_count} pages…")
+        figure_chunks = self._figure_extractor.extract_figures(
+            pdf_path=file_path,
+            parsed_doc=parsed_doc,
+            on_progress=lambda p, t: report(
+                "extracting_figures", f"Extracting figures: page {p} / {t}", p, t
+            ),
+        )
+        logger.info("[3/5] Extracted %d figure chunks", len(figure_chunks))
+
+        all_chunks = text_and_table_chunks + figure_chunks
+
+        # ── Step 4: Embed ──────────────────────────────────────────────────────
+        logger.info("[4/5] Embedding %d chunks", len(all_chunks))
+        report("embedding", f"Embedding {len(all_chunks):,} chunks…")
         embedded_chunks = self._embedder.embed_chunks(
-            chunks,
+            all_chunks,
             on_batch_progress=lambda b, t: report("embedding", f"Embedding batch {b} / {t}", b, t),
         )
 
-        # ── Step 4: Store ──────────────────────────────────────────────────────
+        # ── Step 5: Store ──────────────────────────────────────────────────────
         # ChromaDB's HNSW index construction is CPU-intensive — inserting 7,000+
         # vectors in one call causes a long silent CPU spike with no visibility.
         # Batching into groups of _STORE_BATCH_SIZE spreads the work and keeps
         # progress visible in both the terminal and the UI progress bar.
         _STORE_BATCH_SIZE = 500
         n = len(embedded_chunks)
-        logger.info("[4/4] Storing %d chunks in ChromaDB (batches of %d)", n, _STORE_BATCH_SIZE)
+        logger.info("[5/5] Storing %d chunks in ChromaDB (batches of %d)", n, _STORE_BATCH_SIZE)
         report("storing", f"Storing {n:,} chunks…", 0, n)
 
         for start in range(0, n, _STORE_BATCH_SIZE):
             batch = embedded_chunks[start : start + _STORE_BATCH_SIZE]
             self._vector_store.add_chunks(batch)
             stored = min(start + _STORE_BATCH_SIZE, n)
-            logger.info("[4/4] Stored %d / %d chunks in ChromaDB", stored, n)
+            logger.info("[5/5] Stored %d / %d chunks in ChromaDB", stored, n)
             report("storing", f"Storing chunk {stored:,} / {n:,}", stored, n)
 
         self._vector_store.register_document(
@@ -168,18 +200,18 @@ class IngestionService:
             document_name=document_name,
             document_type=document_type.value,
             page_count=parsed_doc.page_count,
-            chunk_count=len(chunks),
+            chunk_count=len(all_chunks),
             abbreviations=parsed_doc.abbreviations,
         )
 
-        logger.info("[4/4] Building BM25 keyword index…")
+        logger.info("[5/5] Building BM25 keyword index…")
         report("storing", "Building keyword index…", n, n)
-        self._bm25_index.add_chunks(chunks)
+        self._bm25_index.add_chunks(all_chunks)
         self._bm25_index.save()
 
         logger.info(
-            "Ingestion complete: %s — %d pages, %d chunks stored",
-            filename, parsed_doc.page_count, len(chunks),
+            "Ingestion complete: %s — %d pages, %d chunks stored (%d figure chunks)",
+            filename, parsed_doc.page_count, len(all_chunks), len(figure_chunks),
         )
 
         return DocumentUploadResponse(
@@ -187,7 +219,7 @@ class IngestionService:
             filename=filename,
             document_name=document_name,
             page_count=parsed_doc.page_count,
-            chunk_count=len(chunks),
+            chunk_count=len(all_chunks),
             status="ingested",
         )
 

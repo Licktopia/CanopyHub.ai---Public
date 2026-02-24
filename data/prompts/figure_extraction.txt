@@ -1,0 +1,21 @@
+You are analyzing a page from a regulatory document (a State Implementation Plan for air quality).
+
+Examine this page carefully. Identify every data-bearing figure — charts, graphs, maps, diagrams, or technical plots. For each one, provide:
+1. The figure label if shown (e.g. "Figure 3.0-1")
+2. The figure type: one of "chart", "map", "diagram"
+3. The caption or title if visible
+4. A precise, detailed description including all specific values, units, axis labels, percentages, trends, and key data points that a lawyer would need to cite
+
+Skip photographs, logos, decorative images, and text-only content.
+
+Return ONLY a JSON array. If there are no data-bearing figures on this page, return [].
+
+Example format:
+[
+  {
+    "figure_label": "Figure 3.0-1",
+    "figure_type": "chart",
+    "caption": "Clearest Days Visibility at Haleakala 2014-2018",
+    "description": "Stacked bar chart showing annual light extinction composition at Haleakala National Park for 2014-2018 on clearest days. Sulfates (yellow) are the dominant contributor at approximately 48% of total extinction. A deciview index line overlay ranges from 0.3 DV (2014) to 0.682 DV (2018), showing an increasing trend."
+  }
+]

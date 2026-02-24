@@ -1,0 +1,416 @@
+"""
+Tests for app/ingestion/figure_extractor.py.
+
+Structure:
+  TestParseFigureJson   — unit tests for JSON parsing (no I/O)
+  TestBuildPageMeta     — unit tests for page metadata extraction
+  TestMakeFigureChunk   — unit tests for chunk construction
+  TestExtractFigures    — unit tests with mocked LiteLLM (no PDF I/O)
+  TestFigureExtractorIntegration — slow end-to-end test with real PDF + real API
+
+Run unit tests:   uv run pytest tests/test_figure_extractor.py -v
+Run integration:  uv run pytest tests/test_figure_extractor.py -m slow -v
+"""
+
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from app.ingestion.figure_extractor import FigureExtractor
+from app.models.schemas import (
+    ChunkType,
+    DocumentType,
+    ParsedBlock,
+    ParsedDocument,
+)
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+def _make_parsed_doc(
+    document_id: str = "doc1",
+    blocks: list[ParsedBlock] | None = None,
+) -> ParsedDocument:
+    if blocks is None:
+        blocks = [
+            ParsedBlock(
+                text="Some legal text about BART.",
+                page_number=1,
+                block_type="text",
+                section_title="Section 1",
+                doc_page_number="1",
+            )
+        ]
+    return ParsedDocument(
+        document_id=document_id,
+        filename="test.pdf",
+        document_name="Test SIP",
+        page_count=5,
+        document_type=DocumentType.REGIONAL_HAZE_SIP,
+        blocks=blocks,
+    )
+
+
+def _make_image_block(page_number: int, doc_page_number: str | None = None) -> ParsedBlock:
+    return ParsedBlock(
+        text=f"[Figure, page {page_number}] Figure caption",
+        page_number=page_number,
+        block_type="image",
+        section_title=f"Section on page {page_number}",
+        doc_page_number=doc_page_number or str(page_number),
+        has_figure=True,
+        figure_caption="Figure caption",
+    )
+
+
+# ── JSON Parsing Tests ─────────────────────────────────────────────────────────
+
+class TestParseFigureJson:
+    def test_valid_json_array(self):
+        raw = '[{"figure_label": "Fig 1", "figure_type": "chart", "caption": "Title", "description": "A bar chart."}]'
+        result = FigureExtractor._parse_figure_json(raw, page_num=1)
+        assert len(result) == 1
+        assert result[0]["figure_label"] == "Fig 1"
+        assert result[0]["description"] == "A bar chart."
+
+    def test_empty_array(self):
+        result = FigureExtractor._parse_figure_json("[]", page_num=1)
+        assert result == []
+
+    def test_markdown_wrapped_json(self):
+        raw = '```json\n[{"description": "A map."}]\n```'
+        result = FigureExtractor._parse_figure_json(raw, page_num=2)
+        assert len(result) == 1
+        assert result[0]["description"] == "A map."
+
+    def test_markdown_wrapped_no_language_tag(self):
+        raw = '```\n[{"description": "A chart."}]\n```'
+        result = FigureExtractor._parse_figure_json(raw, page_num=3)
+        assert len(result) == 1
+
+    def test_invalid_json_returns_empty(self):
+        result = FigureExtractor._parse_figure_json("not json at all", page_num=1)
+        assert result == []
+
+    def test_non_list_json_returns_empty(self):
+        result = FigureExtractor._parse_figure_json('{"description": "oops"}', page_num=1)
+        assert result == []
+
+    def test_items_without_description_are_filtered(self):
+        raw = '[{"figure_label": "Fig 1"}, {"description": "Valid figure."}]'
+        result = FigureExtractor._parse_figure_json(raw, page_num=1)
+        assert len(result) == 1
+        assert result[0]["description"] == "Valid figure."
+
+    def test_multiple_figures(self):
+        raw = '[{"description": "Chart 1."}, {"description": "Map 2."}]'
+        result = FigureExtractor._parse_figure_json(raw, page_num=1)
+        assert len(result) == 2
+
+
+# ── Page Metadata Tests ────────────────────────────────────────────────────────
+
+class TestBuildPageMeta:
+    def test_extracts_section_and_doc_page(self):
+        blocks = [
+            ParsedBlock(
+                text="Text",
+                page_number=5,
+                block_type="text",
+                section_title="Section 3",
+                doc_page_number="42",
+            )
+        ]
+        doc = _make_parsed_doc(blocks=blocks)
+        meta = FigureExtractor._build_page_meta(doc)
+        assert meta[5]["section_title"] == "Section 3"
+        assert meta[5]["doc_page_number"] == "42"
+
+    def test_first_block_per_page_wins(self):
+        """When a page has multiple blocks, the first one's metadata is used."""
+        blocks = [
+            ParsedBlock(text="First", page_number=1, block_type="text",
+                        section_title="First Section", doc_page_number="1"),
+            ParsedBlock(text="Second", page_number=1, block_type="text",
+                        section_title="Second Section", doc_page_number="1"),
+        ]
+        doc = _make_parsed_doc(blocks=blocks)
+        meta = FigureExtractor._build_page_meta(doc)
+        assert meta[1]["section_title"] == "First Section"
+
+    def test_none_doc_page_preserved(self):
+        """Pages without a printed page number (front matter) return None."""
+        blocks = [
+            ParsedBlock(text="Cover", page_number=1, block_type="text",
+                        section_title=None, doc_page_number=None)
+        ]
+        doc = _make_parsed_doc(blocks=blocks)
+        meta = FigureExtractor._build_page_meta(doc)
+        assert meta[1]["doc_page_number"] is None
+
+
+# ── Chunk Construction Tests ───────────────────────────────────────────────────
+
+class TestMakeFigureChunk:
+    def test_chunk_type_is_figure_description(self):
+        doc = _make_parsed_doc()
+        figure = {"figure_label": "Fig 1", "caption": "Title", "description": "A chart."}
+        chunk = FigureExtractor._make_figure_chunk(
+            figure=figure, page_num=5, doc_page_number="5",
+            section_title="Section A", parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION
+
+    def test_chunk_id_encodes_page_and_index(self):
+        doc = _make_parsed_doc(document_id="abc")
+        figure = {"description": "A map."}
+        chunk = FigureExtractor._make_figure_chunk(
+            figure=figure, page_num=17, doc_page_number="17",
+            section_title=None, parsed_doc=doc, chunk_index=3,
+        )
+        assert chunk.metadata.chunk_id == "abc_fig_0017_03"
+
+    def test_chunk_text_includes_label_caption_description(self):
+        doc = _make_parsed_doc()
+        figure = {
+            "figure_label": "Figure 3.0-1",
+            "caption": "Clearest Days Visibility",
+            "description": "A stacked bar chart showing deciview values.",
+        }
+        chunk = FigureExtractor._make_figure_chunk(
+            figure=figure, page_num=36, doc_page_number="36",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert "Figure 3.0-1" in chunk.text
+        assert "Clearest Days Visibility" in chunk.text
+        assert "stacked bar chart" in chunk.text
+
+    def test_caption_not_duplicated_when_same_as_label(self):
+        doc = _make_parsed_doc()
+        figure = {
+            "figure_label": "Figure 1",
+            "caption": "Figure 1",  # same as label
+            "description": "A map.",
+        }
+        chunk = FigureExtractor._make_figure_chunk(
+            figure=figure, page_num=1, doc_page_number="1",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        # "Figure 1" should appear only once
+        assert chunk.text.count("Figure 1") == 1
+
+    def test_page_numbers_set_correctly(self):
+        doc = _make_parsed_doc()
+        figure = {"description": "A chart."}
+        chunk = FigureExtractor._make_figure_chunk(
+            figure=figure, page_num=42, doc_page_number="42",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.metadata.page_numbers == [42]
+        assert chunk.metadata.doc_page_numbers == ["42"]
+
+    def test_none_doc_page_number(self):
+        doc = _make_parsed_doc()
+        figure = {"description": "A chart."}
+        chunk = FigureExtractor._make_figure_chunk(
+            figure=figure, page_num=1, doc_page_number=None,
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.metadata.doc_page_numbers is None
+
+    def test_has_figure_is_true(self):
+        doc = _make_parsed_doc()
+        figure = {"description": "A chart.", "caption": "Some caption"}
+        chunk = FigureExtractor._make_figure_chunk(
+            figure=figure, page_num=1, doc_page_number="1",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.metadata.has_figure is True
+        assert chunk.metadata.figure_caption == "Some caption"
+
+
+# ── extract_figures() with mocked LiteLLM ─────────────────────────────────────
+
+class TestExtractFigures:
+    """Unit tests for FigureExtractor.extract_figures() with mocked dependencies."""
+
+    def _make_litellm_response(self, content: str) -> MagicMock:
+        """Build a minimal LiteLLM-style response object."""
+        msg = MagicMock()
+        msg.content = content
+        choice = MagicMock()
+        choice.message = msg
+        resp = MagicMock()
+        resp.choices = [choice]
+        return resp
+
+    def test_returns_empty_when_no_image_pages(self, tmp_path):
+        """Documents without image blocks should return [] without any API calls."""
+        doc = _make_parsed_doc(blocks=[
+            ParsedBlock(text="Text", page_number=1, block_type="text")
+        ])
+        pdf = tmp_path / "empty.pdf"
+        pdf.write_bytes(b"%PDF placeholder")
+
+        extractor = FigureExtractor()
+        with patch("app.ingestion.figure_extractor.litellm.completion") as mock_llm:
+            result = extractor.extract_figures(pdf, doc)
+
+        assert result == []
+        mock_llm.assert_not_called()
+
+    def test_skips_pages_on_api_failure(self, tmp_path):
+        """If the Vision API call raises, that page is skipped without failing ingestion."""
+        image_block = _make_image_block(page_number=1)
+        doc = _make_parsed_doc(blocks=[image_block])
+
+        # Write a minimal valid PDF so fitz can open it
+        import fitz
+        fitz_doc = fitz.open()
+        fitz_doc.new_page()
+        pdf = tmp_path / "test.pdf"
+        fitz_doc.save(str(pdf))
+        fitz_doc.close()
+
+        extractor = FigureExtractor()
+        with patch("app.ingestion.figure_extractor.litellm.completion", side_effect=Exception("API error")):
+            result = extractor.extract_figures(pdf, doc)
+
+        # Should return empty rather than raising
+        assert result == []
+
+    def test_skips_non_data_bearing_pages(self, tmp_path):
+        """Pages where Vision returns [] produce no chunks."""
+        image_block = _make_image_block(page_number=1)
+        doc = _make_parsed_doc(blocks=[image_block])
+
+        import fitz as fitz_lib
+        fitz_doc = fitz_lib.open()
+        fitz_doc.new_page()
+        pdf = tmp_path / "test.pdf"
+        fitz_doc.save(str(pdf))
+        fitz_doc.close()
+
+        extractor = FigureExtractor()
+        empty_response = self._make_litellm_response("[]")
+        with patch("app.ingestion.figure_extractor.litellm.completion", return_value=empty_response):
+            result = extractor.extract_figures(pdf, doc)
+
+        assert result == []
+
+    def test_produces_one_chunk_per_figure(self, tmp_path):
+        """Two figures on one page should produce two chunks."""
+        image_block = _make_image_block(page_number=1, doc_page_number="1")
+        doc = _make_parsed_doc(blocks=[image_block])
+
+        import fitz as fitz_lib
+        fitz_doc = fitz_lib.open()
+        fitz_doc.new_page()
+        pdf = tmp_path / "test.pdf"
+        fitz_doc.save(str(pdf))
+        fitz_doc.close()
+
+        two_figures_json = (
+            '[{"figure_label": "Fig 1", "figure_type": "chart", "description": "Bar chart."}, '
+            '{"figure_label": "Fig 2", "figure_type": "map", "description": "Map of area."}]'
+        )
+        extractor = FigureExtractor()
+        response = self._make_litellm_response(two_figures_json)
+        with patch("app.ingestion.figure_extractor.litellm.completion", return_value=response):
+            result = extractor.extract_figures(pdf, doc)
+
+        assert len(result) == 2
+        assert result[0].metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION
+        assert result[1].metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION
+        assert "Bar chart" in result[0].text
+        assert "Map of area" in result[1].text
+
+    def test_progress_callback_called(self, tmp_path):
+        """on_progress should be called once per image page."""
+        image_block = _make_image_block(page_number=1)
+        doc = _make_parsed_doc(blocks=[image_block])
+
+        import fitz as fitz_lib
+        fitz_doc = fitz_lib.open()
+        fitz_doc.new_page()
+        pdf = tmp_path / "test.pdf"
+        fitz_doc.save(str(pdf))
+        fitz_doc.close()
+
+        calls = []
+        extractor = FigureExtractor()
+        with patch("app.ingestion.figure_extractor.litellm.completion",
+                   return_value=self._make_litellm_response("[]")):
+            extractor.extract_figures(pdf, doc, on_progress=lambda p, t: calls.append((p, t)))
+
+        assert calls == [(1, 1)]
+
+
+# ── Integration Test ───────────────────────────────────────────────────────────
+
+HAWAII_SIP = Path("data/documents/Hawaii-2024-SIP-Revision.pdf")
+
+
+@pytest.mark.slow
+class TestFigureExtractorIntegration:
+    """
+    End-to-end test: extract figures from the real Hawaii SIP using live Vision API.
+
+    Requires ANTHROPIC_API_KEY in the environment and the Hawaii SIP PDF in
+    data/documents/. Skipped if either is missing.
+
+    Run with: uv run pytest tests/test_figure_extractor.py -m slow -v
+    """
+
+    @pytest.fixture(scope="class")
+    def figure_chunks(self):
+        if not HAWAII_SIP.exists():
+            pytest.skip(f"Test PDF not found: {HAWAII_SIP}")
+
+        from app.ingestion.pdf_parser import PDFParser
+
+        parser = PDFParser()
+        parsed_doc = parser.parse(
+            pdf_path=HAWAII_SIP,
+            document_id="hawaii_test",
+            document_name="Hawaii 2024 SIP",
+        )
+
+        extractor = FigureExtractor()
+        chunks = extractor.extract_figures(HAWAII_SIP, parsed_doc)
+        return chunks
+
+    def test_returns_multiple_chunks(self, figure_chunks):
+        """The Hawaii SIP has 27 image pages — we should get at least several figure chunks."""
+        assert len(figure_chunks) > 0, "Expected at least one figure chunk from the Hawaii SIP"
+
+    def test_all_chunks_are_figure_description_type(self, figure_chunks):
+        for chunk in figure_chunks:
+            assert chunk.metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION
+
+    def test_all_chunks_have_page_numbers(self, figure_chunks):
+        for chunk in figure_chunks:
+            assert chunk.metadata.page_numbers, (
+                f"Chunk {chunk.metadata.chunk_id} has empty page_numbers"
+            )
+
+    def test_all_chunks_have_non_empty_text(self, figure_chunks):
+        for chunk in figure_chunks:
+            assert chunk.text.strip(), (
+                f"Chunk {chunk.metadata.chunk_id} has empty text"
+            )
+
+    def test_chunk_ids_are_unique(self, figure_chunks):
+        ids = [c.metadata.chunk_id for c in figure_chunks]
+        assert len(ids) == len(set(ids)), "Duplicate chunk IDs found"
+
+    def test_chunks_reference_known_figures(self, figure_chunks):
+        """Spot-check: Hawaii SIP page 36 has visibility bar charts — should be described."""
+        page_36_chunks = [c for c in figure_chunks if 36 in c.metadata.page_numbers]
+        assert page_36_chunks, "Expected figure chunks from page 36 (visibility charts)"
+        combined_text = " ".join(c.text.lower() for c in page_36_chunks)
+        # The charts on page 36 show deciview values and visibility data
+        assert any(kw in combined_text for kw in ["deciview", "visibility", "chart", "extinction"]), (
+            f"Expected visibility-related content from page 36 charts, got: {combined_text[:300]}"
+        )

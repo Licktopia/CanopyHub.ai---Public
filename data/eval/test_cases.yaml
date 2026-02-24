@@ -1,74 +1,133 @@
 # SIP Document Analyzer — Evaluation Test Cases
 #
-# Add test cases here as you validate the system against real queries.
-# Each case can define retrieval checks (fast, no LLM) and/or answer checks
-# (full pipeline, requires LLM). Retrieval checks are the primary signal
-# during development — they run in seconds and tell you whether the right
-# passages are being surfaced before Claude ever sees them.
+# Each test case is a question to run through the full query pipeline.
+# Grades are recorded separately in data/eval/grades.yaml by run_eval.py.
 #
 # ── Schema ───────────────────────────────────────────────────────────────────
 #
-# id:             string — unique identifier (e.g. "tc001")
-# description:    string — what this case is testing
-# query:          string — natural language query
-# document_id:    string | null — restrict search to one document (null = all)
-# n_results:      int — how many chunks to retrieve (default: 10)
-# template_key:   string | null — optional query template key (see TemplateID)
-# template_params: dict — params for the template, e.g. {facility: "AES Hawaii"}
-#
-# Retrieval checks (optional — omit fields or leave as [] to skip):
-#   expected_chunk_ids:  list[str] — chunk IDs that must appear in top-n
-#                        Use the chunk_id from the vector store.
-#   expected_pages:      list[int] — doc page numbers where relevant content
-#                        lives. Any retrieved chunk covering those pages passes.
-#                        Use the printed page number from the document, not PDF
-#                        page offset. E.g. page 3 of the doc = expected_pages: [3]
-#
-# Answer checks (full mode only — omit or leave [] to skip):
-#   expected_answer_contains: list[str] — phrases that must appear in the
-#                        LLM answer (case-insensitive substring match).
-#   expect_answer:       bool — set to false when the correct response is
-#                        "I don't have enough context" (default: true)
-#
-# ── How to find chunk IDs and page numbers ───────────────────────────────────
-#
-# Run the interactive retrieval script to find what the system retrieves:
-#   uv run python scripts/llm_query.py
-#
-# The script prints chunk IDs, doc page numbers, and section titles for every
-# retrieved chunk. Copy the relevant chunk ID or page number into this file.
+# id:               string — unique identifier (e.g. "tc001")
+# description:      string — what this case is testing (internal note)
+# query:            string — the natural language query sent to the pipeline
+# document_id:      string | null — restrict to one document (null = all)
+# n_results:        int — chunks to retrieve (default: 10)
+# template_key:     string | null — optional template ID (see templates.yaml)
+# template_params:  dict — parameter values for the template
 #
 # ── Running the evaluator ────────────────────────────────────────────────────
 #
-#   uv run python -m app.eval.evaluator               # retrieval checks only
-#   uv run python -m app.eval.evaluator --mode=full   # include LLM answers
-#   uv run python -m app.eval.evaluator --id=tc001    # run one case
+#   uv run python scripts/run_eval.py              # run all test cases
+#   uv run python scripts/run_eval.py --id tc001   # run one test case
+#
+# ── Viewing scores ───────────────────────────────────────────────────────────
+#
+#   uv run python scripts/score_eval.py            # summary of all grades
 #
 # ─────────────────────────────────────────────────────────────────────────────
 
-test_cases: []
+test_cases:
 
-# ── Example (uncomment and fill in real values to use) ───────────────────────
-#
-# - id: "tc001"
-#   description: "Find BART determination for AES Hawaii power plant"
-#   query: "What is the BART determination for AES Hawaii?"
-#   document_id: null
-#   n_results: 10
-#   expected_chunk_ids: []
-#   expected_pages: []
-#   expected_answer_contains: ["BART", "AES Hawaii"]
-#   expect_answer: true
-#
-# - id: "tc002"
-#   description: "Four-Factor Analysis template for AES Hawaii"
-#   query: "Summarize the Four-Factor Analysis for AES Hawaii"
-#   document_id: null
-#   n_results: 15
-#   template_key: "four_factor_analysis"
-#   template_params:
-#     facility: "AES Hawaii"
-#   expected_chunk_ids: []
-#   expected_pages: []
-#   expected_answer_contains: ["four factor", "cost effectiveness"]
-#   expect_answer: true
+  # ── BART Determinations ────────────────────────────────────────────────────
+
+  - id: tc001
+    description: "BART determination for AES Hawaii — template"
+    query: "What is the state's BART determination for AES Hawaii?"
+    document_id: null
+    n_results: 15
+    template_key: bart_determination
+    template_params:
+      facility: "AES Hawaii"
+
+  - id: tc002
+    description: "What pollutants were subject to BART at AES Hawaii?"
+    query: "Which pollutants were subject to BART review for AES Hawaii and what were the outcomes?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  - id: tc003
+    description: "What emission limits did the state set for AES Hawaii under BART?"
+    query: "What specific emission limits did the state establish for AES Hawaii as part of the BART determination?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  # ── Four-Factor Analysis ───────────────────────────────────────────────────
+
+  - id: tc004
+    description: "Four-Factor Analysis for AES Hawaii — template"
+    query: "Summarize the Four-Factor Analysis for AES Hawaii"
+    document_id: null
+    n_results: 15
+    template_key: four_factor_analysis
+    template_params:
+      facility: "AES Hawaii"
+
+  - id: tc005
+    description: "Cost effectiveness analysis for AES Hawaii"
+    query: "What did the cost-effectiveness analysis conclude for emission reduction measures at AES Hawaii?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  - id: tc006
+    description: "What emission reduction measures were analyzed for AES Hawaii?"
+    query: "What emission reduction measures did the state analyze for AES Hawaii in the Four-Factor Analysis?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  # ── Reasonable Progress & Visibility ──────────────────────────────────────
+
+  - id: tc007
+    description: "Reasonable progress summary — template"
+    query: "What are the reasonable progress goals for Hawaii's Class I areas?"
+    document_id: null
+    n_results: 15
+    template_key: reasonable_progress
+    template_params: {}
+
+  - id: tc008
+    description: "Deciview values at Haleakala on most impaired days"
+    query: "What were the deciview values at Haleakala National Park on the most impaired days during the 2014-2018 period?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  - id: tc009
+    description: "Deciview values at Hawaii Volcanoes National Park"
+    query: "What were the visibility conditions at Hawaii Volcanoes National Park on the most impaired days?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  - id: tc010
+    description: "Visibility monitoring sites used in the SIP"
+    query: "What visibility monitoring sites does the Hawaii SIP rely on for its analysis?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  # ── Long-Term Strategy & Background ───────────────────────────────────────
+
+  - id: tc011
+    description: "State's long-term strategy for reasonable progress"
+    query: "What is Hawaii's long-term strategy for achieving reasonable progress toward natural visibility conditions?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  - id: tc012
+    description: "Natural and background visibility conditions"
+    query: "What does the SIP say about natural visibility conditions and background visibility at Hawaii's Class I areas?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}

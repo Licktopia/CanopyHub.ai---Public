@@ -21,11 +21,16 @@ interface ViewerState {
    * different page (changing only the fragment does not trigger a reload).
    */
   instanceKey: number
+  /**
+   * First ~8 words of the cited passage, used to highlight the passage start
+   * in the PDF text layer so the user can quickly locate it on the page.
+   */
+  highlightText: string | null
 }
 
 interface PdfViewerContextValue {
   viewerState: ViewerState
-  openViewer: (source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers'>) => void
+  openViewer: (source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type'>) => void
   closeViewer: () => void
 }
 
@@ -38,11 +43,18 @@ export function PdfViewerProvider({ children }: { children: ReactNode }) {
     documentName: null,
     pageNumber: 1,
     instanceKey: 0,
+    highlightText: null,
   })
 
   function openViewer(
-    source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers'>,
+    source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type'>,
   ) {
+    // Only highlight for plain text chunks. Table text is markdown pipe syntax
+    // and figure text is AI-generated — neither will match the PDF text layer.
+    const highlightText = source.chunk_type === 'text'
+      ? (source.text.trim().replace(/\s+/g, ' ').split(' ').slice(0, 8).join(' ') || null)
+      : null
+
     setViewerState((prev) => ({
       isOpen: true,
       documentId: source.document_id,
@@ -50,6 +62,7 @@ export function PdfViewerProvider({ children }: { children: ReactNode }) {
       // page_numbers[0] is the PDF page number; fall back to 1 for safety.
       pageNumber: source.page_numbers[0] ?? 1,
       instanceKey: prev.instanceKey + 1,
+      highlightText,
     }))
   }
 

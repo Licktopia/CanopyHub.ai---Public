@@ -29,7 +29,7 @@ const PAGE_GAP = 12
 
 export function PdfViewer() {
   const { viewerState, closeViewer } = usePdfViewer()
-  const { documentId, documentName, pageNumber, instanceKey } = viewerState
+  const { documentId, documentName, pageNumber, instanceKey, highlightText } = viewerState
 
   const [numPages, setNumPages] = useState(0)
   const [pageInput, setPageInput] = useState(String(pageNumber))
@@ -157,6 +157,51 @@ export function PdfViewer() {
     else setPageInput(String(pageNumber))
   }
 
+  // ── Citation highlight ──────────────────────────────────────────────────────
+
+  /**
+   * Returns a customTextRenderer for the cited page that wraps the first
+   * occurrence of the highlight phrase in a <mark> element. Only applied to
+   * the target page so rendering cost on other pages is zero.
+   *
+   * Two matching cases handle both long and fragmented PDF text items:
+   *   1. The phrase (or its start) appears within a single text item.
+   *   2. The text item is a leading fragment of the phrase (PDF renderers
+   *      sometimes split runs character-by-character or word-by-word).
+   */
+  const textHighlighter = useCallback(
+    ({ str }: { str: string }): string => {
+      if (!highlightText || !str.trim()) return str
+
+      const strLower = str.toLowerCase()
+      const needleLower = highlightText.toLowerCase()
+
+      // Case 1: phrase start is contained within this text item.
+      const searchLen = Math.min(needleLower.length, 30)
+      const idx = strLower.indexOf(needleLower.slice(0, searchLen))
+      if (idx !== -1) {
+        const end = Math.min(str.length, idx + highlightText.length)
+        return (
+          str.slice(0, idx) +
+          `<mark style="background:#fef08a;border-radius:2px;padding:0 1px;">${str.slice(idx, end)}</mark>` +
+          str.slice(end)
+        )
+      }
+
+      // Case 2: this item is a prefix fragment of the phrase (≥3 chars to
+      // avoid single-character false positives).
+      const trimmed = str.trim()
+      if (trimmed.length >= 3 && needleLower.startsWith(trimmed.toLowerCase())) {
+        return `<mark style="background:#fef08a;border-radius:2px;padding:0 1px;">${str}</mark>`
+      }
+
+      return str
+    },
+    // Re-derive whenever a new citation is opened (instanceKey changes).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [instanceKey, highlightText],
+  )
+
   const pageInputNum = parseInt(pageInput, 10) || 1
   const pageWidth = Math.max(0, containerWidth - 32)
   // The total scroll height of all page slots plus padding.
@@ -274,6 +319,11 @@ export function PdfViewer() {
                         width={pageWidth}
                         renderAnnotationLayer={false}
                         renderTextLayer
+                        customTextRenderer={
+                          pageNum === pageNumber && highlightText
+                            ? textHighlighter
+                            : undefined
+                        }
                       />
                     )}
                   </div>

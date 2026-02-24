@@ -520,48 +520,53 @@ SIP documents contain a rich set of named entities beyond just facilities. Extra
 
 #### Tasks:
 
+**First priority — prerequisite for meaningful evaluation:**
+
+1. **Vision pipeline for figure extraction** ✅ **COMPLETE** (`app/ingestion/figure_extractor.py`):
+   - At ingestion time, identify pages containing images and render each as a PNG
+   - Send full-page renders to Claude Haiku Vision with a classify-and-describe prompt
+   - Return one DocumentChunk per data-bearing figure (chart, graph, map, diagram); skip photographs and decorative images
+   - Figure chunks carry `chunk_type=FIGURE_DESCRIPTION`, page number, section title, figure label, and caption
+   - Integrated into `IngestionService` between chunking and embedding; placeholder image chunks from the parser are replaced by vision-generated descriptions
+   - Figure types by legal value: charts/graphs (high — deciview trends, emission rates, cost-effectiveness), maps (medium-high — Class I area locations, source-receptor relationships), technical diagrams (medium), facility photographs (low — skip)
+   - Tested in `tests/test_figure_extractor.py`; integration test in `TestFigureExtractorIntegration` (marked `@pytest.mark.slow`)
+
 **Immediate priorities (Phase 3 → 4 transition):**
 
-1. **Multi-query retrieval**: Modify `QueryService` to accept a list of sub-queries (one per template sub-question), run a separate hybrid retrieval for each, union and deduplicate the resulting chunks, then build a single prompt with the merged context. This dramatically improves coverage for broad template questions — a "Facility Overview" with 4 sub-questions retrieves ~4× more relevant chunks than a single combined query.
+2. **Multi-query retrieval**: Modify `QueryService` to accept a list of sub-queries (one per template sub-question), run a separate hybrid retrieval for each, union and deduplicate the resulting chunks, then build a single prompt with the merged context. This dramatically improves coverage for broad template questions — a "Facility Overview" with 4 sub-questions retrieves ~4× more relevant chunks than a single combined query.
    - New field on `QueryRequest`: `sub_queries: list[str] | None` — if present, retrieval runs once per sub-query; if absent, falls back to single-query behavior (backwards compatible)
    - Deduplication by `chunk_id` before building the prompt
    - Total chunk count cap to avoid exceeding Claude's context window (e.g., max 40 merged chunks)
 
-2. **Template decomposition in frontend**: Display each template sub-question visibly in the UI so the lawyer can see what is being asked and, optionally, run sub-questions individually with separate answer panels. Decomposed view helps lawyers focus on one analytical dimension at a time rather than reading a single long combined answer.
+3. **Template decomposition in frontend**: Display each template sub-question visibly in the UI so the lawyer can see what is being asked and, optionally, run sub-questions individually with separate answer panels. Decomposed view helps lawyers focus on one analytical dimension at a time rather than reading a single long combined answer.
    - Show the sub-question list as labeled sections above the answer
    - "Run all" mode (default): multi-query retrieval, single consolidated answer
    - "Run individually" mode (optional): one query per sub-question, stacked answer panels
 
 **Phase 4 refinement tasks:**
 
-3. **Evaluation suite**:
+4. **Evaluation suite**:
    - Create test cases from sample desired outcomes
    - Measure retrieval precision/recall
    - Measure answer accuracy and citation correctness
    - Track failure modes
-4. **Chunking improvements**:
+5. **Chunking improvements**:
    - Refine chunk boundaries based on observed failures
    - Add overlapping context windows
    - Better table handling
-   - **Figure handling (Phase 4 — vision processing for data-bearing figures)**:
-     - For figures identified as charts, graphs, or maps (as opposed to photographs), send the image to Claude Vision with a prompt instructing it to describe the figure precisely, including specific values, trends, units, and axis labels
-     - The generated text description is treated as a regular chunk: embedded, stored, and retrievable
-     - Chunk metadata: `chunk_type: figure_description`, `page_number`, `figure_caption`
-     - Only add this if evaluation reveals figure content is a meaningful retrieval gap — defer until real failure cases are observed
-     - Figure types by legal value: charts/graphs (high — visibility trends, emission rates, cost-effectiveness), maps (medium-high — Class I area locations, source-receptor relationships), technical diagrams (medium), facility photographs (low — skip)
-5. **Embedding model comparison** (key learning exercise):
+6. **Embedding model comparison** (key learning exercise):
    - Benchmark `BAAI/bge-m3` (your Phase 1 local model) against `voyage-law-2` (legal-specific API model)
    - Use the same test queries and measure retrieval precision/recall for both
    - `voyage-law-2` outperforms general-purpose models by ~6% on legal retrieval benchmarks and has 16K token context — perfect for long legal sections
    - Voyage offers 50M free tokens for `voyage-law-2`, enough to re-embed your test documents
    - Also consider testing `BAAI/bge-large-en-v1.5` and `voyage-3-large` as additional comparison points
    - Document findings — this comparison is valuable portfolio material
-6. **Add reranking layer**:
+7. **Add reranking layer**:
    - Retrieve broadly (top 50 chunks), then use a cross-encoder reranker to re-score and select top 15 for the Claude prompt
    - Options: Voyage `rerank-2.5` (200M free tokens), Cohere `rerank-english-v3.0`, or open-source `BAAI/bge-reranker-v2-m3`
    - Reranking has been shown to reduce LLM hallucinations by ~35% and is particularly impactful for legal documents where precise relevance matters
    - Measure impact: compare answer quality with and without reranking
-7. **Entity extraction and indexing** (enables exhaustive enumeration queries like "list all facilities"):
+8. **Entity extraction and indexing** (enables exhaustive enumeration queries like "list all facilities"):
    - Standard RAG retrieval is not suitable for "list all X" queries — it finds the most relevant chunks, not all chunks containing X
    - Extract all entity types defined in the **Domain Entity Taxonomy** (see Phase 2 domain section) at ingestion time, storing results in both chunk metadata and a document-level entity index
    - **Ingestion-time extraction**: for each chunk, run a Light model call — "Extract all named facilities, Class I areas, locations, pollutants, and agencies from this text. Return as structured JSON." Aggregate into the document entity index.
@@ -570,17 +575,17 @@ SIP documents contain a rich set of named entities beyond just facilities. Extra
      - Pass 2 (per-entity detail): for each entity from Pass 1, run a targeted `QueryRequest` with the name injected into the template (e.g., `BART_DETERMINATION` with `{facility}`)
    - Return results as a structured list: one answer block per entity with its own citations
    - Trigger condition: detect "list all," "enumerate," "every facility," or similar patterns in the query, or add an explicit "Enumerate All" mode in the UI
-8. **Retrieval improvements**:
+9. **Retrieval improvements**:
    - Tune hybrid search weights (semantic vs keyword)
    - Based on model comparison results, select the best embedding model for production
-9. **Prompt refinements**:
+10. **Prompt refinements**:
    - Handle edge cases (ambiguous queries, insufficient context)
    - Add query classification (factual vs argumentative vs comparative)
    - Improve citation formatting
-10. **Multi-document support**:
+11. **Multi-document support**:
    - Query across multiple documents
    - Cross-document comparison
-11. **Evaluation process refinement**:
+12. **Evaluation process refinement**:
    - Replace upfront chunk ID annotation with **retrospective annotation**:
      - Run queries, see results, grade retrieved chunks and answers
      - More tractable than manually hunting through 300-page documents for relevant chunks

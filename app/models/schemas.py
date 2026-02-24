@@ -36,13 +36,14 @@ class DocumentType(str, Enum):
 
 class IngestionJobStatus(str, Enum):
     """Lifecycle states for a background ingestion job."""
-    QUEUED     = "queued"
-    PARSING    = "parsing"
-    CHUNKING   = "chunking"
-    EMBEDDING  = "embedding"
-    STORING    = "storing"
-    COMPLETE   = "complete"
-    ERROR      = "error"
+    QUEUED              = "queued"
+    PARSING             = "parsing"
+    CHUNKING            = "chunking"
+    EXTRACTING_FIGURES  = "extracting_figures"
+    EMBEDDING           = "embedding"
+    STORING             = "storing"
+    COMPLETE            = "complete"
+    ERROR               = "error"
 
 
 class ChunkType(str, Enum):

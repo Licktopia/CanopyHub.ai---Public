@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 # The lawyer-editable role description and rules live here.
 # Edit this file to change how Claude approaches SIP document analysis.
 # Restart the server to pick up changes.
-_SYSTEM_PROMPT_PATH = Path(__file__).parent.parent.parent / "data" / "domain" / "system_prompt.txt"
+_SYSTEM_PROMPT_PATH = Path(__file__).parent.parent.parent / "data" / "prompts" / "system_prompt.txt"
 
 # Module-level cache — loaded once at first call, reused on every query.
 _system_prompt_base: str | None = None
@@ -47,7 +47,7 @@ _system_prompt_base: str | None = None
 
 def _load_system_prompt() -> str:
     """
-    Load the system prompt base text from data/domain/system_prompt.txt.
+    Load the system prompt base text from data/prompts/system_prompt.txt.
 
     Cached at module level after first load so file I/O happens once per
     server process (same pattern as domain_context._load_glossary).
@@ -63,7 +63,7 @@ def _load_system_prompt() -> str:
     if not _SYSTEM_PROMPT_PATH.exists():
         raise RuntimeError(
             f"System prompt file not found: {_SYSTEM_PROMPT_PATH}\n"
-            "Expected at data/domain/system_prompt.txt relative to the project root."
+            "Expected at data/prompts/system_prompt.txt relative to the project root."
         )
 
     _system_prompt_base = _SYSTEM_PROMPT_PATH.read_text(encoding="utf-8").strip()

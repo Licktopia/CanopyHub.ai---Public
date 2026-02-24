@@ -3,12 +3,160 @@
  *
  * Displays: document name, page number(s), section title, chunk type badge,
  * and the quoted source text (truncated with "Show more" toggle).
+ *
+ * Table chunks render as a proper <table> instead of raw markdown pipe syntax.
  */
 import { useState } from 'react'
 import type { SourceChunk } from '@/types/api'
 import { usePdfViewer } from '@/context/PdfViewerContext'
 
 const PREVIEW_LENGTH = 280
+
+const TableIcon = () => (
+  <svg className="mr-1 h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="currentColor">
+    <path d="M0 2a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H2a2 2 0 01-2-2V2zm2-1a1 1 0 00-1 1v3h4V1H2zm4 0v4h4V1H6zm5 0v4h3V2a1 1 0 00-1-1h-2zM1 6v3h4V6H1zm4 4H1v3a1 1 0 001 1h3v-4zm1 0v4h4v-4H6zm5 4h2a1 1 0 001-1v-3h-3v4zm3-5V6h-3v3h3zm-9 0V6H6v3H6z"/>
+  </svg>
+)
+
+const FigureIcon = () => (
+  <svg className="mr-1 h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="currentColor">
+    <path d="M6.002 5.5a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z"/>
+    <path d="M2.002 1a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V3a2 2 0 00-2-2h-12zm12 1a1 1 0 011 1v6.5l-3.777-1.947a.5.5 0 00-.577.093l-3.71 3.71-2.66-1.772a.5.5 0 00-.63.062L1.002 12V3a1 1 0 011-1h12z"/>
+  </svg>
+)
+
+// ── Markdown table rendering ──────────────────────────────────────────────────
+
+interface ParsedTable {
+  caption: string | null
+  headers: string[]
+  rows: string[][]
+}
+
+function parseMarkdownTable(text: string): ParsedTable | null {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('|') && l.endsWith('|'))
+
+  if (lines.length < 2) return null
+
+  const parseRow = (line: string): string[] =>
+    line.split('|').slice(1, -1).map((c) => c.trim())
+
+  // Identify the separator row (cells like ---, :---:, etc.)
+  const sepIdx = lines.findIndex((l) => parseRow(l).every((c) => /^:?-+:?$/.test(c)))
+  if (sepIdx < 1) return null
+
+  const rawHeaders = parseRow(lines[0])
+  const rawRows = lines.slice(sepIdx + 1).map(parseRow)
+
+  // pdfplumber always uses the first PDF table row as the markdown header row.
+  // For tables with a title row (merged across all columns), this means the
+  // markdown "header" contains only the table title, and the real column labels
+  // are in the first data row. Detect this by counting non-empty cells.
+  //
+  // We also handle the merged-cell column-offset problem: empty padding columns
+  // push header text and data text into different column positions. The fix is
+  // to extract non-empty cells from each row in order, ignoring blank columns.
+  const countNonEmpty = (row: string[]) => row.filter((c) => c.length > 0).length
+
+  // Find the effective column count: the most common non-empty-cell count
+  // across all rows. This is the true number of semantic columns.
+  const freq: Record<number, number> = {}
+  for (const row of [rawHeaders, ...rawRows]) {
+    const n = countNonEmpty(row)
+    if (n > 0) freq[n] = (freq[n] ?? 0) + 1
+  }
+  const effectiveCols = parseInt(
+    Object.entries(freq).sort((a, b) => Number(b[1]) - Number(a[1]))[0]?.[0] ?? '2',
+  )
+
+  // Extract exactly `effectiveCols` cells from a row by pulling non-empty
+  // cells in document order and padding with '' if fewer are found.
+  const extract = (row: string[]): string[] => {
+    const cells = row.filter((c) => c.length > 0).slice(0, effectiveCols)
+    while (cells.length < effectiveCols) cells.push('')
+    return cells
+  }
+
+  const headerCells = extract(rawHeaders)
+  const headerNonEmpty = countNonEmpty(headerCells)
+
+  // If the markdown header row has only one non-empty cell it is a table title,
+  // not column labels. Promote the first data row to be the actual <thead> and
+  // surface the title as a visible caption above the table.
+  let caption: string | null = null
+  let headers: string[]
+  let rows: string[][]
+
+  if (headerNonEmpty <= 1 && rawRows.length > 1) {
+    caption = headerCells.find((c) => c.length > 0) ?? null
+    headers = extract(rawRows[0])
+    rows = rawRows.slice(1).map(extract)
+  } else {
+    headers = headerCells
+    rows = rawRows.map(extract)
+  }
+
+  if (rows.length === 0) return null
+
+  return { caption, headers, rows }
+}
+
+function TableDisplay({ text }: { text: string }) {
+  const parsed = parseMarkdownTable(text)
+
+  // If parsing fails, fall back to a scrollable preformatted block.
+  if (!parsed) {
+    return (
+      <pre className="overflow-x-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600">
+        {text}
+      </pre>
+    )
+  }
+
+  const { caption, headers, rows } = parsed
+  const hasHeaders = headers.some((h) => h.length > 0)
+
+  return (
+    <div className="overflow-x-auto rounded border border-slate-200">
+      {caption && (
+        <div className="border-b border-slate-200 bg-slate-100 px-2 py-1.5 text-xs font-semibold text-slate-600">
+          {caption}
+        </div>
+      )}
+      <table className="w-full border-collapse text-xs">
+        {hasHeaders && (
+          <thead>
+            <tr className="bg-slate-50">
+              {headers.map((h, i) => (
+                <th
+                  key={i}
+                  style={{ textAlign: 'left' }}
+                  className="border-b border-slate-200 px-2 py-1.5 font-semibold text-slate-700"
+                >
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {rows.map((row, ri) => (
+            <tr key={ri} className="even:bg-slate-50/50">
+              {row.map((cell, ci) => (
+                <td key={ci} className="border-b border-slate-100 px-2 py-1 text-slate-600 last:border-b-0">
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
 
 interface SourceCardProps {
   source: SourceChunk
@@ -18,7 +166,10 @@ interface SourceCardProps {
 export function SourceCard({ source, index }: SourceCardProps) {
   const [expanded, setExpanded] = useState(false)
   const { openViewer } = usePdfViewer()
-  const isLong = source.text.length > PREVIEW_LENGTH
+
+  const isTable = source.chunk_type === 'table'
+  // Tables are always shown in full — truncating mid-table is not useful.
+  const isLong = !isTable && source.text.length > PREVIEW_LENGTH
   const displayText = expanded || !isLong ? source.text : source.text.slice(0, PREVIEW_LENGTH) + '…'
 
   const pageLabel = `p. ${source.page_numbers.join('–')}`
@@ -36,9 +187,14 @@ export function SourceCard({ source, index }: SourceCardProps) {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {source.chunk_type === 'table' && (
-            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700">
-              TABLE
+          {isTable && (
+            <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700">
+              <TableIcon />TABLE
+            </span>
+          )}
+          {source.chunk_type === 'figure_description' && (
+            <span className="inline-flex items-center rounded bg-purple-100 px-1.5 py-0.5 text-xs font-medium text-purple-700">
+              <FigureIcon />FIGURE
             </span>
           )}
           <button
@@ -51,10 +207,19 @@ export function SourceCard({ source, index }: SourceCardProps) {
         </div>
       </div>
 
-      {/* Quoted text */}
-      <blockquote className="border-l-2 border-slate-200 pl-3 text-xs leading-relaxed text-slate-600 italic">
-        {displayText}
-      </blockquote>
+      {/* Quoted text — tables render as HTML table, prose as blockquote */}
+      {isTable ? (
+        <TableDisplay text={source.text} />
+      ) : (
+        <>
+          <blockquote className="border-l-2 border-slate-200 pl-3 text-xs leading-relaxed text-slate-600 italic">
+            {displayText}
+          </blockquote>
+          {source.chunk_type === 'figure_description' && (
+            <p className="mt-1 text-xs text-slate-400">AI-generated description — verify against the figure in the PDF.</p>
+          )}
+        </>
+      )}
 
       {isLong && (
         <button

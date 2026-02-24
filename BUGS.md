@@ -108,3 +108,27 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 - Wrapped the token iteration loop in `stream_query()` with `try/except Exception`. On error, yields `data: {"type": "error", "message": "..."}` SSE event and returns early.
 - Added `SseErrorEvent` type to `frontend/src/types/api.ts`.
 - Wired `error` event to the existing `onError` callback in `frontend/src/api/streaming.ts` — the frontend already handles `onError` by marking the message as failed and stopping the spinner.
+
+---
+
+## BUG-008 — App startup fails due to torch CVE-2025-32434 safety check
+**Status:** Fixed
+**Discovered:** Phase 3 — running `uv run uvicorn app.main:app --reload --port 8000`
+
+**Symptom:** Application startup crashed with `ValueError: Due to a serious vulnerability issue in torch.load, even with weights_only=True, we now require users to upgrade torch to at least v2.6`.
+
+**Root cause:** `pyproject.toml` capped torch at `<2.5.0` to preserve Intel Mac (x86_64) compatibility, leaving torch at 2.4.1. Newer versions of `transformers`/`sentence-transformers` added a runtime safety check that raises on torch < 2.6 due to CVE-2025-32434.
+
+**Fix (`pyproject.toml`):** Changed torch constraint from `>=2.0.0,<2.5.0` to `>=2.6.0`. The Intel Mac cap was irrelevant on this Apple Silicon (aarch64) machine; torch 2.5+ never dropped aarch64 support. Upgraded to torch 2.10.0 via `uv sync`.
+
+---
+
+## BUG-009 — Test mock `fake_embed` rejects `on_batch_progress` keyword argument
+**Status:** Fixed
+**Discovered:** Phase 4 figure extraction implementation — unit tests failed when adding `FigureExtractor` integration.
+
+**Symptom:** `TestIngestionService` unit tests raised `TypeError: fake_embed() got an unexpected keyword argument 'on_batch_progress'` even though the production code was correct.
+
+**Root cause:** The `mock_embedder` fixture defined `fake_embed(chunks)` with only a positional argument. `IngestionService.ingest_document()` calls `embed_chunks(all_chunks, on_batch_progress=<lambda>)` with a keyword argument for progress reporting. The mock's `side_effect` function did not accept `**kwargs`, so it raised on the first call.
+
+**Fix (`tests/test_ingestion_service.py`):** Changed `fake_embed(chunks)` to `fake_embed(chunks, **kwargs)` so the mock accepts and ignores the progress callback, matching the real embedder's signature.
