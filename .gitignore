@@ -20,6 +20,8 @@ data/chroma/*
 !data/documents/.gitkeep
 !data/chroma/.gitkeep
 tests/test_documents/*
+!tests/test_documents/.gitkeep
+!tests/test_documents/hawaii*
 
 # IDE
 .idea/
