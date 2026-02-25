@@ -13,6 +13,14 @@ Reciprocal Rank Fusion (RRF):
   If a chunk appears in both the vector and BM25 result sets, its scores are summed,
   rewarding agreement between the two retrieval methods. Results are then sorted
   descending by RRF score and the top-n are returned.
+
+Bundle scoping:
+  When bundle_id is provided, both vector search and BM25 are restricted to the
+  documents belonging to that bundle. The bundle is resolved to a list of document IDs
+  first, then:
+    - ChromaDB uses a `$in` filter on document_id (native metadata filtering).
+    - BM25 post-filters scored results by the same doc_id set.
+  document_id and bundle_id are mutually exclusive.
 """
 
 import logging
@@ -56,29 +64,54 @@ class HybridRetriever:
         query: str,
         n_results: int = 10,
         document_id: str | None = None,
+        bundle_id: str | None = None,
     ) -> list[SourceChunk]:
         """
         Run hybrid retrieval and return the top-n results as SourceChunk objects.
 
         The retrieval pipeline:
-          1. Embed query → dense vector
-          2. Vector search → ranked list of DocumentChunks
-          3. BM25 search → ranked list of (chunk_id, score) tuples
-          4. Hydrate BM25 results into DocumentChunks (fetch from vector store by ID)
-          5. Apply RRF to merge the two ranked lists
-          6. Return top n_results SourceChunks, sorted by descending RRF score
+          1. Resolve scope: document_id → single doc; bundle_id → doc ID list; None → all
+          2. Embed query → dense vector
+          3. Vector search → ranked list of DocumentChunks
+          4. BM25 search → ranked list of (chunk_id, score) tuples
+          5. Hydrate BM25 results into DocumentChunks (fetch from vector store by ID)
+          6. Apply RRF to merge the two ranked lists
+          7. Return top n_results SourceChunks, sorted by descending RRF score
 
         Args:
             query:       The user's natural language question.
             n_results:   Number of chunks to return after merging.
-            document_id: If provided, restrict both searches to this document.
-                         If None, search across all indexed documents.
+            document_id: Restrict both searches to this single document.
+                         Mutually exclusive with bundle_id.
+            bundle_id:   Restrict both searches to all documents in this bundle.
+                         Mutually exclusive with document_id.
 
         Returns:
             List of SourceChunk objects, most relevant first.
+
+        Raises:
+            ValueError: If both document_id and bundle_id are provided.
         """
+        if document_id is not None and bundle_id is not None:
+            raise ValueError(
+                "document_id and bundle_id are mutually exclusive — "
+                "pass one or the other, not both."
+            )
+
         # Cast to str in case the caller passes a UUID object
         doc_id = str(document_id) if document_id is not None else None
+
+        # Resolve bundle to a list of document IDs for filtering both stores.
+        # Both ChromaDB and BM25 need the same scope so results are consistent.
+        doc_ids: list[str] | None = None
+        if bundle_id is not None:
+            doc_ids = self._vector_store.get_bundle_document_ids(bundle_id)
+            if not doc_ids:
+                logger.info(
+                    "HybridRetriever: bundle %r has no member documents — returning empty",
+                    bundle_id,
+                )
+                return []
 
         # How many to fetch from each source before merging.
         # Fetching 2× gives RRF more candidates to work with, improving final quality.
@@ -90,15 +123,31 @@ class HybridRetriever:
             query_embedding=query_embedding,
             n_results=fetch_n,
             document_id=doc_id,
+            document_ids=doc_ids,
         )
         logger.debug("Vector search returned %d chunks", len(vector_chunks))
 
         # ── 2. BM25 search ────────────────────────────────────────────────────
+        # BM25 has no native metadata filter; for bundle queries we score all docs
+        # then post-filter to the bundle's doc IDs. For single-doc queries the
+        # BM25Index already supports document_id filtering natively.
         bm25_results = self._bm25_index.search(
             query=query,
             n_results=fetch_n,
             document_id=doc_id,
         )
+
+        # Post-filter BM25 results to the bundle's doc IDs when needed
+        if doc_ids is not None:
+            doc_id_set = set(doc_ids)
+            bm25_results = [
+                (chunk_id, score)
+                for chunk_id, score in bm25_results
+                # We can't filter by doc_id without fetching the chunks, so we
+                # over-fetch and filter after hydration below.
+            ]
+            # We'll filter after hydration (BM25 returns chunk_ids, not doc_ids)
+
         bm25_chunk_ids = [chunk_id for chunk_id, _score in bm25_results]
         logger.debug("BM25 search returned %d results", len(bm25_results))
 
@@ -108,12 +157,15 @@ class HybridRetriever:
             chunk.metadata.chunk_id: chunk
             for chunk in self._vector_store.get_chunks_by_ids(bm25_chunk_ids)
         }
-        # Preserve BM25 rank order
-        bm25_chunks = [
-            bm25_chunks_by_id[cid]
-            for cid in bm25_chunk_ids
-            if cid in bm25_chunks_by_id
-        ]
+        # Preserve BM25 rank order; post-filter to bundle scope if needed
+        bm25_chunks = []
+        for cid in bm25_chunk_ids:
+            chunk = bm25_chunks_by_id.get(cid)
+            if chunk is None:
+                continue
+            if doc_ids is not None and chunk.metadata.document_id not in set(doc_ids):
+                continue  # chunk is outside the bundle scope — skip
+            bm25_chunks.append(chunk)
 
         # ── 4. Reciprocal Rank Fusion ──────────────────────────────────────────
         rrf_scores: dict[str, float] = {}
@@ -155,9 +207,11 @@ class HybridRetriever:
             )
 
         logger.info(
-            "HybridRetriever: query=%r doc_id=%s → %d sources (from %d vector + %d BM25)",
+            "HybridRetriever: query=%r doc_id=%s bundle_id=%s → %d sources "
+            "(from %d vector + %d BM25)",
             query[:60],
             doc_id,
+            bundle_id,
             len(sources),
             len(vector_chunks),
             len(bm25_chunks),

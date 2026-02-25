@@ -123,6 +123,34 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-010 — Bundle assignment silently fails to update UI
+**Status:** Fixed
+**Discovered:** Phase 3 — manual testing of BundleManager modal
+
+**Symptom:** Clicking "Assign to Bundle" appeared to do nothing — the document remained in the unassigned dropdown and the bundle count did not change. After a full browser refresh the assignment was visible, confirming the backend had updated correctly.
+
+**Root cause:** `useDocuments.assignToBundle` called `assignDocumentToBundle` (PUT), then immediately called `listDocuments()` and `listBundles()` to refresh state. If either refetch threw (e.g. a transient network error), the error propagated up through `onAssignToBundle` → `handleAssign` → `void handleAssign()` where `void` silently discarded it. The state was never updated even though the PUT had already succeeded.
+
+**Fix (`frontend/src/hooks/useDocuments.ts`):** Apply the `DocumentRecord` returned by the PUT immediately via `setDocuments(prev => prev.map(...))` so the UI always reflects the change. The subsequent refetch is wrapped in a try-catch and treated as best-effort. Same pattern applied to `removeFromBundle`.
+
+**Fix (`frontend/src/components/documents/BundleManager.tsx`):** Added error state to `handleAssign`; errors are now caught and displayed below the Assign button instead of being swallowed by `void`.
+
+---
+
+## BUG-011 — `[Excerpt N, Pages X-Y]` citations rendered as raw text instead of clickable badges
+**Status:** Fixed
+**Discovered:** Phase 3 — manual testing of query responses
+
+**Symptom:** Many citation markers in LLM answers appeared as plain text (e.g. `[Excerpt 3, Pages 76-77]`) instead of being converted to clickable inline badges that open the PDF viewer.
+
+**Root cause:** Two conflicting citation rules in `data/prompts/system_prompt.txt` — Rule 4 said use `[Page X] "quoted text"` for all citations, while Rule 7 said use `[Excerpt N]`. Claude combined them into hybrid citations like `[Excerpt 3, Pages 76-77]`. The frontend regex `/\[Excerpt\s+(\d+)\]/` required `]` immediately after the digits, so it failed to match the extended format.
+
+**Fix (`data/prompts/system_prompt.txt`):** Removed all citation formats except `[Excerpt N]`. Rule 5 now explicitly states: write `[Excerpt N]` only — no `[Page X]`, no `[Excerpt N, Pages X-Y]`, no other variations. The `[Page X] "quoted text"` format was initially preserved for verbatim quotes but removed in a follow-up fix when it too appeared as raw text (a bare page number without document context is not navigable anyway — the page info is already embedded in the excerpt badge label).
+
+**Fix (`frontend/src/components/conversation/MessageBubble.tsx`):** Updated regex from `/\[Excerpt\s+(\d+)\]/gi` to `/\[Excerpt\s+(\d+)[^\]]*\]/gi` so any variation Claude produces is still converted to a clickable badge.
+
+---
+
 ## BUG-009 — Test mock `fake_embed` rejects `on_batch_progress` keyword argument
 **Status:** Fixed
 **Discovered:** Phase 4 figure extraction implementation — unit tests failed when adding `FigureExtractor` integration.

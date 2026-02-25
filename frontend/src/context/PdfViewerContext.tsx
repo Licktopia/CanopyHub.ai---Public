@@ -51,8 +51,9 @@ export function PdfViewerProvider({ children }: { children: ReactNode }) {
   ) {
     // Only highlight for plain text chunks. Table text is markdown pipe syntax
     // and figure text is AI-generated — neither will match the PDF text layer.
+    // Pass the full chunk text so the viewer can highlight the entire passage.
     const highlightText = source.chunk_type === 'text'
-      ? (source.text.trim().replace(/\s+/g, ' ').split(' ').slice(0, 8).join(' ') || null)
+      ? (source.text.trim().replace(/\s+/g, ' ') || null)
       : null
 
     setViewerState((prev) => ({

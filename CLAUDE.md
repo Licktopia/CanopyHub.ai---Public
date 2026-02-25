@@ -102,6 +102,34 @@ tests/                   # pytest tests
 - This design allows easy A/B comparison of models on the same data
 - See `PROJECT_PLAN.md` "Embedding Model Strategy" section for full details and model comparison table
 
+### Document Bundle Model
+A **bundle** is a named group of related PDFs that together constitute a single logical filing. SIP submissions routinely consist of a main document plus 20+ appendices, each delivered as a separate PDF. EPA actions (proposals, final rules, RTCs) are related documents from the same proceeding. Bundles let the lawyer query all of these together as a unit.
+
+**Key concepts:**
+- **Bundle** — a named container (`bundle_id`, `title`, `created_at`)
+- **Master document** — one document per bundle is designated master; it holds the single table of contents (which may reference the other PDFs as appendices) and the single glossary of abbreviations that applies to the whole filing. All other documents in the bundle inherit abbreviations from the master.
+- **Role** — free-text label describing a document's place in the filing (e.g., `"main"`, `"Appendix A — Emissions Inventory"`, `"EPA Proposal"`, `"supporting"`). Not an enum — lawyers choose their own descriptive labels.
+- **Standalone documents** — a document with no bundle assignment (`bundle_id=None`) remains fully queryable on its own.
+
+**Query scoping (three levels):**
+| Scope | How |
+|-------|-----|
+| Single document | `document_id=X` |
+| Entire bundle | `bundle_id=Y` |
+| All documents / cross-bundle | no filter |
+
+**Storage:**
+- `bundle_registry.json` alongside `document_registry.json` — tracks bundle metadata
+- `bundle_id` stored in every chunk's ChromaDB metadata — bundle-scoped vector search filters at the DB level (no two-step lookup)
+- Abbreviations for a bundle query come exclusively from the master document's glossary
+
+**Design rules:**
+- Every bundle must have exactly one master document
+- A document belongs to at most one bundle at a time
+- The table of contents lives only in the master document; appendices may or may not be listed there
+- The master document's abbreviations section applies to all documents in the bundle
+- See `PROJECT_PLAN.md` "Document Bundle Model" section for the full data model
+
 ## Environment Setup
 
 ```bash

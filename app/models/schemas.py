@@ -16,11 +16,20 @@ Data flow:
 """
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 
-# ── Enums ─────────────────────────────────────────────────────────────────────
+# ── Enums / Literals ──────────────────────────────────────────────────────────
+
+#: Structural position of a document within a bundle.
+#: - master:     The SIP itself. Exactly one per bundle. Holds the TOC and
+#:               the only abbreviation glossary that applies to the whole bundle.
+#: - appendix:   Separate appendix PDFs (listed in master's TOC).
+#: - supporting: EPA proposals, RTCs, technical memos — not in TOC.
+BundleRole = Literal["master", "appendix", "supporting"]
+
 
 class DocumentType(str, Enum):
     """
@@ -188,6 +197,15 @@ class DocumentRecord(BaseModel):
     document_type: DocumentType
     page_count: int
     chunk_count: int
+    # Bundle membership — None when the document is standalone.
+    bundle_id: str | None = None
+    bundle_role: BundleRole | None = None
+    # Free-text label for this document's place in the bundle,
+    # e.g. "Appendix A — Emissions Inventory" or "EPA Proposal".
+    role: str | None = None
+    # Longer description injected into the system prompt as LLM context.
+    # Only meaningful for supporting documents.
+    description: str | None = None
 
 
 class ErrorResponse(BaseModel):
@@ -252,6 +270,7 @@ class QueryRequest(BaseModel):
     """Incoming query from the user."""
     query: str
     document_id: str | None = None      # None = search across all documents
+    bundle_id: str | None = None        # Scope query to a bundle (mutually exclusive with document_id)
     template_key: str | None = None     # Optional pre-built template name (see TemplateID)
     template_params: dict[str, str] = Field(default_factory=dict)
     # Placeholder values for the selected template (e.g. {"facility": "AES Hawaii"}).
@@ -267,3 +286,52 @@ class QueryResponse(BaseModel):
     model: str
     query: str
     document_id: str | None
+    bundle_id: str | None = None
+
+
+# ── Bundle Schemas ────────────────────────────────────────────────────────────
+
+class BundleDocumentEntry(BaseModel):
+    """
+    One document's membership record within a bundle.
+    Embedded in BundleRecord.documents for the listing endpoint.
+    """
+    document_id: str
+    filename: str
+    bundle_role: BundleRole
+    # Free-text label, e.g. "Appendix A — Emissions Inventory", "EPA Proposal"
+    role: str | None = None
+    # Longer description injected into the system prompt so Claude knows what
+    # role this document plays in the filing (only for supporting documents).
+    description: str | None = None
+
+
+class BundleRecord(BaseModel):
+    """
+    A named bundle grouping one or more related documents.
+    Returned by the bundle listing and creation endpoints.
+    """
+    bundle_id: str
+    title: str
+    created_at: str                         # ISO-8601 timestamp string
+    master_document_id: str | None = None   # The document with bundle_role == "master"
+    documents: list[BundleDocumentEntry] = Field(default_factory=list)
+
+
+class CreateBundleRequest(BaseModel):
+    """Request body for POST /api/bundles."""
+    title: str
+
+
+class AssignDocumentRequest(BaseModel):
+    """
+    Request body for PUT /api/documents/{document_id}/bundle.
+
+    Assigns (or reassigns) a document to a bundle with a specified structural role.
+    """
+    bundle_id: str
+    bundle_role: BundleRole
+    # Free-text label for this document's place in the bundle.
+    role: str | None = None
+    # Longer description for supporting documents (injected into system prompt).
+    description: str | None = None

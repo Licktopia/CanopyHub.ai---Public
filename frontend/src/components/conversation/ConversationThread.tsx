@@ -4,7 +4,8 @@
  * Scroll behaviour:
  *   - When a NEW message is added (count increases), scroll so the top of
  *     the new message is visible — streaming text flows down into view.
- *   - While only content changes (streaming tokens), leave the viewport alone.
+ *   - While only content changes (streaming tokens), leave the viewport alone
+ *     so the user can read at their own pace.
  */
 import { useEffect, useRef } from 'react'
 import type { Message } from '@/hooks/useConversation'
@@ -17,10 +18,7 @@ interface ConversationThreadProps {
 
 export function ConversationThread({ messages, onClear }: ConversationThreadProps) {
   const lastMessageRef = useRef<HTMLDivElement>(null)
-  const bottomRef = useRef<HTMLDivElement>(null)
   const prevCountRef = useRef(0)
-
-  const isStreaming = messages[messages.length - 1]?.isStreaming ?? false
 
   // When a new message pair is added, scroll so the top of the new assistant
   // response is visible — the user reads from the beginning.
@@ -30,13 +28,6 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
       prevCountRef.current = messages.length
     }
   }, [messages])
-
-  // While the answer is streaming, keep the bottom of the content in view so
-  // the user doesn't have to manually scroll as new tokens arrive.
-  useEffect(() => {
-    if (!isStreaming) return
-    bottomRef.current?.scrollIntoView({ behavior: 'instant', block: 'end' })
-  }, [messages, isStreaming])
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -82,7 +73,6 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
               <MessageBubble message={message} />
             </div>
           ))}
-          <div ref={bottomRef} />
         </div>
       )}
     </div>

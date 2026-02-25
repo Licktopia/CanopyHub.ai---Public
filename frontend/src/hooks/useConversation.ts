@@ -36,6 +36,7 @@ export interface Message {
   error?: string
   templateKey?: string
   documentId?: string | null
+  bundleId?: string | null
   timestamp: Date
 }
 
@@ -47,6 +48,7 @@ export interface UseConversation {
     templateKey?: string,
     templateParams?: Record<string, string>,
     documentId?: string | null,
+    bundleId?: string | null,
   ) => void
   clearConversation: () => void
 }
@@ -89,6 +91,7 @@ export function useConversation(): UseConversation {
       templateKey?: string,
       templateParams?: Record<string, string>,
       documentId?: string | null,
+      bundleId?: string | null,
     ) => {
       // Cancel any in-flight request
       abortRef.current?.abort()
@@ -105,6 +108,7 @@ export function useConversation(): UseConversation {
         query: queryText,
         templateKey,
         documentId,
+        bundleId,
         timestamp: new Date(),
       }
 
@@ -127,6 +131,7 @@ export function useConversation(): UseConversation {
           template_key: templateKey ?? null,
           template_params: templateParams ?? {},
           document_id: documentId ?? null,
+          bundle_id: bundleId ?? null,
         },
         {
           onSources(sources) {

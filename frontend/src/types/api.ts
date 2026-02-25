@@ -14,6 +14,43 @@ export type DocumentType =
 
 export type ChunkType = 'text' | 'table' | 'table_description' | 'figure_description'
 
+/** Structural position of a document within a bundle. */
+export type BundleRole = 'master' | 'appendix' | 'supporting'
+
+// ── Bundle Records ────────────────────────────────────────────────────────────
+
+/** One document's membership entry within a bundle. */
+export interface BundleDocumentEntry {
+  document_id: string
+  filename: string
+  bundle_role: BundleRole
+  /** Free-text label e.g. "Appendix A — Emissions Inventory", "EPA Proposal" */
+  role: string | null
+  /** Longer description for supporting documents — injected into system prompt. */
+  description: string | null
+}
+
+/** A named group of related documents that form one logical filing. */
+export interface BundleRecord {
+  bundle_id: string
+  title: string
+  created_at: string  // ISO-8601
+  /** document_id of the master document, or null if none designated. */
+  master_document_id: string | null
+  documents: BundleDocumentEntry[]
+}
+
+export interface CreateBundleRequest {
+  title: string
+}
+
+export interface AssignDocumentRequest {
+  bundle_id: string
+  bundle_role: BundleRole
+  role?: string | null
+  description?: string | null
+}
+
 // ── Document Records ─────────────────────────────────────────────────────────
 
 export interface DocumentRecord {
@@ -22,6 +59,11 @@ export interface DocumentRecord {
   document_type: DocumentType
   page_count: number
   chunk_count: number
+  // Bundle membership — null when standalone
+  bundle_id?: string | null
+  bundle_role?: BundleRole | null
+  role?: string | null
+  description?: string | null
 }
 
 export interface UploadAcceptedResponse {
@@ -51,6 +93,17 @@ export interface IngestionJob {
   error: string | null
 }
 
+// ── Query scope ──────────────────────────────────────────────────────────────
+
+/**
+ * Discriminated union for scoping a query.
+ * null (not this type) = no scope selected yet (show prompt in QueryBar).
+ */
+export type QueryScope =
+  | { type: 'all' }
+  | { type: 'bundle'; bundle_id: string }
+  | { type: 'document'; document_id: string }
+
 // ── Query ────────────────────────────────────────────────────────────────────
 
 export interface SourceChunk {
@@ -67,6 +120,7 @@ export interface SourceChunk {
 export interface QueryRequest {
   query: string
   document_id?: string | null
+  bundle_id?: string | null
   template_key?: string | null
   template_params?: Record<string, string>
   n_results?: number
@@ -78,6 +132,7 @@ export interface QueryResponse {
   model: string
   query: string
   document_id: string | null
+  bundle_id: string | null
 }
 
 // ── SSE Event payloads ────────────────────────────────────────────────────────

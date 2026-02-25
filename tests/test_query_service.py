@@ -132,6 +132,7 @@ class TestQuery:
             query="BART limits?",
             n_results=15,
             document_id="doc-abc",
+            bundle_id=None,
         )
 
     def test_vector_store_called_with_retrieved_doc_ids(self):
@@ -280,6 +281,7 @@ class TestStreamQuery:
             query="test",
             n_results=20,
             document_id="doc-1",
+            bundle_id=None,
         )
 
     def test_sse_data_is_valid_json(self):

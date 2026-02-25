@@ -41,7 +41,7 @@ logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
 # ──────────────────────────────────────────────────────────────────────────────
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import documents_api, queries_api
+from app.api import bundles_api, documents_api, queries_api
 from app.db.bm25_index import BM25Index
 from app.db.vector_store import ChromaVectorStore
 from app.ingestion.embedder import get_embedder
@@ -113,12 +113,13 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type"],
 )
 
 app.include_router(documents_api.router, prefix="/api")
 app.include_router(queries_api.router, prefix="/api")
+app.include_router(bundles_api.router, prefix="/api")
 
 
 @app.get("/health")

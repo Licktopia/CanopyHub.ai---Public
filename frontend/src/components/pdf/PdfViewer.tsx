@@ -10,7 +10,7 @@
  * As the user scrolls, the render window shifts: old canvases unmount, new
  * ones mount. At most ~2×RENDER_BUFFER+1 canvases exist at any time.
  */
-import { useRef, useState, useEffect, useCallback } from 'react'
+import { useRef, useState, useEffect, useCallback, useMemo } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/TextLayer.css'
 import { usePdfViewer } from '@/context/PdfViewerContext'
@@ -160,47 +160,69 @@ export function PdfViewer() {
   // ── Citation highlight ──────────────────────────────────────────────────────
 
   /**
-   * Returns a customTextRenderer for the cited page that wraps the first
-   * occurrence of the highlight phrase in a <mark> element. Only applied to
-   * the target page so rendering cost on other pages is zero.
+   * Returns a stateful customTextRenderer that highlights the full chunk passage.
    *
-   * Two matching cases handle both long and fragmented PDF text items:
-   *   1. The phrase (or its start) appears within a single text item.
-   *   2. The text item is a leading fragment of the phrase (PDF renderers
-   *      sometimes split runs character-by-character or word-by-word).
+   * PDF text layers deliver text as many small items (often word-by-word or even
+   * character-by-character). A single-item approach only highlights the first
+   * matched word. Instead we use mutable closure state that persists across all
+   * text-item calls in one render sequence:
+   *
+   *   1. Scan items until we find the start of the passage (first 30 chars match).
+   *   2. Once found, mark every subsequent item until we have covered
+   *      fullText.length characters.
+   *
+   * useMemo with [instanceKey] guarantees a fresh closure (reset state) on every
+   * new citation click, while reusing the same function within a single render.
    */
-  const textHighlighter = useCallback(
-    ({ str }: { str: string }): string => {
-      if (!highlightText || !str.trim()) return str
+  const textHighlighter = useMemo(() => {
+    if (!highlightText) return undefined
 
+    const fullText = highlightText.trim().replace(/\s+/g, ' ')
+    const fullTextLower = fullText.toLowerCase()
+    const searchLen = Math.min(fullTextLower.length, 30)
+    const MARK = (s: string) =>
+      `<mark style="background:#fef08a;border-radius:2px;padding:0 1px;">${s}</mark>`
+
+    // Mutable state — safe because useMemo creates a new closure per citation click.
+    let charsHighlighted = 0
+    let isHighlighting = false
+
+    return ({ str }: { str: string }): string => {
+      if (!str.trim()) return str
+
+      const trimmed = str.trim()
       const strLower = str.toLowerCase()
-      const needleLower = highlightText.toLowerCase()
 
-      // Case 1: phrase start is contained within this text item.
-      const searchLen = Math.min(needleLower.length, 30)
-      const idx = strLower.indexOf(needleLower.slice(0, searchLen))
-      if (idx !== -1) {
-        const end = Math.min(str.length, idx + highlightText.length)
-        return (
-          str.slice(0, idx) +
-          `<mark style="background:#fef08a;border-radius:2px;padding:0 1px;">${str.slice(idx, end)}</mark>` +
-          str.slice(end)
-        )
+      // ── Active: we're inside the passage ────────────────────────────────────
+      // When charsHighlighted is depleted it means we finished a previous render
+      // pass of this page (page remounted, text layer refreshed, etc.).
+      // Fall through to the "find start" logic below so re-renders stay correct.
+      if (isHighlighting && charsHighlighted < fullText.length) {
+        charsHighlighted += trimmed.length
+        return MARK(str)
       }
 
-      // Case 2: this item is a prefix fragment of the phrase (≥3 chars to
-      // avoid single-character false positives).
-      const trimmed = str.trim()
-      if (trimmed.length >= 3 && needleLower.startsWith(trimmed.toLowerCase())) {
-        return `<mark style="background:#fef08a;border-radius:2px;padding:0 1px;">${str}</mark>`
+      // ── Find start: either first render or after a depleted re-render ────────
+      // Case 1: the start of the passage falls inside this text item.
+      const idx = strLower.indexOf(fullTextLower.slice(0, searchLen))
+      if (idx !== -1) {
+        isHighlighting = true
+        charsHighlighted = trimmed.length - idx
+        return str.slice(0, idx) + MARK(str.slice(idx))
+      }
+
+      // Case 2: this item is a leading fragment of the passage (≥3 chars).
+      if (trimmed.length >= 3 && fullTextLower.startsWith(trimmed.toLowerCase())) {
+        isHighlighting = true
+        charsHighlighted = trimmed.length
+        return MARK(str)
       }
 
       return str
-    },
-    // Re-derive whenever a new citation is opened (instanceKey changes).
+    }
+    // instanceKey increments on every citation click → fresh closure, fresh state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [instanceKey, highlightText],
-  )
+  }, [instanceKey, highlightText])
 
   const pageInputNum = parseInt(pageInput, 10) || 1
   const pageWidth = Math.max(0, containerWidth - 32)
@@ -320,9 +342,7 @@ export function PdfViewer() {
                         renderAnnotationLayer={false}
                         renderTextLayer
                         customTextRenderer={
-                          pageNum === pageNumber && highlightText
-                            ? textHighlighter
-                            : undefined
+                          pageNum === pageNumber ? textHighlighter : undefined
                         }
                       />
                     )}

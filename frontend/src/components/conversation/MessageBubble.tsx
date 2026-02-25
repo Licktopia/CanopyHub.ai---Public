@@ -92,7 +92,9 @@ function truncate(s: string, maxLen: number): string {
 }
 
 function preprocessAnswer(answer: string, allSources: SourceChunk[]): string {
-  return answer.replace(/\[Excerpt\s+(\d+)\]/gi, (_match, numStr: string) => {
+  // Match [Excerpt N] strictly, but also tolerate [Excerpt N, Pages X-Y] or other
+  // variations the LLM occasionally produces — always extract just the number.
+  return answer.replace(/\[Excerpt\s+(\d+)[^\]]*\]/gi, (_match, numStr: string) => {
     const idx = parseInt(numStr, 10) - 1
     if (idx < 0 || idx >= allSources.length) return `[Excerpt ${numStr}]`
 
