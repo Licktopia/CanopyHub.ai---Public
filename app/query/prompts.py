@@ -74,7 +74,7 @@ def _load_system_prompt() -> str:
 # Dynamic sections appended in Python — these are plumbing, not lawyer content.
 _DOMAIN_REFERENCE_SECTION = "\n\nDOMAIN REFERENCE:\n{domain_glossary}"
 _ABBREVIATIONS_SECTION = "\n\nDOCUMENT-SPECIFIC ABBREVIATIONS:\n{document_abbreviations}"
-_BUNDLE_CONTEXT_SECTION = "\n\nBUNDLE SUPPORTING DOCUMENTS:\n{bundle_context}"
+_BUNDLE_CONTEXT_SECTION = "\n\nRELATED DOCUMENTS IN THIS FILING:\nThe following documents are part of the same SIP proceeding and may be cited in the excerpts below:\n{bundle_context}"
 
 
 def build_system_prompt(
