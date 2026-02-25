@@ -42,12 +42,14 @@ logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import bundles_api, documents_api, queries_api
+from app.config import settings
 from app.db.bm25_index import BM25Index
 from app.db.vector_store import ChromaVectorStore
 from app.ingestion.embedder import get_embedder
 from app.ingestion.ingestion_service import IngestionService
 from app.query.llm import get_llm_client
 from app.query.query_service import QueryService
+from app.query.reranker import get_reranker
 from app.query.retriever import HybridRetriever
 
 logger = logging.getLogger(__name__)
@@ -85,12 +87,18 @@ async def lifespan(app: FastAPI):
         embedder=embedder,
     )
 
+    # Phase 4: reranker (optional — set RERANKER_ENABLED=false to bypass)
+    reranker = get_reranker() if settings.reranker_enabled else None
+    if reranker is None:
+        logger.info("Reranker disabled — using RRF-only retrieval")
+
     # Phase 2: query pipeline
     llm_client = get_llm_client()
     retriever = HybridRetriever(
         vector_store=vector_store,
         bm25_index=bm25_index,
         embedder=embedder,
+        reranker=reranker,
     )
     app.state.query_service = QueryService(
         retriever=retriever,

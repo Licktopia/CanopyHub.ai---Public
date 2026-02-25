@@ -516,11 +516,11 @@ SIP documents contain a rich set of named entities beyond just facilities. Extra
 
 ### Phase 4: Refinement, Model Comparison & Evaluation (Week 4-5)
 
-**Goal:** Improve quality based on real usage, benchmark embedding models, add reranking, and build a systematic evaluation framework.
+**Goal:** Two parallel tracks — Path 1 strengthens the retrieval foundation for narrow queries (done first); Path 2 builds the agentic brain for complex multi-step queries (built on top of Path 1). Narrow query evaluation is preserved as an ongoing asset iterated with the lawyer over time.
 
 #### Tasks:
 
-**First priority — prerequisite for meaningful evaluation:**
+**✅ Completed:**
 
 1. **Vision pipeline for figure extraction** ✅ **COMPLETE** (`app/ingestion/figure_extractor.py`):
    - At ingestion time, identify pages containing images and render each as a PNG
@@ -531,29 +531,49 @@ SIP documents contain a rich set of named entities beyond just facilities. Extra
    - Figure types by legal value: charts/graphs (high — deciview trends, emission rates, cost-effectiveness), maps (medium-high — Class I area locations, source-receptor relationships), technical diagrams (medium), facility photographs (low — skip)
    - Tested in `tests/test_figure_extractor.py`; integration test in `TestFigureExtractorIntegration` (marked `@pytest.mark.slow`)
 
-**Immediate priorities (Phase 3 → 4 transition):**
+**Path 1 — Strengthen the retrieval foundation (do first):**
 
-2. **Multi-query retrieval**: Modify `QueryService` to accept a list of sub-queries (one per template sub-question), run a separate hybrid retrieval for each, union and deduplicate the resulting chunks, then build a single prompt with the merged context. This dramatically improves coverage for broad template questions — a "Facility Overview" with 4 sub-questions retrieves ~4× more relevant chunks than a single combined query.
-   - New field on `QueryRequest`: `sub_queries: list[str] | None` — if present, retrieval runs once per sub-query; if absent, falls back to single-query behavior (backwards compatible)
-   - Deduplication by `chunk_id` before building the prompt
-   - Total chunk count cap to avoid exceeding Claude's context window (e.g., max 40 merged chunks)
+2. **Add reranking layer**:
+   - Retrieve broadly (top 50 chunks), then use a cross-encoder reranker to re-score and select top 15 for the Claude prompt
+   - Options: Voyage `rerank-2.5` (200M free tokens), Cohere `rerank-english-v3.0`, or open-source `BAAI/bge-reranker-v2-m3`
+   - Reranking has been shown to reduce LLM hallucinations by ~35% and is particularly impactful for legal documents where precise relevance matters
+   - Measure impact: compare answer quality with and without reranking
+   - **Do this before building the agentic brain** — every `query_documents` tool call the agent makes benefits directly from better reranking
 
-3. **Template decomposition in frontend**: Display each template sub-question visibly in the UI so the lawyer can see what is being asked and, optionally, run sub-questions individually with separate answer panels. Decomposed view helps lawyers focus on one analytical dimension at a time rather than reading a single long combined answer.
-   - Show the sub-question list as labeled sections above the answer
-   - "Run all" mode (default): multi-query retrieval, single consolidated answer
-   - "Run individually" mode (optional): one query per sub-question, stacked answer panels
+**Path 2 — Agentic brain (builds on Path 1):**
 
-**Phase 4 refinement tasks:**
+3. **Agentic query brain** (`app/query/agent_service.py`): Replace static single-shot queries with a tool use loop — Claude decides which tools to call, in what order, and how many times, to answer complex multi-step questions. This supersedes multi-query retrieval: instead of pre-defining sub-queries from template structure, Claude dynamically decomposes the question itself.
+   - **Tool use loop**: call Claude with tools + conversation history → if Claude returns a tool call, execute it and feed the result back → repeat until Claude returns a final answer → stream to user
+   - **Tools exposed to Claude** (JSON schemas registered with LiteLLM):
+     - `query_documents` — hybrid retrieval + cited answer for a single focused question; wraps existing `QueryService`
+     - `list_documents` — returns indexed document inventory; wraps existing registry
+     - `get_document_sections` — returns the section outline for a given document (section titles + page ranges extracted from parser metadata at ingestion time); helps Claude orient itself in a large document before making targeted `query_documents` calls; input: `{ document_id: string }`, output: `{ sections: [{ title, start_page, end_page }] }`
+   - **Future tool (available after Task 7 is complete)**:
+     - `list_entities` — queries the entity index built at ingestion time; input: `{ document_id?: string, entity_type: "facility" | "class_i_area" | "pollutant" | ... }`; output: `{ entities: [{ name, pages, mention_count }] }`; enables exhaustive enumeration queries like "list all facilities" without brittle trigger detection
+   - **Conversation history**: `QueryRequest` gains `conversation_history: list[Message]` — client sends full history each request, server stays stateless (no session storage needed for single-user)
+   - **New endpoint**: `POST /api/agent` alongside the existing `POST /api/query`; existing endpoint untouched (backwards compatible)
+   - **Parallel tool calls**: Claude can request multiple tool calls in a single response; execute them concurrently with `asyncio.gather` rather than sequentially — a Four-Factor Analysis triggering 4 queries should run them in parallel
+   - **Streaming**: agent streams the final answer token-by-token; tool call execution happens before streaming begins
+   - LiteLLM supports tool use natively via the `tools` parameter on `litellm.completion()` — no new dependencies needed
+   - **Edge cases to handle:**
+     - *Max iterations*: hard cap of 10 tool calls per agent turn; on hitting the cap, make one final Claude call with all accumulated results asking it to synthesize what it has, with a note to the user that the answer may be incomplete
+     - *Repetition detection*: if Claude calls the same tool with identical parameters twice, break the loop early and proceed to synthesis
+     - *Tool execution failure*: return a structured error to Claude as the tool result (e.g., `{ "error": "Document not found" }`) rather than aborting — Claude will often adapt gracefully by trying a different approach; only abort for unrecoverable errors (LLM API down)
+     - *Context window overflow*: cap tool result size by truncating chunk content in tool responses (full content is for the final synthesis prompt, not the loop history); if accumulated history approaches the context limit, summarize older tool results
 
-4. **Evaluation suite**:
+4. **Agent reasoning trace in frontend**: Replace the static template sub-question display with a live trace of what the agent is doing — which tools it called, with what queries, and what they returned. This gives the lawyer transparency into the agent's reasoning without requiring them to pre-define sub-questions.
+   - Show each tool call as a collapsible step above the final answer: `🔍 Queried: "What BART controls did Oklahoma propose for Unit 5?"` → expand to see retrieved excerpts
+   - Stream tool call steps to the UI as they happen (before the final answer begins)
+   - Final answer renders as before with full citations
+
+**Ongoing refinement — narrow query eval iterated with lawyer:**
+
+5. **Evaluation suite** (narrow queries only — kept separate from agent evaluation):
    - Create test cases from sample desired outcomes
    - Measure retrieval precision/recall
    - Measure answer accuracy and citation correctness
    - Track failure modes
-5. **Chunking improvements**:
-   - Refine chunk boundaries based on observed failures
-   - Add overlapping context windows
-   - Better table handling
+   - This evaluation track covers the existing `POST /api/query` pipeline; agent evaluation is a separate future concern requiring LLM-as-Judge rather than ground truth annotation
 6. **Embedding model comparison** (key learning exercise):
    - Benchmark `BAAI/bge-m3` (your Phase 1 local model) against `voyage-law-2` (legal-specific API model)
    - Use the same test queries and measure retrieval precision/recall for both
@@ -561,20 +581,16 @@ SIP documents contain a rich set of named entities beyond just facilities. Extra
    - Voyage offers 50M free tokens for `voyage-law-2`, enough to re-embed your test documents
    - Also consider testing `BAAI/bge-large-en-v1.5` and `voyage-3-large` as additional comparison points
    - Document findings — this comparison is valuable portfolio material
-7. **Add reranking layer**:
-   - Retrieve broadly (top 50 chunks), then use a cross-encoder reranker to re-score and select top 15 for the Claude prompt
-   - Options: Voyage `rerank-2.5` (200M free tokens), Cohere `rerank-english-v3.0`, or open-source `BAAI/bge-reranker-v2-m3`
-   - Reranking has been shown to reduce LLM hallucinations by ~35% and is particularly impactful for legal documents where precise relevance matters
-   - Measure impact: compare answer quality with and without reranking
-8. **Entity extraction and indexing** (enables exhaustive enumeration queries like "list all facilities"):
+7. **Entity extraction and indexing** (enables exhaustive enumeration queries like "list all facilities"):
    - Standard RAG retrieval is not suitable for "list all X" queries — it finds the most relevant chunks, not all chunks containing X
    - Extract all entity types defined in the **Domain Entity Taxonomy** (see Phase 2 domain section) at ingestion time, storing results in both chunk metadata and a document-level entity index
    - **Ingestion-time extraction**: for each chunk, run a Light model call — "Extract all named facilities, Class I areas, locations, pollutants, and agencies from this text. Return as structured JSON." Aggregate into the document entity index.
-   - **Query-time fallback** (before ingestion extraction is built): two-pass approach:
-     - Pass 1 (entity discovery): retrieve 50-100 chunks with BM25, send to Light model to extract entity names
-     - Pass 2 (per-entity detail): for each entity from Pass 1, run a targeted `QueryRequest` with the name injected into the template (e.g., `BART_DETERMINATION` with `{facility}`)
-   - Return results as a structured list: one answer block per entity with its own citations
-   - Trigger condition: detect "list all," "enumerate," "every facility," or similar patterns in the query, or add an explicit "Enumerate All" mode in the UI
+   - Once the entity index exists, register the `list_entities` tool with the agentic brain (Task 3) — the agent then handles enumeration queries naturally without any trigger detection
+   - **Dependency**: `list_entities` tool in Task 3 is not available until this task is complete
+8. **Chunking improvements**:
+   - Refine chunk boundaries based on observed failures
+   - Add overlapping context windows
+   - Better table handling
 9. **Retrieval improvements**:
    - Tune hybrid search weights (semantic vs keyword)
    - Based on model comparison results, select the best embedding model for production

@@ -168,7 +168,7 @@ uv run pytest
 
 ### Backlog
 - [ ] Phase 3: React frontend (search UI, document upload, query interface, results display with citations)
-- [ ] Phase 4: Refinement & Evaluation (voyage-law-2 embedder, reranker, vision pipeline, eval harness)
+- [ ] Phase 4: Refinement & Evaluation (agentic query brain, voyage-law-2 embedder, reranker, vision pipeline, eval harness)
 - [ ] Phase 5: Cloud Deployment (database migration, API hosting, frontend deployment)
 - [ ] Phase 6: MCP Server Integration (Claude Desktop, Claude Code integration)
 
@@ -258,6 +258,13 @@ The project follows strict separation of concerns. Each layer has a single respo
 - **Repository layer** (`app/db/`): All ChromaDB, BM25, and future vector store interactions are encapsulated here. Services never call ChromaDB directly.
 - **Helpers** (`app/utils/`): Pure functions only — text processing, token counting, format conversion. No state, no I/O, no dependencies on services or repositories.
 - **Models** (`app/models/`): Pydantic schemas for data structures and API contracts. No methods that perform business logic.
+
+## Future Productization Notes
+
+The current system is single-tenant by design. Keep the following in mind to avoid making a future multi-tenant SaaS pivot harder:
+
+- **Don't hardcode collection names or registry paths** in ways that assume a single user — each tenant will eventually need isolated document storage
+- **The `collection_name` param on `ChromaVectorStore` is the right pattern** — it was added for test isolation but is exactly the hook needed for per-tenant isolation later; preserve and extend this pattern rather than working around it
 
 ## Architecture Notes
 
