@@ -74,19 +74,21 @@ def _load_system_prompt() -> str:
 # Dynamic sections appended in Python — these are plumbing, not lawyer content.
 _DOMAIN_REFERENCE_SECTION = "\n\nDOMAIN REFERENCE:\n{domain_glossary}"
 _ABBREVIATIONS_SECTION = "\n\nDOCUMENT-SPECIFIC ABBREVIATIONS:\n{document_abbreviations}"
+_BUNDLE_CONTEXT_SECTION = "\n\nRELATED DOCUMENTS IN THIS FILING:\nThe following documents are part of the same SIP proceeding and may be cited in the excerpts below:\n{bundle_context}"
 
 
 def build_system_prompt(
     domain_glossary: str,
     document_abbreviations: str = "",
+    bundle_context: str | None = None,
 ) -> str:
     """
     Assemble the system prompt from the role/rules file plus dynamic context.
 
     The base text (role description + RULES) is loaded from
-    data/domain/system_prompt.txt. The domain glossary and document
-    abbreviations are appended as separate sections so the lawyer can edit
-    the base text without touching Python code.
+    data/domain/system_prompt.txt. The domain glossary, document abbreviations,
+    and optional bundle context are appended as separate sections so the lawyer
+    can edit the base text without touching Python code.
 
     The domain_glossary and document_abbreviations strings come from
     domain_context.format_glossary() and domain_context.format_document_abbreviations()
@@ -100,6 +102,10 @@ def build_system_prompt(
                                 an empty string if there are no document-specific
                                 abbreviations (e.g. standalone query with no
                                 registered abbreviations).
+        bundle_context:         Optional pre-formatted block describing each
+                                supporting document's role and description.
+                                Injected so Claude knows the provenance of
+                                each cited document. Pass None for non-bundle queries.
 
     Returns:
         Complete system prompt string ready to pass as the "system" role message.
@@ -116,7 +122,11 @@ def build_system_prompt(
             document_abbreviations=document_abbreviations
         )
 
-    return base + domain_section + abbrev_section
+    bundle_section = ""
+    if bundle_context:
+        bundle_section = _BUNDLE_CONTEXT_SECTION.format(bundle_context=bundle_context)
+
+    return base + domain_section + abbrev_section + bundle_section
 
 
 # ── Chunk formatting ───────────────────────────────────────────────────────────

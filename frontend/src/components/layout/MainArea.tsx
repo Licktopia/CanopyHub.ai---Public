@@ -3,7 +3,7 @@
  * A vertical Group lets the user drag the handle to resize both panels.
  */
 import { Group, Panel, Separator } from 'react-resizable-panels'
-import type { DocumentRecord } from '@/types/api'
+import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
 import type { Message } from '@/hooks/useConversation'
 import type { TemplateDefinition } from '@/hooks/useTemplates'
 import { ConversationThread } from '@/components/conversation/ConversationThread'
@@ -12,19 +12,34 @@ import { QueryBar } from '@/components/query/QueryBar'
 interface MainAreaProps {
   messages: Message[]
   documents: DocumentRecord[]
+  bundles: BundleRecord[]
   templates: TemplateDefinition[]
   isQuerying: boolean
   isIngesting: boolean
+  scope: QueryScope | null
+  onScopeChange: (scope: QueryScope | null) => void
   onSend: (
     query: string,
     templateKey?: string,
     templateParams?: Record<string, string>,
     documentId?: string | null,
+    bundleId?: string | null,
   ) => void
   onClear: () => void
 }
 
-export function MainArea({ messages, documents, templates, isQuerying, isIngesting, onSend, onClear }: MainAreaProps) {
+export function MainArea({
+  messages,
+  documents,
+  bundles,
+  templates,
+  isQuerying,
+  isIngesting,
+  scope,
+  onScopeChange,
+  onSend,
+  onClear,
+}: MainAreaProps) {
   return (
     <Group orientation="vertical" className="h-full">
 
@@ -37,7 +52,10 @@ export function MainArea({ messages, documents, templates, isQuerying, isIngesti
       <Panel defaultSize="28%" minSize="80px" maxSize="70%" className="flex flex-col">
         <QueryBar
           documents={documents}
+          bundles={bundles}
           templates={templates}
+          scope={scope}
+          onScopeChange={onScopeChange}
           onSend={onSend}
           isQuerying={isQuerying}
           isIngesting={isIngesting}

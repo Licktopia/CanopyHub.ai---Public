@@ -9,6 +9,9 @@ Design:
     Per-document filtering is done via ChromaDB's `where` clause on `document_id`.
   - A separate JSON file ("document_registry.json") stores one lightweight record
     per document for fast listing without scanning the chunk collection.
+  - A second JSON file ("bundle_registry.json") stores bundle-level metadata
+    (bundle_id, title, created_at). Document membership is tracked in the document
+    registry via bundle_id / bundle_role fields.
   - Metadata must be serialized to ChromaDB-compatible flat types (str/int/float/bool).
     Helpers _metadata_to_chroma() / _chroma_to_metadata() handle conversion.
 
@@ -16,17 +19,28 @@ Why a separate registry file instead of a second ChromaDB collection?
   ChromaDB is a vector database — it's designed for similarity search, not
   relational lookups. For the simple task of listing documents (no embeddings
   involved), a JSON file is faster, simpler, and requires no ChromaDB overhead.
+
+Bundle design:
+  - bundle_id is stored in every chunk's ChromaDB metadata (empty string when
+    the document is not in a bundle). This allows in-place updates when a document
+    is assigned or removed from a bundle without re-embedding.
+  - Bundle-scoped queries filter ChromaDB and BM25 by doc_id list (retrieved from
+    the document registry), not by bundle_id directly — keeps BM25 consistent.
 """
 
 import json
 import logging
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 import chromadb
 
 from app.config import settings
 from app.models.schemas import (
+    BundleDocumentEntry,
+    BundleRecord,
+    BundleRole,
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
@@ -48,11 +62,17 @@ logger = logging.getLogger(__name__)
 #   None       → empty string ""  (we use "" as the "not set" sentinel)
 #   ChunkType  → str (it's already a StrEnum)
 
-def _metadata_to_chroma(metadata: ChunkMetadata) -> dict:
+def _metadata_to_chroma(metadata: ChunkMetadata, bundle_id: str = "") -> dict:
     """
     Serialize a ChunkMetadata object to a flat ChromaDB-compatible dict.
 
     All values must be str, int, float, or bool — no nested structures.
+
+    Args:
+        metadata:  The chunk metadata to serialize.
+        bundle_id: The bundle this document belongs to ("" when unassigned).
+                   Stored so bundle-scoped queries can filter at the DB level
+                   and so assign/remove operations can update in-place.
     """
     return {
         "document_id":    metadata.document_id,
@@ -76,6 +96,9 @@ def _metadata_to_chroma(metadata: ChunkMetadata) -> dict:
         "has_figure":     metadata.has_figure,
         # figure_caption: str | None → "" when None
         "figure_caption": metadata.figure_caption or "",
+        # bundle_id: "" when unassigned, bundle UUID when part of a bundle.
+        # Stored here so assign/remove can update it in-place without re-embedding.
+        "bundle_id":      bundle_id,
     }
 
 
@@ -84,6 +107,8 @@ def _chroma_to_metadata(chroma_meta: dict) -> ChunkMetadata:
     Deserialize a ChromaDB metadata dict back to a ChunkMetadata object.
 
     Handles the reverse of every serialization step in _metadata_to_chroma().
+    The bundle_id field is intentionally not included in ChunkMetadata — it lives
+    only in ChromaDB for filtering and is tracked at the document registry level.
     """
     # page_numbers: "|"-joined string → list[int]
     page_numbers_raw = chroma_meta.get("page_numbers", "")
@@ -137,6 +162,7 @@ class ChromaVectorStore:
 
     COLLECTION_NAME = "sip_chunks"
     REGISTRY_FILE = "document_registry.json"
+    BUNDLE_REGISTRY_FILE = "bundle_registry.json"
 
     def __init__(
         self,
@@ -179,11 +205,13 @@ class ChromaVectorStore:
         )
 
         self._registry: dict[str, dict] = self._load_registry()
+        self._bundle_registry: dict[str, dict] = self._load_bundle_registry()
         logger.info(
-            "ChromaVectorStore initialized (collection=%s, %d chunks, %d documents)",
+            "ChromaVectorStore initialized (collection=%s, %d chunks, %d documents, %d bundles)",
             self.COLLECTION_NAME,
             self._collection.count(),
             len(self._registry),
+            len(self._bundle_registry),
         )
 
     # ── Registry (document-level metadata) ────────────────────────────────────
@@ -212,9 +240,66 @@ class ChromaVectorStore:
             json.dump(self._registry, f, indent=2)
         os.replace(tmp_path, path)
 
+    # ── Bundle Registry ────────────────────────────────────────────────────────
+
+    def _bundle_registry_path(self) -> Path:
+        return self._persist_dir / self.BUNDLE_REGISTRY_FILE
+
+    def _load_bundle_registry(self) -> dict[str, dict]:
+        """Load the bundle registry from disk (returns empty dict if missing)."""
+        path = self._bundle_registry_path()
+        if path.exists():
+            try:
+                with open(path) as f:
+                    return json.load(f)
+            except (json.JSONDecodeError, OSError) as exc:
+                logger.warning("Could not load bundle registry: %s", exc)
+        return {}
+
+    def _save_bundle_registry(self) -> None:
+        """Persist the bundle registry to disk atomically."""
+        if not self._persist_registry:
+            return
+        path = self._bundle_registry_path()
+        tmp_path = path.with_suffix(".json.tmp")
+        with open(tmp_path, "w") as f:
+            json.dump(self._bundle_registry, f, indent=2)
+        os.replace(tmp_path, path)
+
+    def _build_bundle_record(self, bundle_id: str) -> BundleRecord:
+        """
+        Build a BundleRecord by joining the bundle registry with the document registry.
+
+        Called internally whenever we need to return a hydrated BundleRecord.
+        """
+        bundle_data = self._bundle_registry[bundle_id]
+        docs: list[BundleDocumentEntry] = []
+        master_doc_id: str | None = None
+
+        for rec in self._registry.values():
+            if rec.get("bundle_id") == bundle_id:
+                role = rec.get("bundle_role")
+                if role == "master":
+                    master_doc_id = rec["document_id"]
+                docs.append(BundleDocumentEntry(
+                    document_id=rec["document_id"],
+                    filename=rec["filename"],
+                    bundle_role=rec["bundle_role"],
+                    role=rec.get("role"),
+                    description=rec.get("description"),
+                ))
+
+        return BundleRecord(
+            bundle_id=bundle_id,
+            title=bundle_data["title"],
+            created_at=bundle_data["created_at"],
+            master_document_id=master_doc_id,
+            documents=docs,
+        )
+
     # ── Write Operations ───────────────────────────────────────────────────────
 
-    def add_chunks(self, embedded_chunks: list[EmbeddedChunk]) -> None:
+    def add_chunks(self, embedded_chunks: list[EmbeddedChunk], bundle_id: str = "") -> None:
         """
         Store a batch of embedded chunks in ChromaDB.
 
@@ -225,6 +310,10 @@ class ChromaVectorStore:
 
         Args:
             embedded_chunks: Output of the Embedder — chunks paired with their vectors.
+            bundle_id:       The bundle this document belongs to (injected into every
+                             chunk's metadata). Pass "" for standalone documents; pass
+                             the bundle UUID when ingesting directly into a bundle.
+                             Can be updated later via assign_document_to_bundle().
         """
         if not embedded_chunks:
             return
@@ -232,7 +321,7 @@ class ChromaVectorStore:
         ids = [ec.chunk.metadata.chunk_id for ec in embedded_chunks]
         embeddings = [ec.embedding for ec in embedded_chunks]
         documents = [ec.chunk.text for ec in embedded_chunks]
-        metadatas = [_metadata_to_chroma(ec.chunk.metadata) for ec in embedded_chunks]
+        metadatas = [_metadata_to_chroma(ec.chunk.metadata, bundle_id) for ec in embedded_chunks]
 
         self._collection.add(
             ids=ids,
@@ -251,6 +340,10 @@ class ChromaVectorStore:
         page_count: int,
         chunk_count: int,
         abbreviations: dict[str, str] | None = None,
+        bundle_id: str | None = None,
+        bundle_role: BundleRole | None = None,
+        role: str | None = None,
+        description: str | None = None,
     ) -> None:
         """
         Record document-level metadata in the registry for listing purposes.
@@ -269,6 +362,10 @@ class ChromaVectorStore:
             abbreviations: Document-specific abbreviations extracted from
                            front-matter (e.g. {"HRS": "Hawaii Revised Statutes"}).
                            Stored for injection into query prompts. Defaults to {}.
+            bundle_id:     Optional bundle this document belongs to.
+            bundle_role:   Structural role within the bundle ("master"/"appendix"/"supporting").
+            role:          Free-text label (e.g. "Appendix A — Emissions Inventory").
+            description:   Longer description for supporting documents.
         """
         self._registry[document_id] = {
             "document_id":   document_id,
@@ -278,6 +375,10 @@ class ChromaVectorStore:
             "page_count":    page_count,
             "chunk_count":   chunk_count,
             "abbreviations": abbreviations or {},
+            "bundle_id":     bundle_id,
+            "bundle_role":   bundle_role,
+            "role":          role,
+            "description":   description,
         }
         self._save_registry()
         logger.info(
@@ -286,6 +387,159 @@ class ChromaVectorStore:
             len(abbreviations or {}),
         )
 
+    # ── Bundle Write Operations ────────────────────────────────────────────────
+
+    def create_bundle(self, bundle_id: str, title: str) -> BundleRecord:
+        """
+        Create a new empty bundle.
+
+        Args:
+            bundle_id: UUID for the new bundle (caller generates it).
+            title:     Human-readable name for the bundle.
+
+        Returns:
+            The newly created BundleRecord (no documents yet).
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        self._bundle_registry[bundle_id] = {
+            "bundle_id":  bundle_id,
+            "title":      title,
+            "created_at": now,
+        }
+        self._save_bundle_registry()
+        logger.info("Created bundle %s (%r)", bundle_id, title)
+        return BundleRecord(
+            bundle_id=bundle_id,
+            title=title,
+            created_at=now,
+            master_document_id=None,
+            documents=[],
+        )
+
+    def delete_bundle(self, bundle_id: str) -> None:
+        """
+        Remove a bundle from the registry.
+
+        This does NOT touch member documents — they remain in the document
+        registry (and ChromaDB) with their bundle_id field still set.
+        The caller (IngestionService) is responsible for either:
+          - Removing documents from the bundle first (standalone path), or
+          - Deleting the documents entirely (delete-all path).
+
+        Args:
+            bundle_id: The bundle to remove.
+        """
+        self._bundle_registry.pop(bundle_id, None)
+        self._save_bundle_registry()
+        logger.info("Deleted bundle %s from registry", bundle_id)
+
+    def assign_document_to_bundle(
+        self,
+        document_id: str,
+        bundle_id: str,
+        bundle_role: BundleRole,
+        role: str | None,
+        description: str | None,
+    ) -> None:
+        """
+        Assign a document to a bundle and update all its ChromaDB chunk metadata.
+
+        Updates both the document registry (fast) and every chunk's ChromaDB metadata
+        (slower, but no re-embedding needed — just a metadata field update).
+
+        Enforces the one-master-per-bundle rule: raises ValueError if the bundle
+        already has a different master document.
+
+        Args:
+            document_id:  The document to assign.
+            bundle_id:    The target bundle.
+            bundle_role:  Structural role ("master"/"appendix"/"supporting").
+            role:         Free-text label for the document's place in the filing.
+            description:  Longer description (for supporting docs, injected into prompts).
+
+        Raises:
+            KeyError:   If document_id is not registered.
+            ValueError: If bundle_role is "master" and a different master already exists.
+        """
+        rec = self._registry.get(document_id)
+        if rec is None:
+            raise KeyError(f"Document {document_id!r} not registered")
+
+        # Enforce one-master constraint
+        if bundle_role == "master":
+            existing_master = self.get_bundle_master_document_id(bundle_id)
+            if existing_master is not None and existing_master != document_id:
+                raise ValueError(
+                    f"Bundle {bundle_id!r} already has a master document: {existing_master!r}. "
+                    "Remove or reassign it before designating a new master."
+                )
+
+        # Update document registry
+        rec["bundle_id"]   = bundle_id
+        rec["bundle_role"] = bundle_role
+        rec["role"]        = role
+        rec["description"] = description
+        self._save_registry()
+
+        # Update all chunk metadata in ChromaDB.
+        # Fetch existing metadata to preserve all other fields — ChromaDB's update()
+        # replaces the entire metadata dict for each item, not just specified keys.
+        results = self._collection.get(
+            where={"document_id": document_id},
+            include=["metadatas"],
+        )
+        chunk_ids = results["ids"]
+        if chunk_ids:
+            new_metadatas = [
+                {**meta, "bundle_id": bundle_id}
+                for meta in results["metadatas"]
+            ]
+            self._collection.update(ids=chunk_ids, metadatas=new_metadatas)
+            logger.info(
+                "Updated bundle_id=%r on %d chunks for document %s",
+                bundle_id, len(chunk_ids), document_id,
+            )
+
+    def remove_document_from_bundle(self, document_id: str) -> None:
+        """
+        Remove a document from its bundle, making it standalone.
+
+        Clears all bundle fields in the document registry and sets bundle_id
+        to "" in every chunk's ChromaDB metadata (the "not in a bundle" sentinel).
+
+        Args:
+            document_id: The document to make standalone.
+
+        Raises:
+            KeyError: If document_id is not registered.
+        """
+        rec = self._registry.get(document_id)
+        if rec is None:
+            raise KeyError(f"Document {document_id!r} not registered")
+
+        rec["bundle_id"]   = None
+        rec["bundle_role"] = None
+        rec["role"]        = None
+        rec["description"] = None
+        self._save_registry()
+
+        # Update ChromaDB chunks — set bundle_id to "" (the unassigned sentinel)
+        results = self._collection.get(
+            where={"document_id": document_id},
+            include=["metadatas"],
+        )
+        chunk_ids = results["ids"]
+        if chunk_ids:
+            new_metadatas = [
+                {**meta, "bundle_id": ""}
+                for meta in results["metadatas"]
+            ]
+            self._collection.update(ids=chunk_ids, metadatas=new_metadatas)
+            logger.info(
+                "Cleared bundle_id on %d chunks for document %s (now standalone)",
+                len(chunk_ids), document_id,
+            )
+
     # ── Read Operations ────────────────────────────────────────────────────────
 
     def query(
@@ -293,6 +547,7 @@ class ChromaVectorStore:
         query_embedding: list[float],
         n_results: int = 10,
         document_id: str | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[DocumentChunk]:
         """
         Find the most semantically similar chunks for a query embedding.
@@ -302,8 +557,11 @@ class ChromaVectorStore:
         Args:
             query_embedding: Dense embedding vector for the user's query.
             n_results:       Maximum number of chunks to return.
-            document_id:     If provided, restrict search to this document only.
-                             If None, search across all documents.
+            document_id:     If provided, restrict search to this single document.
+                             Mutually exclusive with document_ids.
+            document_ids:    If provided, restrict search to this set of documents
+                             (used for bundle-scoped queries). Mutually exclusive
+                             with document_id.
 
         Returns:
             List of DocumentChunk objects sorted by cosine similarity (most similar first).
@@ -315,7 +573,14 @@ class ChromaVectorStore:
             return []
         actual_n = min(n_results, total)
 
-        where = {"document_id": document_id} if document_id else None
+        if document_id is not None:
+            where = {"document_id": document_id}
+        elif document_ids is not None:
+            if not document_ids:
+                return []  # empty bundle → no results
+            where = {"document_id": {"$in": document_ids}}
+        else:
+            where = None
 
         results = self._collection.query(
             query_embeddings=[query_embedding],
@@ -365,16 +630,103 @@ class ChromaVectorStore:
         Returns:
             One DocumentRecord per document, in insertion order.
         """
-        return [
-            DocumentRecord(
+        records = []
+        for rec in self._registry.values():
+            bundle_role = rec.get("bundle_role")
+            records.append(DocumentRecord(
                 document_id=rec["document_id"],
                 filename=rec["filename"],
                 document_type=DocumentType(rec["document_type"]),
                 page_count=rec["page_count"],
                 chunk_count=rec["chunk_count"],
-            )
-            for rec in self._registry.values()
+                bundle_id=rec.get("bundle_id"),
+                bundle_role=bundle_role,
+                role=rec.get("role"),
+                description=rec.get("description"),
+            ))
+        return records
+
+    def list_bundles(self) -> list[BundleRecord]:
+        """
+        Return all bundles, each hydrated with their member documents.
+
+        Joins the bundle registry with the document registry so callers
+        get a complete view without separate round-trips.
+
+        Returns:
+            One BundleRecord per bundle, in insertion order.
+        """
+        return [
+            self._build_bundle_record(bundle_id)
+            for bundle_id in self._bundle_registry
         ]
+
+    def get_bundle(self, bundle_id: str) -> BundleRecord | None:
+        """
+        Return a single bundle by ID, or None if not found.
+
+        Args:
+            bundle_id: The bundle to look up.
+        """
+        if bundle_id not in self._bundle_registry:
+            return None
+        return self._build_bundle_record(bundle_id)
+
+    def get_bundle_document_ids(self, bundle_id: str) -> list[str]:
+        """
+        Return all document IDs that belong to a bundle.
+
+        Used by the retriever to translate a bundle_id into a list of document IDs
+        for filtering both ChromaDB and BM25.
+
+        Args:
+            bundle_id: The bundle to look up.
+
+        Returns:
+            List of document_id strings. Empty if the bundle has no members.
+        """
+        return [
+            rec["document_id"]
+            for rec in self._registry.values()
+            if rec.get("bundle_id") == bundle_id
+        ]
+
+    def get_bundle_master_document_id(self, bundle_id: str) -> str | None:
+        """
+        Return the document_id of the master document for a bundle.
+
+        The master document is the authoritative source of abbreviations for
+        the whole bundle. There is exactly one master per bundle (or None if
+        no master has been designated yet).
+
+        Args:
+            bundle_id: The bundle to look up.
+
+        Returns:
+            document_id of the master, or None if no master is designated.
+        """
+        for rec in self._registry.values():
+            if rec.get("bundle_id") == bundle_id and rec.get("bundle_role") == "master":
+                return rec["document_id"]
+        return None
+
+    def get_document_bundle_id(self, document_id: str) -> str | None:
+        """
+        Return the bundle_id that a document belongs to, or None if standalone.
+
+        Used by the query service when a single-document query needs to inherit
+        abbreviations from the bundle's master document.
+
+        Args:
+            document_id: The document to look up.
+
+        Returns:
+            bundle_id string, or None if the document is not in a bundle.
+        """
+        rec = self._registry.get(document_id)
+        if rec is None:
+            return None
+        return rec.get("bundle_id")
 
     def get_chunks_by_ids(self, chunk_ids: list[str]) -> list[DocumentChunk]:
         """

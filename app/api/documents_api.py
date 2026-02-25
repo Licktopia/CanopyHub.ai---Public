@@ -2,10 +2,13 @@
 Document management API endpoints.
 
 Provides REST endpoints for the document ingestion lifecycle:
-  POST   /api/documents/upload          — Upload a PDF; returns 202 immediately
-  GET    /api/documents/jobs/{job_id}   — Poll ingestion progress
-  GET    /api/documents                 — List all indexed documents
-  DELETE /api/documents/{id}            — Remove a document from all stores
+  POST   /api/documents/upload              — Upload a PDF; returns 202 immediately
+  GET    /api/documents/jobs/{job_id}       — Poll ingestion progress
+  GET    /api/documents                     — List all indexed documents
+  GET    /api/documents/{id}/file           — Serve the raw PDF
+  DELETE /api/documents/{id}               — Remove a document from all stores
+  PUT    /api/documents/{id}/bundle        — Assign document to a bundle
+  DELETE /api/documents/{id}/bundle        — Remove document from its bundle
 
 Architecture note:
   Ingestion is long-running (minutes for large SIPs), so POST /upload returns
@@ -29,6 +32,8 @@ from fastapi.responses import FileResponse
 from app.config import settings
 from app.ingestion.ingestion_service import IngestionService
 from app.models.schemas import (
+    AssignDocumentRequest,
+    BundleRole,
     DocumentRecord,
     DocumentType,
     ErrorResponse,
@@ -90,7 +95,7 @@ def _job_to_response(job: dict) -> IngestionJobResponse:
     description=(
         "Save the PDF and start the ingestion pipeline in the background. "
         "Returns immediately with a job_id — poll GET /documents/jobs/{job_id} "
-        "for progress updates."
+        "for progress updates. Optionally assign to a bundle at upload time."
     ),
     responses={
         422: {"model": ErrorResponse, "description": "Invalid file or parameters"},
@@ -101,13 +106,24 @@ async def upload_document(
     file: UploadFile = File(..., description="PDF document to ingest"),
     document_name: str | None = Form(None),
     document_type: DocumentType = Form(DocumentType.UNKNOWN),
+    # Optional bundle assignment — when provided, bundle_role is required.
+    bundle_id: str | None = Form(None),
+    bundle_role: BundleRole | None = Form(None),
+    role: str | None = Form(None),
+    description: str | None = Form(None),
     service: IngestionService = Depends(_get_service),
 ) -> UploadAcceptedResponse:
-    """Save the PDF and start background ingestion."""
+    """Save the PDF and start background ingestion, optionally into a bundle."""
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Only PDF files are accepted.",
+        )
+
+    if bundle_id and not bundle_role:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="bundle_role is required when bundle_id is provided.",
         )
 
     # Save to disk
@@ -148,6 +164,10 @@ async def upload_document(
                 document_type=document_type,
                 document_id=document_id,
                 on_progress=update,
+                bundle_id=bundle_id,
+                bundle_role=bundle_role,
+                role=role,
+                description=description,
             )
             update(IngestionJobStatus.COMPLETE, "Ingestion complete")
             logger.info("Background ingestion complete: %s (job=%s)", file.filename, job_id)
@@ -249,3 +269,71 @@ async def delete_document(
             detail=f"Document {document_id!r} not found.",
         )
     service.delete_document(document_id)
+
+
+@router.put(
+    "/{document_id}/bundle",
+    response_model=DocumentRecord,
+    summary="Assign a document to a bundle",
+    description=(
+        "Assign or reassign a document to a bundle with a specified structural role. "
+        "Updates the document registry and all ChromaDB chunk metadata in-place — "
+        "no re-embedding required. Enforces the one-master-per-bundle rule."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Document not found"},
+        409: {"model": ErrorResponse, "description": "Bundle already has a master document"},
+    },
+)
+async def assign_to_bundle(
+    document_id: str,
+    body: AssignDocumentRequest,
+    service: IngestionService = Depends(_get_service),
+) -> DocumentRecord:
+    """Assign a document to a bundle."""
+    documents = service.list_documents()
+    if not any(doc.document_id == document_id for doc in documents):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    try:
+        return service.assign_document_to_bundle(
+            document_id=document_id,
+            bundle_id=body.bundle_id,
+            bundle_role=body.bundle_role,
+            role=body.role,
+            description=body.description,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        )
+
+
+@router.delete(
+    "/{document_id}/bundle",
+    response_model=DocumentRecord,
+    summary="Remove a document from its bundle",
+    description=(
+        "Make a document standalone by clearing its bundle assignment. "
+        "The document data (chunks, embeddings) is preserved — only the bundle "
+        "association is removed."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Document not found"},
+    },
+)
+async def remove_from_bundle(
+    document_id: str,
+    service: IngestionService = Depends(_get_service),
+) -> DocumentRecord:
+    """Remove a document from its bundle."""
+    documents = service.list_documents()
+    if not any(doc.document_id == document_id for doc in documents):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    return service.remove_document_from_bundle(document_id)

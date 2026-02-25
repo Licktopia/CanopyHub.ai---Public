@@ -5,6 +5,7 @@
  * The sidebar Panel is collapsible; the resize handle shows a collapse toggle on hover.
  */
 import { useEffect, useState } from 'react'
+import type { QueryScope } from '@/types/api'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import { useDocuments } from '@/hooks/useDocuments'
 import { useConversation } from '@/hooks/useConversation'
@@ -19,13 +20,19 @@ export default function App() {
 
   const {
     documents,
+    bundles,
     isLoading: isLoadingDocuments,
     isUploading,
     ingestionJob,
     uploadError,
     fetchDocuments,
+    fetchBundles,
     upload,
     remove,
+    createBundle,
+    removeBundle,
+    assignToBundle,
+    removeFromBundle,
   } = useDocuments()
 
   const { messages, isQuerying, sendMessage, clearConversation } = useConversation()
@@ -33,10 +40,11 @@ export default function App() {
 
   const sidebarRef = usePanelRef()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [scope, setScope] = useState<QueryScope | null>(null)
 
   useEffect(() => {
-    void fetchDocuments()
-  }, [fetchDocuments])
+    void Promise.all([fetchDocuments(), fetchBundles()])
+  }, [fetchDocuments, fetchBundles])
 
   function toggleSidebar() {
     const panel = sidebarRef.current
@@ -65,13 +73,20 @@ export default function App() {
         >
           <Sidebar
             documents={documents}
+            bundles={bundles}
             isLoadingDocuments={isLoadingDocuments}
             ingestionJob={ingestionJob}
             templates={templates}
             onUpload={upload}
             onDelete={remove}
             onNewConversation={clearConversation}
+            onCreateBundle={createBundle}
+            onDeleteBundle={removeBundle}
+            onAssignToBundle={assignToBundle}
+            onRemoveFromBundle={removeFromBundle}
             isQuerying={isQuerying}
+            scope={scope}
+            onScopeChange={setScope}
           />
         </Panel>
 
@@ -98,9 +113,12 @@ export default function App() {
           <MainArea
             messages={messages}
             documents={documents}
+            bundles={bundles}
             templates={templates}
             isQuerying={isQuerying}
             isIngesting={isUploading}
+            scope={scope}
+            onScopeChange={setScope}
             onSend={sendMessage}
             onClear={clearConversation}
           />

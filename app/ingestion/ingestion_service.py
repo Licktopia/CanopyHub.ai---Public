@@ -36,7 +36,14 @@ from app.ingestion.chunker import Chunker
 from app.ingestion.embedder import BaseEmbedder
 from app.ingestion.figure_extractor import FigureExtractor
 from app.ingestion.pdf_parser import PDFParser
-from app.models.schemas import ChunkType, DocumentRecord, DocumentType, DocumentUploadResponse
+from app.models.schemas import (
+    BundleRecord,
+    BundleRole,
+    ChunkType,
+    DocumentRecord,
+    DocumentType,
+    DocumentUploadResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +54,7 @@ class IngestionService:
 
     This class has no business logic of its own — it sequences the four
     processing steps (parse, chunk, embed, store) and handles document-level
-    lifecycle (delete, list).
+    lifecycle (delete, list) and bundle management (create, assign, remove).
 
     Injecting the stores and embedder via the constructor (dependency injection)
     rather than importing singletons makes this class easy to test: tests can
@@ -80,6 +87,10 @@ class IngestionService:
         document_type: DocumentType = DocumentType.UNKNOWN,
         document_id: str | None = None,
         on_progress: Callable[[str, str, int, int], None] | None = None,
+        bundle_id: str | None = None,
+        bundle_role: BundleRole | None = None,
+        role: str | None = None,
+        description: str | None = None,
     ) -> DocumentUploadResponse:
         """
         Ingest a PDF document through the full pipeline and store it for retrieval.
@@ -94,6 +105,15 @@ class IngestionService:
                            Used in every citation: "Page 12 of Hawaii SIP Appendix C".
                            Defaults to the filename stem if not provided.
             document_type: Classification of the document for metadata tagging.
+            document_id:   Pre-assigned UUID (used by the upload endpoint so the
+                           job entry and the registry share the same ID).
+            on_progress:   Callback invoked at each pipeline stage with
+                           (status, label, progress, total).
+            bundle_id:     Optional bundle to assign the document to immediately
+                           after ingestion. When provided, bundle_role is required.
+            bundle_role:   Structural role within the bundle ("master"/"appendix"/"supporting").
+            role:          Free-text label for this document's place in the bundle.
+            description:   Longer description for supporting documents.
 
         Returns:
             DocumentUploadResponse with the assigned document_id, page count,
@@ -210,9 +230,13 @@ class IngestionService:
         logger.info("[6/6] Storing %d chunks in ChromaDB (batches of %d)", n, _STORE_BATCH_SIZE)
         report("storing", f"Storing {n:,} chunks…", 0, n)
 
+        # Pass bundle_id so it's baked into chunk metadata from the start.
+        # If no bundle is assigned yet, pass "" (the "unassigned" sentinel).
+        chroma_bundle_id = bundle_id or ""
+
         for start in range(0, n, _STORE_BATCH_SIZE):
             batch = embedded_chunks[start : start + _STORE_BATCH_SIZE]
-            self._vector_store.add_chunks(batch)
+            self._vector_store.add_chunks(batch, bundle_id=chroma_bundle_id)
             stored = min(start + _STORE_BATCH_SIZE, n)
             logger.info("[6/6] Stored %d / %d chunks in ChromaDB", stored, n)
             report("storing", f"Storing chunk {stored:,} / {n:,}", stored, n)
@@ -225,6 +249,10 @@ class IngestionService:
             page_count=parsed_doc.page_count,
             chunk_count=len(all_chunks),
             abbreviations=parsed_doc.abbreviations,
+            bundle_id=bundle_id,
+            bundle_role=bundle_role,
+            role=role,
+            description=description,
         )
 
         logger.info("[6/6] Building BM25 keyword index…")
@@ -274,3 +302,118 @@ class IngestionService:
             One DocumentRecord per document, in insertion order.
         """
         return self._vector_store.list_documents()
+
+    # ── Bundle management ──────────────────────────────────────────────────────
+
+    def create_bundle(self, title: str) -> BundleRecord:
+        """
+        Create a new empty bundle.
+
+        Args:
+            title: Human-readable name for the bundle (e.g. "Hawaii 2024 Regional Haze SIP").
+
+        Returns:
+            The newly created BundleRecord.
+        """
+        bundle_id = str(uuid.uuid4())
+        return self._vector_store.create_bundle(bundle_id=bundle_id, title=title)
+
+    def list_bundles(self) -> list[BundleRecord]:
+        """
+        Return all bundles, each hydrated with their member documents.
+
+        Returns:
+            One BundleRecord per bundle, in creation order.
+        """
+        return self._vector_store.list_bundles()
+
+    def assign_document_to_bundle(
+        self,
+        document_id: str,
+        bundle_id: str,
+        bundle_role: BundleRole,
+        role: str | None = None,
+        description: str | None = None,
+    ) -> DocumentRecord:
+        """
+        Assign a document to a bundle, updating both registry and ChromaDB metadata.
+
+        After calling this, the document's chunks will be filterable by bundle_id
+        in ChromaDB, and bundle-scoped queries will include this document.
+
+        Args:
+            document_id:  The document to assign.
+            bundle_id:    The target bundle (must already exist).
+            bundle_role:  Structural role within the bundle.
+            role:         Free-text label (e.g. "Appendix A — Emissions Inventory").
+            description:  Longer description for supporting documents.
+
+        Returns:
+            Updated DocumentRecord for the assigned document.
+
+        Raises:
+            KeyError:   If document_id is not registered.
+            ValueError: If bundle_role is "master" and a different master exists.
+        """
+        self._vector_store.assign_document_to_bundle(
+            document_id=document_id,
+            bundle_id=bundle_id,
+            bundle_role=bundle_role,
+            role=role,
+            description=description,
+        )
+        # Return the updated record
+        docs = self._vector_store.list_documents()
+        return next(d for d in docs if d.document_id == document_id)
+
+    def remove_document_from_bundle(self, document_id: str) -> DocumentRecord:
+        """
+        Remove a document from its bundle, making it standalone.
+
+        Clears all bundle fields in both the document registry and ChromaDB
+        chunk metadata. The document remains fully indexed and queryable.
+
+        Args:
+            document_id: The document to make standalone.
+
+        Returns:
+            Updated DocumentRecord (bundle_id, bundle_role, etc. are now None).
+
+        Raises:
+            KeyError: If document_id is not registered.
+        """
+        self._vector_store.remove_document_from_bundle(document_id)
+        docs = self._vector_store.list_documents()
+        return next(d for d in docs if d.document_id == document_id)
+
+    def delete_bundle(self, bundle_id: str, delete_documents: bool = False) -> None:
+        """
+        Delete a bundle, with the option to also delete all its member documents.
+
+        Two modes:
+          delete_documents=False (default): The bundle is removed from the registry,
+            but member documents become standalone — their data is preserved.
+          delete_documents=True: All member documents are deleted from all stores
+            (ChromaDB + BM25) before the bundle is removed.
+
+        Args:
+            bundle_id:        The bundle to delete.
+            delete_documents: If True, also delete all documents in the bundle.
+        """
+        if delete_documents:
+            # Delete all member documents before removing the bundle
+            doc_ids = self._vector_store.get_bundle_document_ids(bundle_id)
+            for doc_id in doc_ids:
+                logger.info("Deleting bundle member document %s", doc_id)
+                self.delete_document(doc_id)
+        else:
+            # Make all members standalone before removing the bundle entry
+            doc_ids = self._vector_store.get_bundle_document_ids(bundle_id)
+            for doc_id in doc_ids:
+                self._vector_store.remove_document_from_bundle(doc_id)
+
+        self._vector_store.delete_bundle(bundle_id)
+        logger.info(
+            "Deleted bundle %s (delete_documents=%s, %d members affected)",
+            bundle_id, delete_documents, len(doc_ids),
+        )

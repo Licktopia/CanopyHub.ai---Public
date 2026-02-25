@@ -10,19 +10,26 @@ call this service — neither duplicates the logic.
 
 Pipeline (for each query):
   1. Retrieve the top-n chunks using HybridRetriever (vector + BM25 + RRF)
-  2. Collect the unique document IDs from the retrieved chunks
-  3. Fetch document-specific abbreviations from the registry for those IDs
-  4. Build the system prompt (global glossary + document abbreviations)
-  5. Render a template if template_key is provided; otherwise use the raw query
-  6. Build the user message (formatted excerpts + question/template)
-  7. Call the LLM — blocking (query) or streaming (stream_query)
-  8. Return QueryResponse or yield SSE-formatted event strings
+  2. Resolve which document to use as the abbreviation source:
+       a. bundle_id in request → use that bundle's master document's abbreviations
+       b. document_id in request + doc is in a bundle → use bundle master's abbreviations
+       c. document_id in request + doc is standalone → use that doc's abbreviations
+       d. Neither set → merge abbreviations from the retrieved chunks' doc IDs
+  3. Build the system prompt (global glossary + document abbreviations + optional bundle context)
+  4. Render a template if template_key is provided; otherwise use the raw query
+  5. Build the user message (formatted excerpts + question/template)
+  6. Call the LLM — blocking (query) or streaming (stream_query)
+  7. Return QueryResponse or yield SSE-formatted event strings
 
-Why get abbreviations from retrieved chunks (step 2-3) rather than upfront?
-  When document_id is None we're searching across all documents. Fetching
-  abbreviations for every document would be wasteful. Restricting to the
-  documents actually represented in the retrieval result is more precise —
-  we only inject abbreviations that are relevant to the evidence Claude will read.
+Bundle context (step 3):
+  When a bundle query is made, the system prompt includes a "BUNDLE SUPPORTING DOCUMENTS"
+  section that lists each supporting document's role + description. This gives Claude
+  the provenance context it needs to interpret citations from supporting documents correctly.
+
+Why get abbreviations from the master doc only for bundle queries?
+  SIP filings have one shared abbreviation section in the master document that applies
+  to all appendices and supporting documents. Merging abbreviations from multiple docs
+  can cause conflicts. Always using the master doc prevents that.
 """
 
 import json
@@ -94,6 +101,41 @@ def _parse_cited_excerpts(
     return used
 
 
+def _build_bundle_context(
+    bundle_id: str,
+    vector_store: "ChromaVectorStore",
+) -> str | None:
+    """
+    Build the 'BUNDLE SUPPORTING DOCUMENTS' block for the system prompt.
+
+    Iterates over supporting documents in the bundle and formats their
+    role + description so Claude understands the provenance of each document.
+
+    Args:
+        bundle_id:    The bundle being queried.
+        vector_store: Used to look up bundle document metadata.
+
+    Returns:
+        Formatted multi-line string listing each supporting document's context,
+        or None if the bundle has no supporting documents with descriptions.
+    """
+    bundle = vector_store.get_bundle(bundle_id)
+    if bundle is None:
+        return None
+
+    lines: list[str] = []
+    for entry in bundle.documents:
+        # Include any document with a role or description (supporting + appendices)
+        if entry.role or entry.description:
+            role_label = entry.role or entry.filename
+            if entry.description:
+                lines.append(f"- {role_label}: {entry.description}")
+            else:
+                lines.append(f"- {role_label}")
+
+    return "\n".join(lines) if lines else None
+
+
 class QueryService:
     """
     Orchestrates the full RAG query pipeline.
@@ -112,6 +154,54 @@ class QueryService:
         self._retriever = retriever
         self._llm_client = llm_client
         self._vector_store = vector_store
+
+    # ── Abbreviation resolution ────────────────────────────────────────────────
+
+    def _resolve_abbreviations(
+        self,
+        request: QueryRequest,
+        sources: list[SourceChunk],
+    ) -> dict[str, str]:
+        """
+        Determine which abbreviations to inject into the system prompt.
+
+        Resolution order:
+          1. bundle_id in request → use the bundle's master document's abbreviations
+          2. document_id in request → if the doc is in a bundle, use that bundle's
+             master's abbreviations; otherwise use the doc's own abbreviations
+          3. Neither → merge abbreviations from the documents represented in results
+          4. In a bundle but no master designated → no abbreviations (logs warning)
+
+        Args:
+            request: The incoming query request.
+            sources: Retrieved chunks (used as fallback when no explicit scope).
+
+        Returns:
+            Dict of abbreviation → definition.
+        """
+        if request.bundle_id:
+            master_id = self._vector_store.get_bundle_master_document_id(request.bundle_id)
+            if master_id is None:
+                logger.warning(
+                    "_resolve_abbreviations: bundle %r has no master document — "
+                    "no abbreviations will be injected",
+                    request.bundle_id,
+                )
+                return {}
+            return self._vector_store.get_document_abbreviations(master_id)
+
+        if request.document_id:
+            bundle_id = self._vector_store.get_document_bundle_id(request.document_id)
+            if bundle_id:
+                master_id = self._vector_store.get_bundle_master_document_id(bundle_id)
+                if master_id:
+                    return self._vector_store.get_document_abbreviations(master_id)
+                # Bundle exists but no master — fall through to doc's own abbreviations
+            return self._vector_store.get_document_abbreviations(request.document_id)
+
+        # Cross-document query: merge from retrieved docs for relevance
+        doc_ids = list({chunk.document_id for chunk in sources})
+        return self._vector_store.get_documents_abbreviations(doc_ids)
 
     # ── Shared preparation ─────────────────────────────────────────────────────
 
@@ -138,15 +228,16 @@ class QueryService:
         Raises:
             ValueError: If template_key is invalid or required params are missing.
         """
-        # Collect abbreviations only from the documents represented in the results.
-        # This is more precise than fetching all-document abbreviations and avoids
-        # injecting unrelated acronyms when querying across a large document corpus.
-        doc_ids = list({chunk.document_id for chunk in sources})
-        abbreviations = self._vector_store.get_documents_abbreviations(doc_ids)
-
+        abbreviations = self._resolve_abbreviations(request, sources)
         glossary_text = format_glossary()
         abbrev_text = format_document_abbreviations(abbreviations)
-        system_prompt = build_system_prompt(glossary_text, abbrev_text)
+
+        # Build the bundle context block for supporting documents (bundle queries only)
+        bundle_context: str | None = None
+        if request.bundle_id:
+            bundle_context = _build_bundle_context(request.bundle_id, self._vector_store)
+
+        system_prompt = build_system_prompt(glossary_text, abbrev_text, bundle_context)
 
         # Render the template if one was requested. render_template() raises
         # ValueError for unknown template IDs or missing required params —
@@ -187,6 +278,7 @@ class QueryService:
             query=request.query,
             n_results=request.n_results,
             document_id=request.document_id,
+            bundle_id=request.bundle_id,
         )
 
         system_prompt, user_message = self._prepare(request, sources)
@@ -195,9 +287,10 @@ class QueryService:
         used_sources = _parse_cited_excerpts(answer, sources)
 
         logger.info(
-            "QueryService.query: query=%r doc_id=%s → %d/%d sources cited, %d answer chars",
+            "QueryService.query: query=%r doc_id=%s bundle_id=%s → %d/%d sources cited, %d answer chars",
             request.query[:60],
             request.document_id,
+            request.bundle_id,
             len(used_sources),
             len(sources),
             len(answer),
@@ -209,6 +302,7 @@ class QueryService:
             model=self._llm_client.get_model_name("heavy"),
             query=request.query,
             document_id=request.document_id,
+            bundle_id=request.bundle_id,
         )
 
     # ── Streaming query ────────────────────────────────────────────────────────
@@ -244,6 +338,7 @@ class QueryService:
             query=request.query,
             n_results=request.n_results,
             document_id=request.document_id,
+            bundle_id=request.bundle_id,
         )
 
         # Emit sources immediately — the UI can render the source panel before
@@ -279,9 +374,10 @@ class QueryService:
         yield 'data: {"type": "done"}\n\n'
 
         logger.info(
-            "QueryService.stream_query: query=%r doc_id=%s → %d/%d sources cited",
+            "QueryService.stream_query: query=%r doc_id=%s bundle_id=%s → %d/%d sources cited",
             request.query[:60],
             request.document_id,
+            request.bundle_id,
             len(used_sources),
             len(sources),
         )
