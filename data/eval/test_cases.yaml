@@ -26,28 +26,47 @@
 
 test_cases:
 
-  # ── BART Determinations ────────────────────────────────────────────────────
+  # ── Identification of Class I areas ────────────────────────────────────────────────────
 
   - id: tc001
-    description: "BART determination for AES Hawaii — template"
-    query: "What is the state's BART determination for AES Hawaii?"
-    document_id: null
-    n_results: 15
-    template_key: bart_determination
-    template_params:
-      facility: "AES Hawaii"
-
-  - id: tc002
-    description: "What pollutants were subject to BART at AES Hawaii?"
-    query: "Which pollutants were subject to BART review for AES Hawaii and what were the outcomes?"
+    description: "Hawaii Class I areas — free-form query (no matching template exists)"
+    query: "What Class I areas are in Hawaii?"
     document_id: null
     n_results: 10
     template_key: null
     template_params: {}
 
+  - id: tc002
+    description: "Out-of-State Class I areas"
+    query: "Did the state of Hawaii determine if pollution from Hawaii contributes to visibility impairment in Class I areas outside of Hawaii?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  # ── Calculation of Visibility Conditions ────────────────────────────────────────────────────
+
   - id: tc003
-    description: "What emission limits did the state set for AES Hawaii under BART?"
-    query: "What specific emission limits did the state establish for AES Hawaii as part of the BART determination?"
+    description: "Baseline visibility period — Hawaii Volcanoes NP"
+    query: "What range of years did Hawaii use to calculate current visibility conditions at Hawaii Volcanoes National Park?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  - id: tc003b
+    description: "Baseline visibility period — Haleakala NP"
+    query: "What range of years did Hawaii use to calculate current visibility conditions at Haleakala National Park?"
+    document_id: null
+    n_results: 10
+    template_key: null
+    template_params: {}
+
+  # ── Source Selection ───────────────────────────────────────────────────
+
+  - id: tc004
+    description: "Source selection threshold"
+    query: "Did Hawaii set a source selection threshold for screening sources?"
     document_id: null
     n_results: 10
     template_key: null
@@ -55,78 +74,58 @@ test_cases:
 
   # ── Four-Factor Analysis ───────────────────────────────────────────────────
 
-  - id: tc004
-    description: "Four-Factor Analysis for AES Hawaii — template"
-    query: "Summarize the Four-Factor Analysis for AES Hawaii"
+  # tc005 is a stretch-goal test: the four_factor_analysis template asks 5
+  # sub-questions spanning potentially many pages. n_results is raised to 20
+  # to give retrieval a better chance. Expect this to be harder to pass
+  # until the reranker (Phase 4) is in place.
+  - id: tc005
+    description: "Four-Factor Analysis for the Puna Power Plant — template (complex, stretch goal)"
+    query: "Summarize the Four-Factor Analysis for the Puna Power Plant"
     document_id: null
-    n_results: 15
+    n_results: 20
     template_key: four_factor_analysis
     template_params:
-      facility: "AES Hawaii"
-
-  - id: tc005
-    description: "Cost effectiveness analysis for AES Hawaii"
-    query: "What did the cost-effectiveness analysis conclude for emission reduction measures at AES Hawaii?"
-    document_id: null
-    n_results: 10
-    template_key: null
-    template_params: {}
+      facility: "Puna Power Plant"
 
   - id: tc006
-    description: "What emission reduction measures were analyzed for AES Hawaii?"
-    query: "What emission reduction measures did the state analyze for AES Hawaii in the Four-Factor Analysis?"
+    description: "Cost effectiveness analysis for the Puna Power Plant"
+    query: "What did the cost-effectiveness analysis conclude for emission reduction measures at the Puna Power Plant?"
     document_id: null
     n_results: 10
     template_key: null
     template_params: {}
 
-  # ── Reasonable Progress & Visibility ──────────────────────────────────────
-
   - id: tc007
-    description: "Reasonable progress summary — template"
-    query: "What are the reasonable progress goals for Hawaii's Class I areas?"
+    description: "Emission reduction measures analyzed for the Puna Power Plant"
+    query: "What emission reduction measures did the state analyze for the Puna Power Plant in the Four-Factor Analysis?"
     document_id: null
-    n_results: 15
-    template_key: reasonable_progress
+    n_results: 10
+    template_key: null
     template_params: {}
 
+  # ── Reasonable Progress Determinations & Long-term strategy ──────────────────────────────────────
+
   - id: tc008
-    description: "Deciview values at Haleakala on most impaired days"
-    query: "What were the deciview values at Haleakala National Park on the most impaired days during the 2014-2018 period?"
+    description: "Reasonable progress determination"
+    query: "Did Hawaii determine if any control measures are necessary for the Puna Power Plant?"
     document_id: null
     n_results: 10
     template_key: null
     template_params: {}
 
   - id: tc009
-    description: "Deciview values at Hawaii Volcanoes National Park"
-    query: "What were the visibility conditions at Hawaii Volcanoes National Park on the most impaired days?"
+    description: "Long-term strategy"
+    query: "Does the long-term strategy include an enforceable retirement date for the Kanoelehua-Hill Power Plant?"
     document_id: null
     n_results: 10
     template_key: null
     template_params: {}
+
+  # ── Monitoring ───────────────────────────────────────
 
   - id: tc010
     description: "Visibility monitoring sites used in the SIP"
     query: "What visibility monitoring sites does the Hawaii SIP rely on for its analysis?"
-    document_id: null
-    n_results: 10
-    template_key: null
-    template_params: {}
-
-  # ── Long-Term Strategy & Background ───────────────────────────────────────
-
-  - id: tc011
-    description: "State's long-term strategy for reasonable progress"
-    query: "What is Hawaii's long-term strategy for achieving reasonable progress toward natural visibility conditions?"
-    document_id: null
-    n_results: 10
-    template_key: null
-    template_params: {}
-
-  - id: tc012
-    description: "Natural and background visibility conditions"
-    query: "What does the SIP say about natural visibility conditions and background visibility at Hawaii's Class I areas?"
     document_id: null
     n_results: 10
     template_key: null
