@@ -167,9 +167,11 @@ export function SourceCard({ source, index }: SourceCardProps) {
   const [expanded, setExpanded] = useState(false)
   const { openViewer } = usePdfViewer()
 
-  const isTable = source.chunk_type === 'table'
-  // Tables are always shown in full — truncating mid-table is not useful.
-  const isLong = !isTable && source.text.length > PREVIEW_LENGTH
+  const isSimpleTable = source.chunk_type === 'table'
+  const isTableDescription = source.chunk_type === 'table_description'
+  // Simple markdown tables are always shown in full — truncating mid-table is not useful.
+  // AI-generated table descriptions are prose and can be truncated normally.
+  const isLong = !isSimpleTable && source.text.length > PREVIEW_LENGTH
   const displayText = expanded || !isLong ? source.text : source.text.slice(0, PREVIEW_LENGTH) + '…'
 
   const pageLabel = `p. ${source.page_numbers.join('–')}`
@@ -187,7 +189,7 @@ export function SourceCard({ source, index }: SourceCardProps) {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {isTable && (
+          {(isSimpleTable || isTableDescription) && (
             <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700">
               <TableIcon />TABLE
             </span>
@@ -207,14 +209,17 @@ export function SourceCard({ source, index }: SourceCardProps) {
         </div>
       </div>
 
-      {/* Quoted text — tables render as HTML table, prose as blockquote */}
-      {isTable ? (
+      {/* Quoted text — simple tables render as HTML table, prose/descriptions as blockquote */}
+      {isSimpleTable ? (
         <TableDisplay text={source.text} />
       ) : (
         <>
           <blockquote className="border-l-2 border-slate-200 pl-3 text-xs leading-relaxed text-slate-600 italic">
             {displayText}
           </blockquote>
+          {isTableDescription && (
+            <p className="mt-1 text-xs text-slate-400">AI-generated table description — verify against the table in the PDF.</p>
+          )}
           {source.chunk_type === 'figure_description' && (
             <p className="mt-1 text-xs text-slate-400">AI-generated description — verify against the figure in the PDF.</p>
           )}
