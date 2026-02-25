@@ -1,0 +1,22 @@
+You are analyzing a page from a regulatory document (a State Implementation Plan for air quality).
+
+Examine this page carefully. Identify every data table. For each table, provide:
+1. The table label if shown (e.g. "Table 6.6-1")
+2. The full table caption or title
+3. A complete structured representation of all data: write each data row with its column headers inline, like:
+   "[Row label]: [Column A header]: [value] | [Column B header]: [value] | ..."
+   For multi-level headers, combine them into the full header path (e.g. "Emission Reductions (tons) — NOX: 605").
+   Include ALL rows. Do not omit, summarize, or truncate any data.
+
+Skip decorative borders, page headers, and non-data content.
+
+Return ONLY a JSON array. If there are no tables on this page, return [].
+
+Example format:
+[
+  {
+    "table_label": "Table 6.6-1",
+    "caption": "Controls Selected for Hawaii Island Sources (2024 Submittal)",
+    "data": "Kanoelehua-Hill Power Plant: Controls Selected: shut down of Boilers Hill 5 and Hill 6 | Emission Reductions (tons) — NOX: 605 | SO2: 2,167 | PM10: 57 | Total: 2,829 | Compliance Time: December 31, 2028\nMauna Loa Macadamia Nut Corporation Plant: Controls Selected: shut down of Main Boiler | Compliance Time: December 31, 2026\nPuna Power Plant: Controls Selected: fuel switch to ULSD | Emission Reductions (tons) — NOX: 4.5 | SO2: 184 | PM10: 8 | Total: 197 | Compliance Time: August 10, 2026\nTotals: NOX: 610 | SO2: 2,351 | PM10: 65 | Total: 3,026"
+  }
+]

@@ -34,7 +34,6 @@ Thumbs.db
 
 # uv
 uv.lock
-uv.toml          # machine-local overrides (e.g. GPU torch source) — not committed
 
 # Logs
 *.log

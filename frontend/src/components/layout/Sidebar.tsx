@@ -31,9 +31,17 @@ export function Sidebar({
   return (
     <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-white overflow-hidden">
       {/* App header */}
-      <div className="border-b border-slate-100 px-4 py-3">
-        <h1 className="text-sm font-bold text-slate-800">SIP Analyzer</h1>
-        <p className="text-xs text-slate-400">Environmental law research assistant</p>
+      <div className="border-b border-slate-200 px-4 py-4 flex items-center gap-3">
+        <img src="/logo.png" alt="SIP Squirrel logo" className="h-14 w-14 object-contain flex-shrink-0" />
+        <div>
+          <h1 className="text-xl font-extrabold leading-tight tracking-tight">
+            <span className="text-[#6B7A2A]">SIP</span>
+            <span className="text-[#3D1C02]"> Squirrel</span>
+          </h1>
+          <p className="text-[10px] font-semibold text-[#8B6347] tracking-widest uppercase mt-0.5">
+            Environmental Law Research Assistant
+          </p>
+        </div>
       </div>
 
       {/* New conversation */}

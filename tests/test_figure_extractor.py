@@ -414,3 +414,239 @@ class TestFigureExtractorIntegration:
         assert any(kw in combined_text for kw in ["deciview", "visibility", "chart", "extinction"]), (
             f"Expected visibility-related content from page 36 charts, got: {combined_text[:300]}"
         )
+
+
+# ── Table JSON Parsing Tests ───────────────────────────────────────────────────
+
+class TestParseTableJson:
+    def test_valid_json_array(self):
+        raw = '[{"table_label": "Table 6.6-1", "caption": "Controls", "data": "Plant A: NOX: 100"}]'
+        result = FigureExtractor._parse_table_json(raw, page_num=112)
+        assert len(result) == 1
+        assert result[0]["table_label"] == "Table 6.6-1"
+        assert result[0]["data"] == "Plant A: NOX: 100"
+
+    def test_empty_array(self):
+        result = FigureExtractor._parse_table_json("[]", page_num=112)
+        assert result == []
+
+    def test_markdown_wrapped_json(self):
+        raw = "```json\n[{\"data\": \"Plant A: NOX: 100\"}]\n```"
+        result = FigureExtractor._parse_table_json(raw, page_num=112)
+        assert len(result) == 1
+
+    def test_invalid_json_returns_empty(self):
+        result = FigureExtractor._parse_table_json("not json", page_num=112)
+        assert result == []
+
+    def test_non_list_json_returns_empty(self):
+        result = FigureExtractor._parse_table_json('{"data": "oops"}', page_num=112)
+        assert result == []
+
+    def test_items_without_data_are_filtered(self):
+        """Items missing the data key are not valid table descriptions."""
+        raw = '[{"table_label": "Table 1"}, {"data": "Plant A: NOX: 100"}]'
+        result = FigureExtractor._parse_table_json(raw, page_num=112)
+        assert len(result) == 1
+        assert result[0]["data"] == "Plant A: NOX: 100"
+
+    def test_multiple_tables(self):
+        raw = '[{"data": "Table 1 data"}, {"data": "Table 2 data"}]'
+        result = FigureExtractor._parse_table_json(raw, page_num=112)
+        assert len(result) == 2
+
+
+# ── Table Chunk Construction Tests ─────────────────────────────────────────────
+
+class TestMakeTableChunk:
+    def test_chunk_type_is_table_description(self):
+        doc = _make_parsed_doc()
+        table = {"table_label": "Table 6.6-1", "caption": "Controls", "data": "Plant A: NOX: 100"}
+        chunk = FigureExtractor._make_table_chunk(
+            table=table, page_num=112, doc_page_number="97",
+            section_title="Section 6.6", parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.metadata.chunk_type == ChunkType.TABLE_DESCRIPTION
+
+    def test_chunk_id_encodes_page_and_index(self):
+        doc = _make_parsed_doc(document_id="abc")
+        table = {"data": "some data"}
+        chunk = FigureExtractor._make_table_chunk(
+            table=table, page_num=112, doc_page_number="97",
+            section_title=None, parsed_doc=doc, chunk_index=2,
+        )
+        assert chunk.metadata.chunk_id == "abc_tbl_0112_02"
+
+    def test_chunk_text_includes_label_caption_data(self):
+        doc = _make_parsed_doc()
+        table = {
+            "table_label": "Table 6.6-1",
+            "caption": "Controls Selected for Hawaii Island Sources",
+            "data": "Kanoelehua-Hill Power Plant: Controls Selected: shut down | NOX: 605",
+        }
+        chunk = FigureExtractor._make_table_chunk(
+            table=table, page_num=112, doc_page_number="97",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert "Table 6.6-1" in chunk.text
+        assert "Controls Selected for Hawaii Island Sources" in chunk.text
+        assert "Kanoelehua-Hill Power Plant" in chunk.text
+
+    def test_caption_not_duplicated_when_same_as_label(self):
+        doc = _make_parsed_doc()
+        table = {"table_label": "Table 1", "caption": "Table 1", "data": "some data"}
+        chunk = FigureExtractor._make_table_chunk(
+            table=table, page_num=1, doc_page_number="1",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.text.count("Table 1") == 1
+
+    def test_page_numbers_set_correctly(self):
+        doc = _make_parsed_doc()
+        table = {"data": "some data"}
+        chunk = FigureExtractor._make_table_chunk(
+            table=table, page_num=112, doc_page_number="97",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.metadata.page_numbers == [112]
+        assert chunk.metadata.doc_page_numbers == ["97"]
+
+    def test_none_doc_page_number(self):
+        doc = _make_parsed_doc()
+        table = {"data": "some data"}
+        chunk = FigureExtractor._make_table_chunk(
+            table=table, page_num=1, doc_page_number=None,
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.metadata.doc_page_numbers is None
+
+    def test_has_figure_is_false(self):
+        """Table description chunks are not figures."""
+        doc = _make_parsed_doc()
+        table = {"data": "some data"}
+        chunk = FigureExtractor._make_table_chunk(
+            table=table, page_num=1, doc_page_number="1",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.metadata.has_figure is False
+
+
+# ── extract_complex_tables() with mocked LiteLLM ──────────────────────────────
+
+def _make_complex_table_block(page_number: int, doc_page_number: str | None = None) -> ParsedBlock:
+    return ParsedBlock(
+        text="| Complex | Table | With | Merged | Headers |",
+        page_number=page_number,
+        block_type="table",
+        section_title=f"Section on page {page_number}",
+        doc_page_number=doc_page_number or str(page_number),
+        is_complex_table=True,
+    )
+
+
+class TestExtractComplexTables:
+    def _make_litellm_response(self, content: str) -> MagicMock:
+        msg = MagicMock()
+        msg.content = content
+        choice = MagicMock()
+        choice.message = msg
+        resp = MagicMock()
+        resp.choices = [choice]
+        return resp
+
+    def test_returns_empty_when_no_complex_tables(self, tmp_path):
+        """Documents without complex table blocks return [] without API calls."""
+        doc = _make_parsed_doc(blocks=[
+            ParsedBlock(text="Text", page_number=1, block_type="text")
+        ])
+        pdf = tmp_path / "empty.pdf"
+        pdf.write_bytes(b"%PDF placeholder")
+
+        extractor = FigureExtractor()
+        with patch("app.ingestion.figure_extractor.litellm.completion") as mock_llm:
+            result = extractor.extract_complex_tables(pdf, doc)
+
+        assert result == []
+        mock_llm.assert_not_called()
+
+    def test_skips_pages_on_api_failure(self, tmp_path):
+        """API failure on a page skips that page without failing ingestion."""
+        tbl_block = _make_complex_table_block(page_number=1)
+        doc = _make_parsed_doc(blocks=[tbl_block])
+
+        import fitz
+        fitz_doc = fitz.open()
+        fitz_doc.new_page()
+        pdf = tmp_path / "test.pdf"
+        fitz_doc.save(str(pdf))
+        fitz_doc.close()
+
+        extractor = FigureExtractor()
+        with patch("app.ingestion.figure_extractor.litellm.completion",
+                   side_effect=Exception("API error")):
+            result = extractor.extract_complex_tables(pdf, doc)
+
+        assert result == []
+
+    def test_produces_one_chunk_per_table(self, tmp_path):
+        """Two tables on one page should produce two TABLE_DESCRIPTION chunks."""
+        tbl_block = _make_complex_table_block(page_number=1, doc_page_number="1")
+        doc = _make_parsed_doc(blocks=[tbl_block])
+
+        import fitz as fitz_lib
+        fitz_doc = fitz_lib.open()
+        fitz_doc.new_page()
+        pdf = tmp_path / "test.pdf"
+        fitz_doc.save(str(pdf))
+        fitz_doc.close()
+
+        two_tables_json = (
+            '[{"table_label": "Table 1", "caption": "First table", "data": "Plant A: NOX: 100"}, '
+            '{"table_label": "Table 2", "caption": "Second table", "data": "Plant B: SO2: 200"}]'
+        )
+        extractor = FigureExtractor()
+        response = self._make_litellm_response(two_tables_json)
+        with patch("app.ingestion.figure_extractor.litellm.completion", return_value=response):
+            result = extractor.extract_complex_tables(pdf, doc)
+
+        assert len(result) == 2
+        assert result[0].metadata.chunk_type == ChunkType.TABLE_DESCRIPTION
+        assert result[1].metadata.chunk_type == ChunkType.TABLE_DESCRIPTION
+        assert "Plant A" in result[0].text
+        assert "Plant B" in result[1].text
+
+    def test_only_processes_complex_table_pages(self, tmp_path):
+        """Simple table blocks (is_complex_table=False) must not trigger a Vision call."""
+        simple_block = ParsedBlock(
+            text="| A | B |", page_number=1, block_type="table", is_complex_table=False
+        )
+        doc = _make_parsed_doc(blocks=[simple_block])
+        pdf = tmp_path / "test.pdf"
+        pdf.write_bytes(b"%PDF placeholder")
+
+        extractor = FigureExtractor()
+        with patch("app.ingestion.figure_extractor.litellm.completion") as mock_llm:
+            result = extractor.extract_complex_tables(pdf, doc)
+
+        assert result == []
+        mock_llm.assert_not_called()
+
+    def test_progress_callback_called(self, tmp_path):
+        """on_progress should be called once per complex-table page."""
+        tbl_block = _make_complex_table_block(page_number=1)
+        doc = _make_parsed_doc(blocks=[tbl_block])
+
+        import fitz as fitz_lib
+        fitz_doc = fitz_lib.open()
+        fitz_doc.new_page()
+        pdf = tmp_path / "test.pdf"
+        fitz_doc.save(str(pdf))
+        fitz_doc.close()
+
+        calls = []
+        extractor = FigureExtractor()
+        with patch("app.ingestion.figure_extractor.litellm.completion",
+                   return_value=self._make_litellm_response("[]")):
+            extractor.extract_complex_tables(pdf, doc, on_progress=lambda p, t: calls.append((p, t)))
+
+        assert calls == [(1, 1)]

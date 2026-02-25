@@ -152,6 +152,13 @@ class Chunker:
                     pending_text = []
                     chunks.extend(text_chunks)
 
+                # Complex tables are delegated to the vision pipeline — skip chunk
+                # creation here, but still reset overlap (the table is a layout
+                # boundary even when we don't emit a chunk for it).
+                if block.block_type == "table" and block.is_complex_table:
+                    prev_text_blocks = []
+                    continue
+
                 # Tables and images are always single chunks
                 chunks.append(
                     self._make_chunk(
