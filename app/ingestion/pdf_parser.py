@@ -672,6 +672,7 @@ class PDFParser:
                     block_type="table",
                     section_title=section_title,
                     bbox=table.bbox,
+                    is_complex_table=self._is_complex_table(rows),
                 ))
 
         return table_bboxes, table_blocks
@@ -796,6 +797,54 @@ class PDFParser:
         for rx0, ry0, rx1, ry1 in regions:
             if x0 < rx1 and x1 > rx0 and y0 < ry1 and y1 > ry0:
                 return True
+        return False
+
+    @staticmethod
+    def _is_complex_table(rows: list[list]) -> bool:
+        """
+        Return True if the table has structure that markdown cannot represent faithfully.
+
+        pdfplumber uses None for cells that are part of a horizontal span (merged columns)
+        or a vertical span (merged rows). When a table has these, the flat markdown grid
+        loses the column/row relationships and the result is confusing — empty columns
+        with no way to tell which header they belong to.
+
+        Three signals are checked:
+
+        1. Merged column headers — any None cell in the first three rows.
+           Covers: multi-level headers like "Emission Reductions (tons)" spanning
+           NOX/SO2/PM10/Total sub-columns, AND embedded title rows where the table
+           caption is a single merged cell at the top (all remaining cells are None).
+
+        2. Row-spanning first column — None in column 0 of any data row.
+           Covers: facility or category names that span multiple sub-rows vertically,
+           e.g. a plant name repeated across its individual emission units.
+
+        3. Very wide table — more than 8 columns.
+           Markdown tables with many columns compress each cell to a few characters,
+           making values unreadable even without any merging.
+        """
+        if not rows:
+            return False
+
+        n_cols = max(len(row) for row in rows) if rows else 0
+
+        # Signal 3: too wide for readable markdown
+        if n_cols > 8:
+            return True
+
+        # Signal 1: merged cells in the header area (first 3 rows)
+        header_rows = rows[:min(3, len(rows))]
+        for row in header_rows:
+            if any(cell is None for cell in row):
+                return True
+
+        # Signal 2: row-spanning label column (first column has None in data rows)
+        data_rows = rows[min(3, len(rows)):]
+        for row in data_rows:
+            if row and row[0] is None:
+                return True
+
         return False
 
     @staticmethod

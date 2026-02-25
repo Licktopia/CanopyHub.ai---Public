@@ -286,6 +286,7 @@ class TestIngestionService:
             patch.object(service._parser, "parse", return_value=parsed),
             patch.object(service._chunker, "chunk", return_value=chunks),
             patch.object(service._figure_extractor, "extract_figures", return_value=[]),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=[]),
         ):
             result = service.ingest_document(sample_pdf, document_name="Test SIP")
 
@@ -297,7 +298,7 @@ class TestIngestionService:
         assert result.document_id  # non-empty UUID
 
     def test_ingest_calls_pipeline_in_order(self, service, sample_pdf, mock_vector_store, mock_bm25_index, mock_embedder):
-        """Verify that all five pipeline steps are called."""
+        """Verify that all six pipeline steps are called."""
         parsed = _make_parsed_doc()
         chunks = [_make_chunk(chunk_index=i) for i in range(2)]
 
@@ -305,15 +306,17 @@ class TestIngestionService:
             patch.object(service._parser, "parse", return_value=parsed) as mock_parse,
             patch.object(service._chunker, "chunk", return_value=chunks) as mock_chunk,
             patch.object(service._figure_extractor, "extract_figures", return_value=[]) as mock_fig,
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=[]) as mock_tbl,
         ):
             service.ingest_document(sample_pdf)
 
         mock_parse.assert_called_once()
         mock_chunk.assert_called_once_with(parsed)
         mock_fig.assert_called_once()
+        mock_tbl.assert_called_once()
         # embed_chunks is called with on_batch_progress kwarg — check positional arg only
         # The mock chunks have ChunkType.TEXT (no placeholder images), so filtering
-        # removes nothing and the figure extractor returns []; embed receives chunks as-is.
+        # removes nothing; figure and table extractors return []; embed receives chunks as-is.
         mock_embedder.embed_chunks.assert_called_once()
         assert mock_embedder.embed_chunks.call_args[0][0] == chunks
         mock_vector_store.add_chunks.assert_called_once()
@@ -329,6 +332,7 @@ class TestIngestionService:
             patch.object(service._parser, "parse", return_value=parsed),
             patch.object(service._chunker, "chunk", return_value=chunks),
             patch.object(service._figure_extractor, "extract_figures", return_value=[]),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=[]),
         ):
             result = service.ingest_document(sample_pdf)  # no document_name
 
@@ -346,6 +350,7 @@ class TestIngestionService:
             patch.object(service._parser, "parse", return_value=parsed) as mock_parse,
             patch.object(service._chunker, "chunk", return_value=chunks),
             patch.object(service._figure_extractor, "extract_figures", return_value=[]),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=[]),
         ):
             service.ingest_document(
                 sample_pdf,

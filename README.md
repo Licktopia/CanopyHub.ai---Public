@@ -26,16 +26,7 @@ Edit `.env` and add your `ANTHROPIC_API_KEY`. All other defaults work out of the
 uv sync
 ```
 
-This installs CPU-based PyTorch by default, which works on all platforms.
-
-**Windows users with a CUDA GPU** (e.g. RTX 4090): do this once to get GPU-accelerated torch instead:
-
-```bash
-copy uv.toml.gpu-example uv.toml
-uv sync
-```
-
-`uv.toml` is gitignored, so this only affects your local machine.
+This installs PyTorch from the CUDA 12.4 index (configured in `pyproject.toml`). CUDA torch runs fine on machines without a dedicated GPU — CUDA ops are simply unavailable and PyTorch falls back to CPU automatically.
 
 ### 3. Install frontend dependencies
 

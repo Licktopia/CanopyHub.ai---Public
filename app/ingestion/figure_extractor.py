@@ -54,13 +54,15 @@ MAX_CONCURRENT_VISION_CALLS = 5
 MAX_RETRIES = 3
 RETRY_BASE_DELAY = 2.0  # seconds
 
-# Path to the figure extraction prompt text file.
+# Paths to prompt text files.
 # Keeping prompts in files (not hardcoded strings) makes them easy to edit
 # without touching code — same pattern as the system prompt.
 _FIGURE_PROMPT_PATH = Path(__file__).parent.parent.parent / "data" / "prompts" / "figure_extraction.txt"
+_TABLE_PROMPT_PATH  = Path(__file__).parent.parent.parent / "data" / "prompts" / "table_extraction.txt"
 
-# Module-level cache — loaded once on first use.
+# Module-level caches — loaded once on first use.
 _figure_extraction_prompt: str | None = None
+_table_extraction_prompt: str | None = None
 
 
 def _load_figure_prompt() -> str:
@@ -86,6 +88,31 @@ def _load_figure_prompt() -> str:
     _figure_extraction_prompt = _FIGURE_PROMPT_PATH.read_text(encoding="utf-8").strip()
     logger.info("Loaded figure extraction prompt from %s", _FIGURE_PROMPT_PATH)
     return _figure_extraction_prompt
+
+
+def _load_table_prompt() -> str:
+    """
+    Load the table extraction prompt from data/prompts/table_extraction.txt.
+
+    Cached at module level after first load so file I/O happens once per
+    process, consistent with the figure prompt loading pattern.
+
+    Raises:
+        RuntimeError: If the prompt file is missing or unreadable.
+    """
+    global _table_extraction_prompt
+    if _table_extraction_prompt is not None:
+        return _table_extraction_prompt
+
+    if not _TABLE_PROMPT_PATH.exists():
+        raise RuntimeError(
+            f"Table extraction prompt not found: {_TABLE_PROMPT_PATH}\n"
+            "Expected at data/prompts/table_extraction.txt relative to the project root."
+        )
+
+    _table_extraction_prompt = _TABLE_PROMPT_PATH.read_text(encoding="utf-8").strip()
+    logger.info("Loaded table extraction prompt from %s", _TABLE_PROMPT_PATH)
+    return _table_extraction_prompt
 
 
 class FigureExtractor:
@@ -349,5 +376,243 @@ class FigureExtractor:
                 token_count=0,  # not used for figure chunks
                 has_figure=True,
                 figure_caption=caption or None,
+            ),
+        )
+
+    # ── Complex table extraction ───────────────────────────────────────────────
+
+    def extract_complex_tables(
+        self,
+        pdf_path: Path,
+        parsed_doc: ParsedDocument,
+        on_progress: "Callable[[int, int], None] | None" = None,
+    ) -> list[DocumentChunk]:
+        """
+        Extract structured descriptions of complex tables using Claude Vision.
+
+        Complex tables — those with merged/spanned cells, multi-level column
+        headers, or very wide column counts — cannot be represented faithfully
+        as markdown. This method renders the containing page and sends it to
+        Claude Vision with a table-specific prompt, producing a chunk_type=
+        TABLE_DESCRIPTION chunk whose text preserves all column relationships
+        in readable inline-header format.
+
+        Only pages that contain at least one ParsedBlock with is_complex_table=True
+        are processed. Simple tables that render cleanly as markdown are left to
+        the Chunker and are not processed here.
+
+        Args:
+            pdf_path:    Path to the PDF file on disk.
+            parsed_doc:  Already-parsed document (source of is_complex_table flags
+                         and page metadata).
+            on_progress: Optional callback(current, total) called after each page.
+
+        Returns:
+            One DocumentChunk per table (chunk_type=TABLE_DESCRIPTION).
+            Returns an empty list if no complex table pages are found.
+        """
+        page_meta = self._build_page_meta(parsed_doc)
+
+        complex_table_pages = sorted({
+            b.page_number
+            for b in parsed_doc.blocks
+            if b.block_type == "table" and b.is_complex_table
+        })
+
+        if not complex_table_pages:
+            logger.info(
+                "No complex table pages in %s — skipping table vision extraction",
+                pdf_path.name,
+            )
+            return []
+
+        logger.info(
+            "Table vision extraction: %d pages with complex tables in '%s' (max %d concurrent)",
+            len(complex_table_pages), pdf_path.name, MAX_CONCURRENT_VISION_CALLS,
+        )
+
+        # ── Phase 1: Render pages (sequential — fitz doc is not thread-safe) ──
+        rendered: list[tuple[int, bytes]] = []
+        with fitz.open(str(pdf_path)) as fitz_doc:
+            for page_num in complex_table_pages:
+                page_idx = page_num - 1
+                if page_idx >= fitz_doc.page_count:
+                    continue
+                mat = fitz.Matrix(PAGE_RENDER_SCALE, PAGE_RENDER_SCALE)
+                png_bytes = fitz_doc[page_idx].get_pixmap(matrix=mat).tobytes("png")
+                rendered.append((page_num, png_bytes))
+
+        # ── Phase 2: Call Vision API concurrently ─────────────────────────────
+        results: dict[int, list[dict]] = {}
+        completed = 0
+
+        def _call_vision(page_num: int, img_bytes: bytes) -> tuple[int, list[dict]]:
+            try:
+                return page_num, self._extract_page_tables(img_bytes, page_num)
+            except Exception as exc:
+                logger.warning("Table vision extraction failed on page %d: %s", page_num, exc)
+                return page_num, []
+
+        with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_VISION_CALLS) as pool:
+            futures = {
+                pool.submit(_call_vision, page_num, img_bytes): page_num
+                for page_num, img_bytes in rendered
+            }
+            for future in as_completed(futures):
+                page_num, tables = future.result()
+                results[page_num] = tables
+                completed += 1
+                if on_progress:
+                    on_progress(completed, len(rendered))
+
+        # ── Phase 3: Build chunks in page order ───────────────────────────────
+        all_table_chunks: list[DocumentChunk] = []
+        chunk_index = 0
+
+        for page_num in sorted(results.keys()):
+            meta = page_meta.get(page_num, {})
+            for table in results[page_num]:
+                chunk = self._make_table_chunk(
+                    table=table,
+                    page_num=page_num,
+                    doc_page_number=meta.get("doc_page_number"),
+                    section_title=meta.get("section_title"),
+                    parsed_doc=parsed_doc,
+                    chunk_index=chunk_index,
+                )
+                all_table_chunks.append(chunk)
+                chunk_index += 1
+
+        logger.info(
+            "Table vision extraction complete: %d table chunks from %d complex-table pages",
+            len(all_table_chunks), len(rendered),
+        )
+        return all_table_chunks
+
+    def _extract_page_tables(self, img_bytes: bytes, page_num: int) -> list[dict]:
+        """
+        Send a pre-rendered page PNG to Claude Vision for table extraction.
+
+        Uses the table extraction prompt (data/prompts/table_extraction.txt),
+        which instructs Claude to reproduce each table's data with inline column
+        headers so that column relationships survive flattening to plain text.
+
+        Rendering is handled by the caller so that this method can safely be
+        called from multiple threads — it only does network I/O.
+
+        Returns a list of table dicts with keys: table_label, caption, data.
+        Returns an empty list if Vision finds no tables or JSON parsing fails.
+        """
+        img_b64 = base64.standard_b64encode(img_bytes).decode()
+        messages = [{
+            "role": "user",
+            "content": [
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{img_b64}"},
+                },
+                {"type": "text", "text": _load_table_prompt()},
+            ],
+        }]
+
+        for attempt in range(MAX_RETRIES):
+            try:
+                response = litellm.completion(
+                    model=settings.model_light,
+                    max_tokens=4000,  # tables can be verbose — allow more tokens than figures
+                    messages=messages,
+                )
+                break
+            except litellm.RateLimitError:
+                if attempt == MAX_RETRIES - 1:
+                    raise
+                delay = RETRY_BASE_DELAY * (2 ** attempt)
+                logger.warning(
+                    "Rate limit on page %d (attempt %d/%d), retrying in %.0fs",
+                    page_num, attempt + 1, MAX_RETRIES, delay,
+                )
+                time.sleep(delay)
+
+        raw = response.choices[0].message.content or ""
+        logger.info("Page %d table Vision response:\n%s", page_num, raw)
+        return self._parse_table_json(raw, page_num)
+
+    @staticmethod
+    def _parse_table_json(raw: str, page_num: int) -> list[dict]:
+        """
+        Parse the JSON array returned by Claude Vision for table extraction.
+
+        Handles both raw JSON and markdown-wrapped JSON (```json ... ```).
+        Filters items that have no "data" field — those are malformed responses.
+        Returns an empty list on parse failure rather than raising.
+        """
+        cleaned = re.sub(r"```(?:json)?\s*", "", raw).strip().rstrip("`").strip()
+
+        try:
+            parsed = json.loads(cleaned)
+        except json.JSONDecodeError as exc:
+            logger.warning(
+                "Could not parse table Vision JSON for page %d: %s | raw=%r",
+                page_num, exc, raw[:200],
+            )
+            return []
+
+        if not isinstance(parsed, list):
+            logger.warning(
+                "Table Vision response for page %d was not a JSON array", page_num
+            )
+            return []
+
+        # Filter to items that have at least a data field (the core content)
+        valid = [
+            item for item in parsed
+            if isinstance(item, dict) and item.get("data")
+        ]
+        return valid
+
+    @staticmethod
+    def _make_table_chunk(
+        table: dict,
+        page_num: int,
+        doc_page_number: str | None,
+        section_title: str | None,
+        parsed_doc: ParsedDocument,
+        chunk_index: int,
+    ) -> DocumentChunk:
+        """
+        Build a DocumentChunk from a parsed table description dict.
+
+        The chunk text is structured as "label. caption. data" so that keyword
+        search for "Table 6.6-1" retrieves it directly, and the inline-header
+        data format makes the content useful for both LLM answer generation and
+        lawyer citation verification.
+        """
+        table_label = table.get("table_label", "")
+        caption = table.get("caption", "")
+        data = table.get("data", "")
+
+        parts = []
+        if table_label:
+            parts.append(table_label)
+        if caption and caption != table_label:
+            parts.append(caption)
+        parts.append(data)
+        text = ". ".join(p.strip().rstrip(".") for p in parts if p.strip())
+
+        # Chunk ID encodes page and table index for uniqueness and debuggability.
+        chunk_id = f"{parsed_doc.document_id}_tbl_{page_num:04d}_{chunk_index:02d}"
+
+        return DocumentChunk(
+            text=text,
+            metadata=ChunkMetadata(
+                document_id=parsed_doc.document_id,
+                document_name=parsed_doc.document_name,
+                chunk_id=chunk_id,
+                page_numbers=[page_num],
+                doc_page_numbers=[doc_page_number] if doc_page_number else None,
+                section_title=section_title,
+                chunk_type=ChunkType.TABLE_DESCRIPTION,
+                token_count=0,  # not used for vision-extracted chunks
+                has_figure=False,
             ),
         )

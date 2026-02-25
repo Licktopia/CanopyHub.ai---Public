@@ -771,3 +771,85 @@ class TestNMSIPAbbreviations:
         abbrevs = nm_doc.abbreviations
         assert "Fed. Reg." in abbrevs, "'Fed. Reg.' not extracted as a key"
         assert abbrevs["Fed. Reg."] == "Federal Register"
+
+
+# ── _is_complex_table detection ────────────────────────────────────────────────
+
+class TestIsComplexTable:
+    """Unit tests for PDFParser._is_complex_table() static method."""
+
+    def test_simple_table_not_complex(self):
+        """A clean table with no None cells and ≤8 columns is not complex."""
+        rows = [
+            ["Facility", "Pollutant", "Limit"],
+            ["Plant A", "NOX", "10 tpy"],
+            ["Plant B", "SO2", "20 tpy"],
+        ]
+        assert PDFParser._is_complex_table(rows) is False
+
+    def test_empty_rows_not_complex(self):
+        assert PDFParser._is_complex_table([]) is False
+
+    def test_merged_column_header_in_row_0(self):
+        """Title row: single cell with all others None → complex (signal 1)."""
+        rows = [
+            ["Table 6.6-1 Controls Selected", None, None, None, None],
+            ["Plant", "Controls", "NOX", "SO2", "Deadline"],
+            ["Plant A", "shut down", "605", "2167", "2028"],
+        ]
+        assert PDFParser._is_complex_table(rows) is True
+
+    def test_merged_column_header_in_row_1(self):
+        """Multi-level header: spanning cell in row 1 → complex (signal 1)."""
+        rows = [
+            ["Plant", "Controls Selected", "Emission Reductions (tons)", None, None, None, "Deadline"],
+            [None, None, "NOX", "SO2", "PM10", "Total", None],
+            ["Plant A", "shut down", "605", "2167", "57", "2829", "2028"],
+        ]
+        assert PDFParser._is_complex_table(rows) is True
+
+    def test_merged_column_header_in_row_2(self):
+        """Merges in the third header row are still caught (signal 1 checks rows 0-2)."""
+        rows = [
+            ["Facility", "Location", "Emissions", "Deadline"],
+            ["Name", "State", "tons/yr", "date"],
+            ["A", "HI", None, "2028"],  # row 2 has None
+            ["Plant X", "Hawaii", "100", "2028-12-31"],
+        ]
+        assert PDFParser._is_complex_table(rows) is True
+
+    def test_row_spanning_first_column_in_data_rows(self):
+        """None in col 0 of a data row (row ≥3) means a row-span → complex (signal 2)."""
+        rows = [
+            ["Facility", "Unit", "NOX", "SO2"],
+            ["Plant A", "Boiler 1", "100", "200"],
+            [None, "Boiler 2", "150", "250"],   # row-span on "Plant A"
+        ]
+        assert PDFParser._is_complex_table(rows) is True
+
+    def test_wide_table_over_8_columns(self):
+        """A table with 9 columns is flagged as complex (signal 3)."""
+        rows = [
+            ["A", "B", "C", "D", "E", "F", "G", "H", "I"],  # 9 columns
+            ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+        ]
+        assert PDFParser._is_complex_table(rows) is True
+
+    def test_exactly_8_columns_not_complex(self):
+        """8 columns is the boundary — not complex."""
+        rows = [
+            ["A", "B", "C", "D", "E", "F", "G", "H"],
+            ["1", "2", "3", "4", "5", "6", "7", "8"],
+        ]
+        assert PDFParser._is_complex_table(rows) is False
+
+    def test_none_in_data_rows_non_first_column_not_complex(self):
+        """None in a data-row column other than col 0 is not a complexity signal.
+        Uses 4 rows so the None falls outside the 3-row header-scan window."""
+        rows = [
+            ["Facility", "NOX", "SO2"],   # row 0: header
+            ["Plant A", "100", "200"],     # row 1: first data row (still in header window)
+            ["Plant B", "200", "300"],     # row 2: still in header window
+            ["Plant C", "150", None],      # row 3: data row; None in col 2, not col 0
+        ]
+        assert PDFParser._is_complex_table(rows) is False

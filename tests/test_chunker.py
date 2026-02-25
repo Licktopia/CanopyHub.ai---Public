@@ -34,6 +34,7 @@ def make_block(
     doc_page_number: str | None = "1",
     has_figure: bool = False,
     figure_caption: str | None = None,
+    is_complex_table: bool = False,
 ) -> ParsedBlock:
     return ParsedBlock(
         text=text,
@@ -44,6 +45,7 @@ def make_block(
         doc_page_number=doc_page_number,
         has_figure=has_figure,
         figure_caption=figure_caption,
+        is_complex_table=is_complex_table,
     )
 
 
@@ -224,6 +226,45 @@ class TestAtomicBlocks:
         ])
         chunks = chunker.chunk(doc)
         assert chunks[0].metadata.figure_caption == caption
+
+    def test_complex_table_produces_no_chunk(self, chunker):
+        """A table block with is_complex_table=True must not produce a chunk.
+        The vision pipeline handles it instead."""
+        doc = make_document([
+            make_block("| Complex | Table |", block_type="table", is_complex_table=True)
+        ])
+        chunks = chunker.chunk(doc)
+        assert chunks == []
+
+    def test_complex_table_skipped_but_simple_table_kept(self, chunker):
+        """is_complex_table only suppresses that specific block."""
+        doc = make_document([
+            make_block("| A | B |\n| --- | --- |\n| 1 | 2 |", block_type="table"),
+            make_block("| Complex |", block_type="table", is_complex_table=True),
+        ])
+        chunks = chunker.chunk(doc)
+        table_chunks = [c for c in chunks if c.metadata.chunk_type == ChunkType.TABLE]
+        assert len(table_chunks) == 1
+        assert "A" in table_chunks[0].text  # the simple table's content
+
+    def test_complex_table_resets_text_overlap(self, chunker):
+        """Text before a complex table should be flushed; text after starts fresh
+        (no overlap bleed across the table boundary)."""
+        text_before = "Text before the complex table. " * 20
+        text_after = "Text after the complex table."
+        doc = make_document([
+            make_block(text_before),
+            make_block("| Complex |", block_type="table", is_complex_table=True),
+            make_block(text_after),
+        ])
+        chunks = chunker.chunk(doc)
+        # No TABLE chunks — the complex table is skipped
+        assert not any(c.metadata.chunk_type == ChunkType.TABLE for c in chunks)
+        # The text_after chunk should not contain text_before content (no overlap bleed)
+        after_chunks = [c for c in chunks if text_after in c.text]
+        assert after_chunks, "Expected a chunk containing text_after"
+        # text_before should not bleed into text_after chunk
+        assert text_before.strip() not in after_chunks[0].text
 
 
 # ── Text splitting and overlap ────────────────────────────────────────────────

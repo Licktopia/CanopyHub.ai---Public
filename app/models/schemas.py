@@ -40,6 +40,7 @@ class IngestionJobStatus(str, Enum):
     PARSING             = "parsing"
     CHUNKING            = "chunking"
     EXTRACTING_FIGURES  = "extracting_figures"
+    EXTRACTING_TABLES   = "extracting_tables"
     EMBEDDING           = "embedding"
     STORING             = "storing"
     COMPLETE            = "complete"
@@ -54,7 +55,8 @@ class ChunkType(str, Enum):
     """
     TEXT = "text"
     TABLE = "table"
-    FIGURE_DESCRIPTION = "figure_description"  # Phase 4: vision-generated descriptions
+    FIGURE_DESCRIPTION = "figure_description"   # Phase 4: vision-generated figure descriptions
+    TABLE_DESCRIPTION  = "table_description"    # Phase 4: vision-generated descriptions for complex tables
 
 
 # ── PDF Parsing Schemas ───────────────────────────────────────────────────────
@@ -81,6 +83,12 @@ class ParsedBlock(BaseModel):
     # Figure metadata — populated when block_type == "image"
     has_figure: bool = False
     figure_caption: str | None = None       # Text block immediately following the image
+
+    # Set to True for table blocks whose structure pdfplumber cannot represent as clean
+    # markdown — merged/spanned cells (None values in pdfplumber output), row-spanning
+    # labels, or excessively wide tables. These are excluded from the Chunker and instead
+    # handled by the vision pipeline in FigureExtractor.extract_complex_tables().
+    is_complex_table: bool = False
 
 
 class ParsedDocument(BaseModel):
