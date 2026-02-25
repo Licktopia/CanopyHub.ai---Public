@@ -202,12 +202,22 @@ def test_embed_chunks_requests_normalization(mock_embedder):
     assert kwargs.get("normalize_embeddings") is True
 
 
-def test_embed_chunks_passes_batch_size(mock_embedder):
-    """embed_chunks passes the configured batch_size to the model."""
+def test_embed_chunks_manual_batching(mock_embedder):
+    """
+    embed_chunks manually slices input into batches of _batch_size and calls
+    encode() once per batch — it does NOT pass batch_size to encode().
+
+    Manual batching allows releasing the thread lock between batches so
+    concurrent query embeddings can interleave with long ingestion jobs.
+    """
     embedder, mock_model = mock_embedder
-    embedder.embed_chunks([make_chunk("test")])
-    kwargs = mock_model.encode.call_args.kwargs
-    assert kwargs.get("batch_size") == embedder._batch_size
+    # Create _batch_size + 1 chunks so two encode() calls are expected.
+    chunks = [make_chunk(f"text {i}") for i in range(embedder._batch_size + 1)]
+    embedder.embed_chunks(chunks)
+    assert mock_model.encode.call_count == 2
+    # First call gets exactly _batch_size texts; second gets the remainder (1).
+    first_call_batch = mock_model.encode.call_args_list[0][0][0]
+    assert len(first_call_batch) == embedder._batch_size
 
 
 # ── embed_query ────────────────────────────────────────────────────────────────

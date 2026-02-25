@@ -239,12 +239,16 @@ class TestStreamQuery:
         assert events[-1]["type"] == "done"
 
     def test_event_order_sources_then_tokens_then_done(self):
+        # Expected order: sources → token(s) → sources_filter → done
+        # sources_filter is emitted after all tokens so the frontend can update
+        # the source panel to only the excerpts Claude actually cited.
         service, _, _, _ = _make_service(stream_tokens=["a", "b"])
         events = self._collect_events(list(service.stream_query(QueryRequest(query="test"))))
         types = [e["type"] for e in events]
         assert types[0] == "sources"
         assert types[-1] == "done"
-        assert all(t == "token" for t in types[1:-1])
+        assert types[-2] == "sources_filter"
+        assert all(t == "token" for t in types[1:-2])
 
     def test_stream_with_template(self):
         service, _, mock_llm, _ = _make_service(stream_tokens=["answer"])
