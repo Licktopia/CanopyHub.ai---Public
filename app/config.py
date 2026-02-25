@@ -59,12 +59,22 @@ class Settings(BaseSettings):
     # adjacent chunks, preventing context loss at splits.
     chunk_overlap: int = 100
 
+    # ── Reranker ──────────────────────────────────────────────────────────────
+    # Set RERANKER_ENABLED=false to bypass reranking and compare quality against RRF-only.
+    reranker_enabled: bool = True
+    # "local" = bge-reranker-v2-m3 on GPU (Phase 4)
+    # "voyage" = rerank-2.5 API (Phase 4+ stub)
+    reranker_provider: str = "local"
+    local_rerank_model: str = "BAAI/bge-reranker-v2-m3"
+
     # ── Retrieval ─────────────────────────────────────────────────────────────
     # Phase 1-3: return this many chunks directly to Claude (no reranker yet)
     top_k_results: int = 10
-    # Phase 4+: retrieve broadly first, then rerank down to a smaller set
-    top_k_retrieval: int = 20  # broad initial retrieval
-    top_k_rerank: int = 5      # after reranking
+    # Phase 4+: retrieve broadly first, then rerank down to a smaller set.
+    # top_k_retrieval: broad initial fetch (50 gives RRF plenty to work with).
+    # top_k_rerank:    final chunks passed to Claude after cross-encoder reranking.
+    top_k_retrieval: int = 50  # broad initial retrieval before reranking
+    top_k_rerank: int = 15     # after reranking
 
     # BM25 tuning — see app/db/bm25_index.py
     # k1: term frequency saturation (1.2–2.0 typical). Higher = more weight on repeated terms.

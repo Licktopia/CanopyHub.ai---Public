@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from app.db.bm25_index import BM25Index
     from app.db.vector_store import ChromaVectorStore
     from app.ingestion.embedder import BaseEmbedder
+    from app.query.reranker import BaseReranker
 
 logger = logging.getLogger(__name__)
 
@@ -54,10 +55,12 @@ class HybridRetriever:
         vector_store: "ChromaVectorStore",
         bm25_index: "BM25Index",
         embedder: "BaseEmbedder",
+        reranker: "BaseReranker | None" = None,
     ) -> None:
         self._vector_store = vector_store
         self._bm25_index = bm25_index
         self._embedder = embedder
+        self._reranker = reranker
 
     def retrieve(
         self,
@@ -114,8 +117,11 @@ class HybridRetriever:
                 return []
 
         # How many to fetch from each source before merging.
-        # Fetching 2× gives RRF more candidates to work with, improving final quality.
-        fetch_n = n_results * 2
+        # When reranking is active, use top_k_retrieval as the broad fetch count
+        # (typically 50) so RRF has many candidates before the cross-encoder trims to
+        # top_k_rerank. Without a reranker, fall back to n_results * 2 (legacy behavior).
+        broad_n = settings.top_k_retrieval if self._reranker else n_results
+        fetch_n = broad_n * 2
 
         # ── 1. Vector search ──────────────────────────────────────────────────
         query_embedding = self._embedder.embed_query(query)
@@ -183,17 +189,20 @@ class HybridRetriever:
         for chunk in bm25_chunks:
             all_chunks.setdefault(chunk.metadata.chunk_id, chunk)
 
-        # ── 6. Sort by RRF score, take top n_results ──────────────────────────
+        # ── 6. Sort by RRF score, take broad_n candidates ────────────────────
         sorted_ids = sorted(rrf_scores, key=lambda cid: rrf_scores[cid], reverse=True)
-        top_ids = sorted_ids[:n_results]
+        # Without reranker: take n_results directly.
+        # With reranker:    take broad_n (= top_k_retrieval) for the cross-encoder to trim.
+        rrf_limit = broad_n if self._reranker else n_results
+        top_ids = sorted_ids[:rrf_limit]
 
-        sources: list[SourceChunk] = []
+        rrf_sources: list[SourceChunk] = []
         for cid in top_ids:
             chunk = all_chunks.get(cid)
             if chunk is None:
                 continue
             m = chunk.metadata
-            sources.append(
+            rrf_sources.append(
                 SourceChunk(
                     chunk_id=m.chunk_id,
                     document_id=m.document_id,
@@ -206,14 +215,27 @@ class HybridRetriever:
                 )
             )
 
+        # ── 7. Optional reranking ──────────────────────────────────────────────
+        # Cross-encoder sees query + document together — far more precise than
+        # independent bi-encoder scores. Trim from top_k_retrieval → top_k_rerank.
+        if self._reranker:
+            sources = self._reranker.rerank(
+                query=query,
+                chunks=rrf_sources,
+                top_k=settings.top_k_rerank,
+            )
+        else:
+            sources = rrf_sources
+
         logger.info(
             "HybridRetriever: query=%r doc_id=%s bundle_id=%s → %d sources "
-            "(from %d vector + %d BM25)",
+            "(from %d vector + %d BM25, reranker=%s)",
             query[:60],
             doc_id,
             bundle_id,
             len(sources),
             len(vector_chunks),
             len(bm25_chunks),
+            "yes" if self._reranker else "no",
         )
         return sources
