@@ -46,19 +46,21 @@ const TEMPLATE_LABELS: Record<string, string> = {
  * after the displayed sources list has been filtered down.
  */
 const CHUNK_TYPE_LABEL: Record<string, string> = {
-  table: 'Table',
+  table:             'Table',
+  table_description: 'Table',
   figure_description: 'Figure',
 }
 
 const CHUNK_TYPE_STYLE: Record<string, string> = {
   text:               'bg-blue-50   text-blue-700   border-blue-200   hover:bg-blue-100   active:bg-blue-200',
   table:              'bg-amber-50  text-amber-700  border-amber-200  hover:bg-amber-100  active:bg-amber-200',
+  table_description:  'bg-amber-50  text-amber-700  border-amber-200  hover:bg-amber-100  active:bg-amber-200',
   figure_description: 'bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100 active:bg-purple-200',
 }
 
 /** Inline SVG icon representing the chunk type. Sized to sit neatly in the badge. */
 function ChunkTypeIcon({ type }: { type: string }) {
-  if (type === 'table') {
+  if (type === 'table' || type === 'table_description') {
     // Grid / table icon
     return (
       <svg className="mr-1 h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="currentColor">

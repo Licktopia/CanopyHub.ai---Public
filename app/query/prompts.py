@@ -153,7 +153,15 @@ def format_chunks_for_prompt(sources: list[SourceChunk]) -> str:
     for i, chunk in enumerate(sources, start=1):
         page_info = _format_page_info(chunk)
         section = f" | Section: {chunk.section_title}" if chunk.section_title else ""
-        header = f"[Excerpt {i} | Document: {chunk.document_name}{page_info}{section}]"
+        # Annotate AI-generated content types so Claude knows the provenance.
+        # table_description and figure_description are Claude Vision outputs, not
+        # verbatim document text — worth flagging so the LLM treats them accordingly.
+        type_label = ""
+        if chunk.chunk_type == "table_description":
+            type_label = " | Type: Table (AI-generated description)"
+        elif chunk.chunk_type == "figure_description":
+            type_label = " | Type: Figure (AI-generated description)"
+        header = f"[Excerpt {i} | Document: {chunk.document_name}{page_info}{section}{type_label}]"
         parts.append(f"{header}\n{chunk.text}")
 
     return "\n\n---\n\n".join(parts)

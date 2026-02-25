@@ -12,7 +12,7 @@ export type DocumentType =
   | 'rtc'
   | 'unknown'
 
-export type ChunkType = 'text' | 'table' | 'figure_description'
+export type ChunkType = 'text' | 'table' | 'table_description' | 'figure_description'
 
 // ── Document Records ─────────────────────────────────────────────────────────
 
