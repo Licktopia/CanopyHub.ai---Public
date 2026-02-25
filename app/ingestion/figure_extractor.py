@@ -23,6 +23,7 @@ Why Haiku instead of Sonnet for vision?
 import base64
 import json
 import logging
+import random
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -45,14 +46,17 @@ logger = logging.getLogger(__name__)
 # 1x (72 DPI) is often too small for Claude to read axis labels clearly.
 PAGE_RENDER_SCALE = 2.0
 
-# Max concurrent Vision API calls. Anthropic's default tier limits concurrent
-# connections — 5 stays comfortably within that limit while still giving a
-# meaningful speedup over sequential processing.
-MAX_CONCURRENT_VISION_CALLS = 5
+# Max concurrent Vision API calls. Each page is a high-resolution PNG, so
+# 5 concurrent calls rapidly exhausts the Anthropic tokens-per-minute limit.
+# 2 concurrent calls still gives meaningful speedup while staying within limits.
+MAX_CONCURRENT_VISION_CALLS = 2
 
-# Retry settings for rate limit errors. Exponential backoff: 2s, 4s, 8s.
-MAX_RETRIES = 3
-RETRY_BASE_DELAY = 2.0  # seconds
+# Retry settings for rate limit errors.
+# Exponential backoff with jitter: ~5s, ~10s, ~20s, ~40s, ~80s.
+# Jitter prevents concurrent retries from thundering-herding back to the API
+# at the same moment after a shared rate limit window resets.
+MAX_RETRIES = 5
+RETRY_BASE_DELAY = 5.0  # seconds
 
 # Paths to prompt text files.
 # Keeping prompts in files (not hardcoded strings) makes them easy to edit
@@ -267,9 +271,9 @@ class FigureExtractor:
             except litellm.RateLimitError:
                 if attempt == MAX_RETRIES - 1:
                     raise
-                delay = RETRY_BASE_DELAY * (2 ** attempt)
+                delay = RETRY_BASE_DELAY * (2 ** attempt) + random.uniform(0, 2)
                 logger.warning(
-                    "Rate limit on page %d (attempt %d/%d), retrying in %.0fs",
+                    "Rate limit on page %d (attempt %d/%d), retrying in %.1fs",
                     page_num, attempt + 1, MAX_RETRIES, delay,
                 )
                 time.sleep(delay)
@@ -526,9 +530,9 @@ class FigureExtractor:
             except litellm.RateLimitError:
                 if attempt == MAX_RETRIES - 1:
                     raise
-                delay = RETRY_BASE_DELAY * (2 ** attempt)
+                delay = RETRY_BASE_DELAY * (2 ** attempt) + random.uniform(0, 2)
                 logger.warning(
-                    "Rate limit on page %d (attempt %d/%d), retrying in %.0fs",
+                    "Rate limit on page %d (attempt %d/%d), retrying in %.1fs",
                     page_num, attempt + 1, MAX_RETRIES, delay,
                 )
                 time.sleep(delay)
