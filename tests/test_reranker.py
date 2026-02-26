@@ -207,14 +207,20 @@ class TestRerankerIntegrationWithRetriever:
         assert result == expected_chunks
 
     def test_reranker_receives_top_k_rerank_param(self):
-        """reranker.rerank() must be called with top_k=settings.top_k_rerank."""
+        """reranker.rerank() top_k is min(n_results, settings.top_k_rerank).
+
+        When the caller requests more results than the rerank cap, the reranker
+        is called with top_k=top_k_rerank. When n_results < top_k_rerank, the
+        reranker respects n_results so the caller gets exactly what they asked for.
+        """
         from app.config import settings
 
         mock_reranker = MagicMock(spec=BaseReranker)
         mock_reranker.rerank.return_value = []
         retriever, _ = self._make_retriever_with_mock_reranker(mock_reranker)
 
-        retriever.retrieve(query="visibility impairment")
+        # Request more than the cap → reranker receives top_k_rerank
+        retriever.retrieve(query="visibility impairment", n_results=settings.top_k_rerank + 5)
 
         call_kwargs = mock_reranker.rerank.call_args
         top_k_arg = call_kwargs.kwargs.get("top_k") or call_kwargs.args[2]

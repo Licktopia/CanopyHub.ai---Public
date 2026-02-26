@@ -1,0 +1,14 @@
+# Dynamic sections injected into the system prompt at query time.
+#
+# These strings are appended to the base system prompt (system_prompt.txt or
+# agent_system_prompt.txt) to provide runtime context. They use Python
+# str.format() placeholders — keep the {placeholder} markers intact.
+#
+# Edit the wording here to change how sections are labelled in the prompt.
+# Restart the server to pick up changes.
+
+domain_reference: "\n\nDOMAIN REFERENCE:\n{domain_glossary}"
+
+document_abbreviations: "\n\nDOCUMENT-SPECIFIC ABBREVIATIONS:\n{document_abbreviations}"
+
+bundle_context: "\n\nRELATED DOCUMENTS IN THIS FILING:\nThe following documents are part of the same SIP proceeding and may be cited in the excerpts below:\n{bundle_context}"

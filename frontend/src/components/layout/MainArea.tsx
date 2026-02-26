@@ -2,6 +2,7 @@
  * Main content area: conversation thread (top) + query bar (bottom).
  * A vertical Group lets the user drag the handle to resize both panels.
  */
+import { useState } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
 import type { Message } from '@/hooks/useConversation'
@@ -24,6 +25,7 @@ interface MainAreaProps {
     templateParams?: Record<string, string>,
     documentId?: string | null,
     bundleId?: string | null,
+    agentMode?: boolean,
   ) => void
   onClear: () => void
 }
@@ -40,6 +42,8 @@ export function MainArea({
   onSend,
   onClear,
 }: MainAreaProps) {
+  const [agentMode, setAgentMode] = useState(false)
+
   return (
     <Group orientation="vertical" className="h-full">
 
@@ -59,6 +63,8 @@ export function MainArea({
           onSend={onSend}
           isQuerying={isQuerying}
           isIngesting={isIngesting}
+          agentMode={agentMode}
+          onAgentModeChange={setAgentMode}
         />
       </Panel>
 

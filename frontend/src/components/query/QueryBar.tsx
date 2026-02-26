@@ -27,9 +27,12 @@ interface QueryBarProps {
     templateParams?: Record<string, string>,
     documentId?: string | null,
     bundleId?: string | null,
+    agentMode?: boolean,
   ) => void
   isQuerying: boolean
   isIngesting: boolean
+  agentMode: boolean
+  onAgentModeChange: (v: boolean) => void
 }
 
 function renderTemplate(template: TemplateDefinition, params: Record<string, string>): string {
@@ -63,6 +66,8 @@ export function QueryBar({
   onSend,
   isQuerying,
   isIngesting,
+  agentMode,
+  onAgentModeChange,
 }: QueryBarProps) {
   const [query, setQuery] = useState('')
   const [templateId, setTemplateId] = useState('')
@@ -94,7 +99,14 @@ export function QueryBar({
     const documentId = scope.type === 'document' ? scope.document_id : null
     const bundleId = scope.type === 'bundle' ? scope.bundle_id : null
 
-    onSend(trimmed, templateId || undefined, templateId ? templateParams : undefined, documentId, bundleId)
+    onSend(
+      trimmed,
+      agentMode ? undefined : (templateId || undefined),
+      agentMode ? undefined : (templateId ? templateParams : undefined),
+      documentId,
+      bundleId,
+      agentMode,
+    )
     setQuery('')
     setTemplateId('')
     setTemplateParams({})
@@ -108,9 +120,9 @@ export function QueryBar({
     }
   }
 
-  const hasRequiredParams = selectedTemplate
+  const hasRequiredParams = agentMode || (selectedTemplate
     ? selectedTemplate.params.every((p) => templateParams[p]?.trim())
-    : true
+    : true)
 
   const canSend = !!query.trim() && !isQuerying && hasRequiredParams && scope !== null
 
@@ -129,7 +141,34 @@ export function QueryBar({
         </div>
       )}
 
-      {/* Template selector row */}
+      {/* Query / Agent mode toggle */}
+      <div className="mb-2 flex gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 w-fit">
+        <button
+          onClick={() => onAgentModeChange(false)}
+          disabled={isQuerying}
+          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+            !agentMode
+              ? 'bg-white text-slate-800 shadow-sm'
+              : 'text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          Query
+        </button>
+        <button
+          onClick={() => onAgentModeChange(true)}
+          disabled={isQuerying}
+          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+            agentMode
+              ? 'bg-white text-slate-800 shadow-sm'
+              : 'text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          Agent
+        </button>
+      </div>
+
+      {/* Template selector row (hidden in agent mode — agent chooses its own tools) */}
+      {!agentMode && (
       <div className="mb-2">
         <TemplateSelector
           templates={templates}
@@ -138,9 +177,10 @@ export function QueryBar({
           disabled={isQuerying || !scope}
         />
       </div>
+      )}
 
       {/* Template params */}
-      {selectedTemplate && selectedTemplate.params.length > 0 && (
+      {!agentMode && selectedTemplate && selectedTemplate.params.length > 0 && (
         <div className="mb-2">
           <TemplateParamForm
             params={selectedTemplate.params}

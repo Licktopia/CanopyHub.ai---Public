@@ -219,10 +219,14 @@ class HybridRetriever:
         # Cross-encoder sees query + document together — far more precise than
         # independent bi-encoder scores. Trim from top_k_retrieval → top_k_rerank.
         if self._reranker:
+            # Respect the caller's n_results but never exceed the configured cap.
+            # Without this, the agent's n_results argument was silently ignored
+            # and every query_documents call returned top_k_rerank chunks regardless.
+            rerank_top_k = min(n_results, settings.top_k_rerank)
             sources = self._reranker.rerank(
                 query=query,
                 chunks=rrf_sources,
-                top_k=settings.top_k_rerank,
+                top_k=rerank_top_k,
             )
         else:
             sources = rrf_sources

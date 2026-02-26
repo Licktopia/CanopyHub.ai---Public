@@ -1,15 +1,21 @@
 /**
- * Chat conversation state with streaming support.
+ * Chat conversation state with streaming support for both Query and Agent modes.
  *
  * Message shape is designed with conversation history in mind — the messages[]
  * array can be passed to the backend in Phase 4 with minimal changes.
  *
- * Streaming flow:
+ * Streaming flow (Query mode):
  *   1. Append user message immediately
  *   2. Append empty assistant message with isStreaming: true
  *   3. Call streamQuery() → sources event → token events → done event
  *   4. Each token is appended via functional setState to avoid stale closure
  *   5. Done → isStreaming: false
+ *
+ * Streaming flow (Agent mode):
+ *   Same as above, plus:
+ *   3a. onToolCall → append {toolName, toolInput, done: false} to toolSteps
+ *   3b. onToolResult → update last toolSteps entry: done=true, set resultSummary
+ *   3c. onWarning → store warning text; MessageBubble renders it as amber banner
  *
  * Persistence: messages are saved to sessionStorage so they survive tab switches
  * and Chrome's Memory Saver (which suspends background tabs). State clears when
@@ -17,14 +23,23 @@
  */
 import { useState, useCallback, useRef, useEffect } from 'react'
 import type { SourceChunk } from '@/types/api'
-import { streamQuery } from '@/api/streaming'
+import { streamAgentQuery, streamQuery } from '@/api/streaming'
+
+export interface ToolStep {
+  toolName: string
+  toolInput: Record<string, unknown>
+  /** Set by the tool_result event once the tool finishes executing. */
+  resultSummary: string
+  /** false while the tool is executing, true once we receive the tool_result event. */
+  done: boolean
+}
 
 export interface Message {
   id: string
   role: 'user' | 'assistant'
   query?: string
   answer?: string
-  /** Displayed sources — filtered to only the excerpts Claude cited after streaming completes. */
+  /** Displayed sources — filtered to only the excerpts Claude cited after streaming. */
   sources?: SourceChunk[]
   /**
    * Original retrieved sources in retrieval order (never replaced after initial set).
@@ -38,6 +53,12 @@ export interface Message {
   documentId?: string | null
   bundleId?: string | null
   timestamp: Date
+  // Agent-specific fields
+  isAgentMode?: boolean
+  toolSteps?: ToolStep[]
+  warning?: string
+  /** True while Claude is composing its final answer (between last tool_result and first token). */
+  isSynthesizing?: boolean
 }
 
 export interface UseConversation {
@@ -49,6 +70,7 @@ export interface UseConversation {
     templateParams?: Record<string, string>,
     documentId?: string | null,
     bundleId?: string | null,
+    agentMode?: boolean,
   ) => void
   clearConversation: () => void
 }
@@ -65,16 +87,34 @@ function loadMessages(): Message[] {
       timestamp: new Date(m.timestamp),
       // Any message that was mid-stream when the page died should be marked done.
       isStreaming: false,
+      // Mark any in-progress tool steps as done so UI renders them correctly.
+      toolSteps: m.toolSteps?.map((s) => ({ ...s, done: true })),
     }))
   } catch {
     return []
   }
 }
 
+// Pending call params — queued while another query is in flight.
+type PendingCall = [
+  queryText: string,
+  templateKey: string | undefined,
+  templateParams: Record<string, string> | undefined,
+  documentId: string | null | undefined,
+  bundleId: string | null | undefined,
+  agentMode: boolean,
+]
+
 export function useConversation(): UseConversation {
   const [messages, setMessages] = useState<Message[]>(loadMessages)
   const [isQuerying, setIsQuerying] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
+  // Stores args for a queued sendMessage call made while isQuerying was true.
+  const pendingRef = useRef<PendingCall | null>(null)
+  // Ref copy of isQuerying so sendMessage can read the current value without
+  // going stale inside its useCallback closure.
+  const isQueryingRef = useRef(false)
+  useEffect(() => { isQueryingRef.current = isQuerying }, [isQuerying])
 
   // Persist messages to sessionStorage whenever they change.
   useEffect(() => {
@@ -92,8 +132,16 @@ export function useConversation(): UseConversation {
       templateParams?: Record<string, string>,
       documentId?: string | null,
       bundleId?: string | null,
+      agentMode = false,
     ) => {
-      // Cancel any in-flight request
+      // If a query is already running, queue this call and return.
+      // It will fire automatically once the current query finishes (onDone/onError).
+      // This prevents two agent sessions competing for the same API rate limit.
+      if (isQueryingRef.current) {
+        pendingRef.current = [queryText, templateKey, templateParams, documentId ?? null, bundleId ?? null, agentMode]
+        return
+      }
+
       abortRef.current?.abort()
       const abort = new AbortController()
       abortRef.current = abort
@@ -101,7 +149,6 @@ export function useConversation(): UseConversation {
       const userId = crypto.randomUUID()
       const assistantId = crypto.randomUUID()
 
-      // Append user message immediately so the UI feels responsive
       const userMessage: Message = {
         id: userId,
         role: 'user',
@@ -112,81 +159,145 @@ export function useConversation(): UseConversation {
         timestamp: new Date(),
       }
 
-      // Append empty assistant message with streaming placeholder
       const assistantMessage: Message = {
         id: assistantId,
         role: 'assistant',
         answer: '',
         sources: [],
         isStreaming: true,
+        isAgentMode: agentMode,
+        toolSteps: agentMode ? [] : undefined,
         timestamp: new Date(),
       }
 
       setMessages((prev) => [...prev, userMessage, assistantMessage])
       setIsQuerying(true)
 
-      streamQuery(
-        {
-          query: queryText,
-          template_key: templateKey ?? null,
-          template_params: templateParams ?? {},
-          document_id: documentId ?? null,
-          bundle_id: bundleId ?? null,
+      const sharedCallbacks = {
+        onSources(sources: SourceChunk[]) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId ? { ...m, sources, allSources: sources } : m,
+            ),
+          )
         },
-        {
-          onSources(sources) {
-            // Store as both the displayed set and the stable lookup table.
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, sources, allSources: sources } : m,
-              ),
-            )
-          },
-          onSourcesFilter(sources) {
-            // Only update the displayed set — allSources stays as the original
-            // retrieval order so [Excerpt N] indices in the answer remain valid.
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantId ? { ...m, sources } : m)),
-            )
-          },
-          onToken(content) {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, answer: (m.answer ?? '') + content } : m,
-              ),
-            )
-          },
-          onDone() {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, isStreaming: false } : m,
-              ),
-            )
-            setIsQuerying(false)
-          },
-          onError(err) {
-            if (err.name === 'AbortError') return
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, isStreaming: false, error: err.message || 'Query failed' }
-                  : m,
-              ),
-            )
-            setIsQuerying(false)
-          },
+        onSourcesFilter(sources: SourceChunk[]) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, sources } : m)),
+          )
         },
-        abort.signal,
-      ).catch((err: unknown) => {
-        if (err instanceof Error && err.name === 'AbortError') return
-        // Error is handled in onError callback above
-      })
+        onToken(content: string) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId
+                ? { ...m, isSynthesizing: false, answer: (m.answer ?? '') + content }
+                : m,
+            ),
+          )
+        },
+        onDone() {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId ? { ...m, isStreaming: false } : m,
+            ),
+          )
+          setIsQuerying(false)
+          // Fire any queued call now that the current query is done.
+          const pending = pendingRef.current
+          if (pending) {
+            pendingRef.current = null
+            sendMessage(...pending)
+          }
+        },
+        onError(err: Error) {
+          if (err.name === 'AbortError') return
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId
+                ? { ...m, isStreaming: false, error: err.message || 'Query failed' }
+                : m,
+            ),
+          )
+          setIsQuerying(false)
+          // Fire any queued call even after an error — the user's queued question
+          // should still be answered even if the previous query failed.
+          const pending = pendingRef.current
+          if (pending) {
+            pendingRef.current = null
+            sendMessage(...pending)
+          }
+        },
+        // Agent-specific callbacks
+        onSynthesizing() {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, isSynthesizing: true } : m)),
+          )
+        },
+        onToolCall(toolName: string, toolInput: Record<string, unknown>) {
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantId) return m
+              // A new tool call means Claude decided to search more — dismiss synthesizing.
+              const newStep: ToolStep = { toolName, toolInput, resultSummary: '', done: false }
+              return { ...m, isSynthesizing: false, toolSteps: [...(m.toolSteps ?? []), newStep] }
+            }),
+          )
+        },
+        onToolResult(_toolName: string, _excerptCount: number, resultSummary: string) {
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantId) return m
+              const steps = [...(m.toolSteps ?? [])]
+              // Find the last pending step (done: false) and mark it complete
+              const lastPendingIdx = steps.map((s) => s.done).lastIndexOf(false)
+              if (lastPendingIdx >= 0) {
+                steps[lastPendingIdx] = { ...steps[lastPendingIdx], resultSummary, done: true }
+              }
+              return { ...m, toolSteps: steps }
+            }),
+          )
+        },
+        onWarning(message: string) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, warning: message } : m)),
+          )
+        },
+      }
+
+      if (agentMode) {
+        streamAgentQuery(
+          {
+            query: queryText,
+            document_id: documentId ?? null,
+            bundle_id: bundleId ?? null,
+          },
+          sharedCallbacks,
+          abort.signal,
+        ).catch((err: unknown) => {
+          if (err instanceof Error && err.name === 'AbortError') return
+        })
+      } else {
+        streamQuery(
+          {
+            query: queryText,
+            template_key: templateKey ?? null,
+            template_params: templateParams ?? {},
+            document_id: documentId ?? null,
+            bundle_id: bundleId ?? null,
+          },
+          sharedCallbacks,
+          abort.signal,
+        ).catch((err: unknown) => {
+          if (err instanceof Error && err.name === 'AbortError') return
+        })
+      }
     },
     [],
   )
 
   const clearConversation = useCallback(() => {
     abortRef.current?.abort()
+    pendingRef.current = null
     sessionStorage.removeItem(SESSION_KEY)
     setMessages([])
     setIsQuerying(false)
