@@ -163,7 +163,75 @@ export interface SseErrorEvent {
   message: string
 }
 
-export type SseEvent = SseSourcesEvent | SseTokenEvent | SseDoneEvent | SseSourcesFilterEvent | SseErrorEvent
+/** Agent: emitted when Claude calls a tool — before the tool executes. */
+export interface SseToolCallEvent {
+  type: 'tool_call'
+  tool_name: string
+  tool_input: Record<string, unknown>
+}
+
+/** Agent: emitted after a tool executes with its result summary. */
+export interface SseToolResultEvent {
+  type: 'tool_result'
+  tool_name: string
+  excerpt_count: number
+  result_summary: string
+}
+
+/** Agent: emitted when max_turns is hit before a final answer is produced. */
+export interface SseWarningEvent {
+  type: 'warning'
+  message: string
+}
+
+/**
+ * Agent: emitted before each LLM call after at least one tool call has been
+ * made. Signals that Claude is now composing its final answer (or deciding
+ * whether to call more tools). The frontend shows a "Composing answer…"
+ * indicator until a tool_call event (more tools) or token event (answer
+ * arriving) dismisses it.
+ */
+export interface SseSynthesizingEvent {
+  type: 'synthesizing'
+}
+
+export type SseEvent =
+  | SseSourcesEvent
+  | SseTokenEvent
+  | SseDoneEvent
+  | SseSourcesFilterEvent
+  | SseErrorEvent
+  | SseToolCallEvent
+  | SseToolResultEvent
+  | SseWarningEvent
+  | SseSynthesizingEvent
+
+// ── Agent ─────────────────────────────────────────────────────────────────────
+
+/** One tool call made by the agent, with its result summary for the UI trace. */
+export interface AgentToolCall {
+  tool_name: string
+  tool_input: Record<string, unknown>
+  result_summary: string
+}
+
+export interface AgentRequest {
+  query: string
+  document_id?: string | null
+  bundle_id?: string | null
+  max_turns?: number
+}
+
+export interface AgentResponse {
+  answer: string
+  sources: SourceChunk[]
+  tool_calls: AgentToolCall[]
+  model: string
+  query: string
+  document_id: string | null
+  bundle_id?: string | null
+  turns_used: number
+}
 
 // ── Errors ───────────────────────────────────────────────────────────────────
 

@@ -10,7 +10,7 @@
  *   data: {"type": "done"}
  */
 import { fetchEventSource } from '@microsoft/fetch-event-source'
-import type { QueryRequest, SourceChunk, SseEvent } from '@/types/api'
+import type { AgentRequest, QueryRequest, SourceChunk, SseEvent } from '@/types/api'
 
 export interface StreamCallbacks {
   onSources: (sources: SourceChunk[]) => void
@@ -19,6 +19,34 @@ export interface StreamCallbacks {
   onSourcesFilter: (sources: SourceChunk[]) => void
   onDone: () => void
   onError: (error: Error) => void
+  // Agent-specific callbacks (optional — ignored in regular query mode)
+  onToolCall?: (toolName: string, toolInput: Record<string, unknown>) => void
+  onToolResult?: (toolName: string, excerptCount: number, resultSummary: string) => void
+  onWarning?: (message: string) => void
+  /** Fired when Claude has finished tool calls and is composing the final answer. */
+  onSynthesizing?: () => void
+}
+
+function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
+  if (payload.type === 'sources') {
+    callbacks.onSources(payload.sources)
+  } else if (payload.type === 'token') {
+    callbacks.onToken(payload.content)
+  } else if (payload.type === 'sources_filter') {
+    callbacks.onSourcesFilter(payload.sources)
+  } else if (payload.type === 'error') {
+    callbacks.onError(new Error(payload.message))
+  } else if (payload.type === 'done') {
+    callbacks.onDone()
+  } else if (payload.type === 'tool_call') {
+    callbacks.onToolCall?.(payload.tool_name, payload.tool_input)
+  } else if (payload.type === 'tool_result') {
+    callbacks.onToolResult?.(payload.tool_name, payload.excerpt_count, payload.result_summary)
+  } else if (payload.type === 'warning') {
+    callbacks.onWarning?.(payload.message)
+  } else if (payload.type === 'synthesizing') {
+    callbacks.onSynthesizing?.()
+  }
 }
 
 export async function streamQuery(
@@ -26,35 +54,70 @@ export async function streamQuery(
   callbacks: StreamCallbacks,
   signal: AbortSignal,
 ): Promise<void> {
+  // Wrap the external signal in our own controller so we can abort after the
+  // done event. Without this, fetchEventSource treats the server closing the
+  // connection (clean EOF after done) as an SSE reconnect and re-POSTs — which
+  // would send a duplicate query.
+  const internalAbort = new AbortController()
+  signal.addEventListener('abort', () => internalAbort.abort())
+
   await fetchEventSource('/api/query?stream=true', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
-    signal,
+    signal: internalAbort.signal,
 
     onmessage(event) {
       if (!event.data) return
       try {
         const payload = JSON.parse(event.data) as SseEvent
-        if (payload.type === 'sources') {
-          callbacks.onSources(payload.sources)
-        } else if (payload.type === 'token') {
-          callbacks.onToken(payload.content)
-        } else if (payload.type === 'sources_filter') {
-          callbacks.onSourcesFilter(payload.sources)
-        } else if (payload.type === 'error') {
-          callbacks.onError(new Error(payload.message))
-        } else if (payload.type === 'done') {
-          callbacks.onDone()
-        }
+        handleSseEvent(payload, callbacks)
+        // Abort immediately after done so fetchEventSource stops and does not
+        // reconnect. The resulting AbortError is silently ignored upstream.
+        if (payload.type === 'done') internalAbort.abort()
       } catch {
         // Ignore malformed events
       }
     },
 
     onerror(err) {
+      // AbortError is expected after done — stop quietly without surfacing an error.
+      if ((err as Error).name === 'AbortError') throw err
       callbacks.onError(err instanceof Error ? err : new Error(String(err)))
-      // Returning without re-throwing stops the retry loop
+      throw err
+    },
+  })
+}
+
+export async function streamAgentQuery(
+  request: AgentRequest,
+  callbacks: StreamCallbacks,
+  signal: AbortSignal,
+): Promise<void> {
+  // Same abort-after-done pattern as streamQuery — see comment above.
+  const internalAbort = new AbortController()
+  signal.addEventListener('abort', () => internalAbort.abort())
+
+  await fetchEventSource('/api/agent?stream=true', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal: internalAbort.signal,
+
+    onmessage(event) {
+      if (!event.data) return
+      try {
+        const payload = JSON.parse(event.data) as SseEvent
+        handleSseEvent(payload, callbacks)
+        if (payload.type === 'done') internalAbort.abort()
+      } catch {
+        // Ignore malformed events
+      }
+    },
+
+    onerror(err) {
+      if ((err as Error).name === 'AbortError') throw err
+      callbacks.onError(err instanceof Error ? err : new Error(String(err)))
       throw err
     },
   })

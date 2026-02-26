@@ -34,16 +34,47 @@ Usage:
         print(token, end="", flush=True)
 """
 
+import json
 import logging
 import os
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 
 import litellm
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+# ── Tool-call data structures ──────────────────────────────────────────────────
+
+@dataclass
+class ToolCall:
+    """
+    A single tool call requested by the LLM in a chat response.
+
+    Parsed from the raw provider response so callers never deal with
+    provider-specific types. arguments is already a parsed dict (not a JSON string).
+    """
+    id: str           # Opaque tool-call ID — must be echoed back in the tool result message.
+    name: str         # Tool function name (e.g. "query_documents")
+    arguments: dict   # Parsed JSON arguments
+
+
+@dataclass
+class ChatResult:
+    """
+    Result of a single chat() call.
+
+    Either content (text) or tool_calls will be set — rarely both:
+      - tool_calls non-empty: Claude wants to call tools; content may be None.
+      - tool_calls empty:     Claude produced a final text answer.
+    """
+    content: str | None                    # None when Claude only returned tool_calls
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
 
 # ── Abstract base ──────────────────────────────────────────────────────────────
@@ -113,6 +144,68 @@ class BaseLLM(ABC):
         """
 
     @abstractmethod
+    def chat(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        tool_choice: str = "auto",
+        model_tier: str = "heavy",
+    ) -> ChatResult:
+        """
+        Send a multi-turn conversation and return a ChatResult.
+
+        Used by AgentService for the tool-calling loop. Unlike query(), which
+        takes a simple (system, user) pair, chat() accepts the full message
+        history so intermediate tool results remain in context.
+
+        The messages list uses OpenAI format — LiteLLM translates to Anthropic's
+        format automatically. Include the system message as the first element:
+            [{"role": "system", "content": "..."}, {"role": "user", "content": "..."}]
+
+        Args:
+            messages:    Full conversation history in OpenAI message format.
+            tools:       Optional list of tool definitions (OpenAI function format).
+                         Pass None or omit to prevent tool calling.
+            tool_choice: "auto" lets Claude decide; "none" forces a text answer.
+            model_tier:  "heavy" (default) or "light".
+
+        Returns:
+            ChatResult with either content (final answer) or tool_calls (or both).
+
+        Raises:
+            ValueError: If model_tier is not recognised.
+            Any exception propagated from the underlying provider SDK.
+        """
+
+    @abstractmethod
+    def stream_chat(
+        self,
+        messages: list[dict],
+        model_tier: str = "heavy",
+    ) -> Iterator[str]:
+        """
+        Stream a multi-turn conversation, yielding text fragments as they arrive.
+
+        Used by AgentService to stream the final synthesis after the tool-calling
+        loop ends. Unlike chat(), stream_chat() never receives tool definitions —
+        it is called exclusively for the synthesis step (tools=None).
+
+        The full message history (including all tool results) is passed in so
+        Claude has the complete evidence base when writing its final answer.
+
+        Args:
+            messages:   Full conversation history in OpenAI message format.
+            model_tier: "heavy" (default) or "light".
+
+        Yields:
+            Text fragments from the LLM response, in order.
+
+        Raises:
+            ValueError: If model_tier is not recognised.
+            Any exception propagated from the underlying provider SDK.
+        """
+
+    @abstractmethod
     def get_model_name(self, tier: str = "heavy") -> str:
         """
         Return the model identifier string for the given tier.
@@ -172,6 +265,12 @@ class LiteLLMClient(BaseLLM):
         # so we set it here to ensure LiteLLM finds the key.
         if settings.anthropic_api_key:
             os.environ["ANTHROPIC_API_KEY"] = settings.anthropic_api_key
+        # Allow LiteLLM to automatically adapt parameters that are valid for some
+        # providers but not others. Specifically: when stream_chat() passes a message
+        # history that contains tool_calls (e.g. the finish_research assistant turn),
+        # Anthropic requires tools= to be specified. modify_params=True lets LiteLLM
+        # handle this incompatibility silently rather than raising UnsupportedParamsError.
+        litellm.modify_params = True
 
     def get_model_name(self, tier: str = "heavy") -> str:
         """
@@ -263,6 +362,145 @@ class LiteLLMClient(BaseLLM):
             content: str | None = chunk.choices[0].delta.content
             if content is not None:
                 yield content
+
+
+    def chat(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        tool_choice: str = "auto",
+        model_tier: str = "heavy",
+    ) -> ChatResult:
+        """
+        Send a multi-turn conversation with optional tool definitions.
+
+        Uses litellm.completion() with the full message list. LiteLLM translates
+        OpenAI-format tool schemas to Anthropic's format automatically, so the
+        agent service can use one schema format for all providers.
+
+        When tools is None, tool_choice is not sent so Claude cannot call any
+        tools — use this for the forced-synthesis call after max_turns is reached.
+
+        Args:
+            messages:    Full conversation history (system + user + assistant + tool).
+            tools:       OpenAI-format tool definitions. None = no tools available.
+            tool_choice: "auto" (Claude decides) or "none" (force text answer).
+            model_tier:  "heavy" (default) or "light".
+
+        Returns:
+            ChatResult with content and/or tool_calls parsed from the response.
+        """
+        model = self.get_model_name(model_tier)
+        logger.info(
+            "LiteLLMClient.chat: model=%s tier=%s tools=%s",
+            model, model_tier, [t["function"]["name"] for t in (tools or [])],
+        )
+
+        kwargs: dict = {"model": model, "messages": messages}
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = tool_choice
+            # Prevent Claude from calling multiple tools in a single response.
+            # parallel_tool_calls=False is the OpenAI-format parameter; LiteLLM
+            # maps it to Anthropic's disable_parallel_tool_use as a top-level kwarg
+            # (distinct from embedding it inside the tool_choice dict, which LiteLLM
+            # does not forward correctly).
+            kwargs["parallel_tool_calls"] = False
+
+        # Retry on rate-limit errors with exponential backoff.
+        # The agent loop makes several consecutive calls that together can exceed
+        # the per-minute token limit on lower-tier API plans (e.g. 30k TPM).
+        # Waiting and retrying is preferable to surfacing a 500 to the user.
+        _retry_delays = [15, 30, 60]  # seconds between attempts
+        for attempt, delay in enumerate([0] + _retry_delays):
+            if delay:
+                logger.warning(
+                    "LiteLLMClient.chat: rate limit hit — retrying in %ds (attempt %d/%d)",
+                    delay, attempt, len(_retry_delays) + 1,
+                )
+                time.sleep(delay)
+            try:
+                response = litellm.completion(**kwargs)
+                break
+            except litellm.RateLimitError:
+                if attempt == len(_retry_delays):
+                    raise  # all retries exhausted — propagate
+        message = response.choices[0].message
+
+        # Parse tool calls — each tc.function.arguments is a JSON string
+        parsed_tool_calls: list[ToolCall] = []
+        if hasattr(message, "tool_calls") and message.tool_calls:
+            for tc in message.tool_calls:
+                try:
+                    args = json.loads(tc.function.arguments)
+                except (json.JSONDecodeError, AttributeError):
+                    args = {}
+                parsed_tool_calls.append(ToolCall(
+                    id=tc.id,
+                    name=tc.function.name,
+                    arguments=args,
+                ))
+
+        content: str | None = message.content if hasattr(message, "content") else None
+        logger.debug(
+            "LiteLLMClient.chat: %d tool_calls, content=%s chars",
+            len(parsed_tool_calls),
+            len(content or ""),
+        )
+        return ChatResult(content=content, tool_calls=parsed_tool_calls)
+
+    def stream_chat(
+        self,
+        messages: list[dict],
+        model_tier: str = "heavy",
+    ) -> Iterator[str]:
+        """
+        Stream a multi-turn conversation, yielding text fragments as they arrive.
+
+        Called by AgentService after the tool-calling loop ends to stream the
+        final synthesis. No tool definitions are passed — this is a pure
+        text-generation call over the full conversation history.
+
+        Args:
+            messages:   Full conversation history (system + all tool turns).
+            model_tier: "heavy" (default) or "light".
+
+        Yields:
+            Text fragments, in order. None delta.content values are skipped.
+        """
+        model = self.get_model_name(model_tier)
+        logger.info("LiteLLMClient.stream_chat: model=%s tier=%s", model, model_tier)
+
+        # Retry on rate-limit errors — same policy as chat().
+        # If the synthesis call hits a rate limit we must retry the entire stream
+        # from scratch (streaming responses cannot be resumed mid-way).
+        _retry_delays = [15, 30, 60]
+        for attempt, delay in enumerate([0] + _retry_delays):
+            if delay:
+                logger.warning(
+                    "LiteLLMClient.stream_chat: rate limit hit — retrying in %ds (attempt %d/%d)",
+                    delay, attempt, len(_retry_delays) + 1,
+                )
+                time.sleep(delay)
+            try:
+                response = litellm.completion(
+                    model=model,
+                    messages=messages,
+                    stream=True,
+                )
+                break
+            except litellm.RateLimitError:
+                if attempt == len(_retry_delays):
+                    raise
+
+        try:
+            for chunk in response:
+                content: str | None = chunk.choices[0].delta.content
+                if content is not None:
+                    yield content
+        except Exception as exc:
+            logger.error("LiteLLMClient.stream_chat: error during chunk iteration — %s", exc, exc_info=True)
+            raise
 
 
 # ── Factory ────────────────────────────────────────────────────────────────────

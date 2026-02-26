@@ -1,0 +1,730 @@
+"""
+Tests for app/query/agent_service.py
+
+All tests are unit tests — retriever, LLM client, and vector store are mocked.
+Tests cover:
+  - Tool definitions are valid JSON schemas (name, description, parameters all present)
+  - query_documents tool runs retriever and returns formatted numbered excerpts
+  - Excerpt numbering is globally continuous across back-to-back tool calls
+  - Source deduplication: same chunk_id from two calls appears once in _all_sources
+  - list_documents tool returns formatted document list
+  - get_document_sections tool returns section table
+  - Loop terminates on final answer (no tool_calls in ChatResult)
+  - Loop terminates at max_turns (logs warning, returns best answer)
+  - Sources correctly filtered via _parse_cited_excerpts on final answer
+  - SSE stream emits events in correct order: tool_call → tool_result → sources → token → done
+"""
+
+import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from app.models.schemas import (
+    AgentRequest,
+    AgentResponse,
+    BundleDocumentEntry,
+    BundleRecord,
+    ChunkType,
+    DocumentRecord,
+    DocumentType,
+    SourceChunk,
+)
+from app.query.agent_service import AgentService
+from app.query.llm import ChatResult, ToolCall
+from app.query.tools.definitions import TOOL_DEFINITIONS
+
+
+# ── Fixtures ───────────────────────────────────────────────────────────────────
+
+def _make_source_chunk(
+    chunk_id: str = "doc_0001",
+    document_id: str = "doc-abc",
+    document_name: str = "Hawaii SIP",
+    page_numbers: list[int] | None = None,
+    doc_page_numbers: list[str] | None = None,
+    section_title: str | None = "Chapter 2",
+    text: str = "The state conducted a Four-Factor Analysis for AES Hawaii.",
+    chunk_type: ChunkType = ChunkType.TEXT,
+) -> SourceChunk:
+    return SourceChunk(
+        chunk_id=chunk_id,
+        document_id=document_id,
+        document_name=document_name,
+        page_numbers=page_numbers or [23],
+        doc_page_numbers=doc_page_numbers or ["8"],
+        section_title=section_title,
+        text=text,
+        chunk_type=chunk_type,
+    )
+
+
+def _make_service(
+    *,
+    sources: list[SourceChunk] | None = None,
+    answer: str = "The document states X [Excerpt 1].",
+    model_name: str = "anthropic/claude-sonnet-4-6",
+    chat_results: list[ChatResult] | None = None,
+    max_turns: int = 5,
+) -> tuple[AgentService, MagicMock, MagicMock, MagicMock]:
+    """
+    Build an AgentService with mocked dependencies.
+
+    Returns (service, mock_retriever, mock_llm, mock_vector_store).
+    """
+    if sources is None:
+        sources = [_make_source_chunk()]
+
+    mock_retriever = MagicMock()
+    mock_retriever.retrieve.return_value = sources
+
+    mock_llm = MagicMock()
+    mock_llm.get_model_name.return_value = model_name
+    # Default: one tool call, then a final answer
+    if chat_results is None:
+        chat_results = [ChatResult(content=answer, tool_calls=[])]
+    mock_llm.chat.side_effect = chat_results
+
+    mock_vector_store = MagicMock()
+    mock_vector_store.list_documents.return_value = []
+    mock_vector_store.get_document_sections.return_value = []
+
+    service = AgentService(
+        retriever=mock_retriever,
+        llm_client=mock_llm,
+        vector_store=mock_vector_store,
+        max_turns=max_turns,
+    )
+    return service, mock_retriever, mock_llm, mock_vector_store
+
+
+# ── Tool definitions ───────────────────────────────────────────────────────────
+
+class TestToolDefinitions:
+    def test_returns_expected_tool_count(self):
+        tools = TOOL_DEFINITIONS
+        names = {t["function"]["name"] for t in tools}
+        assert names == {"query_documents", "get_document_sections", "finish_research"}
+
+    def test_all_tools_have_name_description_parameters(self):
+        service, _, _, _ = _make_service()
+        for tool in TOOL_DEFINITIONS:
+            fn = tool["function"]
+            assert "name" in fn, f"Tool {tool} missing 'name'"
+            assert "description" in fn, f"Tool {fn['name']} missing 'description'"
+            assert "parameters" in fn, f"Tool {fn['name']} missing 'parameters'"
+            params = fn["parameters"]
+            assert params["type"] == "object"
+            assert "properties" in params
+
+    def test_query_documents_requires_query(self):
+        service, _, _, _ = _make_service()
+        tools = TOOL_DEFINITIONS
+        qd = next(t for t in tools if t["function"]["name"] == "query_documents")
+        assert "query" in qd["function"]["parameters"]["required"]
+
+    def test_query_documents_has_n_results_document_id_bundle_id(self):
+        service, _, _, _ = _make_service()
+        tools = TOOL_DEFINITIONS
+        qd = next(t for t in tools if t["function"]["name"] == "query_documents")
+        props = qd["function"]["parameters"]["properties"]
+        assert "n_results" in props
+        assert "document_id" in props
+        assert "bundle_id" in props
+
+    def test_list_documents_not_exposed(self):
+        """list_documents is removed — scoped sessions get document info via scope context."""
+        names = [t["function"]["name"] for t in TOOL_DEFINITIONS]
+        assert "list_documents" not in names
+
+    def test_get_document_sections_exposed(self):
+        """get_document_sections is available for structural queries."""
+        names = [t["function"]["name"] for t in TOOL_DEFINITIONS]
+        assert "get_document_sections" in names
+
+    def test_get_document_sections_requires_document_id(self):
+        gds = next(t for t in TOOL_DEFINITIONS if t["function"]["name"] == "get_document_sections")
+        assert "document_id" in gds["function"]["parameters"]["required"]
+
+
+# ── query_documents tool ───────────────────────────────────────────────────────
+
+class TestToolQueryDocuments:
+    def test_calls_retriever_with_query(self):
+        chunk = _make_source_chunk(chunk_id="c1")
+        service, mock_retriever, _, _ = _make_service(sources=[chunk])
+        service._all_sources = []
+        result_str, count = service._tool_query_documents("BART for AES")
+        mock_retriever.retrieve.assert_called_once_with(
+            query="BART for AES", n_results=10, document_id=None, bundle_id=None
+        )
+        assert count == 1
+
+    def test_returned_string_contains_excerpt_header(self):
+        chunk = _make_source_chunk(chunk_id="c1", document_name="Hawaii SIP")
+        service, _, _, _ = _make_service(sources=[chunk])
+        service._all_sources = []
+        result_str, _ = service._tool_query_documents("query")
+        assert "[Excerpt 1 |" in result_str
+        assert "Hawaii SIP" in result_str
+
+    def test_excerpt_numbering_starts_at_1_when_no_prior_sources(self):
+        chunk = _make_source_chunk(chunk_id="c1")
+        service, _, _, _ = _make_service(sources=[chunk])
+        service._all_sources = []
+        result_str, count = service._tool_query_documents("query")
+        assert "[Excerpt 1 |" in result_str
+        assert count == 1
+
+    def test_globally_continuous_numbering_across_two_calls(self):
+        """Second call's excerpts start numbering after first call's last excerpt."""
+        chunk1 = _make_source_chunk(chunk_id="c1", text="First chunk")
+        chunk2 = _make_source_chunk(chunk_id="c2", text="Second chunk")
+
+        service, mock_retriever, _, _ = _make_service()
+        service._all_sources = []
+
+        # First call → Excerpt 1
+        mock_retriever.retrieve.return_value = [chunk1]
+        result1, count1 = service._tool_query_documents("first query")
+        assert "[Excerpt 1 |" in result1
+        assert count1 == 1
+
+        # Second call → Excerpt 2 (continuation)
+        mock_retriever.retrieve.return_value = [chunk2]
+        result2, count2 = service._tool_query_documents("second query")
+        assert "[Excerpt 2 |" in result2
+        assert count2 == 1
+
+    def test_source_deduplication_same_chunk_id(self):
+        """Chunk already in _all_sources should not be re-added or counted."""
+        chunk = _make_source_chunk(chunk_id="c1")
+        service, mock_retriever, _, _ = _make_service()
+        service._all_sources = [chunk]  # pre-populate
+
+        mock_retriever.retrieve.return_value = [chunk]  # same chunk again
+        result_str, count = service._tool_query_documents("query")
+        # count should be 0 since the chunk was already seen
+        assert count == 0
+        # _all_sources should not grow
+        assert len(service._all_sources) == 1
+
+    def test_dedup_no_excerpt_message_when_all_seen(self):
+        chunk = _make_source_chunk(chunk_id="c1")
+        service, mock_retriever, _, _ = _make_service()
+        service._all_sources = [chunk]
+        mock_retriever.retrieve.return_value = [chunk]
+        result_str, count = service._tool_query_documents("query")
+        assert "No new excerpts" in result_str
+        assert count == 0
+
+    def test_clamps_n_results_to_15(self):
+        chunk = _make_source_chunk()
+        service, mock_retriever, _, _ = _make_service(sources=[chunk])
+        service._all_sources = []
+        service._tool_query_documents("query", n_results=999)
+        call_kwargs = mock_retriever.retrieve.call_args
+        assert call_kwargs.kwargs["n_results"] == 15
+
+    def test_passes_document_id_and_bundle_id(self):
+        chunk = _make_source_chunk()
+        service, mock_retriever, _, _ = _make_service(sources=[chunk])
+        service._all_sources = []
+        service._tool_query_documents("q", document_id="doc-1", bundle_id="bundle-1")
+        mock_retriever.retrieve.assert_called_once_with(
+            query="q", n_results=10, document_id="doc-1", bundle_id="bundle-1"
+        )
+
+    def test_chunks_added_to_all_sources(self):
+        chunk1 = _make_source_chunk(chunk_id="c1")
+        chunk2 = _make_source_chunk(chunk_id="c2")
+        service, mock_retriever, _, _ = _make_service()
+        service._all_sources = []
+
+        mock_retriever.retrieve.return_value = [chunk1]
+        service._tool_query_documents("q1")
+        mock_retriever.retrieve.return_value = [chunk2]
+        service._tool_query_documents("q2")
+
+        assert len(service._all_sources) == 2
+        assert service._all_sources[0].chunk_id == "c1"
+        assert service._all_sources[1].chunk_id == "c2"
+
+
+# ── list_documents tool ────────────────────────────────────────────────────────
+
+class TestToolListDocuments:
+    def _make_records(self) -> list[DocumentRecord]:
+        return [
+            DocumentRecord(
+                document_id="doc-1",
+                filename="hawaii_sip.pdf",
+                document_type=DocumentType.REGIONAL_HAZE_SIP,
+                page_count=150,
+                chunk_count=200,
+            ),
+            DocumentRecord(
+                document_id="doc-2",
+                filename="appendix_a.pdf",
+                document_type=DocumentType.REGIONAL_HAZE_SIP,
+                page_count=50,
+                chunk_count=80,
+                bundle_id="bun-1",
+            ),
+        ]
+
+    def test_returns_no_documents_message_when_empty(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_documents.return_value = []
+        result = service._tool_list_documents()
+        assert "No documents" in result
+
+    def test_unscoped_returns_all_documents(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_documents.return_value = self._make_records()
+        result = service._tool_list_documents()
+        assert "hawaii_sip.pdf" in result
+        assert "appendix_a.pdf" in result
+
+    def test_document_scope_returns_only_that_document(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_documents.return_value = self._make_records()
+        result = service._tool_list_documents(document_id="doc-1")
+        assert "hawaii_sip.pdf" in result
+        assert "appendix_a.pdf" not in result
+
+    def test_bundle_scope_returns_only_bundle_members(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_documents.return_value = self._make_records()
+        mock_vs.get_bundle_document_ids.return_value = ["doc-2"]
+        result = service._tool_list_documents(bundle_id="bun-1")
+        assert "appendix_a.pdf" in result
+        assert "hawaii_sip.pdf" not in result
+
+    def test_document_scope_unknown_id_returns_empty_notice(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_documents.return_value = self._make_records()
+        result = service._tool_list_documents(document_id="doc-unknown")
+        assert "No documents" in result
+
+    def test_returns_document_info(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_documents.return_value = self._make_records()
+        result = service._tool_list_documents(document_id="doc-1")
+        assert "doc-1" in result
+        assert "150" in result
+
+    def test_calls_vector_store_list_documents(self):
+        service, _, _, mock_vs = _make_service()
+        service._tool_list_documents()
+        mock_vs.list_documents.assert_called_once()
+
+
+# ── get_document_sections tool ─────────────────────────────────────────────────
+
+class TestToolGetDocumentSections:
+    def test_returns_not_found_message_when_empty(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.get_document_sections.return_value = []
+        result = service._tool_get_document_sections("doc-1")
+        assert "No sections found" in result or "not indexed" in result
+
+    def test_returns_section_table(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.get_document_sections.return_value = [
+            {
+                "section_title": "Chapter 1",
+                "start_page": 10,
+                "end_page": 20,
+                "start_doc_page": "1",
+                "end_doc_page": "11",
+            }
+        ]
+        result = service._tool_get_document_sections("doc-1")
+        assert "Chapter 1" in result
+        assert "10" in result
+
+    def test_calls_vector_store_with_document_id(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.get_document_sections.return_value = []
+        service._tool_get_document_sections("doc-xyz")
+        mock_vs.get_document_sections.assert_called_once_with("doc-xyz")
+
+
+# ── AgentService.query() ───────────────────────────────────────────────────────
+
+class TestAgentQuery:
+    def test_returns_agent_response(self):
+        service, _, _, _ = _make_service(answer="Answer with [Excerpt 1].")
+        request = AgentRequest(query="What is BART?")
+        response = service.query(request)
+        assert isinstance(response, AgentResponse)
+        assert response.query == "What is BART?"
+
+    def test_loop_terminates_on_final_answer_no_tool_calls(self):
+        """When the first chat() returns no tool_calls, loop exits immediately."""
+        answer = "Direct answer [Excerpt 1]."
+        service, _, mock_llm, _ = _make_service(
+            answer=answer,
+            chat_results=[ChatResult(content=answer, tool_calls=[])],
+        )
+        service._all_sources = [_make_source_chunk()]
+        request = AgentRequest(query="Query")
+        response = service.query(request)
+        assert mock_llm.chat.call_count == 1
+        assert response.turns_used == 0
+
+    def test_loop_executes_one_tool_call_then_answers(self):
+        """One tool call turn, then final answer."""
+        chunk = _make_source_chunk(chunk_id="c1")
+        tool_call = ToolCall(
+            id="tc-1",
+            name="query_documents",
+            arguments={"query": "BART"},
+        )
+        answer = "Based on [Excerpt 1], BART applies."
+
+        service, mock_retriever, mock_llm, _ = _make_service(
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content=answer, tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk]
+        request = AgentRequest(query="Summarize BART")
+        response = service.query(request)
+
+        assert mock_llm.chat.call_count == 2
+        assert response.turns_used == 1
+        assert len(response.tool_calls) == 1
+        assert response.tool_calls[0].tool_name == "query_documents"
+
+    def test_loop_terminates_at_max_turns(self):
+        """When max_turns is reached, a forced synthesis call is made."""
+        chunk = _make_source_chunk()
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
+        # Always return tool calls — never a final answer
+        always_tool = ChatResult(content=None, tool_calls=[tool_call])
+        forced_answer = ChatResult(content="Forced answer.", tool_calls=[])
+
+        service, mock_retriever, mock_llm, _ = _make_service(max_turns=2)
+        mock_retriever.retrieve.return_value = [chunk]
+        # 2 tool-call turns + 1 forced synthesis
+        mock_llm.chat.side_effect = [always_tool, always_tool, forced_answer]
+
+        request = AgentRequest(query="Query")
+        response = service.query(request)
+
+        # max_turns=2 → 2 tool-call iterations + 1 forced synthesis = 3 calls
+        assert mock_llm.chat.call_count == 3
+        assert response.turns_used == 2
+        assert response.answer == "Forced answer."
+
+    def test_sources_filtered_to_cited_excerpts(self):
+        """Only cited sources appear in the response."""
+        chunk1 = _make_source_chunk(chunk_id="c1", text="Relevant content")
+        chunk2 = _make_source_chunk(chunk_id="c2", text="Irrelevant content")
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
+        answer = "The document says [Excerpt 1]."  # cites only excerpt 1
+
+        service, mock_retriever, mock_llm, _ = _make_service(
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content=answer, tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk1, chunk2]
+        response = service.query(AgentRequest(query="q"))
+
+        # Only chunk1 should be in cited sources
+        assert len(response.sources) == 1
+        assert response.sources[0].chunk_id == "c1"
+
+    def test_all_sources_reset_per_call(self):
+        """_all_sources is empty at the start of each query() call."""
+        answer = "Answer."
+        service, _, mock_llm, _ = _make_service(
+            chat_results=[ChatResult(content=answer, tool_calls=[])],
+        )
+        # Pre-populate from a previous call
+        service._all_sources = [_make_source_chunk(chunk_id="leftover")]
+        service.query(AgentRequest(query="fresh query"))
+        # _all_sources should have been reset (no new chunks were added since no tools ran)
+        assert len(service._all_sources) == 0
+
+    def test_model_name_in_response(self):
+        service, _, mock_llm, _ = _make_service(
+            model_name="anthropic/claude-sonnet-4-6",
+            chat_results=[ChatResult(content="Answer.", tool_calls=[])],
+        )
+        response = service.query(AgentRequest(query="q"))
+        assert response.model == "anthropic/claude-sonnet-4-6"
+
+    def test_request_scope_passed_to_retriever(self):
+        """document_id and bundle_id from the request reach the retriever."""
+        chunk = _make_source_chunk()
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
+        answer = "Answer [Excerpt 1]."
+
+        service, mock_retriever, mock_llm, _ = _make_service(
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content=answer, tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk]
+        service.query(AgentRequest(query="q", document_id="doc-123"))
+
+        call_kwargs = mock_retriever.retrieve.call_args.kwargs
+        assert call_kwargs["document_id"] == "doc-123"
+
+    def test_max_turns_override_from_request(self):
+        """AgentRequest.max_turns overrides settings.agent_max_turns."""
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
+        always_tool = ChatResult(content=None, tool_calls=[tool_call])
+        forced = ChatResult(content="Forced.", tool_calls=[])
+
+        service, mock_retriever, mock_llm, _ = _make_service(max_turns=10)
+        mock_retriever.retrieve.return_value = [_make_source_chunk()]
+        # Request overrides max_turns to 1 → 1 tool call + 1 forced synthesis
+        mock_llm.chat.side_effect = [always_tool, forced]
+
+        response = service.query(AgentRequest(query="q", max_turns=1))
+        assert mock_llm.chat.call_count == 2
+        assert response.turns_used == 1
+
+
+# ── AgentService.stream_query() ────────────────────────────────────────────────
+
+class TestAgentStreamQuery:
+    def _collect_events(self, request: AgentRequest, service: AgentService) -> list[dict]:
+        """Run stream_query and parse all SSE events into dicts."""
+        events = []
+        for sse_line in service.stream_query(request):
+            if sse_line.startswith("data: "):
+                data = sse_line[len("data: "):].strip()
+                if data:
+                    events.append(json.loads(data))
+        return events
+
+    def test_stream_emits_sources_token_done_for_direct_answer(self):
+        """When Claude answers immediately (no tools), stream emits sources/token/done."""
+        chunk = _make_source_chunk(chunk_id="c1")
+        answer = "Answer citing [Excerpt 1]."
+        service, mock_retriever, mock_llm, _ = _make_service(
+            sources=[chunk],
+            chat_results=[ChatResult(content=answer, tool_calls=[])],
+        )
+
+        # Pre-populate _all_sources to simulate a prior tool call (edge case test)
+        # For a direct answer (no tool calls), _all_sources will be empty
+        events = self._collect_events(AgentRequest(query="q"), service)
+        types = [e["type"] for e in events]
+        assert "sources" in types
+        assert "token" in types
+        assert "done" in types
+
+    def test_stream_emits_tool_call_and_tool_result_events(self):
+        """Tool calls emit tool_call + tool_result events before the final answer."""
+        chunk = _make_source_chunk(chunk_id="c1")
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "BART"})
+        answer = "Answer [Excerpt 1]."
+
+        service, mock_retriever, mock_llm, _ = _make_service(
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content=answer, tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk]
+        events = self._collect_events(AgentRequest(query="q"), service)
+        types = [e["type"] for e in events]
+
+        assert "tool_call" in types
+        assert "tool_result" in types
+
+    def test_stream_tool_call_event_has_correct_fields(self):
+        tool_call = ToolCall(
+            id="tc-1", name="query_documents", arguments={"query": "BART"}
+        )
+        service, mock_retriever, mock_llm, _ = _make_service(
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [_make_source_chunk()]
+        events = self._collect_events(AgentRequest(query="q"), service)
+        tc_event = next(e for e in events if e["type"] == "tool_call")
+
+        assert tc_event["tool_name"] == "query_documents"
+        assert tc_event["tool_input"] == {"query": "BART"}
+
+    def test_stream_tool_result_event_has_excerpt_count(self):
+        chunk = _make_source_chunk()
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
+        service, mock_retriever, mock_llm, _ = _make_service(
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content="Answer.", tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk]
+        events = self._collect_events(AgentRequest(query="q"), service)
+        tr_event = next(e for e in events if e["type"] == "tool_result")
+
+        assert "excerpt_count" in tr_event
+        assert "result_summary" in tr_event
+        assert tr_event["excerpt_count"] == 1
+
+    def test_stream_event_order(self):
+        """Events must arrive in the documented order: tool_call, tool_result, sources, token, done."""
+        chunk = _make_source_chunk()
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
+        answer = "Answer [Excerpt 1]."
+        service, mock_retriever, mock_llm, _ = _make_service(
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content=answer, tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk]
+        events = self._collect_events(AgentRequest(query="q"), service)
+        types = [e["type"] for e in events]
+
+        tc_idx = types.index("tool_call")
+        tr_idx = types.index("tool_result")
+        src_idx = types.index("sources")
+        tok_idx = types.index("token")
+        done_idx = types.index("done")
+
+        assert tc_idx < tr_idx < src_idx < tok_idx < done_idx
+
+    def test_stream_emits_warning_at_max_turns(self):
+        """When max_turns is hit, a warning event is emitted before the final answer."""
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
+        always_tool = ChatResult(content=None, tool_calls=[tool_call])
+        forced = ChatResult(content="Forced answer.", tool_calls=[])
+
+        service, mock_retriever, mock_llm, _ = _make_service(max_turns=1)
+        mock_retriever.retrieve.return_value = [_make_source_chunk()]
+        mock_llm.chat.side_effect = [always_tool, forced]
+
+        events = self._collect_events(AgentRequest(query="q"), service)
+        types = [e["type"] for e in events]
+        assert "warning" in types
+        warning_event = next(e for e in events if e["type"] == "warning")
+        assert "maximum" in warning_event["message"].lower()
+
+    def test_stream_sources_filter_contains_only_cited_sources(self):
+        """sources_filter event contains only sources cited in the answer."""
+        chunk1 = _make_source_chunk(chunk_id="c1", text="Relevant")
+        chunk2 = _make_source_chunk(chunk_id="c2", text="Irrelevant")
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
+        answer = "The document says [Excerpt 1]."  # only cites excerpt 1
+
+        service, mock_retriever, mock_llm, _ = _make_service(
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content=answer, tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk1, chunk2]
+        events = self._collect_events(AgentRequest(query="q"), service)
+
+        filter_event = next(e for e in events if e["type"] == "sources_filter")
+        assert len(filter_event["sources"]) == 1
+        assert filter_event["sources"][0]["chunk_id"] == "c1"
+
+
+# ── Scope context ──────────────────────────────────────────────────────────────
+
+class TestBuildScopeContext:
+    """_build_scope_context() prepends scope info to the first user message."""
+
+    def _make_doc(self, document_id: str = "doc-abc", filename: str = "Hawaii SIP.pdf") -> DocumentRecord:
+        return DocumentRecord(
+            document_id=document_id,
+            filename=filename,
+            document_type=DocumentType.REGIONAL_HAZE_SIP,
+            page_count=100,
+            chunk_count=50,
+        )
+
+    def _make_bundle(self, bundle_id: str = "bun-1", title: str = "Hawaii RH Filing") -> BundleRecord:
+        return BundleRecord(
+            bundle_id=bundle_id,
+            title=title,
+            created_at="2025-01-01T00:00:00Z",
+            documents=[
+                BundleDocumentEntry(
+                    document_id="doc-abc",
+                    filename="Hawaii SIP.pdf",
+                    bundle_role="master",
+                    role="Main SIP",
+                ),
+                BundleDocumentEntry(
+                    document_id="doc-def",
+                    filename="Appendix A.pdf",
+                    bundle_role="appendix",
+                    role=None,
+                ),
+            ],
+        )
+
+    def test_no_scope_returns_empty_string(self):
+        service, _, _, _ = _make_service()
+        ctx = service._build_scope_context(AgentRequest(query="q"))
+        assert ctx == ""
+
+    def test_document_scope_contains_filename_and_id(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_documents.return_value = [self._make_doc()]
+        ctx = service._build_scope_context(AgentRequest(query="q", document_id="doc-abc"))
+        assert "Hawaii SIP.pdf" in ctx
+        assert "doc-abc" in ctx
+
+    def test_document_scope_unknown_id_returns_empty(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_documents.return_value = []
+        ctx = service._build_scope_context(AgentRequest(query="q", document_id="doc-xyz"))
+        assert ctx == ""
+
+    def test_bundle_scope_contains_bundle_title_and_id(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.get_bundle.return_value = self._make_bundle()
+        ctx = service._build_scope_context(AgentRequest(query="q", bundle_id="bun-1"))
+        assert "Hawaii RH Filing" in ctx
+        assert "bun-1" in ctx
+
+    def test_bundle_scope_lists_member_documents(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.get_bundle.return_value = self._make_bundle()
+        ctx = service._build_scope_context(AgentRequest(query="q", bundle_id="bun-1"))
+        assert "Hawaii SIP.pdf" in ctx
+        assert "doc-abc" in ctx
+        assert "Appendix A.pdf" in ctx
+        assert "doc-def" in ctx
+
+    def test_bundle_scope_includes_role_when_present(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.get_bundle.return_value = self._make_bundle()
+        ctx = service._build_scope_context(AgentRequest(query="q", bundle_id="bun-1"))
+        assert "Main SIP" in ctx
+
+    def test_bundle_scope_unknown_id_returns_empty(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.get_bundle.return_value = None
+        ctx = service._build_scope_context(AgentRequest(query="q", bundle_id="bun-xyz"))
+        assert ctx == ""
+
+    def test_scope_context_prepended_to_user_message(self):
+        """The scope block appears before the user's query in the message history."""
+        service, _, mock_llm, mock_vs = _make_service(
+            chat_results=[ChatResult(content="Answer [Excerpt 1].", tool_calls=[])],
+        )
+        mock_vs.list_documents.return_value = [self._make_doc()]
+        service.query(AgentRequest(query="What is BART?", document_id="doc-abc"))
+        first_user_msg = mock_llm.chat.call_args[1]["messages"][1]["content"]
+        assert first_user_msg.startswith("[Scope:")
+        assert "What is BART?" in first_user_msg

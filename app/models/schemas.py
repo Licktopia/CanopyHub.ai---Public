@@ -289,6 +289,39 @@ class QueryResponse(BaseModel):
     bundle_id: str | None = None
 
 
+# ── Agent Schemas ─────────────────────────────────────────────────────────────
+
+class AgentRequest(BaseModel):
+    """Incoming request for the agentic query pipeline."""
+    query: str
+    document_id: str | None = None      # None = search across all documents
+    bundle_id: str | None = None        # Scope query to a bundle
+    max_turns: int | None = None        # Overrides settings.agent_max_turns when set
+
+
+class AgentToolCall(BaseModel):
+    """
+    A single tool call made by the agent during its reasoning loop.
+    Returned in AgentResponse.tool_calls for the UI to display the
+    reasoning trace ("Thinking" section in MessageBubble).
+    """
+    tool_name: str
+    tool_input: dict
+    result_summary: str         # Brief human-readable description for the UI
+
+
+class AgentResponse(BaseModel):
+    """Full answer + source chunks + tool-call trace returned by the agent endpoint."""
+    answer: str
+    sources: list[SourceChunk]  # Only the excerpts cited in the answer
+    tool_calls: list[AgentToolCall]
+    model: str
+    query: str
+    document_id: str | None
+    bundle_id: str | None = None
+    turns_used: int
+
+
 # ── Bundle Schemas ────────────────────────────────────────────────────────────
 
 class BundleDocumentEntry(BaseModel):

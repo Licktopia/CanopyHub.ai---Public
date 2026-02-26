@@ -30,6 +30,8 @@ Citation format enforced by the rules:
 import logging
 from pathlib import Path
 
+import yaml
+
 from app.models.schemas import SourceChunk
 
 logger = logging.getLogger(__name__)
@@ -71,10 +73,40 @@ def _load_system_prompt() -> str:
     return _system_prompt_base
 
 
-# Dynamic sections appended in Python — these are plumbing, not lawyer content.
-_DOMAIN_REFERENCE_SECTION = "\n\nDOMAIN REFERENCE:\n{domain_glossary}"
-_ABBREVIATIONS_SECTION = "\n\nDOCUMENT-SPECIFIC ABBREVIATIONS:\n{document_abbreviations}"
-_BUNDLE_CONTEXT_SECTION = "\n\nRELATED DOCUMENTS IN THIS FILING:\nThe following documents are part of the same SIP proceeding and may be cited in the excerpts below:\n{bundle_context}"
+# ── Prompt sections ────────────────────────────────────────────────────────────
+
+# Dynamic sections appended to both the query and agent system prompts.
+# Wording lives in data/prompts/prompt_sections.yaml so it can be edited
+# without touching Python code. Restart the server to pick up changes.
+_PROMPT_SECTIONS_PATH = Path(__file__).parent.parent.parent / "data" / "prompts" / "prompt_sections.yaml"
+_prompt_sections: dict | None = None
+
+
+def _load_prompt_sections() -> dict:
+    """
+    Load prompt section templates from data/prompts/prompt_sections.yaml.
+
+    Cached at module level after first load. Each section is a Python
+    str.format() template string with named placeholders.
+
+    Raises:
+        RuntimeError: If the file is missing or cannot be parsed.
+    """
+    global _prompt_sections
+    if _prompt_sections is not None:
+        return _prompt_sections
+
+    if not _PROMPT_SECTIONS_PATH.exists():
+        raise RuntimeError(
+            f"Prompt sections file not found: {_PROMPT_SECTIONS_PATH}\n"
+            "Expected at data/prompts/prompt_sections.yaml relative to the project root."
+        )
+
+    with _PROMPT_SECTIONS_PATH.open(encoding="utf-8") as f:
+        _prompt_sections = yaml.safe_load(f)
+
+    logger.info("Loaded prompt sections from %s", _PROMPT_SECTIONS_PATH)
+    return _prompt_sections
 
 
 def build_system_prompt(
@@ -110,21 +142,97 @@ def build_system_prompt(
     Returns:
         Complete system prompt string ready to pass as the "system" role message.
     """
+    sections = _load_prompt_sections()
     base = _load_system_prompt()
 
-    domain_section = _DOMAIN_REFERENCE_SECTION.format(
+    domain_section = sections["domain_reference"].format(
         domain_glossary=domain_glossary or "(none)"
     )
 
     abbrev_section = ""
     if document_abbreviations:
-        abbrev_section = _ABBREVIATIONS_SECTION.format(
+        abbrev_section = sections["document_abbreviations"].format(
             document_abbreviations=document_abbreviations
         )
 
     bundle_section = ""
     if bundle_context:
-        bundle_section = _BUNDLE_CONTEXT_SECTION.format(bundle_context=bundle_context)
+        bundle_section = sections["bundle_context"].format(bundle_context=bundle_context)
+
+    return base + domain_section + abbrev_section + bundle_section
+
+
+# ── Agent system prompt ────────────────────────────────────────────────────────
+
+_AGENT_SYSTEM_PROMPT_PATH = (
+    Path(__file__).parent.parent.parent / "data" / "prompts" / "agent_system_prompt.txt"
+)
+_agent_system_prompt_base: str | None = None
+
+
+def _load_agent_system_prompt() -> str:
+    """
+    Load the agent system prompt from data/prompts/agent_system_prompt.txt.
+
+    Same caching pattern as _load_system_prompt(). The agent prompt describes
+    the tool-calling workflow and citation rules for multi-step document research.
+
+    Raises:
+        RuntimeError: If the file is missing or unreadable.
+    """
+    global _agent_system_prompt_base
+    if _agent_system_prompt_base is not None:
+        return _agent_system_prompt_base
+
+    if not _AGENT_SYSTEM_PROMPT_PATH.exists():
+        raise RuntimeError(
+            f"Agent system prompt file not found: {_AGENT_SYSTEM_PROMPT_PATH}\n"
+            "Expected at data/prompts/agent_system_prompt.txt relative to the project root."
+        )
+
+    _agent_system_prompt_base = _AGENT_SYSTEM_PROMPT_PATH.read_text(encoding="utf-8").strip()
+    logger.info("Loaded agent system prompt from %s", _AGENT_SYSTEM_PROMPT_PATH)
+    return _agent_system_prompt_base
+
+
+def build_agent_system_prompt(
+    domain_glossary: str,
+    document_abbreviations: str = "",
+    bundle_context: str | None = None,
+) -> str:
+    """
+    Assemble the agent system prompt with domain context injected.
+
+    Same injection pattern as build_system_prompt() — the base text is loaded
+    from data/prompts/agent_system_prompt.txt (lawyer-editable), then the global
+    regulatory glossary and any document-specific abbreviations are appended.
+
+    Args:
+        domain_glossary:        Formatted global glossary text from format_glossary().
+        document_abbreviations: Formatted per-document abbreviation text. Pass ""
+                                if no document scope is set for the query.
+        bundle_context:         Optional supporting-document context block. Injected
+                                when the agent is scoped to a bundle.
+
+    Returns:
+        Complete agent system prompt ready to pass as the first message.
+    """
+    sections = _load_prompt_sections()
+    base = _load_agent_system_prompt()
+
+    domain_section = sections["domain_reference"].format(
+        domain_glossary=domain_glossary or "(none)"
+    )
+
+    abbrev_section = ""
+    if document_abbreviations:
+        abbrev_section = sections["document_abbreviations"].format(
+            document_abbreviations=document_abbreviations
+        )
+
+    bundle_section = ""
+    if bundle_context:
+        bundle_section = sections["bundle_context"].format(bundle_context=bundle_context)
 
     return base + domain_section + abbrev_section + bundle_section
 

@@ -754,6 +754,58 @@ class ChromaVectorStore:
             chunks.append(DocumentChunk(text=text, metadata=_chroma_to_metadata(meta)))
         return chunks
 
+    def get_document_sections(self, document_id: str) -> list[dict]:
+        """
+        Return the section outline for a document.
+
+        Fetches all chunks for the document, deduplicates by section_title, and
+        computes the PDF page range (min/max of page_numbers) and document page
+        range (first/last of doc_page_numbers) per section. Chunks with no
+        section_title are grouped under "Unnumbered / Preamble".
+
+        Used by the AgentService's get_document_sections tool so Claude can
+        understand document structure before running targeted sub-queries.
+
+        Args:
+            document_id: The document to retrieve sections for.
+
+        Returns:
+            List of section dicts sorted by start_page:
+                {section_title, start_page, end_page, start_doc_page, end_doc_page}
+            Empty list if the document has no indexed chunks.
+        """
+        chunks = self.get_document_chunks(document_id)
+        if not chunks:
+            return []
+
+        sections: dict[str, dict] = {}
+        for chunk in chunks:
+            title = chunk.metadata.section_title or "Unnumbered / Preamble"
+            page_nums = chunk.metadata.page_numbers
+            doc_pages = chunk.metadata.doc_page_numbers or []
+
+            if title not in sections:
+                sections[title] = {
+                    "section_title": title,
+                    "start_page": min(page_nums) if page_nums else 0,
+                    "end_page": max(page_nums) if page_nums else 0,
+                    "start_doc_page": doc_pages[0] if doc_pages else None,
+                    "end_doc_page": doc_pages[-1] if doc_pages else None,
+                }
+            else:
+                sec = sections[title]
+                if page_nums:
+                    sec["start_page"] = min(sec["start_page"], min(page_nums))
+                    sec["end_page"] = max(sec["end_page"], max(page_nums))
+                if doc_pages:
+                    # Update doc page range — keep the outermost printed pages seen
+                    if sec["start_doc_page"] is None or doc_pages[0] < sec["start_doc_page"]:
+                        sec["start_doc_page"] = doc_pages[0]
+                    if sec["end_doc_page"] is None or doc_pages[-1] > sec["end_doc_page"]:
+                        sec["end_doc_page"] = doc_pages[-1]
+
+        return sorted(sections.values(), key=lambda s: s["start_page"])
+
     def get_document_abbreviations(self, document_id: str) -> dict[str, str]:
         """
         Return the document-specific abbreviations stored at ingestion time.

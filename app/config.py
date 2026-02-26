@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     # Lower values amplify rank differences between vector and BM25 results.
     rrf_k: int = 60
 
+    # ── Agent ─────────────────────────────────────────────────────────────────
+    # Maximum tool-call iterations before the agent is forced to produce a final
+    # answer. Raise this for complex multi-facility or multi-document queries.
+    agent_max_turns: int = 5
+
 
 # Module-level singleton — import this everywhere instead of instantiating Settings directly.
 # Pydantic reads the .env file once at import time.

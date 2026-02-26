@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cd /c/Users/do_de/Documents/Projects/sip-document-analyzer && uv run python scripts/debug_agent.py 2>&1)"
+    ]
+  }
+}

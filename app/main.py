@@ -41,12 +41,13 @@ logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
 # ──────────────────────────────────────────────────────────────────────────────
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import bundles_api, documents_api, queries_api
+from app.api import agent_api, bundles_api, documents_api, queries_api
 from app.config import settings
 from app.db.bm25_index import BM25Index
 from app.db.vector_store import ChromaVectorStore
 from app.ingestion.embedder import get_embedder
 from app.ingestion.ingestion_service import IngestionService
+from app.query.agent_service import AgentService
 from app.query.llm import get_llm_client
 from app.query.query_service import QueryService
 from app.query.reranker import get_reranker
@@ -106,6 +107,13 @@ async def lifespan(app: FastAPI):
         vector_store=vector_store,
     )
 
+    # Phase 4: agentic query brain
+    app.state.agent_service = AgentService(
+        retriever=retriever,
+        llm_client=llm_client,
+        vector_store=vector_store,
+    )
+
     logger.info("SIP Document Analyzer ready")
     yield
     logger.info("SIP Document Analyzer shutting down")
@@ -128,6 +136,7 @@ app.add_middleware(
 app.include_router(documents_api.router, prefix="/api")
 app.include_router(queries_api.router, prefix="/api")
 app.include_router(bundles_api.router, prefix="/api")
+app.include_router(agent_api.router, prefix="/api")
 
 
 @app.get("/health")

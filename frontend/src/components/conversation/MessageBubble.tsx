@@ -12,14 +12,37 @@
  * message.allSources (the original retrieval order) so excerpt numbers stay
  * valid even after the displayed sources are filtered.
  */
-import { useMemo } from 'react'
+import { useMemo, useState, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { Message } from '@/hooks/useConversation'
+import type { Message, ToolStep } from '@/hooks/useConversation'
 import type { SourceChunk } from '@/types/api'
 import { usePdfViewer } from '@/context/PdfViewerContext'
 import { SourcePanel } from '@/components/sources/SourcePanel'
-import { StreamingIndicator } from './StreamingIndicator'
+// Group 1 — shown while the agent is using tools (analytical phase)
+const TOOL_WORDS = [
+  'Aligning', 'Analyzing', 'Assessing', 'Balancing', 'Clarifying',
+  'Considering', 'Coordinating', 'Evaluating', 'Exploring', 'Forecasting',
+  'Integrating', 'Interpreting', 'Measuring', 'Monitoring', 'Navigating',
+  'Optimizing', 'Planning', 'Preparing', 'Prioritizing', 'Reconciling',
+  'Refining', 'Reviewing', 'Synthesizing', 'Tracking', 'Validating',
+  'Verifying',
+]
+
+// Group 2 — shown while the agent is streaming its answer
+const STREAM_WORDS = [
+  'Advocating', 'Assisting', 'Building', 'Collaborating', 'Complying',
+  'Consulting', 'Educating', 'Empowering', 'Explaining', 'Facilitating',
+  'Finalizing', 'Implementing', 'Informing', 'Maintaining', 'Partnering',
+  'Preserving', 'Protecting', 'Publishing', 'Responding', 'Restoring',
+  'Safeguarding', 'Stewarding', 'Strengthening', 'Supporting', 'Translating',
+  'Updating', 'Upholding',
+]
+
+function pickWord(from: string[], exclude?: string): string {
+  const pool = exclude ? from.filter((w) => w !== exclude) : from
+  return pool[Math.floor(Math.random() * pool.length)]
+}
 
 interface MessageBubbleProps {
   message: Message
@@ -89,6 +112,126 @@ function ChunkTypeIcon({ type }: { type: string }) {
 /** Truncate a string to maxLen, appending … if cut. */
 function truncate(s: string, maxLen: number): string {
   return s.length <= maxLen ? s : s.slice(0, maxLen).trimEnd() + '…'
+}
+
+/** Icon for a given tool name in the Thinking section. */
+function ToolIcon({ toolName }: { toolName: string }) {
+  if (toolName === 'query_documents') {
+    return (
+      <svg className="h-3.5 w-3.5 shrink-0 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11A6 6 0 105 11a6 6 0 0012 0z" />
+      </svg>
+    )
+  }
+  if (toolName === 'list_documents') {
+    return (
+      <svg className="h-3.5 w-3.5 shrink-0 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+      </svg>
+    )
+  }
+  // get_document_sections
+  return (
+    <svg className="h-3.5 w-3.5 shrink-0 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" />
+    </svg>
+  )
+}
+
+/** Collapsible "Thinking" section showing the agent's tool-calling trace. */
+function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolStep[]; isStreaming: boolean; isSynthesizing: boolean }) {
+  // Expanded while streaming (live progress), collapsed by default once done.
+  const [open, setOpen] = useState(isStreaming)
+
+  // Sync open state when streaming ends
+  useMemo(() => {
+    if (!isStreaming) setOpen(false)
+  }, [isStreaming]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Cycling word — picks from TOOL_WORDS during tool-calling, STREAM_WORDS while synthesizing
+  const wordSet = isSynthesizing ? STREAM_WORDS : TOOL_WORDS
+  const [word, setWord] = useState(() => pickWord(wordSet))
+  const [fading, setFading] = useState(false)
+
+  // Swap word set and restart cycle whenever the phase changes or streaming starts
+  useEffect(() => {
+    if (!isStreaming) return
+    setFading(true)
+    const initialSwap = setTimeout(() => {
+      setWord(pickWord(isSynthesizing ? STREAM_WORDS : TOOL_WORDS))
+      setFading(false)
+    }, 250)
+    const id = setInterval(() => {
+      setFading(true)
+      const swapId = setTimeout(() => {
+        setWord((prev: string) => pickWord(isSynthesizing ? STREAM_WORDS : TOOL_WORDS, prev))
+        setFading(false)
+      }, 250)
+      return () => clearTimeout(swapId)
+    }, 15000)
+    return () => {
+      clearInterval(id)
+      clearTimeout(initialSwap)
+    }
+  }, [isStreaming, isSynthesizing])
+
+  if (steps.length === 0) return null
+
+  return (
+    <div className="mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-slate-500 hover:text-slate-700"
+      >
+        <svg
+          className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+        </svg>
+        {isStreaming && (
+          <span className="animate-bounce">🐿️</span>
+        )}
+        <span className={`font-medium transition-opacity duration-250 ${fading ? 'opacity-0' : 'opacity-100'}`}>
+          {isStreaming ? word : 'Done'}
+        </span>
+        {isStreaming && (
+          <span className="font-medium">
+            <span className="animate-pulse [animation-delay:0ms]">.</span>
+            <span className="animate-pulse [animation-delay:300ms]">.</span>
+            <span className="animate-pulse [animation-delay:600ms]">.</span>
+          </span>
+        )}
+        <span className="text-slate-400">({steps.length} step{steps.length !== 1 ? 's' : ''})</span>
+      </button>
+      {open && (
+        <div className="border-t border-slate-200 px-3 py-2 space-y-1.5">
+          {steps.map((step, i) => (
+            <div key={i} className="flex items-start gap-2">
+              <ToolIcon toolName={step.toolName} />
+              <div className="min-w-0 flex-1">
+                <span className="font-mono text-slate-600">{step.toolName}</span>
+                {step.toolInput.query != null && (
+                  <span className="ml-1.5 text-slate-400">
+                    "{truncate(String(step.toolInput.query), 60)}"
+                  </span>
+                )}
+              </div>
+              <div className="shrink-0 text-slate-400">
+                {step.done ? (
+                  step.resultSummary
+                ) : (
+                  <span className="italic">running…</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 function preprocessAnswer(answer: string, allSources: SourceChunk[]): string {
@@ -191,6 +334,25 @@ export function MessageBubble({ message }: MessageBubbleProps) {
   return (
     <div className="flex justify-start">
       <div className="max-w-[85%] w-full">
+        {/* Agent warning banner — shown when max_turns was hit */}
+        {message.warning && (
+          <div className="mb-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+            <svg className="mt-0.5 h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+            </svg>
+            {message.warning}
+          </div>
+        )}
+
+        {/* Agent "Thinking" section with tool-call trace */}
+        {message.isAgentMode && (message.toolSteps?.length ?? 0) > 0 && (
+          <ThinkingSection
+            steps={message.toolSteps!}
+            isStreaming={message.isStreaming ?? false}
+            isSynthesizing={message.isSynthesizing ?? false}
+          />
+        )}
+
         <div className="rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
           {message.error ? (
             <p className="text-sm text-red-600">{message.error}</p>
@@ -210,7 +372,11 @@ export function MessageBubble({ message }: MessageBubbleProps) {
                 <p className="text-sm text-slate-400">No response.</p>
               )}
               {message.isStreaming && (message.answer === '' || !message.answer) && (
-                <StreamingIndicator />
+                <span className="inline-flex items-center gap-1 py-1">
+                  <span className="h-2 w-2 rounded-full bg-slate-300 animate-bounce [animation-delay:0ms]" />
+                  <span className="h-2 w-2 rounded-full bg-slate-300 animate-bounce [animation-delay:150ms]" />
+                  <span className="h-2 w-2 rounded-full bg-slate-300 animate-bounce [animation-delay:300ms]" />
+                </span>
               )}
             </>
           )}
