@@ -6,9 +6,12 @@ are made. Tests cover:
   - LiteLLMClient construction (model tier setup, API key env var)
   - query(): correct model selection, message format, response parsing,
     None-content guard, unknown tier error
-  - stream_query(): token yielding, None delta skipping, model selection
+  - stream_query(): token yielding, None delta skipping, model selection,
+    stream_options passthrough
   - get_llm_client(): factory returns LiteLLMClient
   - Custom model overrides via constructor arguments
+  - Cost tracking: cost_tracker.record() called on each method with correct
+    call_type; skipped gracefully when usage is None
 """
 
 import os
@@ -17,7 +20,20 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.query.llm import BaseLLM, LiteLLMClient, get_llm_client
+from app.cost.tracker import (
+    CALL_TYPE_AGENT_SYNTHESIS,
+    CALL_TYPE_AGENT_TURN,
+    CALL_TYPE_QUERY,
+    CALL_TYPE_STREAM_QUERY,
+)
+from app.query.llm import (
+    BaseLLM,
+    LiteLLMClient,
+    _CACHE_CONTROL_1H,
+    _inject_cache_control,
+    _is_anthropic_model,
+    get_llm_client,
+)
 
 
 # ── Mock helpers ───────────────────────────────────────────────────────────────
@@ -27,6 +43,9 @@ def _mock_response(content: str) -> MagicMock:
     resp = MagicMock()
     resp.choices = [MagicMock()]
     resp.choices[0].message.content = content
+    # Set usage=None so cost_tracker.record() is skipped in tests that
+    # don't specifically test cost tracking behaviour.
+    resp.usage = None
     return resp
 
 
@@ -35,7 +54,20 @@ def _mock_chunk(content: str | None) -> MagicMock:
     chunk = MagicMock()
     chunk.choices = [MagicMock()]
     chunk.choices[0].delta.content = content
+    # usage=None on all non-final chunks; set to a real mock only in
+    # tests that need to verify streaming usage capture.
+    chunk.usage = None
     return chunk
+
+
+def _mock_usage(prompt: int = 100, completion: int = 50) -> MagicMock:
+    """Build a mock LiteLLM usage object with realistic token counts."""
+    usage = MagicMock()
+    usage.prompt_tokens = prompt
+    usage.completion_tokens = completion
+    usage.cache_read_input_tokens = 0
+    usage.cache_creation_input_tokens = 0
+    return usage
 
 
 # ── Factory ────────────────────────────────────────────────────────────────────
@@ -144,7 +176,11 @@ class TestQuery:
 
         call_kwargs = mock_completion.call_args
         messages = call_kwargs[1]["messages"] if call_kwargs[1] else call_kwargs[0][1]
-        assert messages[0] == {"role": "system", "content": "SYS"}
+        # Default model is Anthropic — system content is wrapped in a cache_control block.
+        assert messages[0] == {
+            "role": "system",
+            "content": [{"type": "text", "text": "SYS", "cache_control": _CACHE_CONTROL_1H}],
+        }
         assert messages[1] == {"role": "user", "content": "USR"}
 
     @patch("app.query.llm.litellm.completion")
@@ -290,5 +326,268 @@ class TestStreamQuery:
 
         call_kwargs = mock_completion.call_args
         messages = call_kwargs[1]["messages"] if call_kwargs[1] else call_kwargs[0][1]
-        assert messages[0] == {"role": "system", "content": "SYS"}
+        # Default model is Anthropic — system content is wrapped in a cache_control block.
+        assert messages[0] == {
+            "role": "system",
+            "content": [{"type": "text", "text": "SYS", "cache_control": _CACHE_CONTROL_1H}],
+        }
         assert messages[1] == {"role": "user", "content": "USR"}
+
+    @patch("app.query.llm.litellm.completion")
+    def test_stream_options_include_usage_passed(self, mock_completion):
+        """stream_options={"include_usage": True} must be sent so the final
+        chunk carries usage stats for cost tracking."""
+        mock_completion.return_value = iter([])
+        client = LiteLLMClient()
+        list(client.stream_query("sys", "usr"))
+
+        call_kwargs = mock_completion.call_args
+        stream_options = call_kwargs[1].get("stream_options", {})
+        assert stream_options.get("include_usage") is True
+
+
+# ── Cost tracking ───────────────────────────────────────────────────────────────
+
+class TestCostTracking:
+    """
+    Verify that cost_tracker.record() is called with the correct arguments
+    from each LiteLLMClient call method.
+
+    cost_tracker is patched at the module level so tests are hermetic and
+    no records are written to the real log file.
+    """
+
+    @patch("app.query.llm.cost_tracker")
+    @patch("app.query.llm.litellm.completion")
+    def test_query_records_usage(self, mock_completion, mock_tracker):
+        usage = _mock_usage(prompt=1000, completion=200)
+        resp = _mock_response("answer")
+        resp.usage = usage
+        mock_completion.return_value = resp
+
+        client = LiteLLMClient(heavy_model="anthropic/claude-sonnet-4-6")
+        client.query("sys", "usr")
+
+        mock_tracker.record.assert_called_once()
+        call_kwargs = mock_tracker.record.call_args
+        assert call_kwargs[1]["model"] == "anthropic/claude-sonnet-4-6"
+        assert call_kwargs[1]["call_type"] == CALL_TYPE_QUERY
+
+    @patch("app.query.llm.cost_tracker")
+    @patch("app.query.llm.litellm.completion")
+    def test_query_skips_record_when_usage_none(self, mock_completion, mock_tracker):
+        """When provider returns no usage, record() must not be called."""
+        resp = _mock_response("answer")
+        resp.usage = None
+        mock_completion.return_value = resp
+
+        client = LiteLLMClient()
+        client.query("sys", "usr")
+
+        mock_tracker.record.assert_not_called()
+
+    @patch("app.query.llm.cost_tracker")
+    @patch("app.query.llm.litellm.completion")
+    def test_stream_query_records_usage_from_final_chunk(self, mock_completion, mock_tracker):
+        """Usage from the final streaming chunk must be recorded."""
+        usage = _mock_usage(prompt=800, completion=150)
+        final_chunk = _mock_chunk(None)
+        final_chunk.usage = usage
+
+        mock_completion.return_value = iter([_mock_chunk("Hello"), final_chunk])
+
+        client = LiteLLMClient(heavy_model="anthropic/claude-sonnet-4-6")
+        list(client.stream_query("sys", "usr"))
+
+        mock_tracker.record.assert_called_once()
+        call_kwargs = mock_tracker.record.call_args
+        assert call_kwargs[1]["call_type"] == CALL_TYPE_STREAM_QUERY
+
+    @patch("app.query.llm.cost_tracker")
+    @patch("app.query.llm.litellm.completion")
+    def test_stream_query_skips_record_when_no_usage_chunk(self, mock_completion, mock_tracker):
+        """When no chunk carries usage (provider doesn't support it), no record."""
+        mock_completion.return_value = iter([_mock_chunk("x"), _mock_chunk(None)])
+
+        client = LiteLLMClient()
+        list(client.stream_query("sys", "usr"))
+
+        mock_tracker.record.assert_not_called()
+
+    @patch("app.query.llm.cost_tracker")
+    @patch("app.query.llm.litellm.completion")
+    def test_chat_light_tier_records_agent_turn(self, mock_completion, mock_tracker):
+        """chat() with model_tier='light' records CALL_TYPE_AGENT_TURN."""
+        resp = MagicMock()
+        resp.choices = [MagicMock()]
+        resp.choices[0].message.content = "done"
+        resp.choices[0].message.tool_calls = None
+        resp.usage = _mock_usage()
+        mock_completion.return_value = resp
+
+        client = LiteLLMClient(light_model="anthropic/claude-haiku-4-5")
+        client.chat(
+            messages=[{"role": "user", "content": "go"}],
+            model_tier="light",
+        )
+
+        mock_tracker.record.assert_called_once()
+        call_kwargs = mock_tracker.record.call_args
+        assert call_kwargs[1]["call_type"] == CALL_TYPE_AGENT_TURN
+        assert call_kwargs[1]["model"] == "anthropic/claude-haiku-4-5"
+
+    @patch("app.query.llm.cost_tracker")
+    @patch("app.query.llm.litellm.completion")
+    def test_chat_heavy_tier_records_agent_synthesis(self, mock_completion, mock_tracker):
+        """chat() with model_tier='heavy' records CALL_TYPE_AGENT_SYNTHESIS."""
+        resp = MagicMock()
+        resp.choices = [MagicMock()]
+        resp.choices[0].message.content = "final answer"
+        resp.choices[0].message.tool_calls = None
+        resp.usage = _mock_usage()
+        mock_completion.return_value = resp
+
+        client = LiteLLMClient(heavy_model="anthropic/claude-sonnet-4-6")
+        client.chat(
+            messages=[{"role": "user", "content": "synthesize"}],
+            model_tier="heavy",
+        )
+
+        mock_tracker.record.assert_called_once()
+        call_kwargs = mock_tracker.record.call_args
+        assert call_kwargs[1]["call_type"] == CALL_TYPE_AGENT_SYNTHESIS
+
+    @patch("app.query.llm.cost_tracker")
+    @patch("app.query.llm.litellm.completion")
+    def test_stream_chat_records_agent_synthesis(self, mock_completion, mock_tracker):
+        """stream_chat() always records CALL_TYPE_AGENT_SYNTHESIS."""
+        usage = _mock_usage(prompt=2000, completion=400)
+        final_chunk = _mock_chunk(None)
+        final_chunk.usage = usage
+        mock_completion.return_value = iter([_mock_chunk("word "), final_chunk])
+
+        client = LiteLLMClient(heavy_model="anthropic/claude-sonnet-4-6")
+        list(client.stream_chat(messages=[{"role": "user", "content": "go"}]))
+
+        mock_tracker.record.assert_called_once()
+        call_kwargs = mock_tracker.record.call_args
+        assert call_kwargs[1]["call_type"] == CALL_TYPE_AGENT_SYNTHESIS
+
+
+# ── Prompt caching helpers ──────────────────────────────────────────────────────
+
+class TestPromptCaching:
+    """
+    Unit tests for _is_anthropic_model() and _inject_cache_control().
+
+    These helpers are the foundation of Step 4 (prompt caching). They must be
+    correct independently before we verify the end-to-end caching behaviour.
+    """
+
+    # ── _is_anthropic_model ────────────────────────────────────────────────────
+
+    def test_anthropic_prefix_is_anthropic(self):
+        assert _is_anthropic_model("anthropic/claude-sonnet-4-6") is True
+
+    def test_claude_prefix_is_anthropic(self):
+        """Version-suffixed model IDs without provider prefix are also Anthropic."""
+        assert _is_anthropic_model("claude-haiku-4-5-20251001") is True
+
+    def test_openai_is_not_anthropic(self):
+        assert _is_anthropic_model("openai/gpt-4o") is False
+
+    def test_gemini_is_not_anthropic(self):
+        assert _is_anthropic_model("gemini/gemini-1.5-pro") is False
+
+    def test_empty_string_is_not_anthropic(self):
+        assert _is_anthropic_model("") is False
+
+    # ── _inject_cache_control ──────────────────────────────────────────────────
+
+    def test_system_content_becomes_content_block_for_anthropic(self):
+        messages = [
+            {"role": "system", "content": "You are a lawyer's assistant."},
+            {"role": "user", "content": "What is BART?"},
+        ]
+        result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
+        assert result[0] == {
+            "role": "system",
+            "content": [{
+                "type": "text",
+                "text": "You are a lawyer's assistant.",
+                "cache_control": _CACHE_CONTROL_1H,
+            }],
+        }
+
+    def test_user_message_unchanged(self):
+        messages = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "usr"},
+        ]
+        result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
+        assert result[1] == {"role": "user", "content": "usr"}
+
+    def test_non_anthropic_model_returns_messages_unchanged(self):
+        messages = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "usr"},
+        ]
+        result = _inject_cache_control(messages, "openai/gpt-4o")
+        assert result is messages  # exact same object — no copy made
+
+    def test_does_not_mutate_input_list(self):
+        original_content = "original system prompt"
+        messages = [{"role": "system", "content": original_content}]
+        _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
+        # Input list should be untouched
+        assert messages[0]["content"] == original_content
+
+    def test_no_system_message_returns_all_messages_unchanged(self):
+        messages = [
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "hi"},
+        ]
+        result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
+        assert result == messages
+
+    def test_multi_turn_history_only_system_transformed(self):
+        """In a multi-turn agent conversation only the system message is cached."""
+        messages = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "q1"},
+            {"role": "assistant", "content": "a1"},
+            {"role": "user", "content": "q2"},
+        ]
+        result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
+        # System message is transformed
+        assert isinstance(result[0]["content"], list)
+        # All other messages are passed through as-is
+        assert result[1] == {"role": "user", "content": "q1"}
+        assert result[2] == {"role": "assistant", "content": "a1"}
+        assert result[3] == {"role": "user", "content": "q2"}
+
+    def test_cache_control_constant_has_correct_ttl(self):
+        assert _CACHE_CONTROL_1H == {"type": "ephemeral", "ttl": 3600}
+
+    @patch("app.query.llm.litellm.completion")
+    def test_query_sends_cached_system_message_for_anthropic(self, mock_completion):
+        """query() must send the system message as a cached content block."""
+        mock_completion.return_value = _mock_response("ok")
+        client = LiteLLMClient(heavy_model="anthropic/claude-sonnet-4-6")
+        client.query("MY SYSTEM PROMPT", "user question")
+
+        messages = mock_completion.call_args[1]["messages"]
+        assert messages[0]["role"] == "system"
+        # Content must be a list (content block), not a plain string
+        assert isinstance(messages[0]["content"], list)
+        assert messages[0]["content"][0]["cache_control"] == _CACHE_CONTROL_1H
+
+    @patch("app.query.llm.litellm.completion")
+    def test_query_no_cache_for_non_anthropic_model(self, mock_completion):
+        """query() must NOT inject cache_control when using a non-Anthropic model."""
+        mock_completion.return_value = _mock_response("ok")
+        client = LiteLLMClient(heavy_model="openai/gpt-4o")
+        client.query("sys", "usr")
+
+        messages = mock_completion.call_args[1]["messages"]
+        assert messages[0]["content"] == "sys"

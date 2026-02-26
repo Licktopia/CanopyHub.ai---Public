@@ -126,6 +126,14 @@ export interface QueryRequest {
   n_results?: number
 }
 
+export interface UsageInfo {
+  cost_usd: number
+  prompt_tokens: number
+  completion_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+}
+
 export interface QueryResponse {
   answer: string
   sources: SourceChunk[]
@@ -133,6 +141,7 @@ export interface QueryResponse {
   query: string
   document_id: string | null
   bundle_id: string | null
+  usage?: UsageInfo | null
 }
 
 // ── SSE Event payloads ────────────────────────────────────────────────────────
@@ -195,6 +204,16 @@ export interface SseSynthesizingEvent {
   type: 'synthesizing'
 }
 
+/** Emitted after sources_filter, before done — when SHOW_COST_IN_UI=true. */
+export interface SseUsageEvent {
+  type: 'usage'
+  cost_usd: number
+  prompt_tokens: number
+  completion_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+}
+
 export type SseEvent =
   | SseSourcesEvent
   | SseTokenEvent
@@ -205,6 +224,7 @@ export type SseEvent =
   | SseToolResultEvent
   | SseWarningEvent
   | SseSynthesizingEvent
+  | SseUsageEvent
 
 // ── Agent ─────────────────────────────────────────────────────────────────────
 
@@ -231,6 +251,7 @@ export interface AgentResponse {
   document_id: string | null
   bundle_id?: string | null
   turns_used: number
+  usage?: UsageInfo | null
 }
 
 // ── Errors ───────────────────────────────────────────────────────────────────

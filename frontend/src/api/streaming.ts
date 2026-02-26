@@ -10,7 +10,7 @@
  *   data: {"type": "done"}
  */
 import { fetchEventSource } from '@microsoft/fetch-event-source'
-import type { AgentRequest, QueryRequest, SourceChunk, SseEvent } from '@/types/api'
+import type { AgentRequest, QueryRequest, SourceChunk, SseEvent, UsageInfo } from '@/types/api'
 
 export interface StreamCallbacks {
   onSources: (sources: SourceChunk[]) => void
@@ -25,6 +25,8 @@ export interface StreamCallbacks {
   onWarning?: (message: string) => void
   /** Fired when Claude has finished tool calls and is composing the final answer. */
   onSynthesizing?: () => void
+  /** Fired when SHOW_COST_IN_UI=true — contains token counts and cost for the full request. */
+  onUsage?: (usage: UsageInfo) => void
 }
 
 function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
@@ -46,6 +48,14 @@ function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
     callbacks.onWarning?.(payload.message)
   } else if (payload.type === 'synthesizing') {
     callbacks.onSynthesizing?.()
+  } else if (payload.type === 'usage') {
+    callbacks.onUsage?.({
+      cost_usd: payload.cost_usd,
+      prompt_tokens: payload.prompt_tokens,
+      completion_tokens: payload.completion_tokens,
+      cache_read_tokens: payload.cache_read_tokens,
+      cache_write_tokens: payload.cache_write_tokens,
+    })
   }
 }
 

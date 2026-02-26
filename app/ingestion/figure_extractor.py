@@ -33,6 +33,8 @@ import fitz  # PyMuPDF
 import litellm
 
 from app.config import settings
+from app.cost import cost_tracker
+from app.cost.tracker import CALL_TYPE_FIGURE_EXTRACTION, CALL_TYPE_TABLE_EXTRACTION
 from app.models.schemas import (
     ChunkMetadata,
     ChunkType,
@@ -41,6 +43,72 @@ from app.models.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Cache TTL for vision extraction prompts — 5-minute ephemeral window.
+#
+# Why 5-minute (not 1-hour like the query flow)?
+# All pages of a single document are processed within one ingestion job,
+# typically completing in 2-5 minutes. The prompt is identical across every
+# page call, so the cache stays warm for the entire job with no need for a
+# longer window. Using the 5-minute TTL saves on write cost:
+#   Haiku 5-min write: $1.25/MTok  vs  1-hour write: $2.00/MTok (60% premium)
+# The query flow uses 1-hour because lawyers ask questions spaced 5-20 minutes
+# apart — different reuse pattern, different optimal TTL.
+#
+# Anthropic's default ephemeral TTL is 5 minutes (no "ttl" field required).
+_CACHE_CONTROL_5M: dict = {"type": "ephemeral"}
+
+
+def _is_anthropic_model(model: str) -> bool:
+    """Return True if the model string is an Anthropic-hosted model.
+
+    Mirrors the same helper in app/query/llm.py — kept local so the ingestion
+    layer does not depend on query internals. Both functions must stay in sync.
+    """
+    return model.startswith("anthropic/") or model.startswith("claude-")
+
+
+def _build_vision_messages(img_b64: str, prompt: str, model: str) -> list[dict]:
+    """Build the messages list for a vision extraction API call.
+
+    Moves the extraction prompt to a system message so that Anthropic's prompt
+    caching can cache it across calls — the prompt is identical for every page,
+    while the image in the user message changes on every page.
+
+    For Anthropic models the system content is a structured block with a
+    cache_control marker so the prompt is eligible for 5-minute caching once
+    Step 7 expands it past Haiku's 2048-token minimum. For non-Anthropic models
+    a plain string system message is used — LiteLLM translates it to the
+    provider's native format automatically.
+
+    Args:
+        img_b64: Base64-encoded PNG bytes for the page image.
+        prompt:  Extraction instruction text loaded from the prompt file.
+        model:   Full LiteLLM model identifier (e.g. "anthropic/claude-haiku-4-5").
+
+    Returns:
+        A two-element list: [system_message, user_message].
+    """
+    if _is_anthropic_model(model):
+        sys_content: str | list[dict] = [
+            {"type": "text", "text": prompt, "cache_control": _CACHE_CONTROL_5M}
+        ]
+    else:
+        sys_content = prompt
+
+    return [
+        {"role": "system", "content": sys_content},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{img_b64}"},
+                }
+            ],
+        },
+    ]
+
 
 # Render pages at 2x resolution for better Vision accuracy.
 # 1x (72 DPI) is often too small for Claude to read axis labels clearly.
@@ -249,16 +317,7 @@ class FigureExtractor:
         data-bearing figures or if the JSON response cannot be parsed.
         """
         img_b64 = base64.standard_b64encode(img_bytes).decode()
-        messages = [{
-            "role": "user",
-            "content": [
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:image/png;base64,{img_b64}"},
-                },
-                {"type": "text", "text": _load_figure_prompt()},
-            ],
-        }]
+        messages = _build_vision_messages(img_b64, _load_figure_prompt(), settings.model_light)
 
         for attempt in range(MAX_RETRIES):
             try:
@@ -277,6 +336,13 @@ class FigureExtractor:
                     page_num, attempt + 1, MAX_RETRIES, delay,
                 )
                 time.sleep(delay)
+
+        if response.usage is not None:
+            cost_tracker.record(
+                response.usage,
+                model=settings.model_light,
+                call_type=CALL_TYPE_FIGURE_EXTRACTION,
+            )
 
         raw = response.choices[0].message.content or ""
         logger.info("Page %d Vision response:\n%s", page_num, raw)
@@ -508,16 +574,7 @@ class FigureExtractor:
         Returns an empty list if Vision finds no tables or JSON parsing fails.
         """
         img_b64 = base64.standard_b64encode(img_bytes).decode()
-        messages = [{
-            "role": "user",
-            "content": [
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:image/png;base64,{img_b64}"},
-                },
-                {"type": "text", "text": _load_table_prompt()},
-            ],
-        }]
+        messages = _build_vision_messages(img_b64, _load_table_prompt(), settings.model_light)
 
         for attempt in range(MAX_RETRIES):
             try:
@@ -536,6 +593,13 @@ class FigureExtractor:
                     page_num, attempt + 1, MAX_RETRIES, delay,
                 )
                 time.sleep(delay)
+
+        if response.usage is not None:
+            cost_tracker.record(
+                response.usage,
+                model=settings.model_light,
+                call_type=CALL_TYPE_TABLE_EXTRACTION,
+            )
 
         raw = response.choices[0].message.content or ""
         logger.info("Page %d table Vision response:\n%s", page_num, raw)

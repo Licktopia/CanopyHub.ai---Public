@@ -30,7 +30,9 @@ from app.models.schemas import (
     AgentResponse,
     AgentToolCall,
     SourceChunk,
+    UsageInfo,
 )
+from app.query.llm import CallUsage
 from app.query.domain_context import format_glossary
 from app.query.prompts import build_agent_system_prompt
 from app.query.query_service import _parse_cited_excerpts
@@ -512,6 +514,25 @@ class AgentService:
                 "content": tr["content"],
             })
 
+    def _build_usage_info(self) -> UsageInfo | None:
+        """
+        Return a UsageInfo for the current request's accumulated token usage,
+        or None when settings.show_cost_in_ui is False.
+
+        Called at every AgentResponse construction point so each return path
+        gets the correct totals without duplicating the flag check.
+        """
+        if not settings.show_cost_in_ui:
+            return None
+        u = self._total_usage
+        return UsageInfo(
+            cost_usd=u.cost_usd,
+            prompt_tokens=u.prompt_tokens,
+            completion_tokens=u.completion_tokens,
+            cache_read_tokens=u.cache_read_tokens,
+            cache_write_tokens=u.cache_write_tokens,
+        )
+
     # ── Non-streaming query ────────────────────────────────────────────────────
 
     def query(self, request: AgentRequest) -> AgentResponse:
@@ -537,6 +558,7 @@ class AgentService:
         self._all_sources = []
         self._queries_run = []
         self._sections_retrieved: set[str] = set()  # doc_ids already fetched via get_document_sections
+        self._total_usage = CallUsage()
         tool_call_log: list[AgentToolCall] = []
 
         glossary_text = format_glossary()
@@ -566,6 +588,7 @@ class AgentService:
                 tool_choice="auto",
                 model_tier="light",  # Haiku decides which tools to call; Sonnet only writes the final answer
             )
+            self._total_usage += result.usage
             logger.debug(
                 "AgentService.query turn %d response: tool_calls=%r content_len=%d",
                 _turn,
@@ -574,12 +597,25 @@ class AgentService:
             )
 
             if not result.tool_calls:
-                # Claude produced a final answer directly — done (no finish_research called)
-                answer = result.content or ""
+                # Haiku returned a final answer without calling any tools.
+                # Upgrade to Sonnet for the final answer — Haiku acts as the routing
+                # tier only; citation-quality output must always come from the heavy model.
+                logger.info(
+                    "AgentService.query: no tool calls on turn %d — forwarding to Sonnet for synthesis",
+                    _turn,
+                )
+                final_result = self._llm_client.chat(
+                    messages=messages,
+                    tools=None,
+                    tool_choice="auto",
+                    model_tier="heavy",
+                )
+                self._total_usage += final_result.usage
+                answer = final_result.content or ""
                 used_sources = _parse_cited_excerpts(answer, self._all_sources)
                 logger.info(
-                    "AgentService.query: %d turns, %d/%d sources cited",
-                    turns_used, len(used_sources), len(self._all_sources),
+                    "AgentService.query: direct-answer path — %d/%d sources cited",
+                    len(used_sources), len(self._all_sources),
                 )
                 return AgentResponse(
                     answer=answer,
@@ -590,6 +626,7 @@ class AgentService:
                     document_id=request.document_id,
                     bundle_id=request.bundle_id,
                     turns_used=turns_used,
+                    usage=self._build_usage_info(),
                 )
 
             # finish_research signals Claude is done gathering evidence and ready
@@ -621,6 +658,7 @@ class AgentService:
                     tool_choice="auto",
                     model_tier="heavy",
                 )
+                self._total_usage += final_result.usage
                 answer = final_result.content or ""
                 used_sources = _parse_cited_excerpts(answer, self._all_sources)
                 logger.info(
@@ -636,6 +674,7 @@ class AgentService:
                     document_id=request.document_id,
                     bundle_id=request.bundle_id,
                     turns_used=turns_used,
+                    usage=self._build_usage_info(),
                 )
 
             # Process tool calls and advance the conversation
@@ -654,6 +693,7 @@ class AgentService:
             tool_choice="auto",
             model_tier="heavy",
         )
+        self._total_usage += final_result.usage
         answer = final_result.content or ""
         used_sources = _parse_cited_excerpts(answer, self._all_sources)
         logger.info(
@@ -669,6 +709,7 @@ class AgentService:
             document_id=request.document_id,
             bundle_id=request.bundle_id,
             turns_used=turns_used,
+            usage=self._build_usage_info(),
         )
 
     # ── Streaming query ────────────────────────────────────────────────────────
@@ -698,6 +739,7 @@ class AgentService:
         self._all_sources = []
         self._queries_run = []
         self._sections_retrieved: set[str] = set()
+        self._total_usage = CallUsage()
         tool_call_log: list[AgentToolCall] = []
 
         glossary_text = format_glossary()
@@ -732,6 +774,7 @@ class AgentService:
                 tool_choice="auto",
                 model_tier="light",  # Haiku decides which tools to call; Sonnet only writes the final answer
             )
+            self._total_usage += result.usage
             logger.debug(
                 "AgentService.stream_query turn %d response: tool_calls=%r content_len=%d",
                 _turn,
@@ -740,8 +783,13 @@ class AgentService:
             )
 
             if not result.tool_calls:
-                # Claude produced a final answer directly (no finish_research) — fallback path
-                yield from self._sse_final_answer(result.content or "")
+                # Haiku returned a final answer without calling any tools.
+                # Upgrade to Sonnet for citation-quality synthesis — same path as finish_research.
+                logger.info(
+                    "AgentService.stream_query: no tool calls on turn %d — forwarding to Sonnet",
+                    _turn,
+                )
+                yield from self._sse_stream_final_answer(messages)
                 return
 
             # finish_research signals Claude is done gathering evidence.
@@ -821,6 +869,7 @@ class AgentService:
             tool_choice="auto",
             model_tier="heavy",
         )
+        self._total_usage += final_result.usage
         yield from self._sse_final_answer(final_result.content or "")
 
     def _sse_stream_final_answer(self, messages: list[dict]) -> Iterator[str]:
@@ -869,12 +918,19 @@ class AgentService:
             yield 'data: {"type": "done"}\n\n'
             return
 
+        # Capture synthesis stream usage (set at end of stream_chat generator)
+        self._total_usage += self._llm_client.last_call_usage
+
         answer = "".join(answer_parts)
 
         # Filter to only the excerpts Claude actually cited
         used_sources = _parse_cited_excerpts(answer, self._all_sources)
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
+
+        if settings.show_cost_in_ui:
+            u = self._total_usage
+            yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_tokens': u.cache_write_tokens})}\n\n"
 
         logger.info("AgentService._sse_stream_final_answer: done event sent")
         yield 'data: {"type": "done"}\n\n'
@@ -907,5 +963,9 @@ class AgentService:
         used_sources = _parse_cited_excerpts(answer, self._all_sources)
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
+
+        if settings.show_cost_in_ui:
+            u = self._total_usage
+            yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_tokens': u.cache_write_tokens})}\n\n"
 
         yield 'data: {"type": "done"}\n\n'

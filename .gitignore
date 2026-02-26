@@ -17,8 +17,10 @@ build/
 # Data (PDFs and vector DB are not committed; .gitkeep preserves empty dirs)
 data/documents/*
 data/chroma/*
+data/logs/*
 !data/documents/.gitkeep
 !data/chroma/.gitkeep
+!data/logs/.gitkeep
 tests/test_documents/*
 !tests/test_documents/.gitkeep
 !tests/test_documents/hawaii*

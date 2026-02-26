@@ -92,6 +92,20 @@ class Settings(BaseSettings):
     # answer. Raise this for complex multi-facility or multi-document queries.
     agent_max_turns: int = 5
 
+    # ── Cost tracking ─────────────────────────────────────────────────────────
+    # SHOW_COST=true prints a one-line cost summary to the server log after
+    # every LLM call (model, token breakdown, cache hit/write counts, USD cost).
+    # Keep false in production to avoid log noise; enable during development
+    # to monitor spending and verify that prompt caching is active.
+    show_cost: bool = False
+    # Path to the append-only JSONL usage log. One record per LLM call.
+    # Use python -m app.cost.stats to view aggregated cost reports.
+    cost_log_path: str = "./data/logs/usage.jsonl"
+    # When true, cost_usd and token counts are included in every query response
+    # and streamed as a "usage" SSE event so the UI can display a usage badge.
+    # Keep false (default) in production to avoid leaking pricing data to users.
+    show_cost_in_ui: bool = False
+
 
 # Module-level singleton — import this everywhere instead of instantiating Settings directly.
 # Pydantic reads the .env file once at import time.

@@ -38,7 +38,8 @@ import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
-from app.models.schemas import QueryRequest, QueryResponse, SourceChunk
+from app.config import settings
+from app.models.schemas import QueryRequest, QueryResponse, SourceChunk, UsageInfo
 from app.query.domain_context import format_document_abbreviations, format_glossary
 from app.query.prompts import build_system_prompt, build_user_message
 from app.query.templates import render_template
@@ -286,6 +287,17 @@ class QueryService:
 
         used_sources = _parse_cited_excerpts(answer, sources)
 
+        usage_info: UsageInfo | None = None
+        if settings.show_cost_in_ui:
+            u = self._llm_client.last_call_usage
+            usage_info = UsageInfo(
+                cost_usd=u.cost_usd,
+                prompt_tokens=u.prompt_tokens,
+                completion_tokens=u.completion_tokens,
+                cache_read_tokens=u.cache_read_tokens,
+                cache_write_tokens=u.cache_write_tokens,
+            )
+
         logger.info(
             "QueryService.query: query=%r doc_id=%s bundle_id=%s → %d/%d sources cited, %d answer chars",
             request.query[:60],
@@ -303,6 +315,7 @@ class QueryService:
             query=request.query,
             document_id=request.document_id,
             bundle_id=request.bundle_id,
+            usage=usage_info,
         )
 
     # ── Streaming query ────────────────────────────────────────────────────────
@@ -370,6 +383,10 @@ class QueryService:
         used_sources = _parse_cited_excerpts(full_answer, sources)
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
+
+        if settings.show_cost_in_ui:
+            u = self._llm_client.last_call_usage
+            yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_tokens': u.cache_write_tokens})}\n\n"
 
         yield 'data: {"type": "done"}\n\n'
 

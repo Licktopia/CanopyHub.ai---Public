@@ -279,6 +279,15 @@ class QueryRequest(BaseModel):
     n_results: int = Field(default=10, ge=1, le=50)
 
 
+class UsageInfo(BaseModel):
+    """Token usage and cost for a query request. Included when SHOW_COST_IN_UI=true."""
+    cost_usd: float
+    prompt_tokens: int
+    completion_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+
+
 class QueryResponse(BaseModel):
     """Full answer + source chunks returned to the client."""
     answer: str
@@ -287,6 +296,7 @@ class QueryResponse(BaseModel):
     query: str
     document_id: str | None
     bundle_id: str | None = None
+    usage: UsageInfo | None = None
 
 
 # ── Agent Schemas ─────────────────────────────────────────────────────────────
@@ -320,6 +330,7 @@ class AgentResponse(BaseModel):
     document_id: str | None
     bundle_id: str | None = None
     turns_used: int
+    usage: UsageInfo | None = None
 
 
 # ── Bundle Schemas ────────────────────────────────────────────────────────────
