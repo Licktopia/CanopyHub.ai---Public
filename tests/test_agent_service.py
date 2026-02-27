@@ -505,23 +505,23 @@ class TestAgentQuery:
         assert response.query == "What is BART?"
 
     def test_loop_terminates_on_final_answer_no_tool_calls(self):
-        """When Haiku returns no tool_calls, Sonnet is called for synthesis."""
+        """When Haiku returns no tool_calls, its answer is used directly (BUG-014)."""
         answer = "Direct answer [Excerpt 1]."
         service, _, mock_llm, _ = _make_service(
             answer=answer,
             chat_results=[
-                ChatResult(content=answer, tool_calls=[]),  # Haiku: no tools
-                ChatResult(content=answer, tool_calls=[]),  # Sonnet: synthesis
+                ChatResult(content=answer, tool_calls=[]),  # Haiku: no tools, direct answer
             ],
         )
         service._all_sources = [_make_source_chunk()]
         request = AgentRequest(query="Query")
         response = service.query(request)
-        assert mock_llm.chat.call_count == 2  # Haiku turn + Sonnet synthesis
+        assert mock_llm.chat.call_count == 1  # Haiku only — no Sonnet synthesis call
         assert response.turns_used == 0
+        assert response.answer == answer
 
     def test_loop_executes_one_tool_call_then_answers(self):
-        """One tool call turn, then Haiku returns no tool_calls → Sonnet synthesises."""
+        """One tool call turn, then Haiku returns no tool_calls → answer used directly (BUG-014)."""
         chunk = _make_source_chunk(chunk_id="c1")
         tool_call = ToolCall(
             id="tc-1",
@@ -533,16 +533,16 @@ class TestAgentQuery:
         service, mock_retriever, mock_llm, _ = _make_service(
             chat_results=[
                 ChatResult(content=None, tool_calls=[tool_call]),  # Haiku: tool call
-                ChatResult(content=answer, tool_calls=[]),          # Haiku: no more tools
-                ChatResult(content=answer, tool_calls=[]),          # Sonnet: synthesis
+                ChatResult(content=answer, tool_calls=[]),          # Haiku: direct answer
             ]
         )
         mock_retriever.retrieve.return_value = [chunk]
         request = AgentRequest(query="Summarize BART")
         response = service.query(request)
 
-        assert mock_llm.chat.call_count == 3  # tool turn + Haiku routing + Sonnet synthesis
+        assert mock_llm.chat.call_count == 2  # tool turn + Haiku direct answer (no Sonnet)
         assert response.turns_used == 1
+        assert response.answer == answer
         assert len(response.tool_calls) == 1
         assert response.tool_calls[0].tool_name == "query_documents"
 

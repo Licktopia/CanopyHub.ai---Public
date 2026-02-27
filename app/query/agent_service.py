@@ -684,31 +684,23 @@ class AgentService:
             )
 
             if not result.tool_calls:
-                # Haiku returned a final answer without calling any tools.
-                # Upgrade to Sonnet for the final answer — Haiku acts as the routing
-                # tier only; citation-quality output must always come from the heavy model.
-                logger.info(
-                    "AgentService.query: no tool calls on turn %d — forwarding to Sonnet for synthesis",
-                    _turn,
-                )
-                final_result = self._llm_client.chat(
-                    messages=messages,
-                    tools=TOOL_DEFINITIONS,
-                    tool_choice="none",
-                    model_tier="heavy",
-                )
-                self._total_usage += final_result.usage
-                answer = final_result.content or ""
+                # Haiku returned a final text answer without calling any more tools.
+                # Use that answer directly. Attempting to forward to Sonnet here breaks
+                # whenever turns_used > 0: the message history ends with a 'tool' role
+                # entry, and Sonnet (prompted to call finish_research before answering)
+                # cannot comply because tool_choice=none blocks tool calls — returning
+                # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
+                answer = result.content or ""
                 used_sources = _parse_cited_excerpts(answer, self._all_sources)
                 logger.info(
-                    "AgentService.query: direct-answer path — %d/%d sources cited",
-                    len(used_sources), len(self._all_sources),
+                    "AgentService.query: no tool calls on turn %d — direct answer, %d/%d sources cited",
+                    _turn, len(used_sources), len(self._all_sources),
                 )
                 return AgentResponse(
                     answer=answer,
                     sources=used_sources,
                     tool_calls=tool_call_log,
-                    model=self._llm_client.get_model_name("heavy"),
+                    model=self._llm_client.get_model_name("light"),
                     query=request.query,
                     document_id=request.document_id,
                     bundle_id=request.bundle_id,
@@ -870,13 +862,17 @@ class AgentService:
             )
 
             if not result.tool_calls:
-                # Haiku returned a final answer without calling any tools.
-                # Upgrade to Sonnet for citation-quality synthesis — same path as finish_research.
+                # Haiku returned a final text answer without calling any more tools.
+                # Use that answer directly. Attempting to forward to Sonnet here breaks
+                # whenever turns_used > 0: the message history ends with a 'tool' role
+                # entry, and Sonnet (prompted to call finish_research before answering)
+                # cannot comply because tool_choice=none blocks tool calls — returning
+                # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
                 logger.info(
-                    "AgentService.stream_query: no tool calls on turn %d — forwarding to Sonnet",
+                    "AgentService.stream_query: no tool calls on turn %d — direct answer",
                     _turn,
                 )
-                yield from self._sse_stream_final_answer(messages)
+                yield from self._sse_final_answer(result.content or "")
                 return
 
             # finish_research signals Claude is done gathering evidence.
