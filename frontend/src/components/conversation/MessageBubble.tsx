@@ -12,37 +12,23 @@
  * message.allSources (the original retrieval order) so excerpt numbers stay
  * valid even after the displayed sources are filtered.
  */
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message, ToolStep } from '@/hooks/useConversation'
 import type { SourceChunk } from '@/types/api'
 import { usePdfViewer } from '@/context/PdfViewerContext'
 import { SourcePanel } from '@/components/sources/SourcePanel'
-// Group 1 — shown while the agent is using tools (analytical phase)
-const TOOL_WORDS = [
-  'Aligning', 'Analyzing', 'Assessing', 'Balancing', 'Clarifying',
-  'Considering', 'Coordinating', 'Evaluating', 'Exploring', 'Forecasting',
-  'Integrating', 'Interpreting', 'Measuring', 'Monitoring', 'Navigating',
-  'Optimizing', 'Planning', 'Preparing', 'Prioritizing', 'Reconciling',
-  'Refining', 'Reviewing', 'Synthesizing', 'Tracking', 'Validating',
-  'Verifying',
-]
-
-// Group 2 — shown while the agent is streaming its answer
-const STREAM_WORDS = [
-  'Advocating', 'Assisting', 'Building', 'Collaborating', 'Complying',
-  'Consulting', 'Educating', 'Empowering', 'Explaining', 'Facilitating',
-  'Finalizing', 'Implementing', 'Informing', 'Maintaining', 'Partnering',
-  'Preserving', 'Protecting', 'Publishing', 'Responding', 'Restoring',
-  'Safeguarding', 'Stewarding', 'Strengthening', 'Supporting', 'Translating',
-  'Updating', 'Upholding',
-]
-
-function pickWord(from: string[], exclude?: string): string {
-  const pool = exclude ? from.filter((w) => w !== exclude) : from
-  return pool[Math.floor(Math.random() * pool.length)]
-}
+import {
+  type EngagementPhrase,
+  isQuote,
+  STATUS_LOG_PHRASES,
+  COMPLETION_PHRASES,
+  TURBULENCE_TIERS_INDICES,
+  buildSynthesisSequence,
+  getTurbulenceTier,
+  pickRandom,
+} from '@/lib/engagementContent'
 
 interface MessageBubbleProps {
   message: Message
@@ -138,6 +124,19 @@ function ToolIcon({ toolName }: { toolName: string }) {
   )
 }
 
+/** Renders a plain phrase or a quote with italic text + dimmed attribution. */
+function PhraseDisplay({ phrase, className }: { phrase: EngagementPhrase; className?: string }) {
+  if (isQuote(phrase)) {
+    return (
+      <span className={className}>
+        <span className="italic text-slate-600">"{phrase.text}"</span>
+        <span className="text-slate-400 ml-1.5">— {phrase.author}</span>
+      </span>
+    )
+  }
+  return <span className={className}>{phrase}</span>
+}
+
 /** Collapsible "Thinking" section showing the agent's tool-calling trace. */
 function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolStep[]; isStreaming: boolean; isSynthesizing: boolean }) {
   // Expanded while streaming (live progress), collapsed by default once done.
@@ -148,34 +147,90 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
     if (!isStreaming) setOpen(false)
   }, [isStreaming]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Cycling word — picks from TOOL_WORDS during tool-calling, STREAM_WORDS while synthesizing
-  const wordSet = isSynthesizing ? STREAM_WORDS : TOOL_WORDS
-  const [word, setWord] = useState(() => pickWord(wordSet))
+  // Current phrase shown in header (plain string or Quote)
+  const [phrase, setPhrase] = useState<EngagementPhrase>(() => pickRandom(STATUS_LOG_PHRASES))
   const [fading, setFading] = useState(false)
 
-  // Swap word set and restart cycle whenever the phase changes or streaming starts
+  // Turbulence meter — locks in a label when elapsed time crosses a tier threshold
+  const [turbulenceLabel, setTurbulenceLabel] = useState<string | null>(null)
+
+  // One-time completion phrase drawn when streaming ends
+  const [completionPhrase] = useState<EngagementPhrase>(() => pickRandom(COMPLETION_PHRASES))
+
+  // Refs for timer tracking
+  const startTimeRef = useRef<number>(0)
+  const lockedTierIndexRef = useRef<number>(-1)
+  const synthesisSequenceRef = useRef<EngagementPhrase[]>([])
+  const sequenceIndexRef = useRef<number>(0)
+
   useEffect(() => {
     if (!isStreaming) return
-    setFading(true)
-    const initialSwap = setTimeout(() => {
-      setWord(pickWord(isSynthesizing ? STREAM_WORDS : TOOL_WORDS))
-      setFading(false)
-    }, 250)
-    const id = setInterval(() => {
-      setFading(true)
-      const swapId = setTimeout(() => {
-        setWord((prev: string) => pickWord(isSynthesizing ? STREAM_WORDS : TOOL_WORDS, prev))
-        setFading(false)
-      }, 250)
-      return () => clearTimeout(swapId)
-    }, 15000)
-    return () => {
-      clearInterval(id)
-      clearTimeout(initialSwap)
+
+    // Reset timer and turbulence state when streaming starts or phase changes
+    if (!isSynthesizing) {
+      // Entering tool_calls phase — reset timer
+      startTimeRef.current = Date.now()
+      lockedTierIndexRef.current = -1
+      setTurbulenceLabel(null)
+      setPhrase(pickRandom(STATUS_LOG_PHRASES))
+    } else {
+      // Entering synthesis phase — clear turbulence, build sequence
+      setTurbulenceLabel(null)
+      lockedTierIndexRef.current = -1
+      synthesisSequenceRef.current = buildSynthesisSequence()
+      sequenceIndexRef.current = 0
+      setPhrase(synthesisSequenceRef.current[0] ?? pickRandom(STATUS_LOG_PHRASES))
     }
+
+    setFading(false)
+
+    const INTERVAL_MS = 5000
+    const FADE_MS = 250
+
+    const id = setInterval(() => {
+      if (!isSynthesizing) {
+        // tool_calls phase — check turbulence meter
+        const elapsed = Date.now() - startTimeRef.current
+        const tier = getTurbulenceTier(elapsed)
+
+        if (tier) {
+          const tierIndex = TURBULENCE_TIERS_INDICES.get(tier) ?? -1
+          if (tierIndex !== lockedTierIndexRef.current) {
+            // Crossed into a new tier — pick a label and lock it in
+            lockedTierIndexRef.current = tierIndex
+            setFading(true)
+            setTimeout(() => {
+              setTurbulenceLabel(pickRandom(tier.options))
+              setFading(false)
+            }, FADE_MS)
+          }
+          // Turbulence label is locked — don't rotate phrases
+          return
+        }
+
+        // Still in free-rotation window (< 4s) — cycle status log phrases
+        setFading(true)
+        setTimeout(() => {
+          setPhrase(pickRandom(STATUS_LOG_PHRASES))
+          setFading(false)
+        }, FADE_MS)
+      } else {
+        // Synthesis phase — advance through the sequence
+        setFading(true)
+        setTimeout(() => {
+          sequenceIndexRef.current = (sequenceIndexRef.current + 1) % synthesisSequenceRef.current.length
+          setPhrase(synthesisSequenceRef.current[sequenceIndexRef.current])
+          setFading(false)
+        }, FADE_MS)
+      }
+    }, INTERVAL_MS)
+
+    return () => clearInterval(id)
   }, [isStreaming, isSynthesizing])
 
   if (steps.length === 0) return null
+
+  const currentPhrase = isStreaming ? phrase : completionPhrase
 
   return (
     <div className="mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs">
@@ -191,20 +246,27 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
         >
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
         </svg>
-        {isStreaming && (
-          <span className="animate-bounce">🐿️</span>
+
+        {/* Turbulence meter label — shown when elapsed time has crossed a tier */}
+        {isStreaming && turbulenceLabel ? (
+          <span className={`font-mono uppercase tracking-widest text-slate-500 transition-opacity duration-250 ${fading ? 'opacity-0' : 'opacity-100'}`}>
+            {turbulenceLabel}
+          </span>
+        ) : (
+          <PhraseDisplay
+            phrase={currentPhrase}
+            className={`transition-opacity duration-250 ${fading ? 'opacity-0' : 'opacity-100'}`}
+          />
         )}
-        <span className={`font-medium transition-opacity duration-250 ${fading ? 'opacity-0' : 'opacity-100'}`}>
-          {isStreaming ? word : 'Done'}
-        </span>
+
         {isStreaming && (
-          <span className="font-medium">
+          <span className="font-medium shrink-0">
             <span className="animate-pulse [animation-delay:0ms]">.</span>
             <span className="animate-pulse [animation-delay:300ms]">.</span>
             <span className="animate-pulse [animation-delay:600ms]">.</span>
           </span>
         )}
-        <span className="text-slate-400">({steps.length} step{steps.length !== 1 ? 's' : ''})</span>
+        <span className="text-slate-400 shrink-0 ml-auto">({steps.length} step{steps.length !== 1 ? 's' : ''})</span>
       </button>
       {open && (
         <div className="border-t border-slate-200 px-3 py-2 space-y-1.5">
