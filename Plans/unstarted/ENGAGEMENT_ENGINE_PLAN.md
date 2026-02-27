@@ -1,290 +1,186 @@
-# SIP Document Analyzer: Engagement Engine
+# SIP Document Analyzer: Dynamic Interface Engine
 
-## Purpose
+This repository contains the logic and content library for the **SIP Document Analyzer's** user engagement layer. The goal is to reduce perceived latency during high-density PDF parsing and RAG (Retrieval-Augmented Generation) operations by providing a rotating mix of professional, educational, and relatable content.
 
-Reduce perceived latency and build user connection during RAG operations by displaying rotating content while the system is working. Subtle product branding.
+## 📂 Content Strategy: The 40/30/30 Ratio
 
-**Guardrails are out of scope — see `GUARDRAILS_PLAN.md`.**
+To maintain professional credibility while ensuring high engagement, the library is balanced according to the following distribution:
 
----
-
-## Framework (Settled)
-
-### Location
-Single location: the `ThinkingSection` header in `MessageBubble.tsx`. No second element. The existing header row is the engagement surface.
-
-**Current header:** `[›] [🐿️] [Analyzing...] [(3 steps)]`
-**Target header:** `[›] [phrase or turbulence meter label] [(3 steps)]`
-
-- Remove the squirrel emoji
-- Replace the single cycling gerund with full phrases
-- The step counter stays
-- If longer phrases break the layout, shorten them — iterate in the browser
-
-### Two Phases
-The component already distinguishes these; the engagement engine uses the same split.
-
-| Phase | `isSynthesizing` | What's happening |
-|---|---|---|
-| `tool_calls_processing` | `false` | Vector search, BM25, reranking, tool calls |
-| `streaming_synthesis` | `true` | LLM is generating the answer |
-
-### Turbulence Meter (tool_calls only — Option A)
-During `tool_calls_processing`, phrase rotation runs freely for the first 0–3s. At each elapsed-time threshold, the meter label **locks in** and stays until the next threshold or the phase changes. Rotation does not resume while the meter is active.
-
-Each tier is assigned a fixed stylistic register — the escalation arc is always formal → bureaucratic → procedural → absurdist, which gives the joke consistency and punch. Within each tier, 2–3 options provide session-to-session variety; one is picked randomly when the threshold is hit.
-
-| Elapsed | Register | Options |
-|---|---|---|
-| 0–3s | — | rotation active (status_log phrases) |
-| 4–8s | Administrative | `ROUTING FOR INTERNAL REVIEW` / `AWAITING SIGNATURE` |
-| 9–15s | Bureaucratic | `ADMINISTRATIVE BACKLOG` / `PENDING INTERAGENCY REVIEW` |
-| 16–30s | Process depth | `DEEP IN THE ADMINISTRATIVE RECORD` / `COMPLETENESS DETERMINATION PENDING` / `AWAITING REGIONAL OFFICE CONCURRENCE` |
-| 30s+ | Absurdist | `AWAITING COMMENT ON THE COMMENTS` / `ADDITIONAL INFORMATION REQUESTED ON THE ADDITIONAL INFORMATION` |
-
-When the phase switches to `streaming_synthesis`, the meter resets and synthesis rotation begins regardless of elapsed time.
-
-### Rotation Timing
-- Current: 15 seconds — too slow
-- Target: **4–6 seconds** per phrase
-- Fade transition: keep existing 250ms fade-out/fade-in
-
-### Completion Message
-When streaming ends, instead of "Done", show a randomly selected phrase from the **completion pool**. This is a one-time draw per query — not cycling.
-
-### Randomization & Daily Theme
-Two-layer content system:
-
-**Main pool** (~50 items): always active. The date string seeds the shuffle so a user sees a consistent sample throughout the day rather than different phrases on every click.
-
-**Daily themes** (5 to start, grows over time): each theme has 5–8 items. The date maps to a theme index — one theme is "active" per day. On each rotation, **one item is always drawn from the active theme** (guaranteed), the rest come from the main pool. Users who do many queries in a day will notice the thematic thread; light users may not, and that's fine.
-
-Theme rotation: with 5 themes each theme recurs ~73 days/year. Adding themes reduces recurrence frequency.
-
-**Starting themes:** Theodore Roosevelt, Ruth Bader Ginsburg, John Muir, Aldo Leopold, Rachel Carson
-William O. Douglas is a strong candidate for theme 6 when the library grows.
-
-**Status log phrases**: fully random — short enough that repetition doesn't register, no seed needed.
+* **40% Professional/Direct:** Essential system status, mechanical logs, and legal guardrails.
+* **30% Educational/Historical:** Real facts about National Parks, the Clean Air Act, and environmental history.
+* **30% Relatable Personality:** Coffee-themed humor, Gen Z/Millennial slang, and "Ranger" commentary.
 
 ---
 
-## Content Architecture
+## 🛠️ Implementation Logic
 
-### Buckets and Phase Assignment
+### 1. State Mapping
+The engine should select phrases based on the current **Technical State** of the application:
+* **`tool_calls_processing`**: Active during vector search, PDF chunking, and metadata extraction.
+* **`streaming_synthesis`**: Active while the LLM is generating the final research summary.
 
-Rather than a flat 40/30/30, content is assigned per phase based on what fits the moment:
+### 2. The Turbulence Meter (Processing State Only)
+When `tool_calls_processing` is active, the UI should prioritize the **Turbulence Meter** phrases based on a simple elapsed timer:
 
-**`tool_calls_processing` — rotation window (0–3s only)**
-- Heavy `status_log`: grounding, transparency — user wants to see the system working
-- Light personality: one or two phrases max, keep it subtle here
+| Elapsed Time | Status String to Display |
+| :--- | :--- |
+| 0–3s | `OPTIMISTIC COMPLIANCE` |
+| 4–8s | `NOTICE OF VIOLATION` |
+| 9–15s | `ADMINISTRATIVE BACKLOG` |
+| 16–30s | `THE 'CHEVRON DEFERENCE' ZONE` |
+| 30s+ | `SUPREME COURT INTERVENTION REQUIRED` |
 
-**`streaming_synthesis` — full rotation**
-- `educational`: domain-appropriate facts reinforce that the tool knows its subject — weighted heaviest
-- `personality`: wry, light — weighted lighter than educational to avoid wearing thin
-- `status_log`: minimal or none — retrieval is done, mechanical phrases feel out of place here
-
-**`completion`**: small curated pool, drawn once when streaming ends
-
-### Target Library Size
-**~50 items in the main pool** + **5–8 items per theme**. The main pool needs enough volume for daily variety (Approach 1 requires breadth). Quality still trumps quantity — fill placeholders with good content, not filler.
-
-### Quote Formatting
-Quotes are structurally different from other phrases — they carry both `text` and `author` fields and need two-part rendering:
-
-```
-"Real change, enduring change, happens one step at a time."
-                                        — Ruth Bader Ginsburg
-```
-
-- Quote text: italic, wrapped in `"` `"`, `text-slate-600`
-- Attribution: `— Author`, smaller/dimmer, `text-slate-400 text-xs`, appended inline or on a second line
-- **Data shape**: all other phrases are plain `string`; quotes are `{ text: string, author: string }`
-- The header renderer needs to handle both shapes
-- Layout note: quotes may wrap to two lines — test in browser; header may need a small `min-height` or `flex-col` to accommodate
+### 3. Randomization & The "Daily Seed"
+To prevent "joke fatigue," use a randomizer for non-meter phrases. 
+* **Recommendation:** Use the current date as a seed (e.g., `new Date().toDateString()`) so users see a consistent set of "Facts" for the day, rather than a different one every single time they click search.
 
 ---
 
-## Content (Placeholder — Refine After Seeing in Context)
+## 🎨 UI/UX & Formatting
+The JSON includes a `formatting_guide`. Map these categories to your CSS or Tailwind classes to create a subtle visual hierarchy:
 
-Content is seeded from the brainstorm. Gaps are marked `[PLACEHOLDER]`. All content should be reviewed against the live UI before finalizing — words look different on screen.
-
----
-
-### Main Pool
-
-The main pool is always active. Target ~50 items across three buckets.
-
-#### tool_calls_processing — status_log
-Shown during the 0–3s rotation window before the turbulence meter locks in.
-
-- "Executing semantic similarity search across the local knowledge base."
-- "Re-ranking retrieved document segments for query relevance."
-- "Cross-referencing technical amendments with the primary administrative record."
-- "Resolving document structure to surface relevant sections."
-- "Scanning for evidence of federal approval status in the official record."
-- "Filtering retrieved segments by confidence score."
-- "Chunking high-density text for vector-space indexing."
-- "Mapping jurisdictional overlaps in the administrative record."
-- "Isolating the most relevant passages from the document record."
-- "Correlating query terms with the indexed knowledge base."
-
-#### streaming_synthesis — educational
-Seeded by date for daily consistency.
-
-- "Lichens are nature's air sensors — they disappear when sulfur dioxide levels get too high."
-- "The Clean Air Act was the first major environmental law to include a provision for citizen suits."
-- "The 'Great Smog of London' in 1952 was a primary catalyst for modern air quality regulations worldwide."
-- "'Class I' areas include National Parks over 6,000 acres, granting them the highest air protection."
-- "Rachel Carson's Silent Spring is credited with launching the modern environmental movement in 1962."
-- "Before the EPA was created in 1970, environmental regulation was spread across dozens of separate agencies."
-- "Sea Otters hold hands while they sleep so they don't drift away."
-- "In every walk with nature, one receives far more than he seeks." — John Muir
-- "The environment is where we all meet; where we all have a mutual interest; it is the one thing all of us share." — Lady Bird Johnson
-- "The more clearly we can focus our attention on the wonders and realities of the universe about us, the less taste we shall have for destruction." — Rachel Carson
-- "Conservation is a cause that has no end. There is no point at which we will say, 'Our work is finished.'" — Rachel Carson
-- "The Regional Haze Rule, first published in 1999, requires states to develop long-term plans to restore natural visibility in 156 Class I federal areas."
-- "The 1970 Clean Air Act passed the Senate 73-0 — one of the most bipartisan votes in Congressional history."
-- "The Donora, Pennsylvania smog disaster of 1948 killed 20 people and sickened half the town — a turning point in American awareness of air pollution."
-- "The 1990 Clean Air Act Amendments created the acid rain cap-and-trade program, which reduced SO₂ emissions by more than 90% from 1990 levels."
-- "PM2.5 — fine particulate matter smaller than 2.5 micrometers — can penetrate deep into the lungs and enter the bloodstream."
-- { text: "In wilderness is the preservation of the world.", author: "Henry David Thoreau" }
-- { text: "Destroying a tropical rainforest for profit is like burning all the paintings of the Louvre to cook dinner.", author: "Edward O. Wilson" }
-
-#### streaming_synthesis — personality
-Fully random.
-
-- "I've summarized the 400 pages. You're welcome, bestie."
-- "I've read the footnotes so you don't have to."
-- "Translating 'Non-Attainment' into 'This air quality is definitely not the vibe.'"
-- "Double shot of clarity."
-- "Powered by dark roast."
-- "Let me cook."
-- "Checking the vibes of the 1970 Clean Air Act. It's 'Vintage.'"
-- "Doing the reading so you can do the lawyering."
-- "This document did not come with a map. I'm making one."
-- "Finding the needle in a 400-page haystack."
-- "SIP happens. Let's make sense of it."
-
-#### completion pool
-Drawn once when streaming ends. Small, curated — every phrase must land.
-
-- "Summary complete. Slay the day."
-- "Nine out of Ten Park Rangers think you're doing a great job."
-- "I've read the footnotes so you don't have to. You're welcome."
-- "Double shot of clarity, delivered."
-- "The record has been read. The rest is yours."
-- "Go get 'em, counselor."
-- "The documents have been digested. Bon appétit."
-- "Analysis complete. Now go make the argument."
+| Category | Recommended CSS / Tailwind Style |
+| :--- | :--- |
+| `system_guardrail` | `font-bold text-red-600` (High visibility) |
+| `turbulence_meter` | `font-mono uppercase tracking-widest text-slate-500` |
+| `historical_quote` | `font-serif italic text-emerald-900` |
+| `status_log` | `italic text-gray-400 font-light` |
+| `motto_energy` | `uppercase font-black tracking-tighter text-blue-700` |
+| `feedback_box` | `bg-teal-50 p-2 rounded-md border-l-4 border-teal-500` |
 
 ---
 
-### Daily Themes
+## ⚖️ Legal Guardrail Policy
+**Strict Rule:** System guardrails (e.g., "I cannot provide legal advice") must be pinned or prioritized. They should never be "shuffled out" in favor of a joke if the query is identified as high-complexity.
 
-One theme is active per day. On each rotation, exactly one item is drawn from the active theme and shown alongside main pool content.
+{
+  "application": "SIP Document Analyzer",
+  "content": {
+    "tool_calls_processing": {
+      "professional_direct": [...],
+      "educational_historical": [...],
+      "relatable_personality": [...]
+    },
+    "streaming_synthesis": {
+      "professional_direct": [...],
+      "educational_historical": [...],
+      "relatable_personality": [...]
+    }
+  }
+}
 
-#### Theme 1 — Theodore Roosevelt
-Quotes:
-- { text: "The conservation of natural resources is the fundamental problem. Unless we solve that problem, it will avail us little to solve all others.", author: "Theodore Roosevelt" }
-- { text: "Here is your country. Cherish these natural wonders, cherish the natural resources, cherish the history and romance as a sacred heritage.", author: "Theodore Roosevelt" }
-- { text: "I recognize the right and duty of this generation to develop and use the natural resources of our land; but I do not recognize the right to waste them.", author: "Theodore Roosevelt" }
-- { text: "The nation behaves well if it treats the natural resources as assets which it must turn over to the next generation increased and not impaired in value.", author: "Theodore Roosevelt" }
-- { text: "Far and away the best prize that life has to offer is the chance to work hard at work worth doing.", author: "Theodore Roosevelt" }
-
-Facts:
-- "Theodore Roosevelt set aside more federal land for conservation than all previous presidents combined — 230 million acres."
-- "Roosevelt established 5 National Parks, 18 National Monuments, and 150 National Forests during his presidency."
-- "Roosevelt created the U.S. Forest Service in 1905, appointing Gifford Pinchot as its first chief — establishing that conservation required professional scientific management."
-
-#### Theme 2 — Ruth Bader Ginsburg
-Quotes (real, verifiable):
-- { text: "Fight for the things that you care about, but do it in a way that will lead others to join you.", author: "Ruth Bader Ginsburg" }
-- { text: "Real change, enduring change, happens one step at a time.", author: "Ruth Bader Ginsburg" }
-- { text: "Reacting in anger or annoyance will not advance one's ability to persuade.", author: "Ruth Bader Ginsburg" }
-- { text: "Women belong in all places where decisions are being made.", author: "Ruth Bader Ginsburg" }
-
-Facts:
-- "Ruth Bader Ginsburg served on the D.C. Circuit Court of Appeals — the same court that hears most EPA regulatory challenges — before her appointment to the Supreme Court."
-- "Her dissents were so forceful they directly inspired legislation — the Lilly Ledbetter Fair Pay Act passed in 2009 in direct response to one."
-
-Personality:
-- "RBG did 20 push-ups a day into her 80s. This tool is doing the equivalent right now."
-
-
-#### Theme 3 — John Muir
-Quotes:
-- { text: "The mountains are calling and I must go.", author: "John Muir" }
-- { text: "When we try to pick out anything by itself, we find it hitched to everything else in the Universe.", author: "John Muir" }
-- { text: "The clearest way into the Universe is through a forest wilderness.", author: "John Muir" }
-- { text: "God has cared for these trees, saved them from drought, disease, avalanches, and a thousand tempering tempests and floods; but he cannot save them from fools.", author: "John Muir" }
-
-Facts:
-- "John Muir founded the Sierra Club in 1892, which has been a leading voice in environmental litigation ever since."
-- "Muir's camping trip with President Roosevelt in Yosemite in 1903 directly influenced the protection of 148 million acres of forest reserves."
-- "In every walk with nature, one receives far more than he seeks." is already in the main pool — omit here to avoid duplication on Muir theme days.
-
-#### Theme 4 — Aldo Leopold
-Quotes:
-- { text: "A thing is right when it tends to preserve the integrity, stability, and beauty of the biotic community. It is wrong when it tends otherwise.", author: "Aldo Leopold" }
-- { text: "We abuse land because we regard it as a commodity belonging to us. When we see land as a community to which we belong, we may begin to use it with love and respect.", author: "Aldo Leopold" }
-- { text: "There are some who can live without wild things and some who cannot.", author: "Aldo Leopold" }
-- { text: "Conservation is a state of harmony between men and land.", author: "Aldo Leopold" }
-
-Facts:
-- "Aldo Leopold helped establish the first designated wilderness area in the US — the Gila Wilderness in New Mexico — in 1924, decades before wilderness protection became federal law."
-- "Leopold's A Sand County Almanac (1949) introduced the 'land ethic' — the idea that humans are members of, not rulers over, the natural community."
-
-#### Theme 5 — Rachel Carson
-Note: Carson has quotes in the main pool. Theme items here are distinct — no duplication. On her theme days she appears via both channels, which is intentional.
-
-Quotes:
-- { text: "Those who contemplate the beauty of the earth find reserves of strength that will endure as long as life lasts.", author: "Rachel Carson" }
-- { text: "The human race is challenged more than ever before to demonstrate our mastery — not over nature but of ourselves.", author: "Rachel Carson" }
-
-Facts:
-- "Silent Spring's documentation of DDT's effects on bird populations directly led to the pesticide's ban in 1972 and was a catalyst for the creation of the EPA."
-- "Carson testified before Congress in 1963, defending Silent Spring's findings against a $250,000 PR campaign mounted by the chemical industry."
-- "Before Silent Spring, Rachel Carson wrote three celebrated books about the ocean — establishing her as one of America's great nature writers before she became its most influential environmental voice."
-
-#### Theme 6 — Ralph Waldo Emerson
-Quotes:
-- { text: "In the woods, we return to reason and faith.", author: "Ralph Waldo Emerson" }
-- { text: "The creation of a thousand forests is in one acorn.", author: "Ralph Waldo Emerson" }
-- { text: "Nature always wears the colors of the spirit.", author: "Ralph Waldo Emerson" }
-- { text: "The earth laughs in flowers.", author: "Ralph Waldo Emerson" }
-
-Facts:
-- "Emerson's essay Nature (1836) launched American transcendentalism — the philosophical movement that directly seeded the conservation ethic."
-- "Emerson was Henry David Thoreau's mentor; Thoreau's Walden, dedicated to that friendship, became foundational to the environmental movement."
-
-#### Theme 7 (future) — William O. Douglas
-- [PLACEHOLDER] — Supreme Court Justice and fierce environmentalist, author of "A Wilderness Bill of Rights"; direct legal lineage to this tool's subject matter
-
----
-
-## Content Quality Rules
-
-- **No fake quotes attributed to real historical figures** — risks undermining trust in a legal tool
-- **Animal facts** (sea otters, puffins) are charming but peripheral; keep only if they fit naturally
-- **Gen Z slang** ("bestie," "slay," "vibe") — use sparingly; ages faster than dry wit
-- **Coffee humor** — wry and broadly relatable; good for this audience
-- Environmental and regulatory facts are the strongest content — domain-appropriate and add genuine value
-
----
-
-## Implementation Notes (for when coding begins)
-
-The existing `ThinkingSection` component already has:
-- Phase detection (`isSynthesizing` prop)
-- Two word pools switching on phase change
-- 250ms fade transition on word swap
-- `useEffect` cycling with `setInterval`
-
-Changes needed:
-- Replace `TOOL_WORDS` / `STREAM_WORDS` (single gerunds) with phrase arrays per bucket — two content shapes: plain `string` and `{ text: string, author: string }` for quotes
-- Add elapsed-time tracking (`useRef` for start time, checked on interval) to implement turbulence meter takeover; each tier has a small array of options — pick one randomly on threshold entry, lock it in until next threshold
-- Replace "Done" with random draw from completion pool
-- Add daily-seed randomization for educational content (seed with `new Date().toDateString()`)
-- Remove squirrel emoji (`animate-bounce` span)
-- Adjust cycle interval from 15000ms → ~4000–6000ms
-- Delete unused `StreamingIndicator.tsx`
+{
+  "application": "SIP Document Analyzer",
+  "strategy": {
+    "total_pool_goal": 70,
+    "distribution_metrics": {
+      "professional_direct": "40% (28 Phrases)",
+      "educational_historical": "30% (21 Phrases)",
+      "relatable_personality": "30% (27 Phrases)"
+    }
+  },
+  "formatting_guide": {
+    "system_guardrail": { "style": "bold_red", "prefix": "⚠️", "weight": "800" },
+    "turbulence_meter": { "style": "uppercase_monospace", "weight": "700", "color": "slate_blue" },
+    "status_log": { "style": "italic_muted", "weight": "400", "color": "dim_gray" },
+    "real_fact": { "style": "standard_sans", "prefix": "•", "weight": "500" },
+    "fake_fact": { "style": "light_italic", "prefix": "ℹ️", "color": "gray" },
+    "historical_quote": { "style": "serif_italic", "prefix": "“", "suffix": "”" },
+    "motto_energy": { "style": "all_caps_spaced", "weight": "600" },
+    "feedback_box": { "style": "rounded_box_background", "weight": "500" }
+  },
+  "content": {
+    "tool_calls_processing": {
+      "professional_direct": [
+        { "text": "Query complexity exceeds system limits. Please rephrase your query in a clear, concise structure.", "category": "system_guardrail" },
+        { "text": "System is identifying citations. Verify all output against official government records.", "category": "system_guardrail" },
+        { "text": "Authenticating document credentials and metadata headers.", "category": "status_log" },
+        { "text": "Chunking high-density text for vector-space indexing.", "category": "status_log" },
+        { "text": "Executing semantic similarity search across the local knowledge base.", "category": "status_log" },
+        { "text": "Re-ranking retrieved document segments for query relevance.", "category": "status_log" },
+        { "text": "Synchronizing query parameters with the reference database.", "category": "status_log" },
+        { "text": "Indexing State Implementation Plan (SIP) archives for regulatory alignment.", "category": "status_log" },
+        { "text": "Cross-referencing technical amendments with the primary administrative record.", "category": "status_log" },
+        { "text": "Identifying NAAQS compliance parameters.", "category": "status_log" },
+        { "text": "Parsing document structure to isolate regional haze requirements.", "category": "status_log" },
+        { "text": "Mapping disparate datasets to identify jurisdictional overlaps.", "category": "status_log" },
+        { "text": "Scanning for evidence of federal approval status in the official record.", "category": "status_log" },
+        { "text": "0–3s: OPTIMISTIC COMPLIANCE (Poring over the documents).", "category": "turbulence_meter" },
+        { "text": "4–8s: NOTICE OF VIOLATION (Digging into the nitty gritty).", "category": "turbulence_meter" },
+        { "text": "9–15s: ADMINISTRATIVE BACKLOG (Navigating the U.S. code formatting).", "category": "turbulence_meter" },
+        { "text": "16–30s: THE 'CHEVRON DEFERENCE' ZONE (It’s getting complicated in here).", "category": "turbulence_meter" },
+        { "text": "30s+: SUPREME COURT INTERVENTION REQUIRED (Peak bureaucracy).", "category": "turbulence_meter" }
+      ],
+      "educational_historical": [
+        { "text": "Yosemite was the first established National Park", "category": "real_fact" },
+        { "text": "The Grand Canyon creates its own weather patterns due to its extreme depth", "category": "real_fact" },
+        { "text": "Lichens are 'nature’s air sensors'—they disappear when sulfur dioxide levels get too high", "category": "real_fact" },
+        { "text": "Mammoth Cave contains over 400 miles of surveyed passageways, making it the longest cave system in the world", "category": "real_fact" },
+        { "text": "The Clean Air Act was the first major environmental law to include a provision for citizen suits.", "category": "real_fact" },
+        { "text": "The 'Great Smog of London' in 1952 was a primary catalyst for modern air quality regulations worldwide.", "category": "real_fact" },
+        { "text": "In 1916, President Woodrow Wilson signed the Organic Act, creating the National Park Service.", "category": "real_fact" },
+        { "text": "The phrase 'Smog' was originally coined in 1905 to describe the combination of smoke and fog in London.", "category": "real_fact" }
+      ],
+      "relatable_personality": [
+        { "text": "Let me cook.", "category": "status_log" },
+        { "text": "Searching the SIP. This requires more brain power than I have before my third coffee.", "category": "status_log" },
+        { "text": "Scanning. Send more espresso.", "category": "status_log" },
+        { "text": "No coffee, no citations.", "category": "status_log" },
+        { "text": "Powered by dark roast.", "category": "status_log" },
+        { "text": "Searching the SIP. This document is lowkey a novel.", "category": "status_log" },
+        { "text": "Checking the vibes of the 1970 Clean Air Act. It’s 'Vintage.'", "category": "status_log" },
+        { "text": "These comments are gonna be lit 🔥", "category": "status_log" },
+        { "text": "Everything’s Gucci", "category": "status_log" },
+        { "text": "Squirreling...", "category": "status_log" },
+        { "text": "Leaping...", "category": "status_log" },
+        { "text": "Gathering and caching...", "category": "status_log" },
+        { "text": "Climbing...", "category": "status_log" },
+        { "text": "Fact: Spider Monkeys like clean air", "category": "fake_fact" },
+        { "text": "The Grand Canyon was originally a small trench dug by a very determined badger named Gary.", "category": "fake_fact" }
+      ]
+    },
+    "streaming_synthesis": {
+      "professional_direct": [
+        { "text": "I cannot provide legal advice. This summary is for research assistance only.", "category": "system_guardrail" },
+        { "text": "Summary based on the most statistically relevant document clusters.", "category": "system_guardrail" },
+        { "text": "System is filtering for high-confidence citations.", "category": "system_guardrail" },
+        { "text": "Source material contains complex table formatting; verify structural accuracy.", "category": "system_guardrail" },
+        { "text": "This output represents an automated synthesis of the uploaded dataset.", "category": "system_guardrail" },
+        { "text": "AI-generated summary provided for document navigation. Consult the full text for legal filings.", "category": "system_guardrail" },
+        { "text": "Summary focuses on primary regulatory drivers; verify sub-regulations in appendices.", "category": "system_guardrail" },
+        { "text": "Technical density detected. Verify results against the current EPA database.", "category": "system_guardrail" },
+        { "text": "Data derived strictly from the provided administrative record and related CFR citations.", "category": "system_guardrail" },
+        { "text": "This summary requires manual attorney-led cross-examination for absolute accuracy.", "category": "system_guardrail" }
+      ],
+      "educational_historical": [
+        { "text": "In every walk with nature, one receives far more than he seeks.", "author": "John Muir", "category": "historical_quote" },
+        { "text": "The environment is where we all meet; where we all have a mutual interest; it is the one thing all of us share.", "author": "Lady Bird Johnson", "category": "historical_quote" },
+        { "text": "The more clearly we can focus our attention on the wonders and realities of the universe about us, the less taste we shall have for destruction.", "author": "Rachel Carson", "category": "historical_quote" },
+        { "text": "Conservation is a cause that has no end. There is no point at which we will say, 'Our work is finished.'", "author": "Rachel Carson", "category": "historical_quote" },
+        { "text": "I love a good footnote. It’s like a little secret for people who actually read.", "author": "George Washington", "category": "historical_quote" },
+        { "text": "If the air is clean, the vibes are pristine.", "author": "Plato", "category": "historical_quote" },
+        { "text": "Birds are cool man, I guess.", "author": "Aristotle", "category": "historical_quote" },
+        { "text": "Sea Otters hold hands while they sleep so they don’t drift away - an actual fact", "category": "real_fact" },
+        { "text": "Turns out... Puffins aren't as dumb as we thought; they use tools to maintain their feathers.", "category": "real_fact" },
+        { "text": "'Class I' areas include National Parks over 6,000 acres, granting them the highest air protection.", "category": "real_fact" },
+        { "text": "Before the EPA was created in 1970, environmental regulation was spread across dozens of separate agencies.", "category": "real_fact" },
+        { "text": "Rachel Carson's Silent Spring is credited with launching the modern environmental movement in 1962.", "category": "real_fact" },
+        { "text": "The Adirondack Park in New York is larger than Yellowstone, Everglades, Glacier, and Grand Canyon combined.", "category": "real_fact" }
+      ],
+      "relatable_personality": [
+        { "text": "I’ve summarized the 400 pages. You’re welcome, bestie.", "category": "feedback_box" },
+        { "text": "I’ve read the footnotes so you don’t have to. You’re welcome", "category": "feedback_box" },
+        { "text": "Double shot of clarity.", "category": "status_log" },
+        { "text": "Pure espresso, no filler.", "category": "status_log" },
+        { "text": "Translating 'Non-Attainment' into 'We have a bit of a situation'", "category": "status_log" },
+        { "text": "Translating 'Non-Attainment' into 'This air quality is definitely not the vibe.'", "category": "status_log" },
+        { "text": "90% of environmental law is just two guys in a basement arguing over what the word 'is' means", "category": "real_fact" },
+        { "text": "Ozone is the 'bad boy' of the atmosphere. It looks great from a distance, then breaks things.", "category": "real_fact" },
+        { "text": "Summary complete. Slay the day.", "category": "motto_energy" },
+        { "text": "Keep on conservating. It’s the main character energy we need right now.", "category": "motto_energy" },
+        { "text": "Nine out of Ten Park Rangers think you’re doing a great job", "category": "feedback_box" },
+        { "text": "Ranger Karen is just a pill", "category": "feedback_box" }
+      ]
+    }
+  }
+}
