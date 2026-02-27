@@ -174,38 +174,56 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
   // One-time completion phrase drawn when streaming ends
   const [completionPhrase] = useState<EngagementPhrase>(() => pickRandom(COMPLETION_PHRASES))
 
-  // Refs for timer tracking
+  // Refs — always current values readable inside the interval without stale closures
+  const isSynthesizingRef = useRef(isSynthesizing)
+  isSynthesizingRef.current = isSynthesizing
+
   const startTimeRef = useRef<number>(0)
   const lockedTierIndexRef = useRef<number>(-1)
   const synthesisSequenceRef = useRef<EngagementPhrase[]>([])
   const sequenceIndexRef = useRef<number>(0)
+  // Tracks whether the synthesis sequence has been built for this streaming session.
+  // Prevents rebuilding (and resetting sequenceIndex) on every isSynthesizing toggle.
+  const synthBuiltRef = useRef<boolean>(false)
 
+  // Single interval tied only to isStreaming. isSynthesizing is read via ref
+  // so phase changes are visible immediately without restarting the interval.
   useEffect(() => {
-    if (!isStreaming) return
-
-    // Reset timer and turbulence state when streaming starts or phase changes
-    if (!isSynthesizing) {
-      // Entering tool_calls phase — reset timer
-      startTimeRef.current = Date.now()
-      lockedTierIndexRef.current = -1
-      setTurbulenceLabel(null)
-      setPhrase(pickRandom(STATUS_LOG_PHRASES))
-    } else {
-      // Entering synthesis phase — clear turbulence, build sequence
-      setTurbulenceLabel(null)
-      lockedTierIndexRef.current = -1
-      synthesisSequenceRef.current = buildSynthesisSequence()
-      sequenceIndexRef.current = 0
-      setPhrase(synthesisSequenceRef.current[0] ?? pickRandom(STATUS_LOG_PHRASES))
+    if (!isStreaming) {
+      synthBuiltRef.current = false
+      return
     }
 
+    // Streaming just started — reset everything
+    startTimeRef.current = Date.now()
+    lockedTierIndexRef.current = -1
+    synthBuiltRef.current = false
+    setTurbulenceLabel(null)
+    setPhrase(pickRandom(STATUS_LOG_PHRASES))
     setFading(false)
 
-    const INTERVAL_MS = 5000
+    const INTERVAL_MS = 8000
     const FADE_MS = 250
 
     const id = setInterval(() => {
-      if (!isSynthesizing) {
+      if (isSynthesizingRef.current) {
+        // First entry into synthesis phase — build sequence once and clear turbulence
+        if (!synthBuiltRef.current) {
+          synthBuiltRef.current = true
+          synthesisSequenceRef.current = buildSynthesisSequence()
+          sequenceIndexRef.current = 0
+          setTurbulenceLabel(null)
+          lockedTierIndexRef.current = -1
+        }
+
+        // Advance through the synthesis sequence
+        setFading(true)
+        setTimeout(() => {
+          sequenceIndexRef.current = (sequenceIndexRef.current + 1) % synthesisSequenceRef.current.length
+          setPhrase(synthesisSequenceRef.current[sequenceIndexRef.current])
+          setFading(false)
+        }, FADE_MS)
+      } else {
         // tool_calls phase — check turbulence meter
         const elapsed = Date.now() - startTimeRef.current
         const tier = getTurbulenceTier(elapsed)
@@ -225,25 +243,17 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
           return
         }
 
-        // Still in free-rotation window (< 4s) — cycle status log phrases
+        // Free-rotation window (< 4s) — cycle status log phrases
         setFading(true)
         setTimeout(() => {
           setPhrase(pickRandom(STATUS_LOG_PHRASES))
-          setFading(false)
-        }, FADE_MS)
-      } else {
-        // Synthesis phase — advance through the sequence
-        setFading(true)
-        setTimeout(() => {
-          sequenceIndexRef.current = (sequenceIndexRef.current + 1) % synthesisSequenceRef.current.length
-          setPhrase(synthesisSequenceRef.current[sequenceIndexRef.current])
           setFading(false)
         }, FADE_MS)
       }
     }, INTERVAL_MS)
 
     return () => clearInterval(id)
-  }, [isStreaming, isSynthesizing])
+  }, [isStreaming]) // isSynthesizing intentionally omitted — read via ref
 
   if (steps.length === 0) return null
 
