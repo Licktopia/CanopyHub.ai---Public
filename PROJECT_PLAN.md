@@ -628,25 +628,189 @@ SIP documents contain a rich set of named entities beyond just facilities. Extra
 
 ---
 
-### Phase 5: Cloud Deployment (Week 5-7)
+### Phase 5: Cloud Deployment & Microservices Migration (Week 5-7)
 
-**Goal:** Deploy as a web application accessible from anywhere.
+**Goal:** Deploy as a web application accessible from anywhere, and incrementally decompose the monolith into independently deployable services where it provides real operational value.
 
-#### Tasks:
-1. **Containerization**: Docker + docker-compose
-2. **Cloud infrastructure**:
-   - Backend: AWS ECS/Fargate or GCP Cloud Run
-   - Vector DB: Managed Pinecone or pgvector on managed Postgres
-   - Document storage: S3 or GCS
-   - Embeddings: Can run on CPU in cloud (slower but cheaper), or use API-based embeddings
-3. **Authentication**: Simple auth (JWT-based) for the lawyer user(s)
-4. **CI/CD pipeline**: GitHub Actions → build → deploy
-5. **Monitoring**: Basic logging, error tracking, usage metrics
+#### Architecture Philosophy
+
+The natural split for this application is **ingestion vs. query/API**:
+
+- **Ingestion service** — long-running, GPU-heavy, bursty (a lawyer uploads documents occasionally); ideal for a job queue worker model
+- **Query/API service** — latency-sensitive, stateless, horizontally scalable; the user-facing service
+- **Embedding service** — shared GPU resource; both ingestion (at store time) and query (at retrieval time) need the same embedder; best isolated as its own container
+
+**Do not split prematurely.** Steps 1–2 below (Phase 5A) are foundational — containerize and externalize state first. Steps 3–4 (Phase 5B) are the actual service split — only proceed when scaling demands justify the operational overhead.
+
+#### Monorepo Structure
+
+Keep all services in one git repository. Claude Code operates within a working directory; a monorepo preserves full cross-service visibility for features that touch both ingestion and query. A polyrepo would require separate sessions and shared schema packages to stay in sync — noticeably more friction for LLM-assisted development.
+
+```
+sip-document-analyzer/
+├── services/
+│   ├── ingestion/        # PDF processing, chunking, embedding storage (Phase 5B)
+│   └── query/            # Retrieval, reranking, LLM, agent, REST API (Phase 5B)
+├── packages/
+│   └── shared/           # Pydantic schemas shared across services (Phase 5B)
+├── docker-compose.yml    # Orchestrates all containers locally
+├── PROJECT_PLAN.md
+└── CLAUDE.md
+```
+
+In Phase 5A the `app/` monolith stays intact — only the infrastructure layer changes. The `services/` split happens in Phase 5B.
+
+---
+
+#### Phase 5A: Containerize & Externalize State
+
+**Step 1 — ChromaDB Server Mode**
+
+Tool: `chromadb` server (already a dependency; no new packages needed)
+
+ChromaDB supports a networked server mode out of the box. Switching to it decouples the vector store from the application process — the first prerequisite for any service split — with zero changes to business logic.
+
+- [ ] Run ChromaDB as a standalone process: `chroma run --path ./data/chroma --port 8001`
+- [ ] Update `app/db/vector_store.py` to use `chromadb.HttpClient(host, port)` instead of `PersistentClient`
+- [ ] Add `CHROMA_HOST` and `CHROMA_PORT` settings to `app/config.py`
+- [ ] Tests remain on `EphemeralClient` for isolation; only the production path changes
+- [ ] Verify: ingest a document, query it — identical results as before
+
+**Step 2 — Docker Compose (containerize the monolith first)**
+
+Tools: Docker, Docker Compose
+
+Containerize the existing monolith before splitting it. Getting multi-container orchestration working with a single app service is far easier than debugging it while simultaneously refactoring the app.
+
+- [ ] Write `Dockerfile` for the FastAPI app (multi-stage: builder + runtime; CUDA base image for GPU)
+- [ ] Write `docker-compose.yml` with two services: `app` (FastAPI monolith) and `chromadb` (from Step 1)
+- [ ] Mount `./data/documents` and `./data/chroma` as volumes
+- [ ] Write `docker-compose.dev.yml` override for local development (hot reload, mounted source)
+- [ ] Verify: `docker compose up` → upload a PDF → query it end-to-end
+
+---
+
+#### Phase 5B: Extract Services (when scaling demands it)
+
+**Step 3 — Extract Embedding Service (Hugging Face TEI)**
+
+Tool: [Hugging Face Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference) — a purpose-built Docker container for serving embedding models, GPU-optimized with a simple REST API
+
+TEI handles GPU batching and CUDA optimization. Both ingestion and query call it via HTTP — the embedder becomes a network call, not an in-process model load. Additional benefits: independent GPU scaling; clean swap point for `voyage-law-2` (just change the URL and model name); avoids loading a 1.5GB model in two separate processes.
+
+- [ ] Add `embedding` service to `docker-compose.yml`: `ghcr.io/huggingface/text-embeddings-inference` with GPU passthrough and `BAAI/bge-m3`
+- [ ] Implement `TEIEmbedder` in `app/ingestion/embedder.py` — HTTP client calling TEI's `/embed` endpoint
+- [ ] Add `TEI_BASE_URL` to `app/config.py`; `embedding_provider: "tei"` selects it via the existing factory
+- [ ] `HybridRetriever` already depends on the `BaseEmbedder` abstraction — no retrieval logic changes needed
+- [ ] Verify: ingestion and retrieval produce identical embedding vectors vs. the previous local embedder
+
+**Step 4 — Split Ingestion Service + Job Queue**
+
+Tools: Celery, Redis
+
+Ingestion is long-running (minutes per PDF), GPU-heavy, and has no real-time latency requirement — the right profile for a job queue worker. The query service is the user-facing, latency-sensitive half.
+
+BM25 index handling: the BM25 pickle file cannot be shared across processes cleanly. The query service rebuilds its BM25 index from ChromaDB on startup — fast (seconds at this scale). Elasticsearch/OpenSearch is the upgrade path if BM25 rebuild becomes a bottleneck.
+
+- [ ] Create `services/ingestion/` and `services/query/`; move code from `app/` following the monorepo structure above
+- [ ] Extract `packages/shared/` with the Pydantic schemas from `app/models/schemas.py`
+- [ ] Add Redis to `docker-compose.yml`; add Celery worker to the ingestion service
+- [ ] Replace synchronous ingestion in `documents_api.py` with Celery task dispatch; return a `job_id` immediately
+- [ ] Add `GET /api/documents/{job_id}/status` endpoint for polling ingestion progress
+- [ ] Query service: rebuild BM25 index on startup by fetching all chunk texts from ChromaDB
+- [ ] Verify: upload PDF → job queued → worker processes it → query service retrieves from ChromaDB → end-to-end answer
+
+---
+
+#### Phase 5C: Cloud Infrastructure
+
+**Account & CLI Setup**
+- [ ] Choose cloud provider (AWS or GCP) and create an account if needed
+- [ ] Install and configure the CLI: `aws configure` (AWS) or `gcloud auth login` + `gcloud config set project` (GCP)
+- [ ] Create a container registry for Docker images: AWS ECR or GCP Artifact Registry
+- [ ] Create IAM roles / service accounts with least-privilege permissions:
+  - ECS task role (or Cloud Run service account): read/write S3 or GCS, read Secrets Manager or Secret Manager
+  - CI/CD role: push to ECR/Artifact Registry, deploy to ECS/Cloud Run
+- [ ] Store all secrets (Anthropic API key, Voyage API key, DB credentials) in AWS Secrets Manager or GCP Secret Manager — never in environment files or Docker images
+- [ ] Create a Sentry account (free tier) and note the project DSN
+- [ ] Add required secrets to GitHub Actions repository settings: cloud credentials, Sentry DSN, API keys
+
+**Compute**
+- [ ] Provision ECS cluster (Fargate) or GCP Cloud Run project for the query service — stateless, scales to zero
+- [ ] Configure ingestion as an ECS task or Cloud Run Job — GPU instance type, triggered on job queue messages
+- [ ] Embedding service: ECS task with GPU; or swap to `voyage-law-2` API (eliminates GPU hosting cost entirely)
+
+**Storage**
+- [ ] Provision managed Postgres instance: AWS RDS or GCP Cloud SQL (enable `pgvector` extension on creation)
+- [ ] Run schema migrations to create the vector and metadata tables (replaces ChromaDB)
+- [ ] Create S3 bucket or GCS bucket for document storage; set bucket policy (private, accessible only by the app service account)
+- [ ] Update `app/config.py` with `DATABASE_URL`, `DOCUMENT_BUCKET`, and related settings
+- [ ] BM25 at scale (if needed): provision AWS OpenSearch Service — replaces the pickle file with a managed BM25 + vector search service
+
+**Authentication**
+- [ ] Implement JWT-based auth in FastAPI (`python-jose`): login endpoint, token validation middleware
+- [ ] Protect all `/api/*` routes behind the auth middleware
+- [ ] Consider Auth0 or AWS Cognito if multi-tenant SaaS becomes a goal (see "Future Productization Notes" in CLAUDE.md)
+
+**CI/CD**
+- [ ] Write `.github/workflows/test.yml`: on push → `uv run pytest`
+- [ ] Write `.github/workflows/deploy.yml`: on push to `main` → build Docker image → push to ECR/Artifact Registry → deploy to ECS/Cloud Run
+- [ ] Add separate workflow jobs per service once the Phase 5B monorepo split is done
+- [ ] Verify the deploy pipeline end-to-end with a test push
+
+**Monitoring**
+- [ ] Add JSON log formatter to the Python `logging` config for cloud log aggregation (AWS CloudWatch Logs / GCP Cloud Logging)
+- [ ] Wire `data/logs/usage.jsonl` cost tracking (built in `app/cost/`) to a cloud log sink or CloudWatch metric
+- [ ] Configure Sentry SDK in the FastAPI app using the DSN from setup above; verify an error appears in the Sentry dashboard
+- [ ] Set up a basic uptime check: AWS CloudWatch alarm or GCP Uptime Check on the `/health` endpoint
 
 #### Key Learning Concepts:
-- Productionizing AI applications
-- Cost optimization (API costs, compute costs)
+- Incremental decomposition: containerize before splitting, split before distributing
+- Shared state is the hardest part of microservices — externalize it first (ChromaDB server mode, then pgvector)
+- Monorepo vs. polyrepo trade-offs for LLM-assisted development
+- GPU resource isolation and model serving (HF TEI pattern)
+- Async job queues for long-running ML workloads (Celery + Redis)
+- Productionizing AI applications: cost, security, observability
 - Security considerations for legal documents
+
+---
+
+### Future Architecture: Managed Library Model (Multi-User SaaS)
+
+This is not a planned phase — it's a conceptual note for when the tool evolves from a single-lawyer tool to a multi-user product.
+
+#### The Model
+
+In this future state:
+- **Documents are operator-managed.** The ingestion service is not user-facing. The operator (you) curates the document library — SIPs, EPA proposals, RTCs — and ingests them centrally. Users cannot upload their own documents.
+- **The library is shared.** All users query the same pre-ingested document corpus. There is one vector store collection for the curated library, read by all users.
+- **Accounts are per-user.** Each user has an auth account. Their query history, saved searches, and annotations are user-scoped in a relational DB table. The "instance" per user is a session/account, not a separate deployment.
+
+This is fundamentally different from a bring-your-own-documents model. The value proposition shifts: users subscribe to access a maintained, high-quality library of SIP documents and EPA actions, rather than uploading their own.
+
+#### How the Codebase Already Supports This
+
+The `collection_name` parameter on `ChromaVectorStore` (added for test isolation) is the exact hook needed for multi-tenancy. Today it defaults to `"sip_chunks"`. In the managed library model:
+
+- **Shared library collection**: `"library"` — ingested by the operator, read-only for all users
+- **Per-user private collection** (optional future extension): `"user_{user_id}"` — if users are ever allowed to add private documents on top of the library
+- **Union search**: query both `"library"` and `"user_{user_id}"` collections, merge results — users see the shared library plus their own documents in one query
+
+The `bundle_id` metadata already stored on every chunk provides the scoping mechanism for filtering by document group within a shared collection.
+
+#### What Would Need to Change
+
+- **Ingestion API**: replace the user-facing upload endpoint with an admin-only ingestion CLI or internal API (protected by an admin token, not user auth)
+- **Auth layer**: user accounts, JWT with `user_id` claim, middleware that scopes query history and annotations to the authenticated user
+- **Document registry**: move from a JSON file to a relational DB table; add a `visibility` field (`"library"` vs `"private"`)
+- **Billing** (if SaaS): usage tracked per `user_id` — the cost tracking infrastructure (`app/cost/`) already logs per-query usage, just needs a `user_id` dimension added
+
+#### What Would NOT Change
+
+- The retrieval, reranking, and LLM pipeline — completely unaffected
+- The ChromaDB/pgvector storage layer — just a different `collection_name` per tenant
+- The embedding service — shared across all users, no per-user state
+- The frontend — add a login screen; everything else stays the same
 
 ---
 
@@ -925,330 +1089,3 @@ Switching providers is not purely mechanical. Different models respond different
 | `gpt-4o` | OpenAI | Strong baseline comparison for main answer generation |
 | `gemini-2.0-flash` | Google | Fast and cheap, good light-task alternative |
 | `gpt-4o-mini` | OpenAI | OpenAI's light-tier equivalent to Haiku |
-
----
-
-## Cost Control Plan
-
-This plan covers two goals: (1) minimizing the tokens consumed by LLM calls, and (2) providing monitoring and visibility into token usage and cost so that the impact of optimizations can be measured over time.
-
-### Background: What Drives Cost
-
-The system makes LLM calls in three contexts, each with a distinct cost profile:
-
-**Query pipeline (QueryService)** — one call per user query: a system prompt (base role + domain glossary + document abbreviations) plus a user message (retrieved chunks + question). The system prompt is rebuilt and re-sent from scratch on every query, even though its content is largely static within a session.
-
-**Agent pipeline (AgentService)** — multiple calls per user query, up to `AGENT_MAX_TURNS` (default 5) tool-calling turns plus one synthesis call. On every turn, LiteLLM sends the full growing message history to the API. The system prompt is identical on every turn but is charged at full price each time. Tool results (retrieved chunk text, up to 15 chunks × ~600 tokens per call) accumulate in the message history and are re-sent on every subsequent turn. This is the highest-cost call pattern in the system.
-
-**Ingestion pipeline (FigureExtractor)** — one vision call per image page and per complex table page during document ingestion. These calls use Haiku with image inputs and are billed against the same API budget. A 300-page SIP with 30 image pages and 10 complex table pages generates 40 Haiku vision calls per document ingestion.
-
-Currently, **no token usage is measured, logged, or reported** anywhere in the system. All cost visibility work requires building the monitoring foundation first.
-
----
-
-### Strategy 1: Prompt Caching
-
-Anthropic's [prompt caching](https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching) allows a static prefix of the prompt to be served from cache on subsequent calls. A `cache_control: {"type": "ephemeral"}` marker is added to a message content block; subsequent calls whose prompt begins with the same prefix pay ~10% of normal input token cost for that prefix (vs. 125% on the initial cache write, which amortizes quickly). The cache TTL is approximately 5 minutes, but it is a **sliding window** — each cache hit resets the timer, so the cache stays warm indefinitely during active work.
-
-**Minimum cacheable size:** 1024 tokens for Sonnet, **2048 tokens for Haiku.**
-
-**Cache economics (example: 3,000-token system prompt):**
-- Without caching, 5-turn agent request: 5 × 3,000 = 15,000 input tokens charged for the system prompt alone
-- With caching: 1 cache write (3,750 token-equivalents) + 4 cache hits (4 × 300 = 1,200) = ~4,950 token-equivalents
-- Saving: ~67% on the system prompt portion of a 5-turn agent request
-- Break-even vs. no caching: achieved on the 3rd call after any cold start
-
-**Where caching applies:**
-
-| Call site | What gets cached | Notes |
-|-----------|-----------------|-------|
-| `QueryService.query()` / `stream_query()` | System prompt (role + glossary + abbreviations) | Hits on sequential queries to the same document within 5 min |
-| `AgentService` — all turns | System prompt — identical on every turn | Largest win: turns 2-5 of every agent request save ~90% on system prompt |
-| `FigureExtractor` — after restructuring | Figure/table extraction instructions | See Strategy 3 below |
-| Phase 4 entity extraction | Entity taxonomy + extraction instructions | See Strategy 4 below |
-
-**Implementation note (completed):** LiteLLM passes `cache_control` content blocks through to Anthropic's API natively — no extra headers required. The system message is formatted as a content block list in `_inject_cache_control()` in `app/query/llm.py`. A `_is_anthropic_model()` guard ensures the markup is a no-op for other providers (e.g., OpenAI, which caches prefixes automatically). Tool definitions are cached via `cache_control` on the last tool in `TOOL_DEFINITIONS` — LiteLLM preserves this field through its tool transformation.
-
-```python
-# Implemented: system message format with 1-hour cache
-{
-    "role": "system",
-    "content": [
-        {
-            "type": "text",
-            "text": system_prompt_text,
-            "cache_control": {"type": "ephemeral", "ttl": 3600}
-        }
-    ]
-}
-```
-
-**Cache TTL — two different windows by call site:**
-
-Anthropic offers two TTLs: 5-minute (default, no `"ttl"` field) and 1-hour (`"ttl": 3600`). The right choice depends on the reuse pattern:
-
-| Call site | TTL | Rationale |
-|-----------|-----|-----------|
-| `llm.py` — query flow and agent turns | **1-hour** | Lawyers ask questions spaced 5-20 minutes apart across a session; the cache must stay warm between questions |
-| `figure_extractor.py` — vision extraction | **5-minute** | All pages in one ingestion job complete within 2-5 minutes; no need for the longer window |
-
-Using 5-minute for ingestion also saves on write cost: Haiku 5-minute write is $1.25/MTok vs. $2.00/MTok for 1-hour (60% premium). Cache reads are 0.1× input rate regardless of TTL. Concretely: `{"type": "ephemeral"}` for ingestion (5-minute default), `{"type": "ephemeral", "ttl": 3600}` for the query flow.
-
----
-
-### Strategy 2: Model Tier Discipline (Bug Fix)
-
-The agent uses Haiku for all tool-calling turns and Sonnet only for the final synthesis. This is correct by design. However, there is a bug in the fallback path:
-
-**Bug:** When Claude returns no `tool_calls` on the very first agent turn (i.e., it decides to answer immediately without calling any tools), the code returns that Haiku-generated text directly as the final answer. The lawyer receives a Haiku answer instead of a Sonnet answer.
-
-**Fix (completed):** When the "no tool_calls" branch is hit at any turn, the code now forwards to Sonnet for synthesis instead of returning Haiku's content directly. In `query()` this means an additional `chat(model_tier="heavy", tools=None)` call. In `stream_query()` it delegates to `_sse_stream_final_answer(messages)` — the same path as `finish_research`. The added cost is negligible and identical to the normal `finish_research` path.
-
----
-
-### Strategy 3: Figure/Table Extraction Restructuring
-
-**Current problem:** `FigureExtractor._extract_page_figures()` and `_extract_page_tables()` structure their messages as:
-
-```
-user message: [image (unique per page), extraction instructions (text)]
-```
-
-Because the image comes before the static prompt text, and images are unique per page, caching is impossible — the cache key changes on every call.
-
-**Fix (completed):** Restructure to move extraction instructions to a system message:
-
-```
-system message: [extraction instructions + cache_control]  ← same for all pages
-user message:   [image only]                                ← dynamic, always charged in full
-```
-
-With this structure, the system message is identical across all page calls within a document ingestion and across all document ingestions. For a 300-page SIP with 40 vision pages, the system prompt cost drops from 40× full price to 1× cache write + 39× cache hits.
-
-**Cache TTL choice:** Vision extraction uses the **5-minute** window (`{"type": "ephemeral"}`, no `ttl` field), not the 1-hour window used by the query flow. All pages in a single ingestion job finish within 2-5 minutes, so the 5-minute window keeps the cache warm for the entire job. The 1-hour write rate ($2.00/MTok for Haiku) is a 60% premium over the 5-minute rate ($1.25/MTok) with no benefit here — the cache would be cold before the next ingestion starts anyway.
-
-**Cache threshold constraint:** Haiku requires a minimum of 2048 tokens to cache. The current prompts are approximately 300 tokens each — well below the threshold. The fix therefore has two parts:
-
-1. **Restructure** (architecture — ✅ Done): move prompt to system message regardless of caching status; add `_build_vision_messages()` helper shared by both figure and table extraction
-2. **Expand** (quality + threshold — ✅ Done, draft): both prompts rewritten with full SIP-specific guidance; token counts confirmed above threshold
-
-The expanded drafts include:
-- Guidance for each Regional Haze SIP figure type: visibility trend charts, light extinction composition bar charts (Mm⁻¹ by species), source apportionment charts, emissions inventory charts, geographic maps, RPG/BART comparison charts, Four-Factor cost-effectiveness charts
-- Precision standards for all numeric values, units (deciviews, Mm⁻¹, µg/m³, tpy, $/ton), axis labels, legend entries, reference lines, and glidepath notation
-- Guidance for each SIP table type: BART determination, Four-Factor Analysis, controls selection, emissions inventory, RPG comparison, visibility impact, cost-effectiveness ranking
-- Handling rules for multi-level headers, merged/spanning cells, footnotes, and tables that continue across pages
-- Multiple detailed examples with representative SIP values
-
-**Token counts (tiktoken cl100k_base approximation):**
-- `figure_extraction.txt`: 3,205 tokens ✅
-- `table_extraction.txt`: 3,753 tokens ✅
-
-Both prompts are above Haiku's 2048-token minimum — 5-minute caching now activates.
-
-**Pending lawyer review:** The lawyer knows which specific details matter most for citation purposes and may want to adjust guidance for particular SIP structures encountered in practice. Edit `data/prompts/figure_extraction.txt` and `data/prompts/table_extraction.txt` directly — no code changes required.
-
----
-
-### Strategy 4: Phase 4 Entity Extraction Architecture
-
-When Phase 4 Task 7 (entity extraction during ingestion) is implemented, it must be built with prompt caching from the start.
-
-The entity extraction pattern is ideal for caching:
-- **System message:** entity taxonomy content (`data/domain/entity_taxonomy.yaml`) + extraction instructions. The taxonomy is already ~4,000-5,000 tokens, comfortably exceeding Haiku's 2048-token threshold.
-- **User message:** the chunk text to analyze (dynamic, unique per chunk)
-
-A 300-page SIP produces 500+ chunks. With caching, the entity taxonomy system prompt is written to cache once and hit 499+ times — roughly 88% reduction on the system prompt portion of ingestion-time entity extraction.
-
-**Rule for implementation:** Entity extraction calls must use a proper `system` role message (not embed instructions in the user message). The taxonomy YAML content must be injected into the system message before the `cache_control` marker. Do not follow the pre-fix `FigureExtractor` pattern of bundling instructions with dynamic content in a user message.
-
----
-
-### Strategy 5: Cost Monitoring System
-
-#### New module: `app/cost/`
-
-**`app/cost/tracker.py`**
-
-A `UsageRecord` dataclass captures the data from every LiteLLM response:
-
-| Field | Type | Notes |
-|-------|------|-------|
-| `timestamp` | `datetime` | UTC time of the call |
-| `model` | `str` | Full model string (e.g., `anthropic/claude-sonnet-4-6`) |
-| `call_type` | `str` | One of: `query`, `stream_query`, `agent_turn`, `agent_synthesis`, `figure_extraction`, `table_extraction` |
-| `prompt_tokens` | `int` | Input tokens charged at full rate |
-| `completion_tokens` | `int` | Output tokens |
-| `cache_read_tokens` | `int` | Input tokens served from cache (charged at ~10%) |
-| `cache_write_tokens` | `int` | Input tokens written to cache (charged at ~125%) |
-| `cost_usd` | `float` | Calculated cost for this call |
-| `document_id` | `str \| None` | Scoping context for cost attribution |
-| `query_preview` | `str \| None` | First 80 chars of the user query |
-
-A `CostTracker` class:
-- Maintains a **price table** keyed by model ID with per-million-token prices for: input, output, cache-read, cache-write. Covers Sonnet 4.6, Haiku 4.5, and Voyage AI (voyage-law-2, rerank-2.5) for Phase 4.
-- On each call: extracts usage from the LiteLLM response object, calculates cost, appends a `UsageRecord` to `data/logs/usage.jsonl` (append-only JSONL, one record per line)
-- When `settings.show_cost` is `True`: prints a one-line summary to the console after each call (model, call type, token breakdown, cost)
-
-**`app/cost/stats.py`**
-
-A standalone CLI script (`python -m app.cost.stats`) that reads `usage.jsonl` and reports:
-- Total cost (all time, today)
-- Cost breakdown by call type (agent turns vs. synthesis vs. single queries vs. ingestion)
-- Cost breakdown by model
-- Cache hit rate and estimated savings from caching
-- Average cost per query
-- Most expensive individual calls
-
-**`app/cost/__init__.py`** — exports `CostTracker` and a module-level singleton `cost_tracker`.
-
-#### Changes to `app/config.py`
-
-Three new settings:
-
-```python
-show_cost: bool = False          # SHOW_COST=true — print cost summary per call to console
-cost_log_path: str = "./data/logs/usage.jsonl"  # COST_LOG_PATH to override
-show_cost_in_ui: bool = False    # SHOW_COST_IN_UI=true — surface cost + token badge in the UI
-```
-
-#### Changes to `app/query/llm.py`
-
-All four call methods (`query`, `stream_query`, `chat`, `stream_chat`) need two changes:
-
-1. **Prompt caching markup:** format the system message as a structured content block with `cache_control` (see Strategy 1 above)
-2. **Usage capture:** after each `litellm.completion()` call, extract `response.usage` and call `cost_tracker.record()`. For streaming calls, pass `stream_options={"include_usage": True}` to LiteLLM so usage stats are included in the final streaming chunk. The `call_type` is inferred from the method and `model_tier` parameter: `query()` → `CALL_TYPE_QUERY`, `stream_query()` → `CALL_TYPE_STREAM_QUERY`, `chat(model_tier="light")` → `CALL_TYPE_AGENT_TURN`, `chat(model_tier="heavy")` / `stream_chat()` → `CALL_TYPE_AGENT_SYNTHESIS`. Note: `document_id` and `query_preview` fields are `None` in records written from `llm.py` — the LLM client layer does not have access to business context. These fields are populated only when callers with that context record directly.
-
-#### Changes to `app/ingestion/figure_extractor.py`
-
-`_extract_page_figures()` and `_extract_page_tables()` call `litellm.completion()` directly. After each call, extract `response.usage` and call `cost_tracker.record()` with `call_type="figure_extraction"` or `"table_extraction"`.
-
----
-
-### Strategy 6: UI Cost + Token Usage Display
-
-Surfaces per-query cost and token counts to the user as a small badge below each answer, controlled by `SHOW_COST_IN_UI` (default `false`).
-
-#### Architecture
-
-```
-cost_tracker.record() → UsageRecord (cost_usd + token fields)
-    ↓
-LiteLLMClient  (app/query/llm.py)
-  • query()        → self._last_call_usage: CallUsage
-  • stream_query() → self._last_call_usage  (set at end of generator)
-  • chat()         → ChatResult.usage: CallUsage
-  • stream_chat()  → self._last_call_usage  (set at end of generator)
-    ↓
-QueryService / AgentService  (accumulate CallUsage per request)
-  • non-streaming: cost + tokens in QueryResponse / AgentResponse
-  • streaming:     emits  data: {"type": "usage", ...}  before  done
-    ↓
-Frontend SSE handler → Message.usage → usage badge in MessageBubble
-```
-
-#### New data structure: `CallUsage` (in `app/query/llm.py`)
-
-```python
-@dataclass
-class CallUsage:
-    cost_usd: float = 0.0
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
-
-    def __iadd__(self, other): ...       # enables += accumulation across agent turns
-    def from_record(cls, rec): ...       # builds from a UsageRecord returned by cost_tracker
-```
-
-`ChatResult` gains a `usage: CallUsage` field. `LiteLLMClient` gains `_last_call_usage` (instance variable, set at the end of each streaming generator) and a `last_call_usage` property.
-
-#### New API model: `UsageInfo` (in `app/models/schemas.py`)
-
-```python
-class UsageInfo(BaseModel):
-    cost_usd: float
-    prompt_tokens: int
-    completion_tokens: int
-    cache_read_tokens: int
-    cache_write_tokens: int
-```
-
-`QueryResponse` and `AgentResponse` gain `usage: UsageInfo | None = None`.
-
-#### Streaming path: `usage` SSE event
-
-Emitted **after `sources_filter`, before `done`** (must precede `done` because `done` triggers the frontend's `AbortController`):
-
-```
-data: {"type": "usage", "cost_usd": 0.001234,
-       "prompt_tokens": 1500, "completion_tokens": 200,
-       "cache_read_tokens": 800, "cache_write_tokens": 0}
-data: {"type": "done"}
-```
-
-Only emitted when `settings.show_cost_in_ui` is `True`.
-
-#### Agent cost accumulation
-
-`AgentService` resets `_total_usage: CallUsage = CallUsage()` at the start of each request. Usage is accumulated:
-- After each tool-routing `chat()` call: `_total_usage += result.usage`
-- After the final synthesis `chat()` (non-streaming): `_total_usage += final_result.usage`
-- After the final synthesis `stream_chat()` (streaming): `_total_usage += self._llm_client.last_call_usage` (read after the generator loop exits)
-
-The `_build_usage_info()` helper constructs `UsageInfo | None` from `_total_usage` at every `AgentResponse` return point.
-
-#### Frontend
-
-| File | Change |
-|------|--------|
-| `frontend/src/types/api.ts` | `UsageInfo` interface; `SseUsageEvent` type; `usage?` on `QueryResponse` + `AgentResponse` |
-| `frontend/src/hooks/useConversation.ts` | `usage?` field on `Message`; `onUsage` callback |
-| `frontend/src/api/streaming.ts` | `onUsage?` on `StreamCallbacks`; handles `usage` event |
-| `frontend/src/components/conversation/MessageBubble.tsx` | Usage badge rendered after answer, before sources panel |
-
-#### Badge display
-
-```
-$0.001234 · 1,500 in / 200 out · 800 cached
-```
-
-Cache read tokens are shown only when non-zero. Rendered in monospace to keep number columns stable.
-
----
-
-### Implementation Order
-
-| Step | Component | Dependency | Status | What it delivers |
-|------|-----------|------------|--------|-----------------|
-| 1 | `app/cost/tracker.py` + `config.py` | None | ✅ Done | Foundation — must exist before any usage capture |
-| 2 | `llm.py` — usage capture | Step 1 | ✅ Done | Measurement working immediately; validates price table |
-| 3 | `figure_extractor.py` — usage capture | Step 1 | ✅ Done | Ingestion cost visibility |
-| 4 | `llm.py` — prompt caching markup + tool caching | Step 2 | ✅ Done | Cache hits visible via `cache_read_tokens` in logs |
-| 5 | `agent_service.py` — Sonnet fallback fix | None | ✅ Done | Quality fix: no-tool-calls path now uses Sonnet |
-| 6 | `figure_extractor.py` — system message restructure | Step 3 | ✅ Done | Prompt moved to system message with 5-min cache_control; `_build_vision_messages()` shared helper covers both figure and table extraction |
-| 7 | Expand `figure_extraction.txt` and `table_extraction.txt` | Step 6 | ✅ Done (draft) | figure: 3,205 tokens; table: 3,753 tokens — both above Haiku's 2048-token threshold; caching now activates; lawyer review pending |
-| 8 | `app/cost/stats.py` | Step 2 | ✅ Done | CLI cost report: total cost, by call type, by model, cache hit rate, net savings, top-N most expensive calls |
-| 9 | UI cost + token badge (`SHOW_COST_IN_UI`) | Steps 1-2 | ✅ Done | `CallUsage` dataclass threads cost + token counts from LLM methods through service layer; `usage` SSE event; `MessageBubble` badge shows `$X.XXXXXX · Xk in / Xout out (Xk cached)` |
-
-All steps complete. Entity extraction caching (Phase 4 Task 7) requires no separate implementation until Phase 4.
-
----
-
-### Price Table Reference
-
-Anthropic pricing verified 2026-02-26. Cache write has two rates depending on TTL — we use 1-hour throughout.
-
-| Model | Input ($/MTok) | Output ($/MTok) | Cache Read ($/MTok) | Cache Write 5m ($/MTok) | Cache Write 1h ($/MTok) |
-|-------|---------------|----------------|--------------------|-----------------------|------------------------|
-| claude-sonnet-4-6 | $3.00 | $15.00 | $0.30 | $3.75 | $6.00 |
-| claude-haiku-4-5 | $1.00 | $5.00 | $0.10 | $1.25 | $2.00 |
-
-Voyage AI pricing (for Phase 4, verify at [voyageai.com](https://www.voyageai.com) at implementation time):
-
-| Model | Price |
-|-------|-------|
-| voyage-law-2 | $0.12 / MTok (input) |
-| rerank-2.5 | $0.05 / 1K queries |
-
-The price table in `CostTracker` should be updatable via constants (not hardcoded inline) so prices can be corrected without logic changes.
