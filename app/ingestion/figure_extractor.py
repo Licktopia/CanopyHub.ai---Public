@@ -68,18 +68,21 @@ def _is_anthropic_model(model: str) -> bool:
     return model.startswith("anthropic/") or model.startswith("claude-")
 
 
-def _build_vision_messages(img_b64: str, prompt: str, model: str) -> list[dict]:
-    """Build the messages list for a vision extraction API call.
+def _build_vision_call_args(
+    img_b64: str, prompt: str, model: str
+) -> tuple[list[dict], dict | None]:
+    """Build (messages, extra_body) kwargs for a vision extraction API call.
 
-    Moves the extraction prompt to a system message so that Anthropic's prompt
-    caching can cache it across calls — the prompt is identical for every page,
-    while the image in the user message changes on every page.
+    For Anthropic models: the extraction prompt goes into extra_body as a
+    structured system content block with cache_control, bypassing LiteLLM's
+    message-translation layer. When the prompt is embedded in the messages list,
+    LiteLLM's translate_system_message() silently strips cache_control for vision
+    API calls, preventing the prompt from being cached across page requests
+    (see BUG-012). Injecting the system via extra_body places it directly into
+    the final HTTP request body after all LiteLLM transformation has occurred.
 
-    For Anthropic models the system content is a structured block with a
-    cache_control marker so the prompt is eligible for 5-minute caching once
-    Step 7 expands it past Haiku's 2048-token minimum. For non-Anthropic models
-    a plain string system message is used — LiteLLM translates it to the
-    provider's native format automatically.
+    For non-Anthropic models: system is a plain string in the messages list;
+    extra_body is None.
 
     Args:
         img_b64: Base64-encoded PNG bytes for the page image.
@@ -87,27 +90,38 @@ def _build_vision_messages(img_b64: str, prompt: str, model: str) -> list[dict]:
         model:   Full LiteLLM model identifier (e.g. "anthropic/claude-haiku-4-5").
 
     Returns:
-        A two-element list: [system_message, user_message].
+        (messages, extra_body) — unpack and pass both to litellm.completion().
+        extra_body is None for non-Anthropic models.
     """
-    if _is_anthropic_model(model):
-        sys_content: str | list[dict] = [
-            {"type": "text", "text": prompt, "cache_control": _CACHE_CONTROL_5M}
-        ]
-    else:
-        sys_content = prompt
+    user_message: dict = {
+        "role": "user",
+        "content": [
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/png;base64,{img_b64}"},
+            }
+        ],
+    }
 
-    return [
-        {"role": "system", "content": sys_content},
-        {
-            "role": "user",
-            "content": [
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:image/png;base64,{img_b64}"},
-                }
+    if _is_anthropic_model(model):
+        # System with cache_control goes via extra_body so LiteLLM's message
+        # translation cannot strip the cache_control field (see BUG-012).
+        return (
+            [user_message],
+            {
+                "system": [
+                    {"type": "text", "text": prompt, "cache_control": _CACHE_CONTROL_5M}
+                ]
+            },
+        )
+    else:
+        return (
+            [
+                {"role": "system", "content": prompt},
+                user_message,
             ],
-        },
-    ]
+            None,
+        )
 
 
 # Render pages at 2x resolution for better Vision accuracy.
@@ -317,7 +331,9 @@ class FigureExtractor:
         data-bearing figures or if the JSON response cannot be parsed.
         """
         img_b64 = base64.standard_b64encode(img_bytes).decode()
-        messages = _build_vision_messages(img_b64, _load_figure_prompt(), settings.model_light)
+        messages, extra_body = _build_vision_call_args(
+            img_b64, _load_figure_prompt(), settings.model_light
+        )
 
         for attempt in range(MAX_RETRIES):
             try:
@@ -325,6 +341,7 @@ class FigureExtractor:
                     model=settings.model_light,
                     max_tokens=2000,
                     messages=messages,
+                    extra_body=extra_body,
                 )
                 break
             except litellm.RateLimitError:
@@ -574,7 +591,9 @@ class FigureExtractor:
         Returns an empty list if Vision finds no tables or JSON parsing fails.
         """
         img_b64 = base64.standard_b64encode(img_bytes).decode()
-        messages = _build_vision_messages(img_b64, _load_table_prompt(), settings.model_light)
+        messages, extra_body = _build_vision_call_args(
+            img_b64, _load_table_prompt(), settings.model_light
+        )
 
         for attempt in range(MAX_RETRIES):
             try:
@@ -582,6 +601,7 @@ class FigureExtractor:
                     model=settings.model_light,
                     max_tokens=4000,  # tables can be verbose — allow more tokens than figures
                     messages=messages,
+                    extra_body=extra_body,
                 )
                 break
             except litellm.RateLimitError:

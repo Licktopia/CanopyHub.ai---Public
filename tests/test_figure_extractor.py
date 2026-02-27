@@ -19,7 +19,7 @@ import pytest
 
 from app.ingestion.figure_extractor import (
     FigureExtractor,
-    _build_vision_messages,
+    _build_vision_call_args,
     _is_anthropic_model,
 )
 from app.models.schemas import (
@@ -68,10 +68,10 @@ def _make_image_block(page_number: int, doc_page_number: str | None = None) -> P
     )
 
 
-# ── Vision Message Structure Tests ────────────────────────────────────────────
+# ── Vision Call Args Tests ─────────────────────────────────────────────────────
 
-class TestVisionMessageStructure:
-    """Unit tests for _build_vision_messages() and _is_anthropic_model()."""
+class TestVisionCallArgs:
+    """Unit tests for _build_vision_call_args() and _is_anthropic_model()."""
 
     # ── _is_anthropic_model ────────────────────────────────────────────────────
 
@@ -87,51 +87,56 @@ class TestVisionMessageStructure:
     def test_empty_string_is_not_anthropic(self):
         assert _is_anthropic_model("") is False
 
-    # ── _build_vision_messages — Anthropic ────────────────────────────────────
+    # ── _build_vision_call_args — Anthropic ───────────────────────────────────
 
-    def test_anthropic_produces_two_messages(self):
-        msgs = _build_vision_messages("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
-        assert len(msgs) == 2
+    def test_anthropic_messages_contains_only_user_message(self):
+        """System must NOT be in the messages list for Anthropic (goes via extra_body)."""
+        msgs, _ = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
+        assert len(msgs) == 1
+        assert msgs[0]["role"] == "user"
 
-    def test_anthropic_system_message_is_content_block_list(self):
-        msgs = _build_vision_messages("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
-        system = msgs[0]
-        assert system["role"] == "system"
-        assert isinstance(system["content"], list)
+    def test_anthropic_extra_body_has_system_list(self):
+        _, extra_body = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
+        assert extra_body is not None
+        assert isinstance(extra_body.get("system"), list)
 
-    def test_anthropic_system_block_has_cache_control(self):
-        msgs = _build_vision_messages("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
-        block = msgs[0]["content"][0]
+    def test_anthropic_extra_body_system_block_has_cache_control(self):
+        _, extra_body = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
+        block = extra_body["system"][0]
         assert block["type"] == "text"
         assert block["text"] == "Extract figures."
         assert block["cache_control"] == {"type": "ephemeral"}
 
     def test_anthropic_user_message_contains_image(self):
-        msgs = _build_vision_messages("mybase64data", "prompt", "anthropic/claude-haiku-4-5")
-        user = msgs[1]
+        msgs, _ = _build_vision_call_args("mybase64data", "prompt", "anthropic/claude-haiku-4-5")
+        user = msgs[0]
         assert user["role"] == "user"
         assert len(user["content"]) == 1
         assert user["content"][0]["type"] == "image_url"
         assert "mybase64data" in user["content"][0]["image_url"]["url"]
 
-    def test_prompt_not_in_user_message(self):
-        """Extraction instructions must live in the system message, not the user turn."""
-        msgs = _build_vision_messages("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
-        user_content = msgs[1]["content"]
+    def test_anthropic_prompt_not_in_user_message(self):
+        """Extraction instructions must not appear in the user turn."""
+        msgs, _ = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
+        user_content = msgs[0]["content"]
         for item in user_content:
             assert item.get("type") != "text", "Prompt text leaked into user message"
 
-    # ── _build_vision_messages — non-Anthropic ────────────────────────────────
+    # ── _build_vision_call_args — non-Anthropic ───────────────────────────────
+
+    def test_non_anthropic_extra_body_is_none(self):
+        _, extra_body = _build_vision_call_args("abc", "Extract figures.", "openai/gpt-4o")
+        assert extra_body is None
 
     def test_non_anthropic_system_message_is_plain_string(self):
-        msgs = _build_vision_messages("abc", "Extract figures.", "openai/gpt-4o")
+        msgs, _ = _build_vision_call_args("abc", "Extract figures.", "openai/gpt-4o")
         system = msgs[0]
         assert system["role"] == "system"
         assert isinstance(system["content"], str)
         assert system["content"] == "Extract figures."
 
     def test_non_anthropic_user_message_contains_image(self):
-        msgs = _build_vision_messages("mybase64data", "prompt", "openai/gpt-4o")
+        msgs, _ = _build_vision_call_args("mybase64data", "prompt", "openai/gpt-4o")
         user = msgs[1]
         assert user["role"] == "user"
         assert user["content"][0]["type"] == "image_url"
