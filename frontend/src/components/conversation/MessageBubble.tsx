@@ -262,7 +262,7 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
   const currentPhrase = isStreaming ? phrase : completionPhrase
 
   return (
-    <div className="mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs">
+    <div className={`mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs${isStreaming ? ' sticky top-2 z-10 shadow-sm' : ''}`}>
       <button
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-slate-500 hover:text-slate-700"
