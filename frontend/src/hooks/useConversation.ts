@@ -193,7 +193,7 @@ export function useConversation(): UseConversation {
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantId
-                ? { ...m, isSynthesizing: false, answer: (m.answer ?? '') + content }
+                ? { ...m, answer: (m.answer ?? '') + content }
                 : m,
             ),
           )

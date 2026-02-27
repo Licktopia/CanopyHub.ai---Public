@@ -146,12 +146,12 @@ function PhraseDisplay({ phrase, className }: { phrase: EngagementPhrase; classN
   if (isQuote(phrase)) {
     return (
       <span className={className}>
-        <span className="italic text-slate-600">"{phrase.text}"</span>
+        <span className="italic font-semibold text-emerald-600">"{phrase.text}"</span>
         <span className="text-slate-400 ml-1.5">— {phrase.author}</span>
       </span>
     )
   }
-  return <span className={className}>{phrase}</span>
+  return <span className={`font-semibold text-emerald-600 ${className ?? ''}`}>{phrase}</span>
 }
 
 /** Collapsible "Thinking" section showing the agent's tool-calling trace. */
@@ -224,24 +224,8 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
           setFading(false)
         }, FADE_MS)
       } else {
-        // tool_calls phase — check turbulence meter
-        const elapsed = Date.now() - startTimeRef.current
-        const tier = getTurbulenceTier(elapsed)
-
-        if (tier) {
-          const tierIndex = TURBULENCE_TIERS_INDICES.get(tier) ?? -1
-          if (tierIndex !== lockedTierIndexRef.current) {
-            // Crossed into a new tier — pick a label and lock it in
-            lockedTierIndexRef.current = tierIndex
-            setFading(true)
-            setTimeout(() => {
-              setTurbulenceLabel(pickRandom(tier.options))
-              setFading(false)
-            }, FADE_MS)
-          }
-          // Turbulence label is locked — don't rotate phrases
-          return
-        }
+        // tool_calls phase — skip phrase rotation while turbulence meter is active
+        if (lockedTierIndexRef.current >= 0) return
 
         // Free-rotation window (< 4s) — cycle status log phrases
         setFading(true)
@@ -255,12 +239,30 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
     return () => clearInterval(id)
   }, [isStreaming]) // isSynthesizing intentionally omitted — read via ref
 
+  // Separate 1s turbulence tier checker — detects threshold crossings promptly
+  // without waiting for the 8s phrase rotation interval.
+  useEffect(() => {
+    if (!isStreaming) return
+    const id = setInterval(() => {
+      if (isSynthesizingRef.current) return
+      const elapsed = Date.now() - startTimeRef.current
+      const tier = getTurbulenceTier(elapsed)
+      if (!tier) return
+      const tierIndex = TURBULENCE_TIERS_INDICES.get(tier) ?? -1
+      if (tierIndex !== lockedTierIndexRef.current) {
+        lockedTierIndexRef.current = tierIndex
+        setTurbulenceLabel(pickRandom(tier.options))
+      }
+    }, 1000)
+    return () => clearInterval(id)
+  }, [isStreaming])
+
   if (steps.length === 0) return null
 
   const currentPhrase = isStreaming ? phrase : completionPhrase
 
   return (
-    <div className="mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs">
+    <div className={`mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs${isStreaming ? ' sticky top-2 z-10 shadow-sm' : ''}`}>
       <button
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-slate-500 hover:text-slate-700"
@@ -297,7 +299,7 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
       </button>
       {open && (
         <div className="border-t border-slate-200 px-3 py-2 space-y-1.5">
-          {steps.map((step, i) => (
+          {steps.slice(-3).map((step, i) => (
             <div key={i} className="flex items-start gap-2">
               <ToolIcon toolName={step.toolName} />
               <div className="min-w-0 flex-1">
