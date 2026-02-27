@@ -74,6 +74,23 @@ const CHUNK_TYPE_LABEL: Record<string, string> = {
   figure_description: 'Figure',
 }
 
+/**
+ * Extract the table identifier (e.g. "Table 6.4-1") from chunk text.
+ *
+ * Two sources:
+ *  - table_description chunks: text starts with the label directly, e.g.
+ *    "Table 6.6-1. Controls Selected for Hawaii..."
+ *  - table chunks (pdfplumber markdown): the table number often appears in the
+ *    first merged-header row, e.g. "| Table 6.4-1 Summary of... | | |"
+ *
+ * Returns null when no numbered table reference is found, so callers can fall
+ * back to the generic "Table" label.
+ */
+function extractTableNumber(text: string): string | null {
+  const m = text.match(/\bTable\s+\d+(?:[.\-]\d+)*/i)
+  return m ? m[0] : null
+}
+
 const CHUNK_TYPE_STYLE: Record<string, string> = {
   text:               'bg-blue-50   text-blue-700   border-blue-200   hover:bg-blue-100   active:bg-blue-200',
   table:              'bg-amber-50  text-amber-700  border-amber-200  hover:bg-amber-100  active:bg-amber-200',
@@ -234,36 +251,53 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
   )
 }
 
-function preprocessAnswer(answer: string, allSources: SourceChunk[]): string {
-  // Match [Excerpt N] strictly, but also tolerate [Excerpt N, Pages X-Y] or other
-  // variations the LLM occasionally produces — always extract just the number.
-  return answer.replace(/\[Excerpt\s+(\d+)[^\]]*\]/gi, (_match, numStr: string) => {
-    const idx = parseInt(numStr, 10) - 1
-    if (idx < 0 || idx >= allSources.length) return `[Excerpt ${numStr}]`
+function buildExcerptLink(numStr: string, allSources: SourceChunk[]): string {
+  const idx = parseInt(numStr, 10) - 1
+  if (idx < 0 || idx >= allSources.length) return `[Excerpt ${numStr}]`
 
-    const source = allSources[idx]
+  const source = allSources[idx]
 
-    const pagePart = source.page_numbers?.length
-      ? `p. ${source.page_numbers[0]}`
-      : ''
+  const pagePart = source.page_numbers?.length
+    ? `p. ${source.page_numbers[0]}`
+    : ''
 
-    // For non-text chunks (figures, tables) the section_title is often the
-    // full caption, which can be very long. Use a short type label instead.
+  // For tables, prefer the specific table number from chunk text (e.g. "Table 6.4-1")
+  // so the badge distinguishes tables on the same page. For figures and text, use the
+  // generic type label or section title respectively.
+  let sectionPart: string
+  if (source.chunk_type === 'table' || source.chunk_type === 'table_description') {
+    sectionPart = extractTableNumber(source.text) ?? CHUNK_TYPE_LABEL[source.chunk_type]
+  } else {
     const typeLabel = CHUNK_TYPE_LABEL[source.chunk_type]
-    const sectionPart = typeLabel ?? truncate(source.section_title ?? '', 35)
+    sectionPart = typeLabel ?? truncate(source.section_title ?? '', 35)
+  }
 
-    let label: string
-    if (pagePart && sectionPart) {
-      label = `${pagePart} · ${sectionPart}`
-    } else if (pagePart) {
-      label = pagePart
-    } else if (sectionPart) {
-      label = sectionPart
-    } else {
-      label = `Excerpt ${numStr}`
-    }
+  let label: string
+  if (pagePart && sectionPart) {
+    label = `${pagePart} · ${sectionPart}`
+  } else if (pagePart) {
+    label = pagePart
+  } else if (sectionPart) {
+    label = sectionPart
+  } else {
+    label = `Excerpt ${numStr}`
+  }
 
-    return `[${label}](#source-${numStr})`
+  return `[${label}](#source-${numStr})`
+}
+
+function preprocessAnswer(answer: string, allSources: SourceChunk[]): string {
+  // Match canonical [Excerpt N] and deviant forms the LLM occasionally produces:
+  //   [Excerpts N, M, P]   — plural with multiple comma-separated numbers
+  //   [Excerpt N, Pages X-Y] — single with trailing page info
+  //   [Excerpt N, O]       — comma-separated numbers without "Excerpts" plural
+  // Strategy: capture the leading digit/comma/space run after "Excerpt(s) ",
+  // then skip anything else before the closing ]. Extract all numbers and
+  // render one clickable badge per excerpt.
+  return answer.replace(/\[Excerpts?\s+([\d,\s]+)[^\]]*\]/gi, (_match, numsStr: string) => {
+    const nums = numsStr.match(/\d+/g) ?? []
+    if (nums.length === 0) return _match
+    return nums.map((n) => buildExcerptLink(n, allSources)).join(' ')
   })
 }
 
