@@ -52,7 +52,7 @@ logging.getLogger("litellm").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
-def _hr(char: str = "─", width: int = 72) -> str:
+def _hr(char: str = "-", width: int = 72) -> str:
     return char * width
 
 
@@ -153,7 +153,7 @@ def main() -> None:
     errors = 0
 
     for doc_num, doc in enumerate(to_process, 1):
-        print(_hr("·"))
+        print(_hr("."))
         print(f"  [{doc_num}/{len(to_process)}] {doc.filename}")
         print(f"         document_id: {doc.document_id}")
         print(f"         chunks:      {doc.chunk_count}")
