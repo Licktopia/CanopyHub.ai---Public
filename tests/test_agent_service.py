@@ -31,7 +31,7 @@ from app.models.schemas import (
     SourceChunk,
 )
 from app.query.agent_service import AgentService
-from app.query.llm import ChatResult, ToolCall
+from app.query.llm import CallUsage, ChatResult, ToolCall
 from app.query.tools.definitions import TOOL_DEFINITIONS
 
 
@@ -80,10 +80,21 @@ def _make_service(
 
     mock_llm = MagicMock()
     mock_llm.get_model_name.return_value = model_name
-    # Default: one tool call, then a final answer
+    # Default: Haiku returns no tool_calls on turn 0, then Sonnet synthesises.
+    # After the Sonnet fallback fix, every no-tool-calls path makes two chat() calls
+    # (Haiku routing turn + Sonnet synthesis) and one stream_chat() call (streaming path).
     if chat_results is None:
-        chat_results = [ChatResult(content=answer, tool_calls=[])]
+        chat_results = [
+            ChatResult(content=answer, tool_calls=[]),  # Haiku: direct answer, no tools
+            ChatResult(content=answer, tool_calls=[]),  # Sonnet: synthesised answer
+        ]
     mock_llm.chat.side_effect = chat_results
+    # stream_chat() is called for the Sonnet synthesis in both the finish_research
+    # path and the no-tool-calls fallback path. Return the answer as a single token.
+    mock_llm.stream_chat.return_value = [answer]
+    # Provide a real CallUsage so the usage SSE event can be JSON-serialized
+    # when settings.show_cost_in_ui is True, and so += works correctly.
+    mock_llm.last_call_usage = CallUsage()
 
     mock_vector_store = MagicMock()
     mock_vector_store.list_documents.return_value = []
@@ -362,20 +373,23 @@ class TestAgentQuery:
         assert response.query == "What is BART?"
 
     def test_loop_terminates_on_final_answer_no_tool_calls(self):
-        """When the first chat() returns no tool_calls, loop exits immediately."""
+        """When Haiku returns no tool_calls, Sonnet is called for synthesis."""
         answer = "Direct answer [Excerpt 1]."
         service, _, mock_llm, _ = _make_service(
             answer=answer,
-            chat_results=[ChatResult(content=answer, tool_calls=[])],
+            chat_results=[
+                ChatResult(content=answer, tool_calls=[]),  # Haiku: no tools
+                ChatResult(content=answer, tool_calls=[]),  # Sonnet: synthesis
+            ],
         )
         service._all_sources = [_make_source_chunk()]
         request = AgentRequest(query="Query")
         response = service.query(request)
-        assert mock_llm.chat.call_count == 1
+        assert mock_llm.chat.call_count == 2  # Haiku turn + Sonnet synthesis
         assert response.turns_used == 0
 
     def test_loop_executes_one_tool_call_then_answers(self):
-        """One tool call turn, then final answer."""
+        """One tool call turn, then Haiku returns no tool_calls → Sonnet synthesises."""
         chunk = _make_source_chunk(chunk_id="c1")
         tool_call = ToolCall(
             id="tc-1",
@@ -386,15 +400,16 @@ class TestAgentQuery:
 
         service, mock_retriever, mock_llm, _ = _make_service(
             chat_results=[
-                ChatResult(content=None, tool_calls=[tool_call]),
-                ChatResult(content=answer, tool_calls=[]),
+                ChatResult(content=None, tool_calls=[tool_call]),  # Haiku: tool call
+                ChatResult(content=answer, tool_calls=[]),          # Haiku: no more tools
+                ChatResult(content=answer, tool_calls=[]),          # Sonnet: synthesis
             ]
         )
         mock_retriever.retrieve.return_value = [chunk]
         request = AgentRequest(query="Summarize BART")
         response = service.query(request)
 
-        assert mock_llm.chat.call_count == 2
+        assert mock_llm.chat.call_count == 3  # tool turn + Haiku routing + Sonnet synthesis
         assert response.turns_used == 1
         assert len(response.tool_calls) == 1
         assert response.tool_calls[0].tool_name == "query_documents"
@@ -421,7 +436,7 @@ class TestAgentQuery:
         assert response.answer == "Forced answer."
 
     def test_sources_filtered_to_cited_excerpts(self):
-        """Only cited sources appear in the response."""
+        """Only cited sources appear in the response (answer comes from Sonnet)."""
         chunk1 = _make_source_chunk(chunk_id="c1", text="Relevant content")
         chunk2 = _make_source_chunk(chunk_id="c2", text="Irrelevant content")
         tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
@@ -429,8 +444,9 @@ class TestAgentQuery:
 
         service, mock_retriever, mock_llm, _ = _make_service(
             chat_results=[
-                ChatResult(content=None, tool_calls=[tool_call]),
-                ChatResult(content=answer, tool_calls=[]),
+                ChatResult(content=None, tool_calls=[tool_call]),  # Haiku: tool call
+                ChatResult(content=answer, tool_calls=[]),          # Haiku: no more tools
+                ChatResult(content=answer, tool_calls=[]),          # Sonnet: synthesis
             ]
         )
         mock_retriever.retrieve.return_value = [chunk1, chunk2]
@@ -444,7 +460,10 @@ class TestAgentQuery:
         """_all_sources is empty at the start of each query() call."""
         answer = "Answer."
         service, _, mock_llm, _ = _make_service(
-            chat_results=[ChatResult(content=answer, tool_calls=[])],
+            chat_results=[
+                ChatResult(content=answer, tool_calls=[]),  # Haiku: no tools
+                ChatResult(content=answer, tool_calls=[]),  # Sonnet: synthesis
+            ],
         )
         # Pre-populate from a previous call
         service._all_sources = [_make_source_chunk(chunk_id="leftover")]
@@ -455,7 +474,10 @@ class TestAgentQuery:
     def test_model_name_in_response(self):
         service, _, mock_llm, _ = _make_service(
             model_name="anthropic/claude-sonnet-4-6",
-            chat_results=[ChatResult(content="Answer.", tool_calls=[])],
+            chat_results=[
+                ChatResult(content="Answer.", tool_calls=[]),  # Haiku: no tools
+                ChatResult(content="Answer.", tool_calls=[]),  # Sonnet: synthesis
+            ],
         )
         response = service.query(AgentRequest(query="q"))
         assert response.model == "anthropic/claude-sonnet-4-6"
@@ -468,8 +490,9 @@ class TestAgentQuery:
 
         service, mock_retriever, mock_llm, _ = _make_service(
             chat_results=[
-                ChatResult(content=None, tool_calls=[tool_call]),
-                ChatResult(content=answer, tool_calls=[]),
+                ChatResult(content=None, tool_calls=[tool_call]),  # Haiku: tool call
+                ChatResult(content=answer, tool_calls=[]),          # Haiku: no more tools
+                ChatResult(content=answer, tool_calls=[]),          # Sonnet: synthesis
             ]
         )
         mock_retriever.retrieve.return_value = [chunk]
@@ -617,7 +640,7 @@ class TestAgentStreamQuery:
         assert "maximum" in warning_event["message"].lower()
 
     def test_stream_sources_filter_contains_only_cited_sources(self):
-        """sources_filter event contains only sources cited in the answer."""
+        """sources_filter event contains only sources cited in the streamed answer."""
         chunk1 = _make_source_chunk(chunk_id="c1", text="Relevant")
         chunk2 = _make_source_chunk(chunk_id="c2", text="Irrelevant")
         tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
@@ -629,6 +652,8 @@ class TestAgentStreamQuery:
                 ChatResult(content=answer, tool_calls=[]),
             ]
         )
+        # The final answer comes from stream_chat (Sonnet synthesis path).
+        mock_llm.stream_chat.return_value = [answer]
         mock_retriever.retrieve.return_value = [chunk1, chunk2]
         events = self._collect_events(AgentRequest(query="q"), service)
 
@@ -721,10 +746,14 @@ class TestBuildScopeContext:
     def test_scope_context_prepended_to_user_message(self):
         """The scope block appears before the user's query in the message history."""
         service, _, mock_llm, mock_vs = _make_service(
-            chat_results=[ChatResult(content="Answer [Excerpt 1].", tool_calls=[])],
+            chat_results=[
+                ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # Haiku: no tools
+                ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # Sonnet: synthesis
+            ],
         )
         mock_vs.list_documents.return_value = [self._make_doc()]
         service.query(AgentRequest(query="What is BART?", document_id="doc-abc"))
-        first_user_msg = mock_llm.chat.call_args[1]["messages"][1]["content"]
+        # Use call_args_list[0] — the first (Haiku) call — to inspect the initial messages.
+        first_user_msg = mock_llm.chat.call_args_list[0][1]["messages"][1]["content"]
         assert first_user_msg.startswith("[Scope:")
         assert "What is BART?" in first_user_msg

@@ -22,7 +22,7 @@
  * the tab is closed or the user explicitly starts a new conversation.
  */
 import { useState, useCallback, useRef, useEffect } from 'react'
-import type { SourceChunk } from '@/types/api'
+import type { SourceChunk, UsageInfo } from '@/types/api'
 import { streamAgentQuery, streamQuery } from '@/api/streaming'
 
 export interface ToolStep {
@@ -59,6 +59,8 @@ export interface Message {
   warning?: string
   /** True while Claude is composing its final answer (between last tool_result and first token). */
   isSynthesizing?: boolean
+  /** Token usage and cost — populated when SHOW_COST_IN_UI=true on the server. */
+  usage?: UsageInfo | null
 }
 
 export interface UseConversation {
@@ -260,6 +262,11 @@ export function useConversation(): UseConversation {
         onWarning(message: string) {
           setMessages((prev) =>
             prev.map((m) => (m.id === assistantId ? { ...m, warning: message } : m)),
+          )
+        },
+        onUsage(usage: UsageInfo) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, usage } : m)),
           )
         },
       }

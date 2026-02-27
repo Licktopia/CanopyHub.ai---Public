@@ -10,6 +10,7 @@ Tests cover:
 """
 
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -65,6 +66,15 @@ def _make_service(
     mock_llm.query.return_value = answer
     mock_llm.get_model_name.return_value = model_name
     mock_llm.stream_query.return_value = iter(stream_tokens or ["Hello", " world"])
+    # Provide numeric values so that the usage SSE event can be JSON-serialized
+    # when settings.show_cost_in_ui is True (set in the user's .env).
+    mock_llm.last_call_usage = SimpleNamespace(
+        cost_usd=0.001,
+        prompt_tokens=100,
+        completion_tokens=50,
+        cache_read_tokens=0,
+        cache_write_tokens=0,
+    )
 
     mock_vector_store = MagicMock()
     mock_vector_store.get_documents_abbreviations.return_value = abbreviations or {}
@@ -240,16 +250,21 @@ class TestStreamQuery:
         assert events[-1]["type"] == "done"
 
     def test_event_order_sources_then_tokens_then_done(self):
-        # Expected order: sources → token(s) → sources_filter → done
+        # Expected order: sources → token(s) → sources_filter → [usage?] → done
         # sources_filter is emitted after all tokens so the frontend can update
         # the source panel to only the excerpts Claude actually cited.
+        # A 'usage' event may appear between sources_filter and done when
+        # settings.show_cost_in_ui is True (controlled by SHOW_COST_IN_UI in .env).
         service, _, _, _ = _make_service(stream_tokens=["a", "b"])
         events = self._collect_events(list(service.stream_query(QueryRequest(query="test"))))
         types = [e["type"] for e in events]
         assert types[0] == "sources"
         assert types[-1] == "done"
-        assert types[-2] == "sources_filter"
-        assert all(t == "token" for t in types[1:-2])
+        sf_idx = types.index("sources_filter")
+        # All events between sources and sources_filter are tokens
+        assert all(t == "token" for t in types[1:sf_idx])
+        # Only 'usage' (optional) and 'done' may follow sources_filter
+        assert set(types[sf_idx + 1:]) <= {"usage", "done"}
 
     def test_stream_with_template(self):
         service, _, mock_llm, _ = _make_service(stream_tokens=["answer"])

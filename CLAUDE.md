@@ -149,7 +149,7 @@ uv run pytest
 
 ## Current Phase
 
-**Phase 2: Query Engine & Claude Integration** — Building hybrid retrieval (vector + BM25), Reciprocal Rank Fusion, the Claude query pipeline with domain-aware prompts, and the `/api/query` endpoint.
+**Phase 3 complete / Phase 4 prep** — Core pipeline (ingestion, hybrid retrieval, agentic query loop, React frontend) is built. Current focus: cost control, prompt caching, and quality improvements ahead of Phase 4 (voyage-law-2 embeddings, reranker, eval harness).
 
 ## Current Tasks
 
@@ -163,11 +163,9 @@ uv run pytest
 **Claude tasks:**
 - [ ] Phase 4 preparation: Research and mock Voyage `voyage-law-2` API integration (`VoyageLawEmbedder`)
 - [ ] Phase 4 preparation: Implement reranker stub (Voyage `rerank-2.5` or Cohere)
-- [ ] Phase 3 blocker: Build React frontend (`frontend/`)
 - [ ] Figure extraction fix (Phase 4+): Implement vision pipeline to extract figure content
 
 ### Backlog
-- [ ] Phase 3: React frontend (search UI, document upload, query interface, results display with citations)
 - [ ] Phase 4: Refinement & Evaluation (agentic query brain, voyage-law-2 embedder, reranker, vision pipeline, eval harness)
 - [ ] Phase 5: Cloud Deployment (database migration, API hosting, frontend deployment)
 - [ ] Phase 6: MCP Server Integration (Claude Desktop, Claude Code integration)
@@ -273,3 +271,75 @@ The project is structured so that core logic lives in `app/ingestion/` and `app/
 - `app/mcp/` — MCP interface (for Claude Desktop, Claude Code, and MCP-compatible clients)
 - Both call the same underlying ingestion, retrieval, and query modules
 - New interfaces can be added without duplicating business logic
+
+## Git Conventions
+
+### Branch Naming
+
+Format: `type/short-description` (lowercase, hyphen-separated)
+
+| Type | When to use |
+|------|-------------|
+| `feat` | New feature or capability |
+| `fix` | Bug fix |
+| `refactor` | Code restructuring with no behavior change |
+| `test` | Adding or updating tests |
+| `chore` | Maintenance, config, dependencies |
+| `docs` | Documentation only |
+| `perf` | Performance improvement |
+
+Examples:
+```
+feat/prompt-caching-cost-control
+fix/vision-api-rate-limit
+refactor/bm25-hybrid-merge
+test/figure-extractor-coverage
+chore/update-litellm-dependency
+```
+
+### Commit Messages
+
+Format: **Conventional Commits** — `type(scope): short imperative description`
+
+**Valid scopes** for this project:
+- `ingestion` — PDF parsing, chunking, embedding, figure/table extraction
+- `query` — retrieval, LLM calls, agent, prompts, tools
+- `api` — FastAPI route handlers
+- `mcp` — MCP server
+- `config` — app configuration and environment variables
+- `db` — ChromaDB, BM25, vector store layer
+- `eval` — evaluation harness
+- `cost` — cost tracking
+- `frontend` — React app
+- `tests` — test infrastructure (use specific scope when possible)
+
+Examples:
+```
+feat(query): add prompt caching with TTL-based cost control
+fix(ingestion): reduce vision API rate limit errors during figure extraction
+refactor(db): simplify BM25 hybrid rank fusion logic
+test(query): add token usage assertions to LLM service tests
+chore(config): add CACHE_TTL and COST_LOG_PATH env vars
+perf(ingestion): batch figure extraction requests to stay under rate limit
+```
+
+Rules:
+- Description is lowercase, imperative mood ("add", not "adds" or "added")
+- No period at the end
+- 72 characters max for the subject line
+- Body is optional — use for non-obvious "why", not "what"
+
+### Pull Requests
+
+When pushing a branch and opening a PR, use this template (already in `.github/PULL_REQUEST_TEMPLATE.md`):
+
+```markdown
+## Summary
+- Bullet point summary of what changed and why
+
+## Changes
+- List key files/modules modified
+
+## Testing
+- How the change was verified (tests run, manual testing, etc.)
+```

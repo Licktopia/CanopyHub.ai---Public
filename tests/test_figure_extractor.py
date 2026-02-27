@@ -17,7 +17,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.ingestion.figure_extractor import FigureExtractor
+from app.ingestion.figure_extractor import (
+    FigureExtractor,
+    _build_vision_call_args,
+    _is_anthropic_model,
+)
 from app.models.schemas import (
     ChunkType,
     DocumentType,
@@ -62,6 +66,81 @@ def _make_image_block(page_number: int, doc_page_number: str | None = None) -> P
         has_figure=True,
         figure_caption="Figure caption",
     )
+
+
+# ── Vision Call Args Tests ─────────────────────────────────────────────────────
+
+class TestVisionCallArgs:
+    """Unit tests for _build_vision_call_args() and _is_anthropic_model()."""
+
+    # ── _is_anthropic_model ────────────────────────────────────────────────────
+
+    def test_anthropic_prefix_is_anthropic(self):
+        assert _is_anthropic_model("anthropic/claude-haiku-4-5") is True
+
+    def test_claude_prefix_is_anthropic(self):
+        assert _is_anthropic_model("claude-sonnet-4-6") is True
+
+    def test_openai_is_not_anthropic(self):
+        assert _is_anthropic_model("openai/gpt-4o") is False
+
+    def test_empty_string_is_not_anthropic(self):
+        assert _is_anthropic_model("") is False
+
+    # ── _build_vision_call_args — Anthropic ───────────────────────────────────
+
+    def test_anthropic_messages_contains_only_user_message(self):
+        """System must NOT be in the messages list for Anthropic (goes via extra_body)."""
+        msgs, _ = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
+        assert len(msgs) == 1
+        assert msgs[0]["role"] == "user"
+
+    def test_anthropic_extra_body_has_system_list(self):
+        _, extra_body = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
+        assert extra_body is not None
+        assert isinstance(extra_body.get("system"), list)
+
+    def test_anthropic_extra_body_system_block_has_cache_control(self):
+        _, extra_body = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
+        block = extra_body["system"][0]
+        assert block["type"] == "text"
+        assert block["text"] == "Extract figures."
+        assert block["cache_control"] == {"type": "ephemeral"}
+
+    def test_anthropic_user_message_contains_image(self):
+        msgs, _ = _build_vision_call_args("mybase64data", "prompt", "anthropic/claude-haiku-4-5")
+        user = msgs[0]
+        assert user["role"] == "user"
+        assert len(user["content"]) == 1
+        assert user["content"][0]["type"] == "image_url"
+        assert "mybase64data" in user["content"][0]["image_url"]["url"]
+
+    def test_anthropic_prompt_not_in_user_message(self):
+        """Extraction instructions must not appear in the user turn."""
+        msgs, _ = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
+        user_content = msgs[0]["content"]
+        for item in user_content:
+            assert item.get("type") != "text", "Prompt text leaked into user message"
+
+    # ── _build_vision_call_args — non-Anthropic ───────────────────────────────
+
+    def test_non_anthropic_extra_body_is_none(self):
+        _, extra_body = _build_vision_call_args("abc", "Extract figures.", "openai/gpt-4o")
+        assert extra_body is None
+
+    def test_non_anthropic_system_message_is_plain_string(self):
+        msgs, _ = _build_vision_call_args("abc", "Extract figures.", "openai/gpt-4o")
+        system = msgs[0]
+        assert system["role"] == "system"
+        assert isinstance(system["content"], str)
+        assert system["content"] == "Extract figures."
+
+    def test_non_anthropic_user_message_contains_image(self):
+        msgs, _ = _build_vision_call_args("mybase64data", "prompt", "openai/gpt-4o")
+        user = msgs[1]
+        assert user["role"] == "user"
+        assert user["content"][0]["type"] == "image_url"
+        assert "mybase64data" in user["content"][0]["image_url"]["url"]
 
 
 # ── JSON Parsing Tests ─────────────────────────────────────────────────────────

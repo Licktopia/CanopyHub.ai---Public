@@ -45,8 +45,109 @@ from dataclasses import dataclass, field
 import litellm
 
 from app.config import settings
+from app.cost import cost_tracker
+from app.cost.tracker import (
+    CALL_TYPE_AGENT_SYNTHESIS,
+    CALL_TYPE_AGENT_TURN,
+    CALL_TYPE_QUERY,
+    CALL_TYPE_STREAM_QUERY,
+    UsageRecord,
+)
 
 logger = logging.getLogger(__name__)
+
+
+# ── Prompt caching ─────────────────────────────────────────────────────────────
+
+# 1-hour ephemeral cache — used as the cache_control value on Anthropic content
+# blocks. The "ttl" key is required for 1-hour TTL; omitting it gives 5 minutes.
+_CACHE_CONTROL_1H: dict = {"type": "ephemeral", "ttl": "1h"}
+
+
+def _is_anthropic_model(model: str) -> bool:
+    """
+    Return True if the model string identifies an Anthropic model.
+
+    Used to gate prompt-caching markup — cache_control is Anthropic-specific.
+    LiteLLM strips these fields when transforming messages for non-Anthropic
+    providers. OpenAI caches prefixes automatically (no markup needed); Gemini
+    uses a different caching API. Returning False for non-Anthropic models
+    keeps a provider switch a pure config change with no cache errors.
+    """
+    return model.startswith("anthropic/") or model.startswith("claude-")
+
+
+def _inject_cache_control(messages: list[dict], model: str) -> list[dict]:
+    """
+    Return a copy of messages with a cache_control breakpoint on the system message.
+
+    When the model is Anthropic, converts the system message content string to a
+    single-item content block list with cache_control {"type": "ephemeral",
+    "ttl": "1h"}. This tells Anthropic to cache everything up to and including
+    the system prompt for one hour. The first API call writes the cache (billed
+    at 2× the input rate); subsequent calls within the hour serve it at 10% of
+    the input rate — roughly an 18× reduction on the system prompt tokens alone.
+
+    For non-Anthropic models, returns the input list unchanged.
+    Does not mutate the input list.
+    """
+    if not _is_anthropic_model(model):
+        return messages
+
+    result = []
+    for msg in messages:
+        if msg.get("role") == "system" and isinstance(msg.get("content"), str):
+            result.append({
+                "role": "system",
+                "content": [{
+                    "type": "text",
+                    "text": msg["content"],
+                    "cache_control": _CACHE_CONTROL_1H,
+                }],
+            })
+        else:
+            result.append(msg)
+    return result
+
+
+# ── Usage data structures ──────────────────────────────────────────────────────
+
+@dataclass
+class CallUsage:
+    """
+    Aggregated token counts and cost for one or more LLM calls.
+
+    Produced by LiteLLMClient methods and accumulated by the service layer
+    so the total cost for a multi-turn agent request can be reported as a
+    single figure. All fields default to zero so callers can safely use
+    += accumulation without a special first-call case.
+    """
+    cost_usd: float = 0.0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+
+    def __iadd__(self, other: "CallUsage") -> "CallUsage":
+        self.cost_usd += other.cost_usd
+        self.prompt_tokens += other.prompt_tokens
+        self.completion_tokens += other.completion_tokens
+        self.cache_read_tokens += other.cache_read_tokens
+        self.cache_write_tokens += other.cache_write_tokens
+        return self
+
+    @classmethod
+    def from_record(cls, rec: UsageRecord | None) -> "CallUsage":
+        """Build a CallUsage from a UsageRecord returned by cost_tracker.record()."""
+        if rec is None:
+            return cls()
+        return cls(
+            cost_usd=rec.cost_usd,
+            prompt_tokens=rec.prompt_tokens or 0,
+            completion_tokens=rec.completion_tokens or 0,
+            cache_read_tokens=rec.cache_read_tokens or 0,
+            cache_write_tokens=rec.cache_write_tokens or 0,
+        )
 
 
 # ── Tool-call data structures ──────────────────────────────────────────────────
@@ -75,6 +176,7 @@ class ChatResult:
     """
     content: str | None                    # None when Claude only returned tool_calls
     tool_calls: list[ToolCall] = field(default_factory=list)
+    usage: CallUsage = field(default_factory=CallUsage)
 
 
 # ── Abstract base ──────────────────────────────────────────────────────────────
@@ -182,20 +284,29 @@ class BaseLLM(ABC):
         self,
         messages: list[dict],
         model_tier: str = "heavy",
+        tools: list[dict] | None = None,
+        tool_choice: str = "none",
     ) -> Iterator[str]:
         """
         Stream a multi-turn conversation, yielding text fragments as they arrive.
 
         Used by AgentService to stream the final synthesis after the tool-calling
-        loop ends. Unlike chat(), stream_chat() never receives tool definitions —
-        it is called exclusively for the synthesis step (tools=None).
+        loop ends. Always called with tool_choice="none" to prevent the model from
+        calling tools during synthesis.
 
-        The full message history (including all tool results) is passed in so
-        Claude has the complete evidence base when writing its final answer.
+        Anthropic's API requires tool definitions to be present whenever the
+        message history contains assistant messages with tool_calls. Pass
+        tools=TOOL_DEFINITIONS + tool_choice="none" for synthesis calls so the
+        API accepts the request but the model cannot actually call any tools.
 
         Args:
-            messages:   Full conversation history in OpenAI message format.
-            model_tier: "heavy" (default) or "light".
+            messages:    Full conversation history in OpenAI message format.
+            model_tier:  "heavy" (default) or "light".
+            tools:       Tool definitions to satisfy Anthropic's requirement when
+                         the message history contains tool_calls. When None, no
+                         tools are sent (safe only if history has no tool_calls).
+            tool_choice: "none" prevents any tool calls (default). Only change
+                         this when you deliberately want tool calls during synthesis.
 
         Yields:
             Text fragments from the LLM response, in order.
@@ -271,6 +382,10 @@ class LiteLLMClient(BaseLLM):
         # Anthropic requires tools= to be specified. modify_params=True lets LiteLLM
         # handle this incompatibility silently rather than raising UnsupportedParamsError.
         litellm.modify_params = True
+        # Token usage and cost from the most recent call that uses a streaming
+        # generator (stream_query, stream_chat). Set at the end of the generator
+        # body so callers can read it after the for-loop fully consumes the iterator.
+        self._last_call_usage: CallUsage = CallUsage()
 
     def get_model_name(self, tier: str = "heavy") -> str:
         """
@@ -286,6 +401,18 @@ class LiteLLMClient(BaseLLM):
                 f"Unknown model tier {tier!r}. Valid values: {valid}."
             )
         return model
+
+    @property
+    def last_call_usage(self) -> CallUsage:
+        """
+        Usage from the most recent streaming call (stream_query or stream_chat).
+
+        Set at the end of the generator body once the stream is fully consumed.
+        Read this after the caller's for-loop exits to get the cost and token
+        counts for that call. For blocking calls (query, chat) the usage is
+        returned directly in the result or via this property.
+        """
+        return self._last_call_usage
 
     def query(
         self,
@@ -313,13 +440,16 @@ class LiteLLMClient(BaseLLM):
         model = self.get_model_name(model_tier)
         logger.info("LiteLLM query: model=%s tier=%s", model, model_tier)
 
-        response = litellm.completion(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message},
-            ],
-        )
+        messages = _inject_cache_control([
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ], model)
+        response = litellm.completion(model=model, messages=messages)
+        if response.usage:
+            rec = cost_tracker.record(response.usage, model=model, call_type=CALL_TYPE_QUERY)
+            self._last_call_usage = CallUsage.from_record(rec)
+        else:
+            self._last_call_usage = CallUsage()
         content: str | None = response.choices[0].message.content
         logger.debug("LiteLLM response: %d chars", len(content or ""))
         return content or ""
@@ -350,18 +480,28 @@ class LiteLLMClient(BaseLLM):
         model = self.get_model_name(model_tier)
         logger.info("LiteLLM stream_query: model=%s tier=%s", model, model_tier)
 
+        messages = _inject_cache_control([
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ], model)
         response = litellm.completion(
             model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message},
-            ],
+            messages=messages,
             stream=True,
+            stream_options={"include_usage": True},
         )
+        _stream_usage = None
         for chunk in response:
             content: str | None = chunk.choices[0].delta.content
             if content is not None:
                 yield content
+            if hasattr(chunk, "usage") and chunk.usage:
+                _stream_usage = chunk.usage
+        if _stream_usage:
+            rec = cost_tracker.record(_stream_usage, model=model, call_type=CALL_TYPE_STREAM_QUERY)
+            self._last_call_usage = CallUsage.from_record(rec)
+        else:
+            self._last_call_usage = CallUsage()
 
 
     def chat(
@@ -396,7 +536,7 @@ class LiteLLMClient(BaseLLM):
             model, model_tier, [t["function"]["name"] for t in (tools or [])],
         )
 
-        kwargs: dict = {"model": model, "messages": messages}
+        kwargs: dict = {"model": model, "messages": _inject_cache_control(messages, model)}
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice
@@ -427,6 +567,15 @@ class LiteLLMClient(BaseLLM):
                     raise  # all retries exhausted — propagate
         message = response.choices[0].message
 
+        call_usage = CallUsage()
+        if response.usage:
+            call_type = (
+                CALL_TYPE_AGENT_SYNTHESIS if model_tier == "heavy"
+                else CALL_TYPE_AGENT_TURN
+            )
+            rec = cost_tracker.record(response.usage, model=model, call_type=call_type)
+            call_usage = CallUsage.from_record(rec)
+
         # Parse tool calls — each tc.function.arguments is a JSON string
         parsed_tool_calls: list[ToolCall] = []
         if hasattr(message, "tool_calls") and message.tool_calls:
@@ -447,23 +596,34 @@ class LiteLLMClient(BaseLLM):
             len(parsed_tool_calls),
             len(content or ""),
         )
-        return ChatResult(content=content, tool_calls=parsed_tool_calls)
+        return ChatResult(content=content, tool_calls=parsed_tool_calls, usage=call_usage)
 
     def stream_chat(
         self,
         messages: list[dict],
         model_tier: str = "heavy",
+        tools: list[dict] | None = None,
+        tool_choice: str = "none",
     ) -> Iterator[str]:
         """
         Stream a multi-turn conversation, yielding text fragments as they arrive.
 
         Called by AgentService after the tool-calling loop ends to stream the
-        final synthesis. No tool definitions are passed — this is a pure
-        text-generation call over the full conversation history.
+        final synthesis. Always called with tool_choice="none" to prevent the
+        model from calling tools during synthesis.
+
+        When the message history contains assistant turns with tool_calls (the
+        normal case after a tool-calling loop), Anthropic's API requires the
+        tool definitions to be present. Pass tools=TOOL_DEFINITIONS so the
+        request is accepted, and tool_choice="none" so the model writes a text
+        response rather than calling a tool.
 
         Args:
-            messages:   Full conversation history (system + all tool turns).
-            model_tier: "heavy" (default) or "light".
+            messages:    Full conversation history (system + all tool turns).
+            model_tier:  "heavy" (default) or "light".
+            tools:       Tool definitions required by Anthropic when history has
+                         tool_calls. Pass TOOL_DEFINITIONS for synthesis calls.
+            tool_choice: "none" prevents any tool calls (default for synthesis).
 
         Yields:
             Text fragments, in order. None delta.content values are skipped.
@@ -483,24 +643,37 @@ class LiteLLMClient(BaseLLM):
                 )
                 time.sleep(delay)
             try:
-                response = litellm.completion(
-                    model=model,
-                    messages=messages,
-                    stream=True,
-                )
+                kwargs: dict = {
+                    "model": model,
+                    "messages": _inject_cache_control(messages, model),
+                    "stream": True,
+                    "stream_options": {"include_usage": True},
+                }
+                if tools:
+                    kwargs["tools"] = tools
+                    kwargs["tool_choice"] = tool_choice
+                response = litellm.completion(**kwargs)
                 break
             except litellm.RateLimitError:
                 if attempt == len(_retry_delays):
                     raise
 
+        _stream_usage = None
         try:
             for chunk in response:
                 content: str | None = chunk.choices[0].delta.content
                 if content is not None:
                     yield content
+                if hasattr(chunk, "usage") and chunk.usage:
+                    _stream_usage = chunk.usage
         except Exception as exc:
             logger.error("LiteLLMClient.stream_chat: error during chunk iteration — %s", exc, exc_info=True)
             raise
+        if _stream_usage:
+            rec = cost_tracker.record(_stream_usage, model=model, call_type=CALL_TYPE_AGENT_SYNTHESIS)
+            self._last_call_usage = CallUsage.from_record(rec)
+        else:
+            self._last_call_usage = CallUsage()
 
 
 # ── Factory ────────────────────────────────────────────────────────────────────

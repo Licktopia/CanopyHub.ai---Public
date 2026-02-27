@@ -5,23 +5,29 @@ Runs a real query against the actual pipeline (real LLM, real ChromaDB, real rer
 with DEBUG-level logging enabled on the agent, retriever, and LLM modules.
 
 The output shows:
-  - The role sequence sent to Claude before each turn (Point 3 check)
-  - Every tool call Claude requests and which we execute ([:1] enforcement check)
-  - The query log injected into each tool result (Point 2/4 check)
+  - The role sequence sent to Claude before each turn (tool_call history check)
+  - Every tool call Claude requests and the results returned
+  - The query log injected into each tool result (loop-prevention check)
+  - Whether the synthesis call to Sonnet returns tool_calls (the loop root cause)
   - The final answer and sources cited
 
 Usage:
     uv run python scripts/debug_agent.py
 
-To test a different document or query, edit DOCUMENT_ID / QUERY below.
+To test a different document or query, edit DOCUMENT_NAME_HINT / QUERY below.
+To target a specific document ID directly, set DOCUMENT_ID (overrides DOCUMENT_NAME_HINT).
 """
 
+import io
 import logging
 import sys
 import textwrap
 
+# ── Force UTF-8 on Windows (prevents UnicodeEncodeError for arrow chars) ──────
+if hasattr(sys.stdout, "buffer"):
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+
 # ── Logging setup (before any app imports) ─────────────────────────────────────
-# Configure the root handler so all loggers below write to stdout.
 _handler = logging.StreamHandler(sys.stdout)
 _handler.setFormatter(logging.Formatter(
     "%(asctime)s  %(levelname)-8s  %(name)-35s  %(message)s",
@@ -59,17 +65,21 @@ from app.query.reranker import get_reranker
 from app.query.retriever import HybridRetriever
 
 # ── Test parameters ────────────────────────────────────────────────────────────
-# The Hawaii doc that was causing the loop in production logs.
-DOCUMENT_ID = "e2957cf5-942e-4260-a5eb-725b51be169b"
-BUNDLE_ID = None  # set to bundle_id to query the whole bundle instead
+# Set DOCUMENT_ID directly, or leave None to auto-discover by name hint.
+DOCUMENT_ID: str | None = None
+
+# Substring of the filename to auto-select (case-insensitive). The script will
+# pick the first indexed document whose filename contains this hint.
+DOCUMENT_NAME_HINT = "new mexico"
+
+BUNDLE_ID: str | None = None  # set to bundle_id to query the whole bundle
 
 QUERY = """\
-For Puna, extract from the document:
-1. Was a Four-Factor Analysis of potential emission reduction measures conducted? If so, by whom (facility owner, state agency, or both)?
-2. What emission reduction measures were analyzed?
-3. For each measure, what did the analysis determine regarding the four reasonable progress factors (cost of compliance, time necessary for compliance, energy and non-air quality environmental impacts, remaining useful life)?
-4. Which measures, if any, were determined to be reasonable and necessary to make reasonable progress?
-5. What emission limits or controls were ultimately proposed or required? Cite the exact page and passage for each finding.\
+What emission reduction measures were analyzed in the Four-Factor Analysis? \
+For each measure, what did the analysis determine regarding the four reasonable \
+progress factors (cost of compliance, time necessary for compliance, \
+energy and non-air quality environmental impacts, remaining useful life)? \
+Cite the exact page and passage for each finding.\
 """
 
 # Cap turns low for a diagnostic run — we want to see the loop, not exhaust it.
@@ -81,10 +91,41 @@ def _separator(label: str, width: int = 70) -> str:
     return f"\n{'=' * pad} {label} {'=' * pad}"
 
 
+def _resolve_document_id(vector_store: ChromaVectorStore) -> str | None:
+    """
+    Return DOCUMENT_ID if set directly, otherwise search by DOCUMENT_NAME_HINT.
+    Prints available documents so the user can adjust the hint if needed.
+    """
+    docs = vector_store.list_documents()
+    if not docs:
+        print("  [!] No documents are indexed. Run ingestion first.")
+        return None
+
+    print("\nIndexed documents:")
+    for doc in docs:
+        print(f"  {doc.document_id}  {doc.filename}  ({doc.chunk_count} chunks)")
+
+    if DOCUMENT_ID:
+        match = next((d for d in docs if d.document_id == DOCUMENT_ID), None)
+        if not match:
+            print(f"\n  [!] DOCUMENT_ID {DOCUMENT_ID!r} not found. Picking first available.")
+            return docs[0].document_id
+        return DOCUMENT_ID
+
+    # Auto-select by name hint
+    hint_lower = DOCUMENT_NAME_HINT.lower()
+    match = next((d for d in docs if hint_lower in d.filename.lower()), None)
+    if match:
+        print(f"\n  Auto-selected: {match.filename} (hint={DOCUMENT_NAME_HINT!r})")
+        return match.document_id
+
+    print(f"\n  [!] No document matched hint {DOCUMENT_NAME_HINT!r}. Picking largest.")
+    return max(docs, key=lambda d: d.chunk_count).document_id
+
+
 def main() -> None:
     print(_separator("AGENT DEBUG RUN"))
-    print(f"\nDocument ID : {DOCUMENT_ID}")
-    print(f"Max turns   : {MAX_TURNS}")
+    print(f"\nMax turns   : {MAX_TURNS}")
     print(f"\nQuery:\n{textwrap.indent(QUERY, '  ')}")
 
     # ── Build the real pipeline ────────────────────────────────────────────────
@@ -93,6 +134,14 @@ def main() -> None:
     bm25_index = BM25Index()
     embedder = get_embedder()
     reranker = get_reranker() if settings.reranker_enabled else None
+
+    # Resolve document ID (auto-discover if needed)
+    document_id = _resolve_document_id(vector_store)
+    if not document_id:
+        print("Aborting — no document to query.")
+        return
+
+    print(f"\nDocument ID : {document_id}")
 
     retriever = HybridRetriever(
         vector_store=vector_store,
@@ -115,7 +164,7 @@ def main() -> None:
 
     request = AgentRequest(
         query=QUERY,
-        document_id=DOCUMENT_ID,
+        document_id=document_id,
         bundle_id=BUNDLE_ID,
     )
     response = agent.query(request)
@@ -129,7 +178,7 @@ def main() -> None:
             if len(v_str) > 80:
                 v_str = v_str[:77] + "..."
             print(f"       {k}: {v_str}")
-        print(f"       → {tc.result_summary}")
+        print(f"       -> {tc.result_summary}")
 
     # ── Print a summary ────────────────────────────────────────────────────────
     print(_separator("RESULT SUMMARY"))
@@ -141,11 +190,29 @@ def main() -> None:
         for i, q in enumerate(agent._queries_run, 1):
             print(f"    {i}. \"{q}\"")
 
+    # ── Synthesis health check ─────────────────────────────────────────────────
+    # If the answer looks like tool-call preamble instead of a real answer,
+    # that's a sign the synthesis Sonnet call is still calling tools.
+    print(_separator("SYNTHESIS HEALTH CHECK"))
+    answer_len = len(response.answer)
+    is_empty = answer_len == 0
+    looks_like_preamble = any(kw in response.answer[:200].lower() for kw in
+                              ("let me search", "i'll search", "i need to", "let me look"))
+    if is_empty:
+        print("\n  [FAIL] answer is empty — synthesis likely yielded no tokens")
+        print("         Root cause: Sonnet called a tool during synthesis instead of writing the answer.")
+        print("         Fix: ensure tool_choice='none' is passed for all synthesis chat() calls.")
+    elif looks_like_preamble:
+        print("\n  [WARN] answer starts with tool-call preamble — synthesis may have called a tool")
+        print(f"         First 200 chars: {response.answer[:200]!r}")
+    else:
+        print(f"\n  [OK] answer is {answer_len} chars with no preamble detected")
+
     print(_separator("FINAL ANSWER"))
-    answer_preview = response.answer[:1500]
-    if len(response.answer) > 1500:
-        answer_preview += f"\n\n... [{len(response.answer) - 1500} more chars]"
-    print(textwrap.indent(answer_preview, "  "))
+    answer_preview = response.answer[:2000]
+    if len(response.answer) > 2000:
+        answer_preview += f"\n\n... [{len(response.answer) - 2000} more chars]"
+    print(textwrap.indent(answer_preview or "(empty)", "  "))
     print()
 
 

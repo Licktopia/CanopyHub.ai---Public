@@ -382,6 +382,20 @@ export function MessageBubble({ message }: MessageBubbleProps) {
           )}
         </div>
 
+        {/* Usage badge — cost + token counts, shown when SHOW_COST_IN_UI=true */}
+        {!message.isStreaming && message.usage != null && (
+          <p className="text-xs text-slate-400 font-mono select-none px-1">
+            ${message.usage.cost_usd.toFixed(6)}
+            {' · '}
+            {message.usage.prompt_tokens.toLocaleString()} in
+            {' / '}
+            {message.usage.completion_tokens.toLocaleString()} out
+            {message.usage.cache_read_tokens > 0 && (
+              <> · {message.usage.cache_read_tokens.toLocaleString()} cached</>
+            )}
+          </p>
+        )}
+
         {/* Sources shown below the answer card — only after streaming completes */}
         {!message.isStreaming && (message.sources?.length ?? 0) > 0 && (
           <SourcePanel sources={message.sources!} allSources={message.allSources ?? []} />
