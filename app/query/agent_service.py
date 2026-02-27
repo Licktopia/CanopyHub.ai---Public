@@ -157,6 +157,25 @@ class AgentService:
             ), 0
         elif name == "get_document_sections":
             return self._tool_get_document_sections(arguments["document_id"]), 0
+        elif name == "list_entities":
+            # Resolve scope: explicit tool args > request-level defaults.
+            # document_id beats bundle_id (more specific scope).
+            tool_document_id = arguments.get("document_id")
+            tool_bundle_id = arguments.get("bundle_id")
+            if tool_document_id:
+                resolved_document_id = tool_document_id
+                resolved_bundle_id = None
+            elif tool_bundle_id:
+                resolved_document_id = None
+                resolved_bundle_id = tool_bundle_id
+            else:
+                resolved_document_id = request_document_id
+                resolved_bundle_id = request_bundle_id
+            return self._tool_list_entities(
+                entity_type=arguments.get("entity_type"),
+                document_id=resolved_document_id,
+                bundle_id=resolved_bundle_id,
+            ), 0
         elif name == "finish_research":
             # finish_research is intercepted by the caller before reaching here.
             # This branch is a safety net in case it's passed through unexpectedly.
@@ -165,7 +184,8 @@ class AgentService:
             logger.warning("AgentService: unknown tool %r called", name)
             return (
                 f"Error: Unknown tool '{name}'. "
-                "Available tools: query_documents, get_document_sections, finish_research.",
+                "Available tools: query_documents, list_entities, "
+                "get_document_sections, finish_research.",
                 0,
             )
 
@@ -340,6 +360,69 @@ class AgentService:
 
         return "\n".join(lines)
 
+    def _tool_list_entities(
+        self,
+        entity_type: str | None = None,
+        document_id: str | None = None,
+        bundle_id: str | None = None,
+    ) -> str:
+        """
+        Return a formatted list of named entities from the pre-built entity index.
+
+        Reads the document registry directly — no LLM call, no vector search.
+        Results are grouped by entity_type and sorted by mention count so the
+        most prominent entities appear first within each category.
+
+        Args:
+            entity_type: Optional filter to a single entity type (e.g. "facilities").
+            document_id: Optional document scope.
+            bundle_id:   Optional bundle scope.
+
+        Returns:
+            Human-readable entity list, or a not-found / not-extracted notice.
+        """
+        entries = self._vector_store.list_entities(
+            document_id=document_id,
+            bundle_id=bundle_id,
+            entity_type=entity_type,
+        )
+
+        if not entries:
+            scope_parts = []
+            if document_id:
+                scope_parts.append(f"document {document_id}")
+            elif bundle_id:
+                scope_parts.append(f"bundle {bundle_id}")
+            scope_desc = f" in {scope_parts[0]}" if scope_parts else ""
+            type_desc = f" of type '{entity_type}'" if entity_type else ""
+            return (
+                f"No entities{type_desc} found{scope_desc}. "
+                "Entity extraction may not have run for this document, or the "
+                "document was ingested before entity extraction was enabled. "
+                "Use query_documents to search for entities by name instead."
+            )
+
+        # Group entries by entity_type for readable output
+        type_header = f" (type: {entity_type})" if entity_type else ""
+        lines = [f"Named entities{type_header}:\n"]
+
+        current_type: str | None = None
+        for entry in entries:
+            if not entity_type and entry.entity_type != current_type:
+                current_type = entry.entity_type
+                lines.append(f"\n**{current_type}:**")
+            # Show up to 5 page refs to keep the output concise
+            pages_shown = entry.pages[:5]
+            pages_str = ", ".join(pages_shown)
+            if len(entry.pages) > 5:
+                pages_str += f" (+{len(entry.pages) - 5} more)"
+            lines.append(
+                f"  • {entry.name} "
+                f"(mentioned {entry.mention_count}×, pages: {pages_str})"
+            )
+
+        return "\n".join(lines)
+
     # ── Shared helpers ─────────────────────────────────────────────────────────
 
     def _process_tool_calls(
@@ -452,6 +535,10 @@ class AgentService:
             section_count = max(0, result_str.count("\n|") - 2)
             noun = "section" if section_count == 1 else "sections"
             return f"Found {section_count} {noun}"
+        elif tool_name == "list_entities":
+            entity_count = result_str.count("  • ")
+            noun = "entity" if entity_count == 1 else "entities"
+            return f"Found {entity_count} {noun}"
         return "Done"
 
     def _format_query_log(self) -> str:

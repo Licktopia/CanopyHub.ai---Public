@@ -28,6 +28,7 @@ from app.models.schemas import (
     ChunkType,
     DocumentRecord,
     DocumentType,
+    EntityIndexEntry,
     SourceChunk,
 )
 from app.query.agent_service import AgentService
@@ -115,7 +116,10 @@ class TestToolDefinitions:
     def test_returns_expected_tool_count(self):
         tools = TOOL_DEFINITIONS
         names = {t["function"]["name"] for t in tools}
-        assert names == {"query_documents", "get_document_sections", "finish_research"}
+        assert names == {
+            "query_documents", "list_entities",
+            "get_document_sections", "finish_research",
+        }
 
     def test_all_tools_have_name_description_parameters(self):
         service, _, _, _ = _make_service()
@@ -360,6 +364,134 @@ class TestToolGetDocumentSections:
         mock_vs.get_document_sections.return_value = []
         service._tool_get_document_sections("doc-xyz")
         mock_vs.get_document_sections.assert_called_once_with("doc-xyz")
+
+
+# ── list_entities tool ────────────────────────────────────────────────────────
+
+class TestToolListEntities:
+    def _entry(self, name: str, entity_type: str, count: int = 1, pages: list[str] | None = None) -> EntityIndexEntry:
+        return EntityIndexEntry(
+            name=name,
+            entity_type=entity_type,
+            mention_count=count,
+            pages=pages or ["1"],
+        )
+
+    def test_calls_vector_store_list_entities(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_entities.return_value = []
+        service._tool_list_entities()
+        mock_vs.list_entities.assert_called_once_with(
+            document_id=None, bundle_id=None, entity_type=None
+        )
+
+    def test_passes_entity_type_to_vector_store(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_entities.return_value = []
+        service._tool_list_entities(entity_type="facilities")
+        mock_vs.list_entities.assert_called_once_with(
+            document_id=None, bundle_id=None, entity_type="facilities"
+        )
+
+    def test_passes_document_id_to_vector_store(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_entities.return_value = []
+        service._tool_list_entities(document_id="doc-1")
+        mock_vs.list_entities.assert_called_once_with(
+            document_id="doc-1", bundle_id=None, entity_type=None
+        )
+
+    def test_passes_bundle_id_to_vector_store(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_entities.return_value = []
+        service._tool_list_entities(bundle_id="bundle-1")
+        mock_vs.list_entities.assert_called_once_with(
+            document_id=None, bundle_id="bundle-1", entity_type=None
+        )
+
+    def test_returns_not_found_when_empty(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_entities.return_value = []
+        result = service._tool_list_entities()
+        assert "No entities" in result
+
+    def test_returns_entity_names_in_output(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_entities.return_value = [
+            self._entry("Navajo Generating Station", "facilities", 5, ["3", "7"]),
+            self._entry("AES Hawaii", "facilities", 2, ["1"]),
+        ]
+        result = service._tool_list_entities(entity_type="facilities")
+        assert "Navajo Generating Station" in result
+        assert "AES Hawaii" in result
+
+    def test_shows_mention_count_and_pages(self):
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_entities.return_value = [
+            self._entry("SO2", "pollutants", 8, ["1", "2", "3"]),
+        ]
+        result = service._tool_list_entities()
+        assert "8×" in result
+        assert "1" in result
+
+    def test_shows_type_header_when_not_filtered(self):
+        """When no entity_type filter, entity type names are shown as headers."""
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_entities.return_value = [
+            self._entry("SO2", "pollutants", 3, ["1"]),
+        ]
+        result = service._tool_list_entities()
+        assert "pollutants" in result
+
+    def test_truncates_long_page_lists(self):
+        """More than 5 page refs should be truncated with a count."""
+        service, _, _, mock_vs = _make_service()
+        pages = [str(i) for i in range(1, 10)]  # 9 pages
+        mock_vs.list_entities.return_value = [
+            self._entry("Grand Canyon NP", "class_i_areas", 9, pages),
+        ]
+        result = service._tool_list_entities()
+        assert "+4 more" in result
+
+    def test_list_entities_in_tool_definitions(self):
+        names = [t["function"]["name"] for t in TOOL_DEFINITIONS]
+        assert "list_entities" in names
+
+    def test_list_entities_schema_has_optional_params(self):
+        le = next(t for t in TOOL_DEFINITIONS if t["function"]["name"] == "list_entities")
+        props = le["function"]["parameters"]["properties"]
+        assert "entity_type" in props
+        assert "document_id" in props
+        assert "bundle_id" in props
+        # All parameters are optional
+        assert le["function"]["parameters"].get("required", []) == []
+
+    def test_execute_tool_dispatches_list_entities(self):
+        """_execute_tool routes 'list_entities' to _tool_list_entities."""
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_entities.return_value = [
+            self._entry("AES Hawaii", "facilities", 3, ["1"]),
+        ]
+        result_str, excerpt_count = service._execute_tool(
+            name="list_entities",
+            arguments={"entity_type": "facilities"},
+            request_document_id=None,
+            request_bundle_id=None,
+        )
+        assert excerpt_count == 0  # list_entities is not a retrieval tool
+        assert "AES Hawaii" in result_str
+
+    def test_build_result_summary_for_list_entities(self):
+        """Result summary counts bullet points in the entity list."""
+        service, _, _, mock_vs = _make_service()
+        mock_vs.list_entities.return_value = [
+            self._entry("Navajo Generating Station", "facilities", 5, ["1"]),
+            self._entry("AES Hawaii", "facilities", 2, ["2"]),
+        ]
+        result_str = service._tool_list_entities(entity_type="facilities")
+        summary = service._build_result_summary("list_entities", result_str, 0)
+        assert "2" in summary
+        assert "entit" in summary  # "entities" or "entity"
 
 
 # ── AgentService.query() ───────────────────────────────────────────────────────

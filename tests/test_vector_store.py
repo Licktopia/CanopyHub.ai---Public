@@ -29,9 +29,11 @@ from app.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
+    DocumentEntityIndex,
     DocumentRecord,
     DocumentType,
     EmbeddedChunk,
+    EntityIndexEntry,
 )
 
 
@@ -57,6 +59,7 @@ def _make_chunk(
     page_bboxes: dict[str, tuple[float, float, float, float]] | None = None,
     has_figure: bool = False,
     figure_caption: str | None = None,
+    entity_mentions: dict[str, list[str]] | None = None,
 ) -> DocumentChunk:
     """Build a DocumentChunk with the given parameters (defaults fill the rest)."""
     meta = ChunkMetadata(
@@ -71,8 +74,25 @@ def _make_chunk(
         page_bboxes=page_bboxes,
         has_figure=has_figure,
         figure_caption=figure_caption,
+        entity_mentions=entity_mentions,
     )
     return DocumentChunk(text=text, metadata=meta)
+
+
+def _make_entity_index(
+    document_id: str,
+    entries: list[tuple[str, str, int, list[str]]],
+) -> DocumentEntityIndex:
+    """Build a DocumentEntityIndex from (name, entity_type, count, pages) tuples."""
+    from datetime import datetime, timezone
+    return DocumentEntityIndex(
+        document_id=document_id,
+        entities=[
+            EntityIndexEntry(name=n, entity_type=t, mention_count=c, pages=p)
+            for n, t, c, p in entries
+        ],
+        extracted_at=datetime.now(timezone.utc).isoformat(),
+    )
 
 
 def _make_embedded(chunk: DocumentChunk, embedding: list[float]) -> EmbeddedChunk:
@@ -169,6 +189,26 @@ class TestMetadataSerialization:
         chunk = _make_chunk(page_numbers=[10, 11, 12])
         recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
         assert recovered.page_numbers == [10, 11, 12]
+
+    def test_roundtrip_with_entity_mentions(self):
+        """entity_mentions dict should survive JSON serialization roundtrip."""
+        mentions = {"facilities": ["Navajo Generating Station"], "pollutants": ["SO2", "NOx"]}
+        chunk = _make_chunk(entity_mentions=mentions)
+        recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
+        assert recovered.entity_mentions == mentions
+
+    def test_entity_mentions_none_serializes_to_empty_string(self):
+        """None entity_mentions must serialize to "" (ChromaDB rejects None)."""
+        chunk = _make_chunk(entity_mentions=None)
+        chroma_dict = _metadata_to_chroma(chunk.metadata)
+        assert chroma_dict["entity_mentions"] == ""
+
+    def test_entity_mentions_empty_dict_roundtrip(self):
+        """Empty dict {} is 'ran, found nothing' — distinct from None ('not run')."""
+        chunk = _make_chunk(entity_mentions={})
+        recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
+        assert recovered.entity_mentions == {}
+        assert recovered.entity_mentions is not None
 
 
 # ── add_chunks ─────────────────────────────────────────────────────────────────
@@ -433,3 +473,199 @@ class TestDocumentAbbreviations:
         store2 = ChromaVectorStore(persist_dir=str(tmp_path))
         result = store2.get_document_abbreviations("doc_persist")
         assert result == abbrevs
+
+
+# ── Entity Index ───────────────────────────────────────────────────────────────
+
+class TestEntityIndex:
+    """Tests for store_entity_index / get_entity_index."""
+
+    def _register(self, store, document_id: str = "doc1") -> None:
+        store.register_document(
+            document_id=document_id,
+            filename=f"{document_id}.pdf",
+            document_name=f"Document {document_id}",
+            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+            page_count=50,
+            chunk_count=100,
+        )
+
+    def test_store_and_get_roundtrip(self, store):
+        """Entity index stored and retrieved with full fidelity."""
+        self._register(store)
+        index = _make_entity_index("doc1", [
+            ("Navajo Generating Station", "facilities", 5, ["3", "7", "12"]),
+            ("SO2", "pollutants", 8, ["3", "5"]),
+        ])
+        store.store_entity_index(index)
+
+        recovered = store.get_entity_index("doc1")
+        assert recovered is not None
+        assert recovered.document_id == "doc1"
+        assert len(recovered.entities) == 2
+        names = {e.name for e in recovered.entities}
+        assert names == {"Navajo Generating Station", "SO2"}
+
+    def test_get_entity_index_returns_none_when_no_index(self, store):
+        """Document registered but entity extraction not yet run → None."""
+        self._register(store)
+        assert store.get_entity_index("doc1") is None
+
+    def test_get_entity_index_returns_none_for_unknown_document(self, store):
+        assert store.get_entity_index("nonexistent") is None
+
+    def test_store_entity_index_raises_for_unregistered_document(self, store):
+        index = _make_entity_index("ghost_doc", [])
+        with pytest.raises(KeyError, match="ghost_doc"):
+            store.store_entity_index(index)
+
+    def test_store_entity_index_overwrites_previous(self, store):
+        """Second store() call replaces the first (no duplicate accumulation)."""
+        self._register(store)
+        index1 = _make_entity_index("doc1", [("SO2", "pollutants", 3, ["1"])])
+        index2 = _make_entity_index("doc1", [("NOx", "pollutants", 7, ["2", "3"])])
+
+        store.store_entity_index(index1)
+        store.store_entity_index(index2)
+
+        recovered = store.get_entity_index("doc1")
+        assert recovered is not None
+        assert len(recovered.entities) == 1
+        assert recovered.entities[0].name == "NOx"
+
+    def test_entity_index_entry_fields(self, store):
+        """All EntityIndexEntry fields are faithfully stored and retrieved."""
+        self._register(store)
+        index = _make_entity_index("doc1", [
+            ("Grand Canyon NP", "class_i_areas", 4, ["1", "2", "10"]),
+        ])
+        store.store_entity_index(index)
+
+        entry = store.get_entity_index("doc1").entities[0]
+        assert entry.name == "Grand Canyon NP"
+        assert entry.entity_type == "class_i_areas"
+        assert entry.mention_count == 4
+        assert entry.pages == ["1", "2", "10"]
+
+    def test_entity_index_survives_disk_roundtrip(self, tmp_path):
+        """Entity index must persist to JSON and reload correctly."""
+        persistent_store = ChromaVectorStore(persist_dir=str(tmp_path))
+        persistent_store.register_document(
+            document_id="doc_persist",
+            filename="sip.pdf",
+            document_name="Test SIP",
+            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+            page_count=50,
+            chunk_count=100,
+        )
+        index = _make_entity_index("doc_persist", [("EPA", "agencies", 12, ["1", "5"])])
+        persistent_store.store_entity_index(index)
+
+        store2 = ChromaVectorStore(persist_dir=str(tmp_path))
+        recovered = store2.get_entity_index("doc_persist")
+        assert recovered is not None
+        assert recovered.entities[0].name == "EPA"
+        assert recovered.entities[0].mention_count == 12
+
+
+# ── list_entities ──────────────────────────────────────────────────────────────
+
+class TestListEntities:
+    """Tests for list_entities() — scoping, merging, sorting, filtering."""
+
+    def _register_and_index(
+        self,
+        store,
+        document_id: str,
+        entries: list[tuple[str, str, int, list[str]]],
+        bundle_id: str | None = None,
+    ) -> None:
+        store.register_document(
+            document_id=document_id,
+            filename=f"{document_id}.pdf",
+            document_name=f"Document {document_id}",
+            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+            page_count=50,
+            chunk_count=100,
+            bundle_id=bundle_id,
+        )
+        store.store_entity_index(_make_entity_index(document_id, entries))
+
+    def test_list_all_entities_no_filter(self, store):
+        """No filter → entities from all documents merged."""
+        self._register_and_index(store, "doc1", [("SO2", "pollutants", 3, ["1"])])
+        self._register_and_index(store, "doc2", [("NOx", "pollutants", 5, ["2"])])
+
+        entries = store.list_entities()
+        names = {e.name for e in entries}
+        assert "SO2" in names
+        assert "NOx" in names
+
+    def test_list_entities_by_document_id(self, store):
+        """document_id filter restricts to that document only."""
+        self._register_and_index(store, "doc1", [("SO2", "pollutants", 3, ["1"])])
+        self._register_and_index(store, "doc2", [("NOx", "pollutants", 5, ["2"])])
+
+        entries = store.list_entities(document_id="doc1")
+        assert len(entries) == 1
+        assert entries[0].name == "SO2"
+
+    def test_list_entities_by_entity_type(self, store):
+        """entity_type filter returns only matching type."""
+        self._register_and_index(store, "doc1", [
+            ("SO2", "pollutants", 3, ["1"]),
+            ("Grand Canyon NP", "class_i_areas", 2, ["3"]),
+        ])
+
+        entries = store.list_entities(entity_type="pollutants")
+        assert all(e.entity_type == "pollutants" for e in entries)
+        assert len(entries) == 1
+        assert entries[0].name == "SO2"
+
+    def test_list_entities_merges_across_documents(self, store):
+        """Same entity in two documents → counts summed, pages unioned."""
+        self._register_and_index(store, "doc1", [("SO2", "pollutants", 3, ["1", "2"])])
+        self._register_and_index(store, "doc2", [("SO2", "pollutants", 5, ["3", "4"])])
+
+        entries = store.list_entities()
+        so2 = next(e for e in entries if e.name == "SO2")
+        assert so2.mention_count == 8
+        assert sorted(so2.pages) == ["1", "2", "3", "4"]
+
+    def test_list_entities_bundle_scope(self, store):
+        """bundle_id filter includes only documents in that bundle."""
+        bundle_id = "bundle-abc"
+        self._register_and_index(store, "doc1", [("SO2", "pollutants", 3, ["1"])], bundle_id=bundle_id)
+        self._register_and_index(store, "doc2", [("NOx", "pollutants", 5, ["2"])], bundle_id=None)
+
+        entries = store.list_entities(bundle_id=bundle_id)
+        names = {e.name for e in entries}
+        assert "SO2" in names
+        assert "NOx" not in names
+
+    def test_list_entities_empty_when_no_index(self, store):
+        """Documents with no entity index contribute nothing."""
+        store.register_document(
+            document_id="doc1",
+            filename="doc1.pdf",
+            document_name="Doc 1",
+            document_type=DocumentType.UNKNOWN.value,
+            page_count=10,
+            chunk_count=20,
+        )
+        assert store.list_entities() == []
+
+    def test_list_entities_sorted_by_type_then_count_desc(self, store):
+        """Result must be sorted: entity_type asc, mention_count desc."""
+        self._register_and_index(store, "doc1", [
+            ("SO2", "pollutants", 10, ["1"]),
+            ("NOx", "pollutants", 3, ["2"]),
+            ("Grand Canyon NP", "class_i_areas", 7, ["3"]),
+        ])
+
+        entries = store.list_entities()
+        # class_i_areas < pollutants alphabetically
+        assert entries[0].entity_type == "class_i_areas"
+        assert entries[1].entity_type == "pollutants"
+        assert entries[1].name == "SO2"   # higher count first
+        assert entries[2].name == "NOx"

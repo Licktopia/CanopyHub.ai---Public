@@ -13,6 +13,10 @@ already provides the full document list with IDs. Exposing list_documents would 
 give Claude an extra tool call to waste a turn on information it already has.
 If unscoped (cross-corpus) agent mode is added in the future, list_documents
 should be re-added to this list for that path only.
+
+Cache note: the cache_control breakpoint must always remain on the LAST tool in the
+list (finish_research). This caches all tool definitions together for 1 hour, saving
+~1500–3000 input tokens per turn after the first call in a session.
 """
 
 TOOL_DEFINITIONS: list[dict] = [
@@ -77,6 +81,53 @@ TOOL_DEFINITIONS: list[dict] = [
                     },
                 },
                 "required": ["document_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_entities",
+            "description": (
+                "Return named entities extracted from documents at ingestion time. "
+                "Use this to answer exhaustive enumeration questions such as "
+                "'list all facilities', 'which Class I areas are analyzed?', or "
+                "'what pollutants are regulated?'. "
+                "This reads a pre-built index and is more reliable than query_documents "
+                "for exhaustive entity lists — vector search finds the most relevant "
+                "chunks but does not guarantee it finds every mention of an entity. "
+                "Filter by entity_type to focus the response. "
+                "Available entity types: facilities, class_i_areas, pollutants, agencies, "
+                "source_categories, locations, air_quality_regions, regulatory_programs, "
+                "visibility_metrics, implementation_periods, monitoring_networks, control_technologies."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity_type": {
+                        "type": "string",
+                        "description": (
+                            "Optional. Restrict to one entity type "
+                            "(e.g. 'facilities', 'class_i_areas', 'pollutants'). "
+                            "Omit to list all entity types."
+                        ),
+                    },
+                    "document_id": {
+                        "type": "string",
+                        "description": (
+                            "Optional. Restrict to a single document by its ID. "
+                            "Mutually exclusive with bundle_id."
+                        ),
+                    },
+                    "bundle_id": {
+                        "type": "string",
+                        "description": (
+                            "Optional. Restrict to all documents in a bundle. "
+                            "Mutually exclusive with document_id."
+                        ),
+                    },
+                },
+                "required": [],
             },
         },
     },

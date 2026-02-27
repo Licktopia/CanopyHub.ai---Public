@@ -46,6 +46,7 @@ from app.config import settings
 from app.db.bm25_index import BM25Index
 from app.db.vector_store import ChromaVectorStore
 from app.ingestion.embedder import get_embedder
+from app.ingestion.entity_extractor import EntityExtractor
 from app.ingestion.ingestion_service import IngestionService
 from app.query.agent_service import AgentService
 from app.query.llm import get_llm_client
@@ -82,10 +83,16 @@ async def lifespan(app: FastAPI):
     bm25_index = BM25Index()
     embedder = get_embedder()
 
+    # Phase 4: entity extraction (optional — set ENTITY_EXTRACTION_ENABLED=false to bypass)
+    entity_extractor = EntityExtractor() if settings.entity_extraction_enabled else None
+    if entity_extractor is None:
+        logger.info("Entity extraction disabled — skipping entity indexing during ingestion")
+
     app.state.ingestion_service = IngestionService(
         vector_store=vector_store,
         bm25_index=bm25_index,
         embedder=embedder,
+        entity_extractor=entity_extractor,
     )
 
     # Phase 4: reranker (optional — set RERANKER_ENABLED=false to bypass)

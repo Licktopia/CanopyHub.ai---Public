@@ -44,9 +44,11 @@ from app.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
+    DocumentEntityIndex,
     DocumentRecord,
     DocumentType,
     EmbeddedChunk,
+    EntityIndexEntry,
 )
 
 logger = logging.getLogger(__name__)
@@ -96,6 +98,13 @@ def _metadata_to_chroma(metadata: ChunkMetadata, bundle_id: str = "") -> dict:
         "has_figure":     metadata.has_figure,
         # figure_caption: str | None → "" when None
         "figure_caption": metadata.figure_caption or "",
+        # entity_mentions: dict[str, list[str]] | None → JSON string, "" when None
+        # None means "extraction not run"; {} means "ran, found nothing".
+        "entity_mentions": (
+            json.dumps(metadata.entity_mentions)
+            if metadata.entity_mentions is not None
+            else ""
+        ),
         # bundle_id: "" when unassigned, bundle UUID when part of a bundle.
         # Stored here so assign/remove can update it in-place without re-embedding.
         "bundle_id":      bundle_id,
@@ -129,6 +138,13 @@ def _chroma_to_metadata(chroma_meta: dict) -> ChunkMetadata:
         # json.loads produces lists, not tuples — convert values back to tuples
         page_bboxes = {k: tuple(v) for k, v in raw_dict.items()}  # type: ignore[assignment]
 
+    # entity_mentions: JSON string → dict[str, list[str]] | None
+    # "" means "extraction not run" (None); non-empty JSON may be "{}" (ran, found nothing).
+    entity_mentions_raw = chroma_meta.get("entity_mentions", "")
+    entity_mentions: dict[str, list[str]] | None = (
+        json.loads(entity_mentions_raw) if entity_mentions_raw else None
+    )
+
     return ChunkMetadata(
         document_id=chroma_meta["document_id"],
         document_name=chroma_meta["document_name"],
@@ -142,6 +158,7 @@ def _chroma_to_metadata(chroma_meta: dict) -> ChunkMetadata:
         page_bboxes=page_bboxes,
         has_figure=bool(chroma_meta.get("has_figure", False)),
         figure_caption=chroma_meta.get("figure_caption") or None,
+        entity_mentions=entity_mentions,
     )
 
 
@@ -892,3 +909,138 @@ class ChromaVectorStore:
         self._registry.pop(document_id, None)
         self._save_registry()
         logger.info("Deleted document %s from vector store", document_id)
+
+    # ── Entity Index ───────────────────────────────────────────────────────────
+
+    def store_entity_index(self, index: DocumentEntityIndex) -> None:
+        """
+        Persist the entity index for a document in the document registry JSON.
+
+        Stored in the document registry (not ChromaDB) so that entity indexes
+        can be built or rebuilt independently — no re-embedding required.
+        Subsequent calls overwrite the previous index for the same document.
+
+        Args:
+            index: The entity index produced by EntityExtractor.
+
+        Raises:
+            KeyError: If the document is not registered.
+        """
+        rec = self._registry.get(index.document_id)
+        if rec is None:
+            raise KeyError(f"Document {index.document_id!r} not registered")
+
+        rec["entity_index"] = {
+            "document_id": index.document_id,
+            "entities": [
+                {
+                    "name": e.name,
+                    "entity_type": e.entity_type,
+                    "mention_count": e.mention_count,
+                    "pages": e.pages,
+                }
+                for e in index.entities
+            ],
+            "extracted_at": index.extracted_at,
+        }
+        self._save_registry()
+        logger.info(
+            "Stored entity index for document %s (%d entries)",
+            index.document_id, len(index.entities),
+        )
+
+    def get_entity_index(self, document_id: str) -> DocumentEntityIndex | None:
+        """
+        Return the entity index for a document, or None if not yet extracted.
+
+        None is the correct return for documents ingested before entity extraction
+        was enabled — callers use this to distinguish "never run" from "ran, found
+        nothing" (which would be a DocumentEntityIndex with an empty entities list).
+
+        Args:
+            document_id: The document to look up.
+
+        Returns:
+            DocumentEntityIndex, or None if not registered / not yet extracted.
+        """
+        rec = self._registry.get(document_id)
+        if rec is None or "entity_index" not in rec:
+            return None
+
+        data = rec["entity_index"]
+        return DocumentEntityIndex(
+            document_id=data["document_id"],
+            entities=[
+                EntityIndexEntry(
+                    name=e["name"],
+                    entity_type=e["entity_type"],
+                    mention_count=e["mention_count"],
+                    pages=e["pages"],
+                )
+                for e in data["entities"]
+            ],
+            extracted_at=data["extracted_at"],
+        )
+
+    def list_entities(
+        self,
+        document_id: str | None = None,
+        bundle_id: str | None = None,
+        entity_type: str | None = None,
+    ) -> list[EntityIndexEntry]:
+        """
+        List entities across one document, one bundle, or all documents.
+
+        Reads entity indexes from the document registry, merges across documents,
+        and optionally filters by entity_type. Results are deduplicated by
+        (entity_type, name) with mention counts and pages unioned across documents.
+
+        Scoping (mutually exclusive, evaluated in order):
+          - document_id: restrict to this document
+          - bundle_id:   restrict to all documents in this bundle
+          - (neither):   all registered documents
+
+        Args:
+            document_id: If provided, restrict to this document.
+            bundle_id:   If provided, restrict to documents in this bundle.
+            entity_type: If provided, filter to this entity type only.
+
+        Returns:
+            EntityIndexEntry list sorted by entity_type asc, mention_count desc.
+            Empty if no entity indexes have been extracted for the matching documents.
+        """
+        from collections import defaultdict
+
+        if document_id is not None:
+            doc_ids = [document_id]
+        elif bundle_id is not None:
+            doc_ids = self.get_bundle_document_ids(bundle_id)
+        else:
+            doc_ids = list(self._registry.keys())
+
+        # (entity_type, name) → [mention_count, set[page_str]]
+        groups: dict[tuple[str, str], list] = defaultdict(lambda: [0, set()])
+
+        for did in doc_ids:
+            index = self.get_entity_index(did)
+            if index is None:
+                continue
+            for entry in index.entities:
+                if entity_type is not None and entry.entity_type != entity_type:
+                    continue
+                key = (entry.entity_type, entry.name)
+                groups[key][0] += entry.mention_count
+                groups[key][1].update(entry.pages)
+
+        entries = [
+            EntityIndexEntry(
+                name=name,
+                entity_type=etype,
+                mention_count=count,
+                pages=sorted(page_set),
+            )
+            for (etype, name), (count, page_set) in groups.items()
+        ]
+
+        entries.sort(key=lambda e: (e.entity_type, -e.mention_count))
+        return entries
