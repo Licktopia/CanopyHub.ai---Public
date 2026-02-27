@@ -1,0 +1,731 @@
+# Domain Entity Taxonomy for SIP Document Analysis
+#
+# Defines the named entity types that appear in Regional Haze SIPs and related
+# EPA documents. Used in two ways:
+#
+#   1. Ingestion-time extraction — during chunking, a Light model call uses the
+#      extraction_prompt for each entity type to tag chunks and build a
+#      document-level entity index. Enables direct lookup for enumeration
+#      queries ("list all facilities") without vector search.
+#
+#   2. Query routing — entity type detected in a user query (e.g., "Mesa Verde"
+#      matched against known_values for class_i_areas) can bias retrieval toward
+#      chunks tagged with that entity.
+#
+# ── Schema ───────────────────────────────────────────────────────────────────
+#
+# id:                string — snake_case identifier used in metadata and code.
+#
+# name:              string — human-readable label.
+#
+# description:       string — what this entity type covers.
+#
+# extraction_prompt: string — instruction fragment given to the Light model when
+#                    extracting entities of this type from a chunk. Should be
+#                    specific enough to avoid false positives.
+#
+# examples:          list[string] — representative values drawn from real SIP
+#                    documents. Used for few-shot prompting and validation.
+#
+# known_values:      list — for entity types with a well-defined, enumerable
+#                    set of values (Class I areas, standard pollutant codes).
+#                    Used to normalize extracted names and catch aliases.
+#                    NOT present for open-ended types like facilities.
+#
+# notes:             string — guidance for the lawyer when reviewing or
+#                    extending this entry. Optional.
+#
+# ── Maintenance ──────────────────────────────────────────────────────────────
+#
+# This file should be reviewed and refined with the environmental lawyer.
+# Populate known_values incrementally as documents are ingested — add any
+# entity values that the extraction step misses or normalizes incorrectly.
+# Do not remove values; add a comment if a value is rarely encountered.
+#
+# ─────────────────────────────────────────────────────────────────────────────
+
+entity_types:
+
+  - id: facilities
+    name: "Facilities / Emission Sources"
+    description: >
+      Named industrial facilities or emission sources that are subject to BART
+      determinations, Four-Factor analyses, permit limits, or other regulatory
+      review in the SIP document. Includes both the company/owner name and the
+      plant name when both appear.
+    extraction_prompt: >
+      Extract all named industrial facilities, power plants, manufacturing plants,
+      or specific emission sources mentioned in this text. Include the full name
+      as it appears. Do not include generic references like "the facility" or
+      "the source" — only extract proper names. Return as a JSON list of strings.
+    examples:
+      - "AES Hawaii, Inc."
+      - "Huntington Power Equip LLC"
+      - "AES Shady Point, Inc."
+      - "OG&E Muskogee"
+      - "PSO Northeastern"
+      - "Southwestern Electric Power Company (SWEPCO) Welsh Plant"
+      - "Luminant Big Brown Steam Electric Station"
+      - "Luminant Martin Lake Steam Electric Station"
+      - "Luminant Monticello Steam Electric Station"
+      - "NRG WA Parish Generating Station"
+      - "Coleto Creek Power Station"
+      - "San Miguel Electric Cooperative"
+      - "Celanese Ltd. Clear Lake Plant"
+      - "Eastman Chemical Company Texas Eastman Division"
+      - "Alcoa Warrick Operations"
+      - "Hoosier Energy Merom Generating Station"
+      - "Indianapolis Power and Light Petersburg Generating Station"
+      - "Duke Energy Gibson Generating Station"
+    notes: >
+      Facility names in SIP documents often appear in multiple forms (abbreviated,
+      with/without Inc./LLC, with plant name separate from company name). Normalize
+      to the full legal name when possible. The lawyer should flag any facilities
+      that the extractor misses or merges incorrectly.
+
+  - id: class_i_areas
+    name: "Class I Areas"
+    description: >
+      Federally designated national parks, wilderness areas, and national wildlife
+      refuges given special visibility protection under the Clean Air Act. These
+      are the receptor areas that Regional Haze SIPs are designed to protect.
+      Class I areas appear in visibility modeling results, RPG tables, FLM
+      consultation records, and source-receptor analyses.
+    extraction_prompt: >
+      Extract all named Class I areas — including national parks, wilderness areas,
+      national monuments, and national wildlife refuges — mentioned in this text.
+      Return the full official name as it appears. Do not extract general references
+      like "nearby Class I areas." Return as a JSON list of strings.
+    examples:
+      - "Caney Creek Wilderness"
+      - "Upper Buffalo Wilderness"
+      - "Guadalupe Mountains National Park"
+      - "Big Bend National Park"
+      - "Weminuche Wilderness"
+      - "Mesa Verde National Park"
+      - "Rocky Mountain National Park"
+    known_values:
+      # ── Arkansas ──────────────────────────────────────────────────────────
+      - name: "Caney Creek Wilderness"
+        state: AR
+        managing_agency: USFS
+      - name: "Upper Buffalo Wilderness"
+        state: AR
+        managing_agency: USFS
+      # ── Colorado ──────────────────────────────────────────────────────────
+      - name: "Black Canyon of the Gunnison National Park"
+        state: CO
+        managing_agency: NPS
+      - name: "Bridger Wilderness"
+        state: WY
+        managing_agency: USFS
+      - name: "Eagles Nest Wilderness"
+        state: CO
+        managing_agency: USFS
+      - name: "Flat Tops Wilderness"
+        state: CO
+        managing_agency: USFS
+      - name: "Great Sand Dunes National Park"
+        state: CO
+        managing_agency: NPS
+      - name: "Maroon Bells-Snowmass Wilderness"
+        state: CO
+        managing_agency: USFS
+      - name: "Mesa Verde National Park"
+        state: CO
+        managing_agency: NPS
+      - name: "Mount Zirkel Wilderness"
+        state: CO
+        managing_agency: USFS
+      - name: "Rawah Wilderness"
+        state: CO
+        managing_agency: USFS
+      - name: "Rocky Mountain National Park"
+        state: CO
+        managing_agency: NPS
+      - name: "West Elk Wilderness"
+        state: CO
+        managing_agency: USFS
+      # ── Hawaii ────────────────────────────────────────────────────────────
+      - name: "Hawaii Volcanoes National Park"
+        state: HI
+        managing_agency: NPS
+      - name: "Haleakala National Park"
+        state: HI
+        managing_agency: NPS
+      # ── Idaho ─────────────────────────────────────────────────────────────
+      - name: "Craters of the Moon Wilderness"
+        state: ID
+        managing_agency: NPS
+      - name: "Frank Church-River of No Return Wilderness"
+        state: ID
+        managing_agency: USFS
+      - name: "Gospel Hump Wilderness"
+        state: ID
+        managing_agency: USFS
+      - name: "Sawtooth Wilderness"
+        state: ID
+        managing_agency: USFS
+      - name: "Selway-Bitterroot Wilderness"
+        state: ID/MT
+        managing_agency: USFS
+      # ── Minnesota ─────────────────────────────────────────────────────────
+      - name: "Boundary Waters Canoe Area Wilderness"
+        state: MN
+        managing_agency: USFS
+      - name: "Voyageurs National Park"
+        state: MN
+        managing_agency: NPS
+      # ── Montana ───────────────────────────────────────────────────────────
+      - name: "Anaconda-Pintler Wilderness"
+        state: MT
+        managing_agency: USFS
+      - name: "Bob Marshall Wilderness"
+        state: MT
+        managing_agency: USFS
+      - name: "Cabinet Mountains Wilderness"
+        state: MT
+        managing_agency: USFS
+      - name: "Gates of the Mountains Wilderness"
+        state: MT
+        managing_agency: USFS
+      - name: "Glacier National Park"
+        state: MT
+        managing_agency: NPS
+      - name: "Mission Mountains Wilderness"
+        state: MT
+        managing_agency: USFS
+      - name: "UL Bend Wilderness"
+        state: MT
+        managing_agency: USFWS
+      # ── New Mexico ────────────────────────────────────────────────────────
+      - name: "Bandelier Wilderness"
+        state: NM
+        managing_agency: NPS
+      - name: "Carlsbad Caverns National Park"
+        state: NM
+        managing_agency: NPS
+      - name: "Pecos Wilderness"
+        state: NM
+        managing_agency: USFS
+      - name: "Sandia Mountain Wilderness"
+        state: NM
+        managing_agency: USFS
+      - name: "Wheeler Peak Wilderness"
+        state: NM
+        managing_agency: USFS
+      - name: "White Mountain Wilderness"
+        state: NM
+        managing_agency: USFS
+      # ── North Dakota ──────────────────────────────────────────────────────
+      - name: "Theodore Roosevelt National Park"
+        state: ND
+        managing_agency: NPS
+      # ── Oklahoma / Arkansas ───────────────────────────────────────────────
+      - name: "Hercules-Glades Wilderness"
+        state: MO
+        managing_agency: USFS
+      # ── Oregon ────────────────────────────────────────────────────────────
+      - name: "Crater Lake National Park"
+        state: OR
+        managing_agency: NPS
+      - name: "Diamond Peak Wilderness"
+        state: OR
+        managing_agency: USFS
+      - name: "Eagle Cap Wilderness"
+        state: OR
+        managing_agency: USFS
+      - name: "Gearhart Mountain Wilderness"
+        state: OR
+        managing_agency: USFS
+      - name: "Kalmiopsis Wilderness"
+        state: OR
+        managing_agency: USFS
+      - name: "Mount Hood Wilderness"
+        state: OR
+        managing_agency: USFS
+      - name: "Mount Jefferson Wilderness"
+        state: OR
+        managing_agency: USFS
+      - name: "Mountain Lakes Wilderness"
+        state: OR
+        managing_agency: USFS
+      - name: "Strawberry Mountain Wilderness"
+        state: OR
+        managing_agency: USFS
+      - name: "Three Sisters Wilderness"
+        state: OR
+        managing_agency: USFS
+      # ── South Dakota ──────────────────────────────────────────────────────
+      - name: "Badlands National Park"
+        state: SD
+        managing_agency: NPS
+      - name: "Wind Cave National Park"
+        state: SD
+        managing_agency: NPS
+      # ── Texas ─────────────────────────────────────────────────────────────
+      - name: "Big Bend National Park"
+        state: TX
+        managing_agency: NPS
+      - name: "Guadalupe Mountains National Park"
+        state: TX
+        managing_agency: NPS
+      # ── Utah ──────────────────────────────────────────────────────────────
+      - name: "Arches National Park"
+        state: UT
+        managing_agency: NPS
+      - name: "Bryce Canyon National Park"
+        state: UT
+        managing_agency: NPS
+      - name: "Canyonlands National Park"
+        state: UT
+        managing_agency: NPS
+      - name: "Capitol Reef National Park"
+        state: UT
+        managing_agency: NPS
+      - name: "Dinosaur National Monument"
+        state: UT/CO
+        managing_agency: NPS
+      - name: "Natural Bridges National Monument"
+        state: UT
+        managing_agency: NPS
+      - name: "Zion National Park"
+        state: UT
+        managing_agency: NPS
+      # ── Virginia ──────────────────────────────────────────────────────────
+      - name: "James River Face Wilderness"
+        state: VA
+        managing_agency: USFS
+      - name: "Shenandoah National Park"
+        state: VA
+        managing_agency: NPS
+      # ── Washington ────────────────────────────────────────────────────────
+      - name: "Alpine Lakes Wilderness"
+        state: WA
+        managing_agency: USFS
+      - name: "Glacier Peak Wilderness"
+        state: WA
+        managing_agency: USFS
+      - name: "Goat Rocks Wilderness"
+        state: WA
+        managing_agency: USFS
+      - name: "Mount Adams Wilderness"
+        state: WA
+        managing_agency: USFS
+      - name: "North Cascades National Park"
+        state: WA
+        managing_agency: NPS
+      - name: "Olympic National Park"
+        state: WA
+        managing_agency: NPS
+      - name: "Pasayten Wilderness"
+        state: WA
+        managing_agency: USFS
+      # ── West Virginia ─────────────────────────────────────────────────────
+      - name: "Dolly Sods Wilderness"
+        state: WV
+        managing_agency: USFS
+      - name: "Otter Creek Wilderness"
+        state: WV
+        managing_agency: USFS
+      # ── Wyoming ───────────────────────────────────────────────────────────
+      - name: "Fitzpatrick Wilderness"
+        state: WY
+        managing_agency: USFS
+      - name: "North Absaroka Wilderness"
+        state: WY
+        managing_agency: USFS
+      - name: "South Absaroka Wilderness"
+        state: WY
+        managing_agency: USFS
+      - name: "Teton Wilderness"
+        state: WY
+        managing_agency: USFS
+      - name: "Washakie Wilderness"
+        state: WY
+        managing_agency: USFS
+      - name: "Yellowstone National Park"
+        state: WY/MT/ID
+        managing_agency: NPS
+      # ── California ────────────────────────────────────────────────────────
+      - name: "Death Valley National Park"
+        state: CA/NV
+        managing_agency: NPS
+      - name: "Desolation Wilderness"
+        state: CA
+        managing_agency: USFS
+      - name: "John Muir Wilderness"
+        state: CA
+        managing_agency: USFS
+      - name: "Joshua Tree National Park"
+        state: CA
+        managing_agency: NPS
+      - name: "Lassen Volcanic National Park"
+        state: CA
+        managing_agency: NPS
+      - name: "Point Reyes National Seashore"
+        state: CA
+        managing_agency: NPS
+      - name: "San Gorgonio Wilderness"
+        state: CA
+        managing_agency: USFS
+      - name: "Sequoia-Kings Canyon National Parks"
+        state: CA
+        managing_agency: NPS
+      - name: "Yosemite National Park"
+        state: CA
+        managing_agency: NPS
+      # ── Arizona ───────────────────────────────────────────────────────────
+      - name: "Grand Canyon National Park"
+        state: AZ
+        managing_agency: NPS
+      - name: "Mazatzal Wilderness"
+        state: AZ
+        managing_agency: USFS
+      - name: "Mount Baldy Wilderness"
+        state: AZ
+        managing_agency: USFS
+      - name: "Pine Mountain Wilderness"
+        state: AZ
+        managing_agency: USFS
+      - name: "Saguaro National Park"
+        state: AZ
+        managing_agency: NPS
+      - name: "Superstition Wilderness"
+        state: AZ
+        managing_agency: USFS
+    notes: >
+      Class I area names sometimes appear with slight variations (e.g., "Guadalupe
+      Mountains NP" vs. "Guadalupe Mountains National Park"). The known_values list
+      can be used to normalize extracted names to the official designation.
+      The lawyer should add any Class I areas relevant to the states covered by
+      the SIP documents being analyzed. This list focuses on areas most commonly
+      appearing in Regional Haze SIPs for central and western states — expand as
+      needed for eastern states.
+
+  - id: pollutants
+    name: "Pollutants"
+    description: >
+      Named air pollutants and their standard abbreviations. In Regional Haze SIPs,
+      pollutants appear in BART analyses, Four-Factor analyses, emission inventories,
+      emission limits, and modeling inputs.
+    extraction_prompt: >
+      Extract all specific air pollutant names or abbreviations mentioned in this
+      text. Use the standard abbreviation where one exists (e.g., "sulfur dioxide"
+      → "SO2"). Do not extract generic references like "air pollutants" or
+      "emissions." Return as a JSON list of strings using standard abbreviations.
+    examples:
+      - "SO2"
+      - "NOx"
+      - "PM10"
+      - "PM2.5"
+      - "VOC"
+    known_values:
+      - abbreviation: SO2
+        full_name: "Sulfur Dioxide"
+        aliases: ["sulfur dioxide", "SO 2"]
+        relevance: >
+          Primary visibility-impairing pollutant in Regional Haze analyses;
+          forms sulfate particles that scatter light. Major BART subject.
+      - abbreviation: NOx
+        full_name: "Nitrogen Oxides"
+        aliases: ["nitrogen oxides", "NO2", "nitrogen dioxide"]
+        relevance: >
+          Forms nitrate particles and contributes to visibility impairment;
+          also a BART subject. Often analyzed alongside SO2.
+      - abbreviation: PM10
+        full_name: "Particulate Matter (≤10 μm)"
+        aliases: ["particulate matter", "PM-10", "coarse particulate"]
+        relevance: >
+          Directly scatters and absorbs light. Subject to BART for certain
+          source categories (e.g., cement kilns, industrial boilers).
+      - abbreviation: PM2.5
+        full_name: "Fine Particulate Matter (≤2.5 μm)"
+        aliases: ["fine particulate", "PM-2.5", "fine PM"]
+        relevance: >
+          Most significant contributor to regional haze; includes sulfate,
+          nitrate, organic carbon, elemental carbon, and crustal material.
+      - abbreviation: VOC
+        full_name: "Volatile Organic Compounds"
+        aliases: ["volatile organic compounds", "organic compounds"]
+        relevance: >
+          Precursor to secondary organic aerosol, which contributes to
+          visibility impairment. Less commonly the primary BART subject.
+      - abbreviation: NH3
+        full_name: "Ammonia"
+        aliases: ["ammonia"]
+        relevance: >
+          Reacts with SO2 and NOx to form ammonium sulfate and ammonium
+          nitrate aerosols, which impair visibility.
+      - abbreviation: CO
+        full_name: "Carbon Monoxide"
+        aliases: ["carbon monoxide"]
+        relevance: >
+          Occasionally addressed in SIP analyses but less directly linked
+          to regional haze than SO2, NOx, and PM.
+      - abbreviation: Hg
+        full_name: "Mercury"
+        aliases: ["mercury"]
+        relevance: >
+          Addressed under MATS (Mercury and Air Toxics Standards), not
+          Regional Haze, but sometimes referenced in facility context.
+    notes: >
+      Normalize all extracted pollutant mentions to the standard abbreviation
+      (e.g., "sulfur dioxide" → "SO2", "nitrogen oxides" → "NOx"). The lawyer
+      should flag any pollutants that appear in their SIP documents but are
+      missing from this list.
+
+  - id: agencies
+    name: "Agencies and Federal Land Managers"
+    description: >
+      Regulatory agencies, Federal Land Managers (FLMs), and other governmental
+      entities involved in the SIP process. FLMs (NPS, USFS, USFWS) are
+      particularly significant because they have formal consultation roles and
+      can submit comments on whether a SIP adequately protects Class I areas.
+    extraction_prompt: >
+      Extract all named government agencies, regulatory bodies, or Federal Land
+      Manager organizations mentioned in this text. Include both full names and
+      abbreviations if both appear. Do not extract generic references like "the
+      agency" or "the state." Return as a JSON list of strings.
+    examples:
+      - "EPA Region 6"
+      - "ADEQ"
+      - "National Park Service"
+      - "U.S. Forest Service"
+    known_values:
+      # ── Federal ───────────────────────────────────────────────────────────
+      - abbreviation: EPA
+        full_name: "U.S. Environmental Protection Agency"
+        aliases: ["Environmental Protection Agency"]
+        role: "Promulgates Regional Haze Rule; reviews and approves/disapproves SIPs"
+      - abbreviation: NPS
+        full_name: "National Park Service"
+        aliases: ["National Park Service"]
+        role: "Federal Land Manager for national parks; formal SIP consultation role"
+      - abbreviation: USFS
+        full_name: "U.S. Forest Service"
+        aliases: ["Forest Service", "U.S. Forest Service"]
+        role: "Federal Land Manager for national forests and wilderness areas"
+      - abbreviation: USFWS
+        full_name: "U.S. Fish and Wildlife Service"
+        aliases: ["Fish and Wildlife Service", "FWS"]
+        role: "Federal Land Manager for national wildlife refuges"
+      - abbreviation: BLM
+        full_name: "Bureau of Land Management"
+        aliases: ["Bureau of Land Management"]
+        role: "Manages some Class I areas; occasional FLM consultation role"
+      # ── EPA Regions ───────────────────────────────────────────────────────
+      - abbreviation: "EPA Region 4"
+        full_name: "EPA Region 4 (Southeast)"
+        states: [AL, FL, GA, KY, MS, NC, SC, TN]
+      - abbreviation: "EPA Region 6"
+        full_name: "EPA Region 6 (South Central)"
+        states: [AR, LA, NM, OK, TX]
+      - abbreviation: "EPA Region 7"
+        full_name: "EPA Region 7 (Central)"
+        states: [IA, KS, MO, NE]
+      - abbreviation: "EPA Region 8"
+        full_name: "EPA Region 8 (Mountain)"
+        states: [CO, MT, ND, SD, UT, WY]
+      - abbreviation: "EPA Region 9"
+        full_name: "EPA Region 9 (Pacific Southwest)"
+        states: [AZ, CA, HI, NV]
+      - abbreviation: "EPA Region 10"
+        full_name: "EPA Region 10 (Pacific Northwest)"
+        states: [AK, ID, OR, WA]
+      # ── State Agencies (add as documents are ingested) ────────────────────
+      - abbreviation: ADEQ
+        full_name: "Arkansas Department of Energy and Environment"
+        state: AR
+        aliases: ["Arkansas DEQ", "Arkansas Department of Energy and Environment"]
+      - abbreviation: LDEQ
+        full_name: "Louisiana Department of Environmental Quality"
+        state: LA
+      - abbreviation: TCEQ
+        full_name: "Texas Commission on Environmental Quality"
+        state: TX
+      - abbreviation: ODEQ
+        full_name: "Oklahoma Department of Environmental Quality"
+        state: OK
+      - abbreviation: NMED
+        full_name: "New Mexico Environment Department"
+        state: NM
+      - abbreviation: CDPHE
+        full_name: "Colorado Department of Public Health and Environment"
+        state: CO
+      - abbreviation: WDEQ
+        full_name: "Wyoming Department of Environmental Quality"
+        state: WY
+      - abbreviation: MDEQ
+        full_name: "Montana Department of Environmental Quality"
+        state: MT
+      - abbreviation: IDEQ
+        full_name: "Idaho Department of Environmental Quality"
+        state: ID
+      - abbreviation: OEPA
+        full_name: "Ohio Environmental Protection Agency"
+        state: OH
+      - abbreviation: IDEM
+        full_name: "Indiana Department of Environmental Management"
+        state: IN
+      - abbreviation: MDNR
+        full_name: "Missouri Department of Natural Resources"
+        state: MO
+      - abbreviation: HDOH
+        full_name: "Hawaii Department of Health"
+        state: HI
+        aliases: ["Hawaii DOH", "State of Hawaii Department of Health"]
+    notes: >
+      Expand the state agencies list as new state SIPs are ingested. The lawyer
+      should confirm the correct full names — state agency names sometimes change
+      after reorganization (e.g., ADEQ became "Arkansas Department of Energy and
+      Environment" in 2019 after merging with the energy office).
+
+  - id: source_categories
+    name: "Source Categories"
+    description: >
+      Industry types or equipment categories used to group emission sources in
+      BART applicability determinations and emission inventories. BART applies
+      to 26 specifically listed source categories under 40 CFR 51.301.
+    extraction_prompt: >
+      Extract all named industrial source categories or equipment types mentioned
+      in this text (e.g., "electric generating units," "industrial boilers,"
+      "cement kilns"). Do not extract the names of specific facilities — only the
+      category type. Return as a JSON list of strings.
+    examples:
+      - "electric generating units (EGUs)"
+      - "industrial boilers"
+      - "cement kilns"
+      - "glass furnaces"
+      - "kraft pulp mills"
+    known_values:
+      # These are drawn from the 26 BART-subject source categories at 40 CFR 51.301
+      - "electric generating units (EGUs)"
+      - "industrial boilers"
+      - "cement kilns"
+      - "glass furnaces"
+      - "kraft pulp mills"
+      - "petroleum refineries"
+      - "lime kilns"
+      - "iron and steel plants"
+      - "aluminum smelters"
+      - "copper smelters"
+      - "zinc smelters"
+      - "lead smelters"
+      - "elemental phosphorus plants"
+      - "phosphate rock processing plants"
+      - "coke oven batteries"
+      - "taconite ore processing plants"
+      - "sulfur recovery plants"
+      - "carbon black plants"
+      - "primary aluminum reduction plants"
+      - "charcoal production facilities"
+    notes: >
+      Source categories matter for BART applicability screening — a source is
+      BART-subject only if it falls within one of the 26 listed categories,
+      has potential emissions above thresholds (250 tpy for SO2/NOx/PM),
+      and was in existence before August 7, 1977. The lawyer should confirm
+      which categories appear in the documents being analyzed.
+
+  - id: locations
+    name: "Geographic Locations"
+    description: >
+      States, counties, cities, and other geographic references identifying where
+      sources are located or where impacts are felt. Distinct from Class I areas
+      (which are tracked separately). Useful for filtering queries by geography.
+    extraction_prompt: >
+      Extract all named geographic locations — states, counties, cities, townships,
+      or other place names — mentioned in this text in connection with a facility
+      location or source-receptor relationship. Do not extract Class I area names
+      (those are tracked separately). Return as a JSON list of strings.
+    examples:
+      - "Arkansas"
+      - "Sebastian County, Arkansas"
+      - "Shreveport, Louisiana"
+      - "Muskogee, Oklahoma"
+      - "Oahu, Hawaii"
+    notes: >
+      Location extraction is most useful for filtering queries geographically
+      ("what facilities in Louisiana?") and for source-receptor attribution
+      ("which states' emissions affect Mesa Verde?"). This is an open-ended
+      entity type — no known_values list.
+
+  - id: air_quality_regions
+    name: "Air Quality Control Regions and Study Areas"
+    description: >
+      Named multi-state airsheds, Regional Planning Organization (RPO) study
+      areas, and Air Quality Control Regions (AQCRs) referenced in modeling
+      and regional analysis sections of SIP documents.
+    extraction_prompt: >
+      Extract all named air quality control regions, RPO study areas, or named
+      airsheds mentioned in this text. Examples include "Central States Air
+      Quality Study" or "Western Regional Air Partnership." Return as a JSON
+      list of strings.
+    examples:
+      - "Central States Air Quality Study (CENRAP)"
+      - "Western Regional Air Partnership (WRAP)"
+      - "Visibility Improvement State and Tribal Association of the Southeast (VISTAS)"
+      - "Mid-Atlantic/Northeast Visibility Union (MANE-VU)"
+    known_values:
+      - abbreviation: CENRAP
+        full_name: "Central States Air Quality Study"
+        states: [AR, IA, KS, LA, MN, MO, NE, ND, OK, SD, TX, WI]
+      - abbreviation: WRAP
+        full_name: "Western Regional Air Partnership"
+        states: [AK, AZ, CA, CO, HI, ID, MT, NV, NM, OR, SD, UT, WA, WY]
+      - abbreviation: VISTAS
+        full_name: "Visibility Improvement State and Tribal Association of the Southeast"
+        states: [AL, FL, GA, KY, MS, NC, SC, TN, VA, WV]
+      - abbreviation: MANE-VU
+        full_name: "Mid-Atlantic/Northeast Visibility Union"
+        states: [CT, DC, DE, ME, MD, MA, NH, NJ, NY, PA, RI, VT]
+      - abbreviation: LADCO
+        full_name: "Lake Michigan Air Directors Consortium"
+        states: [IL, IN, MI, MN, OH, WI]
+    notes: >
+      RPO membership determines which modeling datasets and guidance a state
+      relied on. This affects how to interpret regional visibility modeling
+      results in the SIP. The lawyer should confirm which RPO(s) apply to
+      the states in the documents being analyzed.
+
+  - id: regulatory_programs
+    name: "Regulatory Programs and Analyses"
+    description: >
+      Named regulatory programs, analyses, or statutory requirements referenced
+      in SIP documents. Distinct from the glossary (which defines terms) — this
+      entity type tracks which programs are explicitly invoked for a facility or
+      Class I area, enabling queries like "which facilities underwent BART review?"
+    extraction_prompt: >
+      Extract all named regulatory programs, analyses, or statutory requirements
+      explicitly applied to a facility or Class I area in this text (e.g., "BART
+      determination," "Four-Factor Analysis," "Reasonable Progress analysis").
+      Do not extract generic mentions — only cases where the program is being
+      applied or discussed in the context of a specific source or area.
+      Return as a JSON list of strings.
+    examples:
+      - "BART determination"
+      - "Four-Factor Analysis"
+      - "Reasonable Progress analysis"
+      - "Long-Term Strategy"
+      - "Best Available Control Technology (BACT)"
+    known_values:
+      - "BART determination"
+      - "BART exemption"
+      - "BART alternative"
+      - "Four-Factor Analysis"
+      - "Reasonable Progress analysis"
+      - "Reasonable Progress Goal (RPG)"
+      - "Long-Term Strategy (LTS)"
+      - "Uniform Rate of Progress (URP)"
+      - "Air Quality Related Values (AQRV) assessment"
+      - "Natural Conditions analysis"
+      - "Source Apportionment"
+      - "Visibility Modeling"
+      - "CALPUFF modeling"
+      - "IMPROVE monitoring"
+    notes: >
+      Tracking which analyses were conducted for which facilities is central to
+      the lawyer's work — a common question is "did the state actually perform
+      a BART analysis for this facility, and did they cover all required factors?"
+      This entity type enables direct answers to that question from the entity
+      index without needing to retrieve and read chunks.

@@ -157,6 +157,25 @@ class AgentService:
             ), 0
         elif name == "get_document_sections":
             return self._tool_get_document_sections(arguments["document_id"]), 0
+        elif name == "list_entities":
+            # Resolve scope: explicit tool args > request-level defaults.
+            # document_id beats bundle_id (more specific scope).
+            tool_document_id = arguments.get("document_id")
+            tool_bundle_id = arguments.get("bundle_id")
+            if tool_document_id:
+                resolved_document_id = tool_document_id
+                resolved_bundle_id = None
+            elif tool_bundle_id:
+                resolved_document_id = None
+                resolved_bundle_id = tool_bundle_id
+            else:
+                resolved_document_id = request_document_id
+                resolved_bundle_id = request_bundle_id
+            return self._tool_list_entities(
+                entity_type=arguments.get("entity_type"),
+                document_id=resolved_document_id,
+                bundle_id=resolved_bundle_id,
+            ), 0
         elif name == "finish_research":
             # finish_research is intercepted by the caller before reaching here.
             # This branch is a safety net in case it's passed through unexpectedly.
@@ -165,7 +184,8 @@ class AgentService:
             logger.warning("AgentService: unknown tool %r called", name)
             return (
                 f"Error: Unknown tool '{name}'. "
-                "Available tools: query_documents, get_document_sections, finish_research.",
+                "Available tools: query_documents, list_entities, "
+                "get_document_sections, finish_research.",
                 0,
             )
 
@@ -340,6 +360,69 @@ class AgentService:
 
         return "\n".join(lines)
 
+    def _tool_list_entities(
+        self,
+        entity_type: str | None = None,
+        document_id: str | None = None,
+        bundle_id: str | None = None,
+    ) -> str:
+        """
+        Return a formatted list of named entities from the pre-built entity index.
+
+        Reads the document registry directly — no LLM call, no vector search.
+        Results are grouped by entity_type and sorted by mention count so the
+        most prominent entities appear first within each category.
+
+        Args:
+            entity_type: Optional filter to a single entity type (e.g. "facilities").
+            document_id: Optional document scope.
+            bundle_id:   Optional bundle scope.
+
+        Returns:
+            Human-readable entity list, or a not-found / not-extracted notice.
+        """
+        entries = self._vector_store.list_entities(
+            document_id=document_id,
+            bundle_id=bundle_id,
+            entity_type=entity_type,
+        )
+
+        if not entries:
+            scope_parts = []
+            if document_id:
+                scope_parts.append(f"document {document_id}")
+            elif bundle_id:
+                scope_parts.append(f"bundle {bundle_id}")
+            scope_desc = f" in {scope_parts[0]}" if scope_parts else ""
+            type_desc = f" of type '{entity_type}'" if entity_type else ""
+            return (
+                f"No entities{type_desc} found{scope_desc}. "
+                "Entity extraction may not have run for this document, or the "
+                "document was ingested before entity extraction was enabled. "
+                "Use query_documents to search for entities by name instead."
+            )
+
+        # Group entries by entity_type for readable output
+        type_header = f" (type: {entity_type})" if entity_type else ""
+        lines = [f"Named entities{type_header}:\n"]
+
+        current_type: str | None = None
+        for entry in entries:
+            if not entity_type and entry.entity_type != current_type:
+                current_type = entry.entity_type
+                lines.append(f"\n**{current_type}:**")
+            # Show up to 5 page refs to keep the output concise
+            pages_shown = entry.pages[:5]
+            pages_str = ", ".join(pages_shown)
+            if len(entry.pages) > 5:
+                pages_str += f" (+{len(entry.pages) - 5} more)"
+            lines.append(
+                f"  • {entry.name} "
+                f"(mentioned {entry.mention_count}×, pages: {pages_str})"
+            )
+
+        return "\n".join(lines)
+
     # ── Shared helpers ─────────────────────────────────────────────────────────
 
     def _process_tool_calls(
@@ -452,6 +535,10 @@ class AgentService:
             section_count = max(0, result_str.count("\n|") - 2)
             noun = "section" if section_count == 1 else "sections"
             return f"Found {section_count} {noun}"
+        elif tool_name == "list_entities":
+            entity_count = result_str.count("  • ")
+            noun = "entity" if entity_count == 1 else "entities"
+            return f"Found {entity_count} {noun}"
         return "Done"
 
     def _format_query_log(self) -> str:
@@ -597,31 +684,23 @@ class AgentService:
             )
 
             if not result.tool_calls:
-                # Haiku returned a final answer without calling any tools.
-                # Upgrade to Sonnet for the final answer — Haiku acts as the routing
-                # tier only; citation-quality output must always come from the heavy model.
-                logger.info(
-                    "AgentService.query: no tool calls on turn %d — forwarding to Sonnet for synthesis",
-                    _turn,
-                )
-                final_result = self._llm_client.chat(
-                    messages=messages,
-                    tools=TOOL_DEFINITIONS,
-                    tool_choice="none",
-                    model_tier="heavy",
-                )
-                self._total_usage += final_result.usage
-                answer = final_result.content or ""
+                # Haiku returned a final text answer without calling any more tools.
+                # Use that answer directly. Attempting to forward to Sonnet here breaks
+                # whenever turns_used > 0: the message history ends with a 'tool' role
+                # entry, and Sonnet (prompted to call finish_research before answering)
+                # cannot comply because tool_choice=none blocks tool calls — returning
+                # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
+                answer = result.content or ""
                 used_sources = _parse_cited_excerpts(answer, self._all_sources)
                 logger.info(
-                    "AgentService.query: direct-answer path — %d/%d sources cited",
-                    len(used_sources), len(self._all_sources),
+                    "AgentService.query: no tool calls on turn %d — direct answer, %d/%d sources cited",
+                    _turn, len(used_sources), len(self._all_sources),
                 )
                 return AgentResponse(
                     answer=answer,
                     sources=used_sources,
                     tool_calls=tool_call_log,
-                    model=self._llm_client.get_model_name("heavy"),
+                    model=self._llm_client.get_model_name("light"),
                     query=request.query,
                     document_id=request.document_id,
                     bundle_id=request.bundle_id,
@@ -783,13 +862,17 @@ class AgentService:
             )
 
             if not result.tool_calls:
-                # Haiku returned a final answer without calling any tools.
-                # Upgrade to Sonnet for citation-quality synthesis — same path as finish_research.
+                # Haiku returned a final text answer without calling any more tools.
+                # Use that answer directly. Attempting to forward to Sonnet here breaks
+                # whenever turns_used > 0: the message history ends with a 'tool' role
+                # entry, and Sonnet (prompted to call finish_research before answering)
+                # cannot comply because tool_choice=none blocks tool calls — returning
+                # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
                 logger.info(
-                    "AgentService.stream_query: no tool calls on turn %d — forwarding to Sonnet",
+                    "AgentService.stream_query: no tool calls on turn %d — direct answer",
                     _turn,
                 )
-                yield from self._sse_stream_final_answer(messages)
+                yield from self._sse_final_answer(result.content or "")
                 return
 
             # finish_research signals Claude is done gathering evidence.

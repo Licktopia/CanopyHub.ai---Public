@@ -92,6 +92,16 @@ class Settings(BaseSettings):
     # answer. Raise this for complex multi-facility or multi-document queries.
     agent_max_turns: int = 5
 
+    # ── Entity Extraction ─────────────────────────────────────────────────────
+    # Set ENTITY_EXTRACTION_ENABLED=false to skip entity extraction during
+    # ingestion (useful when iterating on chunking or embeddings without
+    # spending API credits on entity extraction every run).
+    entity_extraction_enabled: bool = True
+    # How many chunks to process per progress-bar update during entity
+    # extraction. This is a UI reporting throttle — extraction always runs
+    # on every chunk; this only controls how often the progress callback fires.
+    entity_extraction_batch_size: int = 10
+
     # ── Cost tracking ─────────────────────────────────────────────────────────
     # SHOW_COST=true prints a one-line cost summary to the server log after
     # every LLM call (model, token breakdown, cache hit/write counts, USD cost).

@@ -48,9 +48,10 @@ class IngestionJobStatus(str, Enum):
     QUEUED              = "queued"
     PARSING             = "parsing"
     CHUNKING            = "chunking"
-    EXTRACTING_FIGURES  = "extracting_figures"
-    EXTRACTING_TABLES   = "extracting_tables"
-    EMBEDDING           = "embedding"
+    EXTRACTING_FIGURES   = "extracting_figures"
+    EXTRACTING_TABLES    = "extracting_tables"
+    EXTRACTING_ENTITIES  = "extracting_entities"
+    EMBEDDING            = "embedding"
     STORING             = "storing"
     COMPLETE            = "complete"
     ERROR               = "error"
@@ -153,6 +154,13 @@ class ChunkMetadata(BaseModel):
     # Figure metadata — carried through from ParsedBlock when relevant
     has_figure: bool = False
     figure_caption: str | None = None
+
+    # Entity mentions extracted at ingestion time (see EntityExtractor).
+    # Keys are entity_type ids from entity_taxonomy.yaml (e.g. "facilities").
+    # Values are the extracted entity names found in this chunk's text.
+    # None when entity extraction was not run during ingestion.
+    # Serialised as a JSON string in ChromaDB metadata.
+    entity_mentions: dict[str, list[str]] | None = None
 
 
 class DocumentChunk(BaseModel):
@@ -379,3 +387,70 @@ class AssignDocumentRequest(BaseModel):
     role: str | None = None
     # Longer description for supporting documents (injected into system prompt).
     description: str | None = None
+
+
+# ── Entity Extraction Schemas ─────────────────────────────────────────────────
+
+class EntityMention(BaseModel):
+    """
+    A single named entity extracted from one chunk.
+
+    Produced by EntityExtractor for each entity found in a chunk's text.
+    Aggregated across all chunks to build the DocumentEntityIndex.
+    """
+    name: str
+    """The entity name exactly as extracted from the text."""
+
+    entity_type: str
+    """Matches an id from entity_taxonomy.yaml (e.g. 'facilities', 'class_i_areas')."""
+
+    normalized_name: str | None = None
+    """Canonical name from the taxonomy's known_values list, if a match was found.
+    None for open-ended types (facilities, locations) or unrecognised values."""
+
+
+class ChunkEntityMentions(BaseModel):
+    """
+    All entities extracted from a single chunk.
+
+    Intermediate output of EntityExtractor — one per chunk, collected and
+    then aggregated into a DocumentEntityIndex.
+    """
+    chunk_id: str
+    document_id: str
+    page_numbers: list[int]
+    doc_page_numbers: list[str] | None = None
+    mentions: list[EntityMention]
+
+
+class EntityIndexEntry(BaseModel):
+    """
+    An aggregated entity record across an entire document (or merged bundle).
+
+    One entry per unique (entity_type, display_name) pair. The display_name is
+    the normalized_name when available, otherwise the raw extracted name.
+    """
+    name: str
+    """Display name — normalized_name if available, otherwise raw extracted name."""
+
+    entity_type: str
+    mention_count: int
+    """Total number of chunks in which this entity was found."""
+
+    pages: list[str]
+    """Sorted unique doc_page_numbers where this entity appears.
+    Falls back to PDF page numbers (as strings) when doc_page_numbers are unavailable."""
+
+
+class DocumentEntityIndex(BaseModel):
+    """
+    The complete entity index for one document.
+
+    Built at ingestion time by EntityExtractor and stored in the document registry
+    alongside chunk metadata. Queried directly by the list_entities agent tool —
+    no vector search required.
+    """
+    document_id: str
+    entities: list[EntityIndexEntry]
+    extracted_at: str
+    """ISO 8601 timestamp. Detect stale indexes when a document is re-ingested."""

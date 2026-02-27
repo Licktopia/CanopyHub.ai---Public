@@ -86,7 +86,7 @@ entity_types:
   - id: class_i_areas
     name: "Class I Areas"
     description: >
-      Federally designated national parks, wilderness areas, and national wildlife
+      156 Federally designated national parks, wilderness areas, and national wildlife
       refuges given special visibility protection under the Clean Air Act. These
       are the receptor areas that Regional Haze SIPs are designed to protect.
       Class I areas appear in visibility modeling results, RPG tables, FLM
@@ -105,6 +105,23 @@ entity_types:
       - "Mesa Verde National Park"
       - "Rocky Mountain National Park"
     known_values:
+      # ── Alabama ───────────────────────────────────────────────────────────
+      - name: "Sipsey Wilderness Area"
+        state: AL
+        managing_agency: USFS
+      # ── Alaska ───────────────────────────────────────────────────────────
+      - name: "Bering Sea Wilderness Area"
+        state: AK
+        managing_agency: USFWS
+      - name: "Denali National Park"
+        state: AK
+        managing_agency: NPS
+      - name: "Simeonof Wilderness Area"
+        state: AK
+        managing_agency: USFWS
+      - name: "Tuxedni Wilderness Area"
+        state: AK
+        managing_agency: USFWS
       # ── Arkansas ──────────────────────────────────────────────────────────
       - name: "Caney Creek Wilderness"
         state: AR
@@ -116,34 +133,37 @@ entity_types:
       - name: "Black Canyon of the Gunnison National Park"
         state: CO
         managing_agency: NPS
-      - name: "Bridger Wilderness"
-        state: WY
-        managing_agency: USFS
-      - name: "Eagles Nest Wilderness"
+      - name: "Eagles Nest Wilderness Area"
         state: CO
         managing_agency: USFS
-      - name: "Flat Tops Wilderness"
+      - name: "Flat Tops Wilderness Area"
         state: CO
         managing_agency: USFS
       - name: "Great Sand Dunes National Park"
         state: CO
         managing_agency: NPS
-      - name: "Maroon Bells-Snowmass Wilderness"
+      - name: "Maroon Bells-Snowmass Wilderness Area"
+        state: CO
+        managing_agency: USFS
+      - name: "La Garita Wilderness Area"
         state: CO
         managing_agency: USFS
       - name: "Mesa Verde National Park"
         state: CO
         managing_agency: NPS
-      - name: "Mount Zirkel Wilderness"
+      - name: "Mount Zirkel Wilderness Area"
         state: CO
         managing_agency: USFS
-      - name: "Rawah Wilderness"
+      - name: "Rawah Wilderness Area"
         state: CO
         managing_agency: USFS
       - name: "Rocky Mountain National Park"
         state: CO
         managing_agency: NPS
-      - name: "West Elk Wilderness"
+      - name: "West Elk Wilderness Area"
+        state: CO
+        managing_agency: USFS
+      - name: "Weminuche Wilderness Area"
         state: CO
         managing_agency: USFS
       # ── Hawaii ────────────────────────────────────────────────────────────
@@ -154,108 +174,215 @@ entity_types:
         state: HI
         managing_agency: NPS
       # ── Idaho ─────────────────────────────────────────────────────────────
-      - name: "Craters of the Moon Wilderness"
+      - name: "Craters of the Moon Wilderness Area"
         state: ID
         managing_agency: NPS
-      - name: "Frank Church-River of No Return Wilderness"
-        state: ID
-        managing_agency: USFS
-      - name: "Gospel Hump Wilderness"
-        state: ID
-        managing_agency: USFS
       - name: "Sawtooth Wilderness"
         state: ID
         managing_agency: USFS
       - name: "Selway-Bitterroot Wilderness"
         state: ID/MT
         managing_agency: USFS
+      - name: "Hells Canyon Wilderness Area"
+        state: ID/OR
+        managing_agency: USFS
+      - name: "Yellowstone National Park"
+        state: ID/MT/WY
+        managing_agency: USFS
+      # ── Kentucky ──────────────────────────────────────────────────────────
+      - name: "Mammoth Cave National Park"
+        state: KY
+        managing_agency: NPS
+      # ── Louisiana ─────────────────────────────────────────────────────────
+      - name: "Breton Wilderness Area"
+        state: LA
+        managing_agency: USFWS
+      # ── Maine ─────────────────────────────────────────────────────────────
+      - name: "Acadia National Park"
+        state: ME
+        managing_agency: NPS
+      - name: "Roosevelt Campobello International Park"
+        state: ME
+        managing_agency: Chairman, RCIP Commission
+      - name: "Moosehorn Wilderness Area"
+        state: ME
+        managing_agency: USFWS
+      # ── Michigan ──────────────────────────────────────────────────────────
+      - name: "Isle Royale National Park"
+        state: MI
+        managing_agency: NPS
+      - name: "Seney Wilderness Area"
+        state: MI
+        managing_agency: USFWS
       # ── Minnesota ─────────────────────────────────────────────────────────
-      - name: "Boundary Waters Canoe Area Wilderness"
+      - name: "Boundary Waters Canoe Area Wilderness Area"
         state: MN
         managing_agency: USFS
       - name: "Voyageurs National Park"
         state: MN
         managing_agency: NPS
+      # ── Missouri ──────────────────────────────────────────────────────────
+      - name: "Mingo Wilderness Area"
+        state: MO
+        managing_agency: USFWS
+      - name: "Hercules-Glades Wilderness Area"
+        state: MO
+        managing_agency: USFS
       # ── Montana ───────────────────────────────────────────────────────────
-      - name: "Anaconda-Pintler Wilderness"
+      - name: "Anaconda-Pintlar Wilderness Area"
         state: MT
         managing_agency: USFS
-      - name: "Bob Marshall Wilderness"
+      - name: "Bob Marshall Wilderness Area"
         state: MT
         managing_agency: USFS
-      - name: "Cabinet Mountains Wilderness"
+      - name: "Cabinet Mountains Wilderness Area"
         state: MT
         managing_agency: USFS
-      - name: "Gates of the Mountains Wilderness"
+      - name: "Gates of the Mountains Wilderness Area"
         state: MT
         managing_agency: USFS
       - name: "Glacier National Park"
         state: MT
         managing_agency: NPS
+      - name: "Medicine Lake Wilderness Area"
+        state: MT
+        managing_agency: USFWS
       - name: "Mission Mountains Wilderness"
         state: MT
         managing_agency: USFS
-      - name: "UL Bend Wilderness"
+      - name: "Red Rock Lakes Wilderness Area"
+        state: MT
+        managing_agency: USFWS
+      - name: "Scapegoat Wilderness Area"
+        state: MT
+        managing_agency: USFS
+      - name: "UL Bend Wilderness Area"
         state: MT
         managing_agency: USFWS
       # ── New Mexico ────────────────────────────────────────────────────────
-      - name: "Bandelier Wilderness"
+      - name: "Bandelier Wilderness Area"
         state: NM
         managing_agency: NPS
       - name: "Carlsbad Caverns National Park"
         state: NM
         managing_agency: NPS
-      - name: "Pecos Wilderness"
+      - name: "Pecos Wilderness Area"
         state: NM
         managing_agency: USFS
-      - name: "Sandia Mountain Wilderness"
+      - name: "Wheeler Peak Wilderness Area"
         state: NM
         managing_agency: USFS
-      - name: "Wheeler Peak Wilderness"
+      - name: "White Mountain Wilderness Area"
         state: NM
         managing_agency: USFS
-      - name: "White Mountain Wilderness"
+      - name: "Bosque del Apache Wilderness Area"
         state: NM
+        managing_agency: USFWS
+      - name: "Gila Wilderness Area"
+        state: NM
+        managing_agency: USFS
+      - name: "Salt Creek Wilderness Area"
+        state: NM
+        managing_agency: USFWS
+      - name: "San Pedro Parks Wilderness Area"
+        state: NM
+        managing_agency: USFS
+      # ── New Hampshire ─────────────────────────────────────────────────────
+      - name: "Great Gulf Wilderness Area"
+        state: NH
+        managing_agency: USFS
+      - name: "Presidential Range-Dry River Wilderness Area"
+        state: NH
+        managing_agency: USFS
+      # ── New Jersey ────────────────────────────────────────────────────────
+      - name: "Brigantine Wilderness Area"
+        state: NJ
+        managing_agency: USFWS
+      # ── North Carolina ────────────────────────────────────────────────────
+      - name: "Linville Gorge Wilderness Area"
+        state: NC
+        managing_agency: USFS
+      - name: "Shining Rock Wilderness Area"
+        state: NC
+        managing_agency: USFS
+      - name: "Swanquarter Wilderness Area"
+        state: NC
+        managing_agency: USFWS
+      - name: "Great Smoky Mountains National Park"
+        state: NC/TN
+        managing_agency: NPS
+      - name: "Joyce Kilmer-Slickrock Wilderness Area"
+        state: NC/TN
         managing_agency: USFS
       # ── North Dakota ──────────────────────────────────────────────────────
       - name: "Theodore Roosevelt National Park"
         state: ND
         managing_agency: NPS
+      - name: "Lostwood Wilderness"
+        state: ND
+        managing_agency: USFWS
       # ── Oklahoma / Arkansas ───────────────────────────────────────────────
-      - name: "Hercules-Glades Wilderness"
-        state: MO
-        managing_agency: USFS
+      - name: "Wichita Mountains Wilderness"
+        state: OK
+        managing_agency: USFWS
       # ── Oregon ────────────────────────────────────────────────────────────
       - name: "Crater Lake National Park"
         state: OR
         managing_agency: NPS
-      - name: "Diamond Peak Wilderness"
+      - name: "Diamond Peak Wilderness Area"
         state: OR
         managing_agency: USFS
-      - name: "Eagle Cap Wilderness"
+      - name: "Eagle Cap Wilderness Area"
         state: OR
         managing_agency: USFS
-      - name: "Gearhart Mountain Wilderness"
+      - name: "Gearhart Mountain Wilderness Area"
         state: OR
         managing_agency: USFS
-      - name: "Kalmiopsis Wilderness"
+      - name: "Kalmiopsis Wilderness Area"
         state: OR
         managing_agency: USFS
-      - name: "Mount Hood Wilderness"
+      - name: "Mount Hood Wilderness Area"
         state: OR
         managing_agency: USFS
-      - name: "Mount Jefferson Wilderness"
+      - name: "Mount Jefferson Wilderness Area"
         state: OR
         managing_agency: USFS
-      - name: "Mountain Lakes Wilderness"
+      - name: "Mount Washington Wilderness Area"
         state: OR
         managing_agency: USFS
-      - name: "Strawberry Mountain Wilderness"
+      - name: "Mountain Lakes Wilderness Area"
         state: OR
         managing_agency: USFS
-      - name: "Three Sisters Wilderness"
+      - name: "Strawberry Mountain Wilderness Area"
         state: OR
         managing_agency: USFS
+      - name: "Three Sisters Wilderness Area"
+        state: OR
+        managing_agency: USFS
+      # ── Florida ───────────────────────────────────────────────────────────
+      - name: "Chassahowitzka Wilderness Area"
+        state: FL
+        managing_agency: USFWS
+      - name: "Everglades National Park"
+        state: FL
+        managing_agency: NPS
+      - name: "St. Marks Wilderness Area"
+        state: FL
+        managing_agency: USFWS
+      # ── Georgia ───────────────────────────────────────────────────────────
+      - name: "Cohotta Wilderness Area"
+        state: GA
+        managing_agency: USFS
+      - name: "Okefenokee Wilderness Area"
+        state: GA
+        managing_agency: USFWS
+      - name: "Wolf Island Wilderness Area"
+        state: GA
+        managing_agency: USFWS
+      # ── South Carolina ────────────────────────────────────────────────────
+      - name: "Cape Romain Wilderness"
+        state: SC
+        managing_agency: USFWS
       # ── South Dakota ──────────────────────────────────────────────────────
       - name: "Badlands National Park"
         state: SD
@@ -283,78 +410,80 @@ entity_types:
       - name: "Capitol Reef National Park"
         state: UT
         managing_agency: NPS
-      - name: "Dinosaur National Monument"
-        state: UT/CO
-        managing_agency: NPS
-      - name: "Natural Bridges National Monument"
-        state: UT
-        managing_agency: NPS
       - name: "Zion National Park"
         state: UT
         managing_agency: NPS
+      # ── Vermont ───────────────────────────────────────────────────────────
+      - name: "Lye Brook Wilderness"
+        state: VT
+        managing_agency: USFS
+      # ── Virgin Islands ────────────────────────────────────────────────────
+      - name: "Virgin Islands National Park"
+        state: VI
+        managing_agency: NPS
       # ── Virginia ──────────────────────────────────────────────────────────
-      - name: "James River Face Wilderness"
+      - name: "James River Face Wilderness Area"
         state: VA
         managing_agency: USFS
       - name: "Shenandoah National Park"
         state: VA
         managing_agency: NPS
       # ── Washington ────────────────────────────────────────────────────────
-      - name: "Alpine Lakes Wilderness"
+      - name: "Alpine Lakes Wilderness Area"
         state: WA
         managing_agency: USFS
-      - name: "Glacier Peak Wilderness"
+      - name: "Glacier Peak Wilderness Area"
         state: WA
         managing_agency: USFS
-      - name: "Goat Rocks Wilderness"
+      - name: "Goat Rocks Wilderness Area"
         state: WA
         managing_agency: USFS
-      - name: "Mount Adams Wilderness"
+      - name: "Mount Adams Wilderness Area"
         state: WA
         managing_agency: USFS
+      - name: "Mount Rainer National Park"
+        state: WA
+        managing_agency: NPS
       - name: "North Cascades National Park"
         state: WA
         managing_agency: NPS
       - name: "Olympic National Park"
         state: WA
         managing_agency: NPS
-      - name: "Pasayten Wilderness"
+      - name: "Pasayten Wilderness Area"
         state: WA
         managing_agency: USFS
       # ── West Virginia ─────────────────────────────────────────────────────
-      - name: "Dolly Sods Wilderness"
+      - name: "Dolly Sods Wilderness Area"
         state: WV
         managing_agency: USFS
-      - name: "Otter Creek Wilderness"
+      - name: "Otter Creek Wilderness Area"
         state: WV
         managing_agency: USFS
       # ── Wyoming ───────────────────────────────────────────────────────────
-      - name: "Fitzpatrick Wilderness"
+      - name: "Fitzpatrick Wilderness Area"
         state: WY
         managing_agency: USFS
-      - name: "North Absaroka Wilderness"
+      - name: "Grand Teton National Park"
         state: WY
-        managing_agency: USFS
-      - name: "South Absaroka Wilderness"
-        state: WY
-        managing_agency: USFS
-      - name: "Teton Wilderness"
-        state: WY
-        managing_agency: USFS
-      - name: "Washakie Wilderness"
-        state: WY
-        managing_agency: USFS
-      - name: "Yellowstone National Park"
-        state: WY/MT/ID
         managing_agency: NPS
+      - name: "North Absaroka Wilderness Area"
+        state: WY
+        managing_agency: USFS
+      - name: "Teton Wilderness Area"
+        state: WY
+        managing_agency: USFS
+      - name: "Washakie Wilderness Area"
+        state: WY
+        managing_agency: USFS
+      - name: "Bridger Wilderness Area"
+        state: WY
+        managing_agency: USFS
       # ── California ────────────────────────────────────────────────────────
-      - name: "Death Valley National Park"
-        state: CA/NV
-        managing_agency: NPS
-      - name: "Desolation Wilderness"
+      - name: "Desolation Wilderness Area"
         state: CA
         managing_agency: USFS
-      - name: "John Muir Wilderness"
+      - name: "John Muir Wilderness Area"
         state: CA
         managing_agency: USFS
       - name: "Joshua Tree National Park"
@@ -363,35 +492,116 @@ entity_types:
       - name: "Lassen Volcanic National Park"
         state: CA
         managing_agency: NPS
+      - name: "Kings Canyon National Park"
+        state: CA
+        managing_agency: NPS
+      - name: "Pinnacles Wilderness Area"
+        state: CA
+        managing_agency: NPS
+      - name: "Redwood National Park"
+        state: CA
+        managing_agency: NPS
       - name: "Point Reyes National Seashore"
         state: CA
         managing_agency: NPS
       - name: "San Gorgonio Wilderness"
         state: CA
         managing_agency: USFS
-      - name: "Sequoia-Kings Canyon National Parks"
+      - name: "Sequoia National Parks"
         state: CA
         managing_agency: NPS
       - name: "Yosemite National Park"
         state: CA
         managing_agency: NPS
+      - name: "Agua Tibia Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Caribou Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Cucamonga Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Dome Land Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Emigrant Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Hoover Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Kaiser Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Lava Beds Wilderness Area"
+        state: CA
+        managing_agency: NPS
+      - name: "Marble Mountain Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Minarets Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Mokelumme Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "San Gabriel Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "San Jacinto Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "San Rafael Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "South Warner Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Thousand Lakes Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Ventana Wilderness Area"
+        state: CA
+        managing_agency: USFS
+      - name: "Yolla-Bolly-Middle-Eel Wilderness Area"
+        state: CA
+        managing_agency: USFS
       # ── Arizona ───────────────────────────────────────────────────────────
+      - name: "Chiricahua National Monument Wilderness Area"
+        state: AZ
+        managing_agency: NPS
+      - name: "Chiricahua Wilderness Area"
+        state: AZ
+        managing_agency: USFS
+      - name: "Galiuro Wilderness Area"
+        state: AZ
+        managing_agency: USFS
       - name: "Grand Canyon National Park"
         state: AZ
         managing_agency: NPS
-      - name: "Mazatzal Wilderness"
+      - name: "Mazatzal Wilderness Area"
         state: AZ
         managing_agency: USFS
-      - name: "Mount Baldy Wilderness"
+      - name: "Mount Baldy Wilderness Area"
         state: AZ
         managing_agency: USFS
-      - name: "Pine Mountain Wilderness"
-        state: AZ
-        managing_agency: USFS
-      - name: "Saguaro National Park"
+      - name: "Petrified Forest National Park"
         state: AZ
         managing_agency: NPS
-      - name: "Superstition Wilderness"
+      - name: "Pine Mountain Wilderness Area"
+        state: AZ
+        managing_agency: USFS
+      - name: "Saguaro Wilderness Area"
+        state: AZ
+        managing_agency: USFS
+      - name: "Sierra Ancha Wilderness Area"
+        state: AZ
+        managing_agency: USFS
+      - name: "Superstition Wilderness Area"
+        state: AZ
+        managing_agency: USFS
+      - name: "Sycamore Canyon Wilderness Area"
         state: AZ
         managing_agency: USFS
     notes: >
@@ -447,7 +657,7 @@ entity_types:
           nitrate, organic carbon, elemental carbon, and crustal material.
       - abbreviation: VOC
         full_name: "Volatile Organic Compounds"
-        aliases: ["volatile organic compounds", "organic compounds"]
+        aliases: ["volatile organic compounds", "organic compounds", "VOCs"]
         relevance: >
           Precursor to secondary organic aerosol, which contributes to
           visibility impairment. Less commonly the primary BART subject.
@@ -469,6 +679,28 @@ entity_types:
         relevance: >
           Addressed under MATS (Mercury and Air Toxics Standards), not
           Regional Haze, but sometimes referenced in facility context.
+      - abbreviation: SO4
+        full_name: "Sulfate"
+        aliases: ["sulfate"]
+        relevance: >
+          Major component of PM2.5 formed from SO2 oxidation; primary driver of
+          light extinction in many Class I areas.
+      - abbreviation: NO3
+        full_name: "Nitrate"
+        aliases: ["nitrate"]
+        relevance: >
+          Secondary particulate formed from NOx; significant winter visibility
+          contributor in many regions.
+      - abbreviation: EC
+        full_name: "Elemental Carbon"
+        aliases: ["black carbon"]
+        relevance: >
+          Light-absorbing fraction of PM2.5; contributes to haze and warming.
+      - abbreviation: OC
+        full_name: "Organic Carbon"
+        aliases: ["organic aerosol"]
+        relevance: >
+          Component of fine particulate matter; can be secondary in formation.
     notes: >
       Normalize all extracted pollutant mentions to the standard abbreviation
       (e.g., "sulfur dioxide" → "SO2", "nitrogen oxides" → "NOx"). The lawyer
@@ -513,8 +745,25 @@ entity_types:
       - abbreviation: BLM
         full_name: "Bureau of Land Management"
         aliases: ["Bureau of Land Management"]
-        role: "Manages some Class I areas; occasional FLM consultation role"
+      - abbreviation: DOI
+        full_name: "U.S. Department of the Interior"
+      - abbreviation: USDA
+        full_name: "U.S. Department of Agriculture"
+      - abbreviation: OMB
+        full_name: "Office of Management and Budget"
       # ── EPA Regions ───────────────────────────────────────────────────────
+      - abbreviation: "EPA Region 1"
+        full_name: "EPA Region 1 (New England)"
+        states: [CT, ME, MA, NH, RI, VT]
+      - abbreviation: "EPA Region 2"
+        full_name: "EPA Region 2 (New York / New Jersey)"
+        states: [NJ, NY, PR, VI]
+      - abbreviation: "EPA Region 3"
+        full_name: "EPA Region 3 (Mid-Atlantic)"
+        states: [DE, DC, MD, PA, VA, WV]
+      - abbreviation: "EPA Region 5"
+        full_name: "EPA Region 5 (Great Lakes)"
+        states: [IL, IN, MI, MN, OH, WI]
       - abbreviation: "EPA Region 4"
         full_name: "EPA Region 4 (Southeast)"
         states: [AL, FL, GA, KY, MS, NC, SC, TN]
@@ -585,7 +834,7 @@ entity_types:
     name: "Source Categories"
     description: >
       Industry types or equipment categories used to group emission sources in
-      BART applicability determinations and emission inventories. BART applies
+      BART applicability determinations, source selection and screening for reasonable progress analyses, and emission inventories. BART applies
       to 26 specifically listed source categories under 40 CFR 51.301.
     extraction_prompt: >
       Extract all named industrial source categories or equipment types mentioned
@@ -624,7 +873,7 @@ entity_types:
       Source categories matter for BART applicability screening — a source is
       BART-subject only if it falls within one of the 26 listed categories,
       has potential emissions above thresholds (250 tpy for SO2/NOx/PM),
-      and was in existence before August 7, 1977. The lawyer should confirm
+      and was in existence before August 7, 1977. Source categories also matter for reasonable progress source selection and screening and Four-Factor Analyses. The lawyer should confirm
       which categories appear in the documents being analyzed.
 
   - id: locations
@@ -723,9 +972,117 @@ entity_types:
       - "Visibility Modeling"
       - "CALPUFF modeling"
       - "IMPROVE monitoring"
+      - "CMAQ modeling"
+      - "CAMx modeling"
+      - "Weight of Evidence analysis"
+      - "Photochemical Grid Modeling"
+      - "Back Trajectory analysis"
+      - "Five-Factor Analysis"
+      - "Cost Effectiveness Analysis"
+      - "Incremental Cost Analysis"
+      - "Remaining Useful Life analysis"
+      - "Energy and Non-Air Quality Environmental Impacts analysis"
+      - "Existing Controls evaluation"
+      - "Effectively controlled evaluation"
+      - "Emission Reduction Potential analysis"
+      - "Visibility Impact analysis"
+      - "Contribution Threshold analysis"
+      - "Anthropogenic Impairment analysis"
+      - "Glide Path analysis"
+      - "Baseline Period calculation"
+      - "Natural Visibility Conditions estimate"
+      - "Reasonable Progress Determination"
+      - "Source Selection methodology"
     notes: >
       Tracking which analyses were conducted for which facilities is central to
       the lawyer's work — a common question is "did the state actually perform
       a BART analysis for this facility, and did they cover all required factors?"
       This entity type enables direct answers to that question from the entity
       index without needing to retrieve and read chunks.
+
+  - id: visibility_metrics
+    name: "Visibility Metrics and Indicators"
+    description: >
+      Quantitative visibility indicators and metrics used in Regional Haze SIPs,
+      including haze index values, percent worst days metrics, and light extinction
+      measures used to track progress toward natural conditions.
+    extraction_prompt: >
+      Extract all named visibility metrics or indicators mentioned in this text
+      (e.g., "deciviews", "20 percent worst days", "light extinction").
+      Do not extract numeric values alone — only the named metric.
+      Return as a JSON list of strings.
+    examples:
+      - "deciviews (dv)"
+      - "20 percent worst days"
+      - "20 percent most impaired days"
+      - "20 percent clearest days"
+      - "light extinction (bext)"
+      - "haze index"
+      - "inverse megameters (Mm⁻¹)"
+    known_values:
+      - "deciviews (dv)"
+      - "20 percent worst days"
+      - "20 percent clearest days"
+      - "20 percent most impaired days"
+      - "light extinction (bext)"
+      - "haze index"
+      - "inverse megameters (Mm⁻¹)"
+
+  - id: implementation_periods
+    name: "Regional Haze Implementation Periods"
+    description: >
+      Named Regional Haze planning periods referenced in SIP documents.
+    extraction_prompt: >
+      Extract references to specific Regional Haze implementation periods
+      (e.g., "first planning period", "second implementation period",
+      "2018–2028 planning period").
+      Return as a JSON list of strings.
+    examples:
+      - "First Implementation Period (2008–2018)"
+      - "Second Implementation Period (2018–2028)"
+      - "Third Implementation Period (2028–2038)"
+    known_values:
+      - "First Implementation Period (2008–2018)"
+      - "Second Implementation Period (2018–2028)"
+      - "Third Implementation Period (2028–2038)"
+
+  - id: monitoring_networks
+    name: "Monitoring Networks"
+    description: >
+      Named ambient monitoring networks used to measure visibility and particulate
+      concentrations in Class I areas.
+    extraction_prompt: >
+      Extract all named monitoring networks referenced in this text
+      (e.g., "IMPROVE network").
+      Return as a JSON list of strings.
+    examples:
+      - "IMPROVE network"
+    known_values:
+      - "IMPROVE network"
+      - "CASTNET"
+      - "CSN (Chemical Speciation Network)"
+
+  - id: control_technologies
+    name: "Control Technologies / Measures"
+    description: >
+      Specific air pollution control technologies, processes, or operational measures
+      applied at a facility or source to reduce emissions. Includes equipment types,
+      installation methods, and emission reduction techniques discussed in BART or
+      other SIP analyses.
+    extraction_prompt: >
+      Extract all named pollution control technologies, equipment, or operational measures
+      mentioned in this text. Include full names and common abbreviations. Do not extract
+      generic mentions like "controls applied." Return as a JSON list of strings.
+    examples:
+      - "Flue Gas Desulfurization (FGD)"
+      - "Selective Catalytic Reduction (SCR)"
+      - "Electrostatic Precipitator (ESP)"
+      - "Fabric Filter / Baghouse"
+      - "Low-NOx burners"
+      - "Wet Scrubber"
+    notes: >
+      Facility-level controls are often cited in BART determinations and reasonable progress determinations. The lawyer should
+      review to ensure that abbreviations are correctly normalized and that any novel
+      or rare control technologies are added to the examples list.
+
+

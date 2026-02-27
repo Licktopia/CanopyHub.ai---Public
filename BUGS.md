@@ -24,6 +24,22 @@ Third issue: `scripts/debug_agent.py` had a stale document ID that no longer exi
 
 ---
 
+## BUG-014 — Agent returns empty answer when Haiku writes a direct response after tool calls
+**Status:** Fixed
+**Discovered:** Phase 4 — entity extraction testing; observed after `list_entities` call followed by no `finish_research`
+
+**Symptom:** When the agent called `list_entities` (or any tool) and then on the next turn Haiku decided to write a text answer directly without calling more tools or `finish_research`, the final response shown to the user was blank ("No Response").
+
+**Root cause:** The "no tool calls" path in both `query()` and `stream_query()` discarded Haiku's already-written text answer and instead forwarded to Sonnet with the incomplete message history. The message list at that point ended with a `tool` role entry (the tool result). Sonnet's agent system prompt instructs it to call `finish_research` before writing a final answer; with `tool_choice="none"` preventing any tool calls, Sonnet had no valid action and returned 8 output tokens of blocked-tool-call artifacts — yielding 0 chars of text.
+
+**Fix (`app/query/agent_service.py`):**
+- In both `query()` and `stream_query()`, changed the "no tool calls" path to use Haiku's answer (`result.content`) directly rather than re-sending to Sonnet.
+- `stream_query` now calls `_sse_final_answer(result.content or "")` (the same fallback path used when the model skips tools entirely).
+- `query()` now constructs `AgentResponse` with `result.content` directly, using `model_tier="light"` since Haiku wrote the answer.
+- The "upgrade to Sonnet" intent only works correctly via the `finish_research` path (which explicitly injects "Research complete. Compose your final cited answer now." as a directive). When Haiku returns a direct answer, using it as-is is correct and cheaper.
+
+---
+
 ## BUG-001 — App logger output not visible in terminal
 **Status:** Fixed
 **Discovered:** Phase 3 frontend development

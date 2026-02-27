@@ -149,24 +149,27 @@ uv run pytest
 
 ## Current Phase
 
-**Phase 3 complete / Phase 4 prep** — Core pipeline (ingestion, hybrid retrieval, agentic query loop, React frontend) is built. Current focus: cost control, prompt caching, and quality improvements ahead of Phase 4 (voyage-law-2 embeddings, reranker, eval harness).
+**Phase 4 in progress** — Core pipeline complete (ingestion, hybrid retrieval, reranking, agentic query loop, React frontend, entity extraction). Current focus: remaining Phase 4 items (voyage-law-2 embeddings, eval harness).
+
+### Phase 4 Progress
+- [x] Task 2: Reranking layer (`app/query/reranker.py`)
+- [x] Task 3: Agentic Query Brain (`app/query/agent_service.py`)
+- [x] Task 7: Entity Extraction and Indexing — **COMPLETE**
+  - `app/ingestion/entity_extractor.py` — per-chunk LLM extraction, 5-min prompt cache
+  - `app/db/vector_store.py` — `store_entity_index`, `get_entity_index`, `list_entities`
+  - `app/query/tools/definitions.py` — `list_entities` tool exposed to agent
+  - `app/query/agent_service.py` — `_tool_list_entities` implementation
+  - `scripts/extract_entities.py` — migration script for pre-existing documents
+  - `data/domain/entity_taxonomy.yaml` — 12 entity types (8 original + 4 added by lawyer)
+  - Config: `ENTITY_EXTRACTION_ENABLED`, `ENTITY_EXTRACTION_BATCH_SIZE`
+  - 714 tests passing
 
 ## Current Tasks
 
-### Phase 2 In Progress
-**Lawyer tasks:**
-- [ ] Validate retrieval quality on 5-10 representative queries (identify relevant docs in top 20)
-- [ ] Build domain glossary (`data/domain/glossary.yaml`) — environmental law regulatory terms (BART, Four-Factor Analysis, FLM, Class I areas, etc.)
-- [ ] Curate 10-15 example queries and expected answers for evaluation dataset (`data/eval/test_cases.yaml`)
-- [ ] Review and refine the 6 query templates (FOUR_FACTOR_ANALYSIS, BART_DETERMINATION, etc.) — are they extracting the right information?
-
-**Claude tasks:**
-- [ ] Phase 4 preparation: Research and mock Voyage `voyage-law-2` API integration (`VoyageLawEmbedder`)
-- [ ] Phase 4 preparation: Implement reranker stub (Voyage `rerank-2.5` or Cohere)
-- [ ] Figure extraction fix (Phase 4+): Implement vision pipeline to extract figure content
-
 ### Backlog
-- [ ] Phase 4: Refinement & Evaluation (agentic query brain, voyage-law-2 embedder, reranker, vision pipeline, eval harness)
+- [ ] Phase 4: voyage-law-2 embeddings (`VoyageLawEmbedder` full implementation)
+- [ ] Phase 4: Evaluation harness (test cases, scoring)
+- [ ] Phase 4: Figure extraction improvement (vision pipeline for figure content)
 - [ ] Phase 5: Cloud Deployment (database migration, API hosting, frontend deployment)
 - [ ] Phase 6: MCP Server Integration (Claude Desktop, Claude Code integration)
 
@@ -183,7 +186,8 @@ When starting work on this project:
 8. `app/query/retriever.py` — The hybrid search pipeline
 9. `data/domain/glossary.yaml` — Environmental law term definitions (maintained with lawyer input)
 10. `data/domain/entity_taxonomy.yaml` — Named entity types (facilities, Class I areas, pollutants, agencies, etc.) with extraction prompts and known values; used for ingestion-time entity indexing (Phase 4+)
-11. `app/mcp/server.py` — (Phase 6) MCP server exposing tools for Claude Desktop integration
+11. `app/ingestion/entity_extractor.py` — Ingestion-time entity extraction; builds per-document EntityIndex stored in registry
+12. `app/mcp/server.py` — (Phase 6) MCP server exposing tools for Claude Desktop integration
 
 ## Testing
 

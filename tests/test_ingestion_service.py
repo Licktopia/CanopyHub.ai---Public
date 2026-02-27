@@ -27,6 +27,7 @@ from app.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
+    DocumentEntityIndex,
     DocumentRecord,
     DocumentType,
     DocumentUploadResponse,
@@ -380,6 +381,143 @@ class TestIngestionService:
         result = service.list_documents()
         assert result == expected
         mock_vector_store.list_documents.assert_called_once()
+
+
+# ── Entity Extraction Integration in Ingestion Service ─────────────────────────
+
+class TestIngestionServiceEntityExtraction:
+    """
+    Tests for the entity extraction step in IngestionService.
+
+    Uses the same mock strategy as TestIngestionService — all heavy dependencies
+    are replaced with MagicMocks. The EntityExtractor is also mocked so no LLM
+    API calls are made.
+    """
+
+    @pytest.fixture
+    def mock_vector_store(self):
+        store = MagicMock()
+        store.list_documents.return_value = []
+        return store
+
+    @pytest.fixture
+    def mock_bm25_index(self):
+        return MagicMock()
+
+    @pytest.fixture
+    def mock_embedder(self):
+        embedder = MagicMock()
+        embedder.embed_chunks.side_effect = lambda chunks, **kw: [_make_embedded(c) for c in chunks]
+        return embedder
+
+    @pytest.fixture
+    def mock_entity_extractor(self):
+        """Entity extractor that returns all chunks unchanged + an empty entity index."""
+        from datetime import datetime, timezone
+        extractor = MagicMock()
+
+        def fake_extract(chunks, on_progress=None):
+            index = DocumentEntityIndex(
+                document_id=chunks[0].metadata.document_id if chunks else "",
+                entities=[],
+                extracted_at=datetime.now(timezone.utc).isoformat(),
+            )
+            return chunks, index
+
+        extractor.extract.side_effect = fake_extract
+        return extractor
+
+    @pytest.fixture
+    def sample_pdf(self, tmp_path):
+        pdf = tmp_path / "test.pdf"
+        pdf.write_bytes(b"%PDF-1.4 placeholder")
+        return pdf
+
+    def _run_ingest(self, service, sample_pdf, chunk_count: int = 3):
+        parsed = _make_parsed_doc()
+        chunks = [_make_chunk(chunk_index=i) for i in range(chunk_count)]
+        with (
+            patch.object(service._parser, "parse", return_value=parsed),
+            patch.object(service._chunker, "chunk", return_value=chunks),
+            patch.object(service._figure_extractor, "extract_figures", return_value=[]),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=[]),
+        ):
+            return service.ingest_document(sample_pdf)
+
+    def test_entity_extractor_not_called_when_none(
+        self, mock_vector_store, mock_bm25_index, mock_embedder, sample_pdf
+    ):
+        """When no entity_extractor is injected, store_entity_index is never called."""
+        service = IngestionService(
+            vector_store=mock_vector_store,
+            bm25_index=mock_bm25_index,
+            embedder=mock_embedder,
+            entity_extractor=None,
+        )
+        self._run_ingest(service, sample_pdf)
+        mock_vector_store.store_entity_index.assert_not_called()
+
+    def test_entity_extractor_called_with_assembled_chunks(
+        self, mock_vector_store, mock_bm25_index, mock_embedder, mock_entity_extractor, sample_pdf
+    ):
+        """entity_extractor.extract() must be called once with all assembled chunks."""
+        service = IngestionService(
+            vector_store=mock_vector_store,
+            bm25_index=mock_bm25_index,
+            embedder=mock_embedder,
+            entity_extractor=mock_entity_extractor,
+        )
+        self._run_ingest(service, sample_pdf, chunk_count=3)
+        mock_entity_extractor.extract.assert_called_once()
+        chunks_arg = mock_entity_extractor.extract.call_args[0][0]
+        assert len(chunks_arg) == 3
+
+    def test_entity_index_stored_in_vector_store(
+        self, mock_vector_store, mock_bm25_index, mock_embedder, mock_entity_extractor, sample_pdf
+    ):
+        """store_entity_index() must be called once when entity extraction is enabled."""
+        service = IngestionService(
+            vector_store=mock_vector_store,
+            bm25_index=mock_bm25_index,
+            embedder=mock_embedder,
+            entity_extractor=mock_entity_extractor,
+        )
+        self._run_ingest(service, sample_pdf)
+        mock_vector_store.store_entity_index.assert_called_once()
+
+    def test_entity_index_stored_after_register_document(
+        self, mock_vector_store, mock_bm25_index, mock_embedder, mock_entity_extractor, sample_pdf
+    ):
+        """store_entity_index() must be called after register_document() — required ordering."""
+        call_order = []
+        mock_vector_store.register_document.side_effect = lambda *a, **kw: call_order.append("register")
+        mock_vector_store.store_entity_index.side_effect = lambda *a, **kw: call_order.append("store_index")
+
+        service = IngestionService(
+            vector_store=mock_vector_store,
+            bm25_index=mock_bm25_index,
+            embedder=mock_embedder,
+            entity_extractor=mock_entity_extractor,
+        )
+        self._run_ingest(service, sample_pdf)
+
+        assert call_order.index("register") < call_order.index("store_index"), (
+            "store_entity_index() must be called after register_document()"
+        )
+
+    def test_ingest_result_correct_when_entity_extraction_enabled(
+        self, mock_vector_store, mock_bm25_index, mock_embedder, mock_entity_extractor, sample_pdf
+    ):
+        """Response chunk count should be correct when entity extraction is enabled."""
+        service = IngestionService(
+            vector_store=mock_vector_store,
+            bm25_index=mock_bm25_index,
+            embedder=mock_embedder,
+            entity_extractor=mock_entity_extractor,
+        )
+        result = self._run_ingest(service, sample_pdf, chunk_count=5)
+        assert result.chunk_count == 5
+        assert result.status == "ingested"
 
 
 # ── Integration Test ───────────────────────────────────────────────────────────

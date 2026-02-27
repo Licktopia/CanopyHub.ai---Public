@@ -3,7 +3,7 @@ Ingestion service — orchestrates the full document processing pipeline.
 
 This is the service layer: it coordinates the repository layer (VectorStore,
 BM25Index) with the processing modules (PDFParser, Chunker, FigureExtractor,
-Embedder) to ingest a PDF from upload to searchable storage.
+EntityExtractor, Embedder) to ingest a PDF from upload to searchable storage.
 
 Pipeline:
   PDF file
@@ -14,10 +14,14 @@ Pipeline:
     → FigureExtractor → list[DocumentChunk] (vision-generated table descriptions
                          for complex tables with merged/spanned cells)
     → merge           → combined chunk list (text + simple tables + figures + table descriptions)
+    → EntityExtractor → annotates each chunk with entity_mentions; produces DocumentEntityIndex
+                         (skipped when entity_extractor=None or ENTITY_EXTRACTION_ENABLED=false)
     → Embedder        → list[EmbeddedChunk] (each chunk paired with its dense vector)
-    → VectorStore.add_chunks()   (stores vectors + text + metadata in ChromaDB)
-    → BM25Index.add_chunks()     (adds tokenized text to keyword index)
-    → BM25Index.save()           (persists to disk so restarts don't lose the index)
+    → VectorStore.add_chunks()        (stores vectors + text + metadata in ChromaDB)
+    → VectorStore.register_document() (records document-level info in registry)
+    → VectorStore.store_entity_index() (stores entity index in registry; skipped if not extracted)
+    → BM25Index.add_chunks()          (adds tokenized text to keyword index)
+    → BM25Index.save()                (persists to disk so restarts don't lose the index)
 
 Architecture note:
   The ingestion pipeline is CPU/GPU-bound (especially the embedding step which
@@ -34,6 +38,7 @@ from app.db.bm25_index import BM25Index
 from app.db.vector_store import ChromaVectorStore
 from app.ingestion.chunker import Chunker
 from app.ingestion.embedder import BaseEmbedder
+from app.ingestion.entity_extractor import EntityExtractor
 from app.ingestion.figure_extractor import FigureExtractor
 from app.ingestion.pdf_parser import PDFParser
 from app.models.schemas import (
@@ -66,16 +71,24 @@ class IngestionService:
         vector_store: ChromaVectorStore,
         bm25_index: BM25Index,
         embedder: BaseEmbedder,
+        entity_extractor: EntityExtractor | None = None,
     ) -> None:
         """
         Args:
-            vector_store: ChromaDB repository for vector similarity search.
-            bm25_index:   BM25 keyword index for exact-term search.
-            embedder:     Embedding model (local GPU or Voyage API).
+            vector_store:     ChromaDB repository for vector similarity search.
+            bm25_index:       BM25 keyword index for exact-term search.
+            embedder:         Embedding model (local GPU or Voyage API).
+            entity_extractor: Optional entity extractor. When provided, entity
+                              extraction runs for every ingested document and
+                              entity_mentions are stored in chunk metadata.
+                              Pass None (or omit) to skip extraction — useful
+                              when iterating on chunking/embeddings without
+                              spending API credits on entity extraction.
         """
         self._vector_store = vector_store
         self._bm25_index = bm25_index
         self._embedder = embedder
+        self._entity_extractor = entity_extractor
         self._parser = PDFParser()
         self._chunker = Chunker()
         self._figure_extractor = FigureExtractor()
@@ -143,8 +156,10 @@ class IngestionService:
             filename, document_id, document_type.value,
         )
 
+        _total_steps = 7 if self._entity_extractor is not None else 6
+
         # ── Step 1: Parse ──────────────────────────────────────────────────────
-        logger.info("[1/6] Parsing PDF: %s", filename)
+        logger.info("[1/%d] Parsing PDF: %s", _total_steps, filename)
         report("parsing", "Opening and reading PDF…")
         parsed_doc = self._parser.parse(
             pdf_path=file_path,
@@ -154,15 +169,15 @@ class IngestionService:
             on_page_progress=lambda p, t: report("parsing", f"Parsing page {p:,} / {t:,}", p, t),
         )
         logger.info(
-            "[1/6] Parsed %d blocks from %d pages",
-            len(parsed_doc.blocks), parsed_doc.page_count,
+            "[1/%d] Parsed %d blocks from %d pages",
+            _total_steps, len(parsed_doc.blocks), parsed_doc.page_count,
         )
 
         # ── Step 2: Chunk ──────────────────────────────────────────────────────
-        logger.info("[2/6] Chunking document")
+        logger.info("[2/%d] Chunking document", _total_steps)
         report("chunking", f"Chunking {len(parsed_doc.blocks):,} blocks…")
         chunks = self._chunker.chunk(parsed_doc)
-        logger.info("[2/6] Created %d chunks", len(chunks))
+        logger.info("[2/%d] Created %d chunks", _total_steps, len(chunks))
 
         # ── Step 3: Extract figures ────────────────────────────────────────────
         # The chunker produces placeholder FIGURE_DESCRIPTION chunks with text
@@ -179,7 +194,7 @@ class IngestionService:
         image_page_count = len({
             b.page_number for b in parsed_doc.blocks if b.block_type == "image"
         })
-        logger.info("[3/6] Extracting figures from %d image pages", image_page_count)
+        logger.info("[3/%d] Extracting figures from %d image pages", _total_steps, image_page_count)
         report("extracting_figures", f"Extracting figures from {image_page_count} pages…")
         figure_chunks = self._figure_extractor.extract_figures(
             pdf_path=file_path,
@@ -188,7 +203,7 @@ class IngestionService:
                 "extracting_figures", f"Extracting figures: page {p} / {t}", p, t
             ),
         )
-        logger.info("[3/6] Extracted %d figure chunks", len(figure_chunks))
+        logger.info("[3/%d] Extracted %d figure chunks", _total_steps, len(figure_chunks))
 
         # ── Step 4: Extract complex tables ────────────────────────────────────
         # Tables with merged/spanned cells were excluded from the Chunker (their
@@ -199,7 +214,7 @@ class IngestionService:
             b.page_number for b in parsed_doc.blocks
             if b.block_type == "table" and b.is_complex_table
         })
-        logger.info("[4/6] Extracting complex tables from %d pages", complex_table_page_count)
+        logger.info("[4/%d] Extracting complex tables from %d pages", _total_steps, complex_table_page_count)
         report("extracting_tables", f"Extracting {complex_table_page_count} complex table pages…")
         table_description_chunks = self._figure_extractor.extract_complex_tables(
             pdf_path=file_path,
@@ -208,26 +223,55 @@ class IngestionService:
                 "extracting_tables", f"Extracting tables: page {p} / {t}", p, t
             ),
         )
-        logger.info("[4/6] Extracted %d table description chunks", len(table_description_chunks))
+        logger.info("[4/%d] Extracted %d table description chunks", _total_steps, len(table_description_chunks))
 
         all_chunks = text_and_table_chunks + figure_chunks + table_description_chunks
 
-        # ── Step 5: Embed ──────────────────────────────────────────────────────
-        logger.info("[5/6] Embedding %d chunks", len(all_chunks))
+        # ── Step 5: Extract entities (optional) ───────────────────────────────
+        # Annotates each chunk's metadata.entity_mentions and produces a
+        # document-level entity index. Skipped when entity_extractor is None
+        # (ENTITY_EXTRACTION_ENABLED=false in settings). Per-chunk failures are
+        # logged and skipped — ingestion is never blocked by entity extraction.
+        entity_index = None
+        if self._entity_extractor is not None:
+            logger.info("[5/%d] Extracting entities from %d chunks", _total_steps, len(all_chunks))
+            report("extracting_entities", f"Extracting entities from {len(all_chunks):,} chunks…")
+            all_chunks, entity_index = self._entity_extractor.extract(
+                all_chunks,
+                on_progress=lambda done, total: report(
+                    "extracting_entities",
+                    f"Extracting entities: {done:,} / {total:,} chunks",
+                    done,
+                    total,
+                ),
+            )
+            logger.info(
+                "[5/%d] Extracted entity index: %d unique entities",
+                _total_steps, len(entity_index.entities),
+            )
+
+        _embed_step = 6 if self._entity_extractor is not None else 5
+        _store_step = 7 if self._entity_extractor is not None else 6
+
+        # ── Step 6 (or 5): Embed ───────────────────────────────────────────────
+        logger.info("[%d/%d] Embedding %d chunks", _embed_step, _total_steps, len(all_chunks))
         report("embedding", f"Embedding {len(all_chunks):,} chunks…")
         embedded_chunks = self._embedder.embed_chunks(
             all_chunks,
             on_batch_progress=lambda b, t: report("embedding", f"Embedding batch {b} / {t}", b, t),
         )
 
-        # ── Step 6: Store ──────────────────────────────────────────────────────
+        # ── Step 7 (or 6): Store ───────────────────────────────────────────────
         # ChromaDB's HNSW index construction is CPU-intensive — inserting 7,000+
         # vectors in one call causes a long silent CPU spike with no visibility.
         # Batching into groups of _STORE_BATCH_SIZE spreads the work and keeps
         # progress visible in both the terminal and the UI progress bar.
         _STORE_BATCH_SIZE = 500
         n = len(embedded_chunks)
-        logger.info("[6/6] Storing %d chunks in ChromaDB (batches of %d)", n, _STORE_BATCH_SIZE)
+        logger.info(
+            "[%d/%d] Storing %d chunks in ChromaDB (batches of %d)",
+            _store_step, _total_steps, n, _STORE_BATCH_SIZE,
+        )
         report("storing", f"Storing {n:,} chunks…", 0, n)
 
         # Pass bundle_id so it's baked into chunk metadata from the start.
@@ -238,7 +282,10 @@ class IngestionService:
             batch = embedded_chunks[start : start + _STORE_BATCH_SIZE]
             self._vector_store.add_chunks(batch, bundle_id=chroma_bundle_id)
             stored = min(start + _STORE_BATCH_SIZE, n)
-            logger.info("[6/6] Stored %d / %d chunks in ChromaDB", stored, n)
+            logger.info(
+                "[%d/%d] Stored %d / %d chunks in ChromaDB",
+                _store_step, _total_steps, stored, n,
+            )
             report("storing", f"Storing chunk {stored:,} / {n:,}", stored, n)
 
         self._vector_store.register_document(
@@ -255,16 +302,22 @@ class IngestionService:
             description=description,
         )
 
-        logger.info("[6/6] Building BM25 keyword index…")
+        # Entity index stored after register_document() — store_entity_index()
+        # requires the document to already be in the registry.
+        if entity_index is not None:
+            self._vector_store.store_entity_index(entity_index)
+
+        logger.info("[%d/%d] Building BM25 keyword index…", _store_step, _total_steps)
         report("storing", "Building keyword index…", n, n)
         self._bm25_index.add_chunks(all_chunks)
         self._bm25_index.save()
 
+        entity_entry_count = len(entity_index.entities) if entity_index is not None else 0
         logger.info(
             "Ingestion complete: %s — %d pages, %d chunks stored "
-            "(%d figure chunks, %d table description chunks)",
+            "(%d figure chunks, %d table description chunks, %d entity index entries)",
             filename, parsed_doc.page_count, len(all_chunks),
-            len(figure_chunks), len(table_description_chunks),
+            len(figure_chunks), len(table_description_chunks), entity_entry_count,
         )
 
         return DocumentUploadResponse(
