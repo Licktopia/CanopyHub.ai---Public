@@ -61,7 +61,7 @@ logger = logging.getLogger(__name__)
 
 # 1-hour ephemeral cache — used as the cache_control value on Anthropic content
 # blocks. The "ttl" key is required for 1-hour TTL; omitting it gives 5 minutes.
-_CACHE_CONTROL_1H: dict = {"type": "ephemeral", "ttl": 3600}
+_CACHE_CONTROL_1H: dict = {"type": "ephemeral", "ttl": "1h"}
 
 
 def _is_anthropic_model(model: str) -> bool:
@@ -83,7 +83,7 @@ def _inject_cache_control(messages: list[dict], model: str) -> list[dict]:
 
     When the model is Anthropic, converts the system message content string to a
     single-item content block list with cache_control {"type": "ephemeral",
-    "ttl": 3600}. This tells Anthropic to cache everything up to and including
+    "ttl": "1h"}. This tells Anthropic to cache everything up to and including
     the system prompt for one hour. The first API call writes the cache (billed
     at 2× the input rate); subsequent calls within the hour serve it at 10% of
     the input rate — roughly an 18× reduction on the system prompt tokens alone.
@@ -284,20 +284,29 @@ class BaseLLM(ABC):
         self,
         messages: list[dict],
         model_tier: str = "heavy",
+        tools: list[dict] | None = None,
+        tool_choice: str = "none",
     ) -> Iterator[str]:
         """
         Stream a multi-turn conversation, yielding text fragments as they arrive.
 
         Used by AgentService to stream the final synthesis after the tool-calling
-        loop ends. Unlike chat(), stream_chat() never receives tool definitions —
-        it is called exclusively for the synthesis step (tools=None).
+        loop ends. Always called with tool_choice="none" to prevent the model from
+        calling tools during synthesis.
 
-        The full message history (including all tool results) is passed in so
-        Claude has the complete evidence base when writing its final answer.
+        Anthropic's API requires tool definitions to be present whenever the
+        message history contains assistant messages with tool_calls. Pass
+        tools=TOOL_DEFINITIONS + tool_choice="none" for synthesis calls so the
+        API accepts the request but the model cannot actually call any tools.
 
         Args:
-            messages:   Full conversation history in OpenAI message format.
-            model_tier: "heavy" (default) or "light".
+            messages:    Full conversation history in OpenAI message format.
+            model_tier:  "heavy" (default) or "light".
+            tools:       Tool definitions to satisfy Anthropic's requirement when
+                         the message history contains tool_calls. When None, no
+                         tools are sent (safe only if history has no tool_calls).
+            tool_choice: "none" prevents any tool calls (default). Only change
+                         this when you deliberately want tool calls during synthesis.
 
         Yields:
             Text fragments from the LLM response, in order.
@@ -593,17 +602,28 @@ class LiteLLMClient(BaseLLM):
         self,
         messages: list[dict],
         model_tier: str = "heavy",
+        tools: list[dict] | None = None,
+        tool_choice: str = "none",
     ) -> Iterator[str]:
         """
         Stream a multi-turn conversation, yielding text fragments as they arrive.
 
         Called by AgentService after the tool-calling loop ends to stream the
-        final synthesis. No tool definitions are passed — this is a pure
-        text-generation call over the full conversation history.
+        final synthesis. Always called with tool_choice="none" to prevent the
+        model from calling tools during synthesis.
+
+        When the message history contains assistant turns with tool_calls (the
+        normal case after a tool-calling loop), Anthropic's API requires the
+        tool definitions to be present. Pass tools=TOOL_DEFINITIONS so the
+        request is accepted, and tool_choice="none" so the model writes a text
+        response rather than calling a tool.
 
         Args:
-            messages:   Full conversation history (system + all tool turns).
-            model_tier: "heavy" (default) or "light".
+            messages:    Full conversation history (system + all tool turns).
+            model_tier:  "heavy" (default) or "light".
+            tools:       Tool definitions required by Anthropic when history has
+                         tool_calls. Pass TOOL_DEFINITIONS for synthesis calls.
+            tool_choice: "none" prevents any tool calls (default for synthesis).
 
         Yields:
             Text fragments, in order. None delta.content values are skipped.
@@ -623,12 +643,16 @@ class LiteLLMClient(BaseLLM):
                 )
                 time.sleep(delay)
             try:
-                response = litellm.completion(
-                    model=model,
-                    messages=_inject_cache_control(messages, model),
-                    stream=True,
-                    stream_options={"include_usage": True},
-                )
+                kwargs: dict = {
+                    "model": model,
+                    "messages": _inject_cache_control(messages, model),
+                    "stream": True,
+                    "stream_options": {"include_usage": True},
+                }
+                if tools:
+                    kwargs["tools"] = tools
+                    kwargs["tool_choice"] = tool_choice
+                response = litellm.completion(**kwargs)
                 break
             except litellm.RateLimitError:
                 if attempt == len(_retry_delays):

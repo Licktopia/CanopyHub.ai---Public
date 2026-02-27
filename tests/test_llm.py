@@ -567,7 +567,7 @@ class TestPromptCaching:
         assert result[3] == {"role": "user", "content": "q2"}
 
     def test_cache_control_constant_has_correct_ttl(self):
-        assert _CACHE_CONTROL_1H == {"type": "ephemeral", "ttl": 3600}
+        assert _CACHE_CONTROL_1H == {"type": "ephemeral", "ttl": "1h"}
 
     @patch("app.query.llm.litellm.completion")
     def test_query_sends_cached_system_message_for_anthropic(self, mock_completion):

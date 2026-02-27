@@ -4,6 +4,26 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-013 — Agent synthesis Sonnet call returns tool_calls instead of final answer
+**Status:** Fixed
+**Discovered:** Phase 4 — agentic query loop, post prompt-caching commit (`aa2a5ff`)
+
+**Symptom:** After Haiku completed its evidence-gathering tool calls and the agent proceeded to synthesis, the final answer was either blank (streaming path) or a confused partial "thinking" text like "Let me search for more information…" rather than a cited answer. Users described this as the agent "going into a loop" because tool steps appeared in the UI followed by no useful output.
+
+**Root cause:** All synthesis calls (`chat()` for the `finish_research`, no-tool-calls, and max-turns paths) passed `tools=None` to the LLM client. Anthropic's API requires tool definitions to be present whenever the message history contains assistant messages with `tool_calls`. With `litellm.modify_params=True` enabled (added earlier to suppress `UnsupportedParamsError`), LiteLLM silently re-injected the full tool definitions when it detected tool_call history — but without `tool_choice="none"`, Claude was free to call tools again. The synthesis call therefore produced tool_calls instead of a text answer. The regression was introduced when the "no tool calls" path was changed from using Haiku's answer directly to forwarding to Sonnet for citation-quality synthesis, which meant Sonnet now received tool_call history on every completion path.
+
+Secondary issue: `agent_system_prompt.txt` listed `list_documents` as an available tool, but it was intentionally omitted from `TOOL_DEFINITIONS` — misleading text that could cause model confusion.
+
+Third issue: `scripts/debug_agent.py` had a stale document ID that no longer existed in ChromaDB (all queries returned 0 results), masking what the actual synthesis bug looked like on real data. On Windows, the `→` character in log messages caused a `UnicodeEncodeError` that crashed the script before completing.
+
+**Fix (`app/query/agent_service.py`, `app/query/llm.py`, `data/prompts/agent_system_prompt.txt`, `scripts/debug_agent.py`):**
+- Changed all synthesis `chat()` calls (finish_research path, no-tool-calls path, max-turns path) from `tools=None, tool_choice="auto"` to `tools=TOOL_DEFINITIONS, tool_choice="none"`. Anthropic sees the tool definitions it requires (satisfying the message history constraint) but `tool_choice="none"` prevents any tool from being called, forcing a text response.
+- Updated `BaseLLM.stream_chat` and `LiteLLMClient.stream_chat` to accept `tools` and `tool_choice` parameters. `_sse_stream_final_answer` now passes `tools=TOOL_DEFINITIONS, tool_choice="none"` to `stream_chat` for the streaming synthesis path.
+- Removed `list_documents` from `agent_system_prompt.txt` (it's not in `TOOL_DEFINITIONS`); updated efficiency rules accordingly.
+- Rewrote `debug_agent.py` to auto-discover valid document IDs from ChromaDB, set stdout to UTF-8 on Windows, and add a synthesis health check that detects when the final answer is blank or contains tool-call preamble.
+
+---
+
 ## BUG-001 — App logger output not visible in terminal
 **Status:** Fixed
 **Discovered:** Phase 3 frontend development
@@ -148,6 +168,43 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 **Fix (`data/prompts/system_prompt.txt`):** Removed all citation formats except `[Excerpt N]`. Rule 5 now explicitly states: write `[Excerpt N]` only — no `[Page X]`, no `[Excerpt N, Pages X-Y]`, no other variations. The `[Page X] "quoted text"` format was initially preserved for verbatim quotes but removed in a follow-up fix when it too appeared as raw text (a bare page number without document context is not navigable anyway — the page info is already embedded in the excerpt badge label).
 
 **Fix (`frontend/src/components/conversation/MessageBubble.tsx`):** Updated regex from `/\[Excerpt\s+(\d+)\]/gi` to `/\[Excerpt\s+(\d+)[^\]]*\]/gi` so any variation Claude produces is still converted to a clickable badge.
+
+---
+
+## BUG-012 — Figure extraction prompt caching silently disabled for all calls
+**Status:** Fixed
+**Discovered:** Phase 4 — analysis of `data/logs/usage.jsonl` after Hawaii SIP ingestion
+
+**Symptom:** All 48 figure extraction calls across two ingestion runs showed
+`cache_read_tokens=0` and `cache_write_tokens=0`. Table extraction on the same model
+with structurally identical code correctly cached its prompt (`cache_write_tokens=4,463`
+on the first two concurrent calls, `cache_read_tokens=4,463` on all subsequent). Figure
+extraction paid full input token rate on every page, wasting ~90% of the per-call cost
+that caching would have eliminated.
+
+**Root cause:** LiteLLM's `AnthropicConfig.translate_system_message()` extracts the
+system message from the messages list and places it into the top-level `system` parameter
+in the request body. For vision API calls (where the user message contains a base64
+image), this translation silently drops the `cache_control` block from the system content
+before sending to Anthropic — so Anthropic never receives a cache instruction and treats
+every call as a fresh (uncached) input. Why table extraction was unaffected despite using
+the identical `_build_vision_messages()` helper is unclear; no code-level difference was
+found that explains the asymmetry, and the root cause was not definitively identified
+through static analysis alone.
+
+**Fix (`app/ingestion/figure_extractor.py`, `tests/test_figure_extractor.py`):**
+- Replaced `_build_vision_messages()` (which embedded the system as a messages-list
+  entry) with `_build_vision_call_args()`, which returns a `(messages, extra_body)` tuple.
+- For Anthropic models: `extra_body = {"system": [{"type": "text", "text": ...,
+  "cache_control": _CACHE_CONTROL_5M}]}` is passed directly to `litellm.completion()`.
+  LiteLLM merges `extra_body` into the final HTTP request body **after** all message
+  translation has occurred, so `cache_control` reaches Anthropic intact. The `messages`
+  list contains only the user message with the image.
+- For non-Anthropic models: system is still a plain string in the messages list;
+  `extra_body` is `None`. No behaviour change for non-Anthropic providers.
+- Both `_extract_page_figures` and `_extract_page_tables` updated to use the new helper.
+- `TestVisionMessageStructure` in `tests/test_figure_extractor.py` replaced by
+  `TestVisionCallArgs` asserting on the `(messages, extra_body)` return signature.
 
 ---
 

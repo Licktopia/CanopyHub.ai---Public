@@ -31,7 +31,7 @@ from app.models.schemas import (
     SourceChunk,
 )
 from app.query.agent_service import AgentService
-from app.query.llm import ChatResult, ToolCall
+from app.query.llm import CallUsage, ChatResult, ToolCall
 from app.query.tools.definitions import TOOL_DEFINITIONS
 
 
@@ -92,6 +92,9 @@ def _make_service(
     # stream_chat() is called for the Sonnet synthesis in both the finish_research
     # path and the no-tool-calls fallback path. Return the answer as a single token.
     mock_llm.stream_chat.return_value = [answer]
+    # Provide a real CallUsage so the usage SSE event can be JSON-serialized
+    # when settings.show_cost_in_ui is True, and so += works correctly.
+    mock_llm.last_call_usage = CallUsage()
 
     mock_vector_store = MagicMock()
     mock_vector_store.list_documents.return_value = []

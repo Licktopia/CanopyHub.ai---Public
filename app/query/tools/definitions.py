@@ -101,6 +101,6 @@ TOOL_DEFINITIONS: list[dict] = [
         # 1 hour. LiteLLM passes this through to Anthropic's native tool format.
         # Tool definitions are identical on every agent turn, so this saves ~1500–3000
         # tokens per turn at 10% of the input rate after the first call.
-        "cache_control": {"type": "ephemeral", "ttl": 3600},
+        "cache_control": {"type": "ephemeral", "ttl": "1h"},
     },
 ]

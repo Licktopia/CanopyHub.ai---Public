@@ -606,8 +606,8 @@ class AgentService:
                 )
                 final_result = self._llm_client.chat(
                     messages=messages,
-                    tools=None,
-                    tool_choice="auto",
+                    tools=TOOL_DEFINITIONS,
+                    tool_choice="none",
                     model_tier="heavy",
                 )
                 self._total_usage += final_result.usage
@@ -654,8 +654,8 @@ class AgentService:
                 )
                 final_result = self._llm_client.chat(
                     messages=messages,
-                    tools=None,
-                    tool_choice="auto",
+                    tools=TOOL_DEFINITIONS,
+                    tool_choice="none",
                     model_tier="heavy",
                 )
                 self._total_usage += final_result.usage
@@ -689,8 +689,8 @@ class AgentService:
         )
         final_result = self._llm_client.chat(
             messages=messages,
-            tools=None,
-            tool_choice="auto",
+            tools=TOOL_DEFINITIONS,
+            tool_choice="none",
             model_tier="heavy",
         )
         self._total_usage += final_result.usage
@@ -865,8 +865,8 @@ class AgentService:
 
         final_result = self._llm_client.chat(
             messages=messages,
-            tools=None,
-            tool_choice="auto",
+            tools=TOOL_DEFINITIONS,
+            tool_choice="none",
             model_tier="heavy",
         )
         self._total_usage += final_result.usage
@@ -901,7 +901,12 @@ class AgentService:
         # done is always sent so fetchEventSource sees a clean close and doesn't retry.
         answer_parts: list[str] = []
         try:
-            for token in self._llm_client.stream_chat(messages=messages, model_tier="heavy"):
+            for token in self._llm_client.stream_chat(
+                messages=messages,
+                model_tier="heavy",
+                tools=TOOL_DEFINITIONS,
+                tool_choice="none",
+            ):
                 answer_parts.append(token)
                 yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
             logger.info(

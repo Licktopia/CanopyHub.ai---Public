@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 #   cache_write (1h): ~200% of input price (1-hour ephemeral write)
 #
 # cache_write here is the 1-hour price — that is the TTL used throughout
-# this application (set via {"type": "ephemeral", "ttl": 3600}).
+# this application (set via {"type": "ephemeral", "ttl": "1h"}).
 # 5-minute write rates (for reference): Sonnet $3.75/MTok, Haiku $1.25/MTok.
 _PRICE_TABLE: dict[str, dict[str, float]] = {
     "anthropic/claude-sonnet-4-6": {
