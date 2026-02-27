@@ -35,7 +35,7 @@ export default function App() {
     removeFromBundle,
   } = useDocuments()
 
-  const { messages, isQuerying, sendMessage, clearConversation } = useConversation()
+  const { messages, isQuerying, sendMessage, stopQuery, clearConversation } = useConversation()
   const { templates } = useTemplates()
 
   const sidebarRef = usePanelRef()
@@ -120,6 +120,7 @@ export default function App() {
             scope={scope}
             onScopeChange={setScope}
             onSend={sendMessage}
+            onStop={stopQuery}
             onClear={clearConversation}
           />
         </Panel>

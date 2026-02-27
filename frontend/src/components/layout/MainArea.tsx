@@ -27,6 +27,7 @@ interface MainAreaProps {
     bundleId?: string | null,
     agentMode?: boolean,
   ) => void
+  onStop: () => void
   onClear: () => void
 }
 
@@ -40,6 +41,7 @@ export function MainArea({
   scope,
   onScopeChange,
   onSend,
+  onStop,
   onClear,
 }: MainAreaProps) {
   const [agentMode, setAgentMode] = useState(false)
@@ -61,6 +63,7 @@ export function MainArea({
           scope={scope}
           onScopeChange={onScopeChange}
           onSend={onSend}
+          onStop={onStop}
           isQuerying={isQuerying}
           isIngesting={isIngesting}
           agentMode={agentMode}

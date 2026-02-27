@@ -74,6 +74,7 @@ export interface UseConversation {
     bundleId?: string | null,
     agentMode?: boolean,
   ) => void
+  stopQuery: () => void
   clearConversation: () => void
 }
 
@@ -302,6 +303,20 @@ export function useConversation(): UseConversation {
     [],
   )
 
+  const stopQuery = useCallback(() => {
+    // Abort the in-flight fetch. fetchEventSource throws AbortError which is caught
+    // silently in streaming.ts — neither onDone nor onError fires — so we must
+    // clean up isQuerying and isStreaming state here directly.
+    pendingRef.current = null
+    abortRef.current?.abort()
+    setIsQuerying(false)
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.isStreaming ? { ...m, isStreaming: false, isSynthesizing: false } : m,
+      ),
+    )
+  }, [])
+
   const clearConversation = useCallback(() => {
     abortRef.current?.abort()
     pendingRef.current = null
@@ -310,5 +325,5 @@ export function useConversation(): UseConversation {
     setIsQuerying(false)
   }, [])
 
-  return { messages, isQuerying, sendMessage, clearConversation }
+  return { messages, isQuerying, sendMessage, stopQuery, clearConversation }
 }
