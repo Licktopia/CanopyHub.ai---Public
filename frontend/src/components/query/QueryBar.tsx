@@ -29,6 +29,7 @@ interface QueryBarProps {
     bundleId?: string | null,
     agentMode?: boolean,
   ) => void
+  onStop: () => void
   isQuerying: boolean
   isIngesting: boolean
   agentMode: boolean
@@ -64,6 +65,7 @@ export function QueryBar({
   scope,
   onScopeChange,
   onSend,
+  onStop,
   isQuerying,
   isIngesting,
   agentMode,
@@ -117,6 +119,9 @@ export function QueryBar({
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       handleSend()
+    }
+    if (e.key === 'Escape' && isQuerying) {
+      onStop()
     }
   }
 
@@ -264,21 +269,31 @@ export function QueryBar({
               className="h-full flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:opacity-50"
             />
             <div className="flex flex-col items-end justify-end gap-1 self-end">
-              <button
-                onClick={handleSend}
-                disabled={!canSend}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400"
-                title="Send (Enter)"
-              >
-                {isQuerying ? (
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                ) : (
+              {isQuerying ? (
+                <button
+                  onClick={onStop}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-500 text-white transition-colors hover:bg-red-600"
+                  title="Stop (Esc)"
+                >
+                  <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+                    <rect x="6" y="6" width="12" height="12" rx="1" />
+                  </svg>
+                </button>
+              ) : (
+                <button
+                  onClick={handleSend}
+                  disabled={!canSend}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400"
+                  title="Send (Enter)"
+                >
                   <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 12h14M12 5l7 7-7 7" />
                   </svg>
-                )}
-              </button>
-              <p className="text-xs text-slate-400 whitespace-nowrap">⏎ send · ⇧⏎ newline</p>
+                </button>
+              )}
+              <p className="text-xs text-slate-400 whitespace-nowrap">
+                {isQuerying ? 'Esc to stop' : '⏎ send · ⇧⏎ newline'}
+              </p>
             </div>
           </div>
         </>

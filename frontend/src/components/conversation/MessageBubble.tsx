@@ -12,7 +12,7 @@
  * message.allSources (the original retrieval order) so excerpt numbers stay
  * valid even after the displayed sources are filtered.
  */
-import { useMemo, useState, useEffect, useRef } from 'react'
+import { useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message, ToolStep } from '@/hooks/useConversation'
@@ -24,6 +24,7 @@ import {
   isQuote,
   STATUS_LOG_PHRASES,
   COMPLETION_PHRASES,
+  INTERRUPTION_PHRASES,
   TURBULENCE_TIERS_INDICES,
   buildSynthesisSequence,
   getTurbulenceTier,
@@ -141,21 +142,57 @@ function ToolIcon({ toolName }: { toolName: string }) {
   )
 }
 
-/** Renders a plain phrase or a quote with italic text + dimmed attribution. */
+/**
+ * Renders a plain phrase or a quote, constrained to a single line.
+ *
+ * The wrapper takes all available flex space (flex-1 min-w-0) and hides overflow.
+ * useLayoutEffect measures whether the inner text overflows the wrapper and, if so,
+ * scales the font size down proportionally (minimum 9px) before the browser paints.
+ * This keeps the turbulence meter and steps counter from being pushed off screen.
+ */
 function PhraseDisplay({ phrase, className }: { phrase: EngagementPhrase; className?: string }) {
+  const wrapperRef = useRef<HTMLSpanElement>(null)
+  const contentRef = useRef<HTMLSpanElement>(null)
+
+  useLayoutEffect(() => {
+    const wrapper = wrapperRef.current
+    const content = contentRef.current
+    if (!wrapper || !content) return
+
+    // Reset any previous override so we measure at the natural font size
+    content.style.fontSize = ''
+
+    const available = wrapper.clientWidth
+    const natural = content.scrollWidth
+    if (natural <= available) return
+
+    // Proportional scale-down, clamped to a legible minimum
+    const base = parseFloat(getComputedStyle(content).fontSize)
+    content.style.fontSize = `${Math.max(9, base * (available / natural))}px`
+  }, [phrase])
+
+  const wrapperClass = `flex-1 min-w-0 overflow-hidden whitespace-nowrap ${className ?? ''}`
+
   if (isQuote(phrase)) {
     return (
-      <span className={className}>
-        <span className="italic font-semibold text-emerald-600">"{phrase.text}"</span>
-        <span className="text-slate-400 ml-1.5">— {phrase.author}</span>
+      <span ref={wrapperRef} className={wrapperClass}>
+        <span ref={contentRef} className="inline">
+          <span className="font-serif italic text-emerald-700">"{phrase.text}"</span>
+          <span className="text-slate-400 ml-1.5">— {phrase.author}</span>
+        </span>
       </span>
     )
   }
-  return <span className={`font-semibold text-emerald-600 ${className ?? ''}`}>{phrase}</span>
+
+  return (
+    <span ref={wrapperRef} className={wrapperClass}>
+      <span ref={contentRef} className="font-serif text-emerald-700">{phrase}</span>
+    </span>
+  )
 }
 
 /** Collapsible "Thinking" section showing the agent's tool-calling trace. */
-function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolStep[]; isStreaming: boolean; isSynthesizing: boolean }) {
+function ThinkingSection({ steps, isStreaming, isSynthesizing, hasAnswer, stopped }: { steps: ToolStep[]; isStreaming: boolean; isSynthesizing: boolean; hasAnswer: boolean; stopped: boolean }) {
   // Expanded while streaming (live progress), collapsed by default once done.
   const [open, setOpen] = useState(isStreaming)
 
@@ -171,12 +208,19 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
   // Turbulence meter — locks in a label when elapsed time crosses a tier threshold
   const [turbulenceLabel, setTurbulenceLabel] = useState<string | null>(null)
 
-  // One-time completion phrase drawn when streaming ends
+  // Latch: once synthesis has started it never reverts, even if isSynthesizing prop
+  // flickers back to false (e.g. if an onToolCall fires after onSynthesizing).
+  const [synthesisActive, setSynthesisActive] = useState(false)
+
+  // Both drawn once at mount; the right one is selected at render time when streaming ends.
   const [completionPhrase] = useState<EngagementPhrase>(() => pickRandom(COMPLETION_PHRASES))
+  const [interruptionPhrase] = useState<string>(() => pickRandom(INTERRUPTION_PHRASES))
 
   // Refs — always current values readable inside the interval without stale closures
-  const isSynthesizingRef = useRef(isSynthesizing)
-  isSynthesizingRef.current = isSynthesizing
+  const isSynthesizingRef = useRef(false)
+  // The ref uses the latched value (first-token signal) so phrase-rotation switches
+  // to the synthesis sequence only when Claude is actually writing the final answer.
+  isSynthesizingRef.current = synthesisActive
 
   const startTimeRef = useRef<number>(0)
   const lockedTierIndexRef = useRef<number>(-1)
@@ -185,6 +229,23 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
   // Tracks whether the synthesis sequence has been built for this streaming session.
   // Prevents rebuilding (and resetting sequenceIndex) on every isSynthesizing toggle.
   const synthBuiltRef = useRef<boolean>(false)
+
+  // isSynthesizing fires at the start of every non-first LLM turn (not only final
+  // synthesis), so we only use it to clear the turbulence meter promptly.
+  useEffect(() => {
+    if (isSynthesizing) {
+      setTurbulenceLabel(null)
+      lockedTierIndexRef.current = -1
+    }
+  }, [isSynthesizing])
+
+  // The equalizer latches on the first answer token — the only reliable signal
+  // that Claude is actually writing its final answer.
+  useEffect(() => {
+    if (hasAnswer && !synthesisActive) {
+      setSynthesisActive(true)
+    }
+  }, [hasAnswer, synthesisActive])
 
   // Single interval tied only to isStreaming. isSynthesizing is read via ref
   // so phase changes are visible immediately without restarting the interval.
@@ -199,10 +260,11 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
     lockedTierIndexRef.current = -1
     synthBuiltRef.current = false
     setTurbulenceLabel(null)
+    setSynthesisActive(false)
     setPhrase(pickRandom(STATUS_LOG_PHRASES))
     setFading(false)
 
-    const INTERVAL_MS = 8000
+    const INTERVAL_MS = 12000
     const FADE_MS = 250
 
     const id = setInterval(() => {
@@ -224,10 +286,7 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
           setFading(false)
         }, FADE_MS)
       } else {
-        // tool_calls phase — skip phrase rotation while turbulence meter is active
-        if (lockedTierIndexRef.current >= 0) return
-
-        // Free-rotation window (< 4s) — cycle status log phrases
+        // tool_calls phase — cycle status log phrases
         setFading(true)
         setTimeout(() => {
           setPhrase(pickRandom(STATUS_LOG_PHRASES))
@@ -259,10 +318,10 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
 
   if (steps.length === 0) return null
 
-  const currentPhrase = isStreaming ? phrase : completionPhrase
+  const currentPhrase = isStreaming ? phrase : (stopped ? interruptionPhrase : completionPhrase)
 
   return (
-    <div className={`mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs${isStreaming ? ' sticky top-2 z-10 shadow-sm' : ''}`}>
+    <div className={`mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs${isStreaming ? ' sticky top-0 z-10 shadow-sm' : ''}`}>
       <button
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-slate-500 hover:text-slate-700"
@@ -276,26 +335,33 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing }: { steps: ToolSt
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
         </svg>
 
-        {/* Turbulence meter label — shown when elapsed time has crossed a tier */}
-        {isStreaming && turbulenceLabel ? (
-          <span className={`font-mono uppercase tracking-widest text-slate-500 transition-opacity duration-250 ${fading ? 'opacity-0' : 'opacity-100'}`}>
-            {turbulenceLabel}
-          </span>
-        ) : (
-          <PhraseDisplay
-            phrase={currentPhrase}
-            className={`transition-opacity duration-250 ${fading ? 'opacity-0' : 'opacity-100'}`}
-          />
+        {/* Research phase: spinning ring. Synthesis phase: equalizer bars. */}
+        {isStreaming && (
+          synthesisActive ? (
+            <span className="flex shrink-0 items-center gap-px h-3.5" aria-hidden>
+              <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:0ms]" />
+              <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:200ms]" />
+              <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:400ms]" />
+            </span>
+          ) : (
+            <span className="inline-block h-3 w-3 shrink-0 rounded-full border-2 border-slate-200 border-t-emerald-500 animate-spin" aria-hidden />
+          )
         )}
 
-        {isStreaming && (
-          <span className="font-medium shrink-0">
-            <span className="animate-pulse [animation-delay:0ms]">.</span>
-            <span className="animate-pulse [animation-delay:300ms]">.</span>
-            <span className="animate-pulse [animation-delay:600ms]">.</span>
-          </span>
-        )}
-        <span className="text-slate-400 shrink-0 ml-auto">({steps.length} step{steps.length !== 1 ? 's' : ''})</span>
+        <PhraseDisplay
+          phrase={currentPhrase}
+          className={`transition-opacity duration-250 ${fading ? 'opacity-0' : 'opacity-100'}`}
+        />
+
+        {/* Right-side cluster: turbulence meter (when active) + steps counter */}
+        <span className="ml-auto shrink-0 flex items-center gap-2">
+          {isStreaming && !synthesisActive && turbulenceLabel && (
+            <span className="font-mono uppercase tracking-widest text-amber-500">
+              {turbulenceLabel}
+            </span>
+          )}
+          <span className="text-slate-400">({steps.length} step{steps.length !== 1 ? 's' : ''})</span>
+        </span>
       </button>
       {open && (
         <div className="border-t border-slate-200 px-3 py-2 space-y-1.5">
@@ -458,6 +524,8 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             steps={message.toolSteps!}
             isStreaming={message.isStreaming ?? false}
             isSynthesizing={message.isSynthesizing ?? false}
+            hasAnswer={(message.answer?.length ?? 0) > 0}
+            stopped={message.stopped ?? false}
           />
         )}
 

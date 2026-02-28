@@ -61,6 +61,8 @@ export interface Message {
   isSynthesizing?: boolean
   /** Token usage and cost — populated when SHOW_COST_IN_UI=true on the server. */
   usage?: UsageInfo | null
+  /** True when the user explicitly stopped streaming before it completed. */
+  stopped?: boolean
 }
 
 export interface UseConversation {
@@ -74,6 +76,7 @@ export interface UseConversation {
     bundleId?: string | null,
     agentMode?: boolean,
   ) => void
+  stopQuery: () => void
   clearConversation: () => void
 }
 
@@ -302,6 +305,20 @@ export function useConversation(): UseConversation {
     [],
   )
 
+  const stopQuery = useCallback(() => {
+    // Abort the in-flight fetch. fetchEventSource throws AbortError which is caught
+    // silently in streaming.ts — neither onDone nor onError fires — so we must
+    // clean up isQuerying and isStreaming state here directly.
+    pendingRef.current = null
+    abortRef.current?.abort()
+    setIsQuerying(false)
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.isStreaming ? { ...m, isStreaming: false, isSynthesizing: false, stopped: true } : m,
+      ),
+    )
+  }, [])
+
   const clearConversation = useCallback(() => {
     abortRef.current?.abort()
     pendingRef.current = null
@@ -310,5 +327,5 @@ export function useConversation(): UseConversation {
     setIsQuerying(false)
   }, [])
 
-  return { messages, isQuerying, sendMessage, clearConversation }
+  return { messages, isQuerying, sendMessage, stopQuery, clearConversation }
 }
