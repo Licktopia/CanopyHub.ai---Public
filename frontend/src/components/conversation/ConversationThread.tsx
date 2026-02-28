@@ -64,7 +64,11 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
+          {/* Zero-height spacer: gap-4 turns it into 1rem breathing room at top
+              without adding padding-top to the scroll container, so sticky top-0
+              on ThinkingSection sticks flush with the visible edge. */}
+          <div className="shrink-0" />
           {messages.map((message, i) => (
             <div
               key={message.id}

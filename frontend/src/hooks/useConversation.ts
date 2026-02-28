@@ -61,6 +61,8 @@ export interface Message {
   isSynthesizing?: boolean
   /** Token usage and cost — populated when SHOW_COST_IN_UI=true on the server. */
   usage?: UsageInfo | null
+  /** True when the user explicitly stopped streaming before it completed. */
+  stopped?: boolean
 }
 
 export interface UseConversation {
@@ -312,7 +314,7 @@ export function useConversation(): UseConversation {
     setIsQuerying(false)
     setMessages((prev) =>
       prev.map((m) =>
-        m.isStreaming ? { ...m, isStreaming: false, isSynthesizing: false } : m,
+        m.isStreaming ? { ...m, isStreaming: false, isSynthesizing: false, stopped: true } : m,
       ),
     )
   }, [])

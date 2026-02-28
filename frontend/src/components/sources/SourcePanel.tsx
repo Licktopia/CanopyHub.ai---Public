@@ -29,7 +29,7 @@ function ChevronIcon({ open }: { open: boolean }) {
 }
 
 export function SourcePanel({ sources, allSources = [] }: SourcePanelProps) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   const [showUnused, setShowUnused] = useState(false)
 
   if (sources.length === 0) return null

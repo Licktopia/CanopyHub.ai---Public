@@ -33,18 +33,18 @@ export interface TurbulenceTier {
 
 export const TURBULENCE_TIERS: TurbulenceTier[] = [
   {
-    minMs: 4000,
-    maxMs: 8999,
+    minMs: 20000,
+    maxMs: 29999,
     options: ['ROUTING FOR INTERNAL REVIEW', 'AWAITING SIGNATURE'],
   },
   {
-    minMs: 9000,
-    maxMs: 15999,
+    minMs: 40000,
+    maxMs: 54999,
     options: ['ADMINISTRATIVE BACKLOG', 'PENDING INTERAGENCY REVIEW'],
   },
   {
-    minMs: 16000,
-    maxMs: 29999,
+    minMs: 65000,
+    maxMs: 84999,
     options: [
       'DEEP IN THE ADMINISTRATIVE RECORD',
       'COMPLETENESS DETERMINATION PENDING',
@@ -52,7 +52,7 @@ export const TURBULENCE_TIERS: TurbulenceTier[] = [
     ],
   },
   {
-    minMs: 30000,
+    minMs: 95000,
     maxMs: Infinity,
     options: [
       'AWAITING COMMENT ON THE COMMENTS',
@@ -137,7 +137,7 @@ export const PERSONALITY_PHRASES: string[] = [
 ]
 
 // ---------------------------------------------------------------------------
-// Completion pool — drawn once when streaming ends, replaces "Done"
+// Completion pool — drawn once when streaming ends naturally
 // ---------------------------------------------------------------------------
 
 export const COMPLETION_PHRASES: EngagementPhrase[] = [
@@ -149,6 +149,28 @@ export const COMPLETION_PHRASES: EngagementPhrase[] = [
   "Go get 'em, counselor.",
   'The documents have been digested. Bon appétit.',
   'Analysis complete. Now go make the argument.',
+]
+
+// ---------------------------------------------------------------------------
+// Interruption pool — drawn once when the user stops streaming early
+// ---------------------------------------------------------------------------
+
+export const INTERRUPTION_PHRASES: string[] = [
+  // Dry / procedural
+  'Research suspended pending further instruction.',
+  'Retrieval aborted. No documents were harmed.',
+  // Warm / reassuring
+  "No worries — we can pick this up anytime.",
+  'Paused. The squirrel will remember where it buried this acorn.',
+  "Stopped. The documents aren't going anywhere.",
+  'Saved your place. Come back whenever.',
+  // Witty / personality
+  'Fair enough. The footnotes can wait.',
+  'Motion to pause, granted.',
+  'The squirrel paused mid-dig. Acorns still there.',
+  // Short punchy
+  "Paused. Ball's in your court.",
+  'Research adjourned.',
 ]
 
 // ---------------------------------------------------------------------------
@@ -273,6 +295,18 @@ const EMERSON_THEME: EngagementPhrase[] = [
   "Emerson was Henry David Thoreau's mentor; Thoreau's Walden, dedicated to that friendship, became foundational to the environmental movement",
 ]
 
+const BEYONCE_THEME: EngagementPhrase[] = [
+  { text: "I don't like to gamble, but if there's one thing I'm willing to bet on, it's myself", author: 'Beyoncé' },
+  { text: "Power's not given to you. You have to take it", author: 'Beyoncé' },
+  { text: 'The most alluring thing a woman can have is confidence', author: 'Beyoncé' },
+  { text: "Your self-worth is determined by you. You don't have to depend on someone to tell you who you are", author: 'Beyoncé' },
+  { text: 'I had to prove myself first before I was taken seriously', author: 'Beyoncé' },
+  'Beyoncé holds more Grammys than any artist in history — 32 and counting.',
+  'The Renaissance World Tour grossed $580M — the highest-grossing solo tour ever at the time.',
+  'Beyoncé filed 14 trademarks before Renaissance dropped. The preparation showed.',
+  'She reviews every detail of her productions herself — set design, lighting, costumes, choreography.',
+]
+
 const ALL_THEMES: EngagementPhrase[][] = [
   TR_THEME,
   RBG_THEME,
@@ -280,6 +314,7 @@ const ALL_THEMES: EngagementPhrase[][] = [
   LEOPOLD_THEME,
   CARSON_THEME,
   EMERSON_THEME,
+  BEYONCE_THEME,
 ]
 
 // ---------------------------------------------------------------------------
