@@ -5,10 +5,11 @@ Unlike the single-shot QueryService, AgentService runs a tool-calling loop
 where Claude decides which documents to search, in what order, and how many
 times — then synthesises a final cited answer.
 
-Three tools are available to Claude:
+Four tools are available to Claude:
   - query_documents:        Run hybrid search and return globally-numbered excerpts
-  - list_documents:         List all indexed documents with metadata
   - get_document_sections:  Return the section outline for a specific document
+  - list_entities:          Return named entities from the pre-built entity index
+  - finish_research:        Signal research is done and trigger synthesis
 
 Citation continuity: self._all_sources accumulates unique SourceChunks across all
 query_documents calls within a single request. Excerpt numbering is globally
@@ -37,6 +38,13 @@ from app.query.domain_context import format_glossary
 from app.query.prompts import build_agent_system_prompt
 from app.query.query_service import _parse_cited_excerpts
 from app.query.tools.definitions import TOOL_DEFINITIONS
+from app.query.tools.implementations import (
+    build_result_summary,
+    tool_get_document_sections,
+    tool_list_documents,
+    tool_list_entities,
+    tool_query_documents,
+)
 
 if TYPE_CHECKING:
     from app.db.vector_store import ChromaVectorStore
@@ -44,24 +52,6 @@ if TYPE_CHECKING:
     from app.query.retriever import HybridRetriever
 
 logger = logging.getLogger(__name__)
-
-
-def _format_page_info(chunk: SourceChunk) -> str:
-    """
-    Build the page-info string for an excerpt header.
-
-    Mirrors prompts._format_page_info() — kept here to avoid importing from
-    prompts (which would be a circular-ish dependency) and so agent excerpts
-    use the same format as regular query excerpts.
-    """
-    if chunk.doc_page_numbers:
-        doc_pages = ", ".join(chunk.doc_page_numbers)
-        pdf_pages = ", ".join(str(p) for p in chunk.page_numbers)
-        return f" | Page {doc_pages} (PDF p.{pdf_pages})"
-    if chunk.page_numbers:
-        pdf_pages = ", ".join(str(p) for p in chunk.page_numbers)
-        return f" | PDF Page {pdf_pages}"
-    return ""
 
 
 class AgentService:
@@ -100,7 +90,7 @@ class AgentService:
         self._queries_run: list[str] = []  # all query strings passed to query_documents
         self._sections_retrieved: set[str] = set()  # doc_ids already fetched via get_document_sections
 
-    # ── Tool implementations ────────────────────────────────────────────────────
+    # ── Tool dispatch ─────────────────────────────────────────────────────────
 
     def _execute_tool(
         self,
@@ -144,19 +134,27 @@ class AgentService:
                 # level too, so at most one of these will be non-None.
                 resolved_document_id = request_document_id
                 resolved_bundle_id = request_bundle_id
-            return self._tool_query_documents(
+            return tool_query_documents(
                 query=arguments["query"],
                 n_results=int(arguments.get("n_results", 10)),
                 document_id=resolved_document_id,
                 bundle_id=resolved_bundle_id,
+                retriever=self._retriever,
+                all_sources=self._all_sources,
+                queries_run=self._queries_run,
             )
         elif name == "list_documents":
-            return self._tool_list_documents(
+            return tool_list_documents(
                 document_id=request_document_id,
                 bundle_id=request_bundle_id,
+                vector_store=self._vector_store,
             ), 0
         elif name == "get_document_sections":
-            return self._tool_get_document_sections(arguments["document_id"]), 0
+            return tool_get_document_sections(
+                document_id=arguments["document_id"],
+                vector_store=self._vector_store,
+                sections_retrieved=self._sections_retrieved,
+            ), 0
         elif name == "list_entities":
             # Resolve scope: explicit tool args > request-level defaults.
             # document_id beats bundle_id (more specific scope).
@@ -171,10 +169,11 @@ class AgentService:
             else:
                 resolved_document_id = request_document_id
                 resolved_bundle_id = request_bundle_id
-            return self._tool_list_entities(
+            return tool_list_entities(
                 entity_type=arguments.get("entity_type"),
                 document_id=resolved_document_id,
                 bundle_id=resolved_bundle_id,
+                vector_store=self._vector_store,
             ), 0
         elif name == "finish_research":
             # finish_research is intercepted by the caller before reaching here.
@@ -188,240 +187,6 @@ class AgentService:
                 "get_document_sections, finish_research.",
                 0,
             )
-
-    def _tool_query_documents(
-        self,
-        query: str,
-        n_results: int = 10,
-        document_id: str | None = None,
-        bundle_id: str | None = None,
-    ) -> tuple[str, int]:
-        """
-        Run hybrid retrieval and return globally-numbered excerpts.
-
-        New chunks are appended to self._all_sources (deduped by chunk_id).
-        Excerpt numbers are globally continuous across all query_documents calls
-        in a single agent session, so Claude can cite any excerpt in its final answer.
-
-        Args:
-            query:       The search query.
-            n_results:   Number of results to request (clamped to 1–50).
-            document_id: Optional document scope override.
-            bundle_id:   Optional bundle scope override.
-
-        Returns:
-            (formatted_excerpts_string, count_of_new_chunks)
-        """
-        n_results = max(1, min(n_results, 15))
-
-        # Track the query immediately — before retrieval — so it appears in the
-        # session log even when the result is empty or fully deduplicated.
-        self._queries_run.append(query)
-        query_log = self._format_query_log()
-
-        chunks = self._retriever.retrieve(
-            query=query,
-            n_results=n_results,
-            document_id=document_id,
-            bundle_id=bundle_id,
-        )
-
-        # Deduplicate: only add chunks not already in _all_sources
-        existing_ids = {s.chunk_id for s in self._all_sources}
-        new_chunks = [c for c in chunks if c.chunk_id not in existing_ids]
-
-        if not new_chunks:
-            return (
-                "No new excerpts found — all relevant results were already retrieved "
-                f"in a previous query_documents call. Try a substantially different "
-                f"search query if you need additional information.{query_log}",
-                0,
-            )
-
-        # Assign globally continuous excerpt numbers
-        start_num = len(self._all_sources) + 1
-        self._all_sources.extend(new_chunks)
-        end_num = len(self._all_sources)
-
-        # Format with the same header style as the regular query pipeline
-        parts: list[str] = []
-        for i, chunk in enumerate(new_chunks, start=start_num):
-            page_info = _format_page_info(chunk)
-            section = f" | Section: {chunk.section_title}" if chunk.section_title else ""
-            header = f"[Excerpt {i} | Document: {chunk.document_name}{page_info}{section}]"
-            parts.append(f"{header}\n{chunk.text}")
-
-        count = len(new_chunks)
-        range_label = f"{start_num}–{end_num}" if count > 1 else str(start_num)
-        header_line = f"Found {count} new excerpt(s) (Excerpt{' ' + range_label}):\n\n"
-        result_text = header_line + "\n\n---\n\n".join(parts) + query_log
-        return result_text, count
-
-    def _tool_list_documents(
-        self,
-        document_id: str | None = None,
-        bundle_id: str | None = None,
-    ) -> str:
-        """
-        Return a formatted list of documents visible in the current scope.
-
-        When scoped to a single document, returns only that document.
-        When scoped to a bundle, returns only the bundle's member documents.
-        When unscoped (cross-corpus), returns all indexed documents.
-
-        This mirrors the scope applied by query_documents so Claude only sees
-        documents it can actually search in the current session.
-
-        Args:
-            document_id: Request-level document scope, or None.
-            bundle_id:   Request-level bundle scope, or None.
-
-        Returns:
-            Human-readable list, or a notice if no documents are in scope.
-        """
-        all_records = self._vector_store.list_documents()
-
-        if document_id:
-            records = [r for r in all_records if r.document_id == document_id]
-        elif bundle_id:
-            bundle_doc_ids = set(self._vector_store.get_bundle_document_ids(bundle_id))
-            records = [r for r in all_records if r.document_id in bundle_doc_ids]
-        else:
-            records = all_records
-
-        if not records:
-            return "No documents are currently indexed in this scope."
-
-        lines = ["Documents in scope:\n"]
-        for rec in records:
-            bundle_info = ""
-            if rec.bundle_id:
-                bundle_info = (
-                    f" [Bundle: {rec.bundle_id[:8]}…, Role: {rec.bundle_role or 'unknown'}]"
-                )
-            lines.append(
-                f"- {rec.filename} | ID: {rec.document_id} | "
-                f"Type: {rec.document_type} | Pages: {rec.page_count} | "
-                f"Chunks: {rec.chunk_count}{bundle_info}"
-            )
-        return "\n".join(lines)
-
-    def _tool_get_document_sections(self, document_id: str) -> str:
-        """
-        Return a formatted section outline for a document.
-
-        Args:
-            document_id: The document to retrieve sections for.
-
-        Returns:
-            Markdown table of sections with page ranges, or a not-found notice.
-        """
-        _SECTION_CAP = 25  # keep context manageable; a 300-page SIP can have 50+ sections
-
-        # Guard: return a reminder if this document's sections were already fetched.
-        # Calling get_document_sections twice for the same document wastes a full turn.
-        if document_id in self._sections_retrieved:
-            return (
-                f"Section outline for document {document_id} was already retrieved earlier "
-                "in this session. Use query_documents to search within specific sections "
-                "rather than calling get_document_sections again."
-            )
-        self._sections_retrieved.add(document_id)
-
-        sections = self._vector_store.get_document_sections(document_id)
-        if not sections:
-            return (
-                f"No sections found for document {document_id!r}. "
-                "The document may not be indexed, or may have no section headers."
-            )
-
-        truncated = len(sections) > _SECTION_CAP
-        sections = sections[:_SECTION_CAP]
-
-        lines = [f"Section outline for document {document_id}:\n"]
-        lines.append("| Section | PDF Pages | Doc Pages |")
-        lines.append("|---------|-----------|-----------|")
-        for sec in sections:
-            pdf_range = (
-                f"{sec['start_page']}–{sec['end_page']}"
-                if sec["start_page"] != sec["end_page"]
-                else str(sec["start_page"])
-            )
-            doc_range = ""
-            if sec.get("start_doc_page") is not None:
-                if sec["start_doc_page"] != sec.get("end_doc_page"):
-                    doc_range = f"{sec['start_doc_page']}–{sec.get('end_doc_page', '')}"
-                else:
-                    doc_range = str(sec["start_doc_page"])
-            lines.append(f"| {sec['section_title']} | {pdf_range} | {doc_range} |")
-
-        if truncated:
-            lines.append(f"\n(Showing first {_SECTION_CAP} sections. Use query_documents to search within specific sections.)")
-
-        return "\n".join(lines)
-
-    def _tool_list_entities(
-        self,
-        entity_type: str | None = None,
-        document_id: str | None = None,
-        bundle_id: str | None = None,
-    ) -> str:
-        """
-        Return a formatted list of named entities from the pre-built entity index.
-
-        Reads the document registry directly — no LLM call, no vector search.
-        Results are grouped by entity_type and sorted by mention count so the
-        most prominent entities appear first within each category.
-
-        Args:
-            entity_type: Optional filter to a single entity type (e.g. "facilities").
-            document_id: Optional document scope.
-            bundle_id:   Optional bundle scope.
-
-        Returns:
-            Human-readable entity list, or a not-found / not-extracted notice.
-        """
-        entries = self._vector_store.list_entities(
-            document_id=document_id,
-            bundle_id=bundle_id,
-            entity_type=entity_type,
-        )
-
-        if not entries:
-            scope_parts = []
-            if document_id:
-                scope_parts.append(f"document {document_id}")
-            elif bundle_id:
-                scope_parts.append(f"bundle {bundle_id}")
-            scope_desc = f" in {scope_parts[0]}" if scope_parts else ""
-            type_desc = f" of type '{entity_type}'" if entity_type else ""
-            return (
-                f"No entities{type_desc} found{scope_desc}. "
-                "Entity extraction may not have run for this document, or the "
-                "document was ingested before entity extraction was enabled. "
-                "Use query_documents to search for entities by name instead."
-            )
-
-        # Group entries by entity_type for readable output
-        type_header = f" (type: {entity_type})" if entity_type else ""
-        lines = [f"Named entities{type_header}:\n"]
-
-        current_type: str | None = None
-        for entry in entries:
-            if not entity_type and entry.entity_type != current_type:
-                current_type = entry.entity_type
-                lines.append(f"\n**{current_type}:**")
-            # Show up to 5 page refs to keep the output concise
-            pages_shown = entry.pages[:5]
-            pages_str = ", ".join(pages_shown)
-            if len(entry.pages) > 5:
-                pages_str += f" (+{len(entry.pages) - 5} more)"
-            lines.append(
-                f"  • {entry.name} "
-                f"(mentioned {entry.mention_count}×, pages: {pages_str})"
-            )
-
-        return "\n".join(lines)
 
     # ── Shared helpers ─────────────────────────────────────────────────────────
 
@@ -452,7 +217,7 @@ class AgentService:
             tool_result_str, excerpt_count = self._execute_tool(
                 tc.name, tc.arguments, request.document_id, request.bundle_id
             )
-            result_summary = self._build_result_summary(tc.name, tool_result_str, excerpt_count)
+            result_summary = build_result_summary(tc.name, tool_result_str, excerpt_count)
 
             tool_call_log.append(AgentToolCall(
                 tool_name=tc.name,
@@ -510,64 +275,6 @@ class AgentService:
                 return "\n".join(lines) + "\n\n"
 
         return ""
-
-    def _build_result_summary(
-        self,
-        tool_name: str,
-        result_str: str,
-        excerpt_count: int,
-    ) -> str:
-        """
-        Build a brief, human-readable summary for the SSE tool_result event.
-
-        The summary is displayed in the frontend's "Thinking" section so the
-        lawyer can see at a glance what each tool call found.
-        """
-        if tool_name == "query_documents":
-            noun = "excerpt" if excerpt_count == 1 else "excerpts"
-            return f"Found {excerpt_count} {noun}"
-        elif tool_name == "list_documents":
-            doc_count = result_str.count("\n- ")
-            noun = "document" if doc_count == 1 else "documents"
-            return f"Listed {doc_count} {noun}"
-        elif tool_name == "get_document_sections":
-            # Count table data rows (exclude header + separator rows)
-            section_count = max(0, result_str.count("\n|") - 2)
-            noun = "section" if section_count == 1 else "sections"
-            return f"Found {section_count} {noun}"
-        elif tool_name == "list_entities":
-            entity_count = result_str.count("  • ")
-            noun = "entity" if entity_count == 1 else "entities"
-            return f"Found {entity_count} {noun}"
-        return "Done"
-
-    def _format_query_log(self) -> str:
-        """
-        Build a compact log of all query_documents calls made so far this session.
-
-        Injected into every query_documents tool result so Claude always has an
-        explicit, unavoidable record of what it has already searched. This prevents
-        the loop pathology where Claude repeats identical or near-identical queries
-        across turns — a failure mode that prompt rules alone cannot reliably stop
-        because older turns are far from Claude's attention in a long conversation.
-
-        Returns:
-            A formatted block listing all queries run, or "" if none yet.
-        """
-        if not self._queries_run:
-            return ""
-        n = len(self._queries_run)
-        lines = [
-            f"\n[SESSION QUERY LOG — {n} query_documents call(s) completed. "
-            "Do NOT repeat these searches or close variants:"
-        ]
-        for i, q in enumerate(self._queries_run):
-            lines.append(f"  {i + 1}. \"{q}\"")
-        lines.append(
-            "If you have sufficient evidence to answer the question, "
-            "write your final answer now without calling any more tools.]"
-        )
-        return "\n".join(lines)
 
     def _append_tool_turn(
         self,
@@ -913,7 +620,7 @@ class AgentService:
                 tool_result_str, excerpt_count = self._execute_tool(
                     tc.name, tc.arguments, request.document_id, request.bundle_id
                 )
-                result_summary = self._build_result_summary(tc.name, tool_result_str, excerpt_count)
+                result_summary = build_result_summary(tc.name, tool_result_str, excerpt_count)
 
                 # Emit tool_result event
                 yield (
@@ -935,7 +642,7 @@ class AgentService:
             self._append_tool_turn(messages, result, assistant_tool_calls_raw, tool_results_for_messages)
             turns_used += 1
 
-        # max_turns exhausted — warn and force synthesis
+        # max_turns exhausted — warn and force streaming synthesis via Sonnet
         logger.warning(
             "AgentService.stream_query: max_turns=%d reached without final answer",
             max_turns,
@@ -945,15 +652,8 @@ class AgentService:
             "incomplete. Consider raising AGENT_MAX_TURNS."
         )
         yield f"data: {json.dumps({'type': 'warning', 'message': warning_msg})}\n\n"
-
-        final_result = self._llm_client.chat(
-            messages=messages,
-            tools=TOOL_DEFINITIONS,
-            tool_choice="none",
-            model_tier="heavy",
-        )
-        self._total_usage += final_result.usage
-        yield from self._sse_final_answer(final_result.content or "")
+        yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
+        yield from self._sse_stream_final_answer(messages)
 
     def _sse_stream_final_answer(self, messages: list[dict]) -> Iterator[str]:
         """
