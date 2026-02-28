@@ -233,3 +233,31 @@ through static analysis alone.
 **Root cause:** The `mock_embedder` fixture defined `fake_embed(chunks)` with only a positional argument. `IngestionService.ingest_document()` calls `embed_chunks(all_chunks, on_batch_progress=<lambda>)` with a keyword argument for progress reporting. The mock's `side_effect` function did not accept `**kwargs`, so it raised on the first call.
 
 **Fix (`tests/test_ingestion_service.py`):** Changed `fake_embed(chunks)` to `fake_embed(chunks, **kwargs)` so the mock accepts and ignores the progress callback, matching the real embedder's signature.
+
+---
+
+## BUG-010 — Max-turns forced synthesis produces planning text instead of a final answer
+**Status:** Fixed
+**Discovered:** User testing — agent reached max_turns and returned "Status/Next step" planning text.
+
+**Symptom:** When the agent exhausted `AGENT_MAX_TURNS` without calling `finish_research`, the forced synthesis call returned the agent's internal planning monologue ("Status: I now have substantial evidence... Next step: Search for...") instead of a proper cited answer.
+
+**Root cause:** The normal `finish_research` path appends a `tool` result message `"Research complete. Compose your final cited answer now."` before the synthesis call, which signals Claude to switch from planning mode to answer mode. The max-turns fallback path (`query()` and `stream_query()`) called `chat()` / `stream_chat()` with `tool_choice="none"` but no equivalent instruction, so Claude continued generating planning-style text.
+
+**Fix (`app/query/agent_service.py`):** Added a `user` message before the forced synthesis call in both `query()` and `stream_query()`: `"You have reached the maximum number of research steps. Based on all the evidence gathered so far, write your complete final answer now. Include specific citations with page numbers. Do not continue planning."`
+
+---
+
+## BUG-011 — Agent has no context for follow-up queries after max_turns
+**Status:** Fixed
+**Discovered:** User testing — after max_turns warning, user prompted agent to continue but it had no memory of the prior conversation.
+
+**Symptom:** Each new query starts fresh. When a user sent a follow-up ("please continue"), the agent had no knowledge of what was previously researched or answered.
+
+**Root cause:** `agent_service.py` builds the `messages` array from scratch on every call — only `[system_prompt, current_user_query]`. No conversation history is passed by the frontend or accepted by the backend.
+
+**Fix:**
+- `app/models/schemas.py`: Added `conversation_history: list[dict] | None = None` to `AgentRequest`.
+- `app/query/agent_service.py`: Both `query()` and `stream_query()` now inject `request.conversation_history` into `messages` between the system prompt and the current user query (if provided).
+- `frontend/src/types/api.ts`: Added `conversation_history` field to `AgentRequest` interface.
+- `frontend/src/hooks/useConversation.ts`: Added `messagesRef` (mirrors `isQueryingRef` pattern) to read current messages without a stale closure. Before each agent query, builds conversation history from the last 6 completed messages (3 Q&A pairs) and passes it to `streamAgentQuery`.

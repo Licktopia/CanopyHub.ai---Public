@@ -315,6 +315,7 @@ class AgentRequest(BaseModel):
     document_id: str | None = None      # None = search across all documents
     bundle_id: str | None = None        # Scope query to a bundle
     max_turns: int | None = None        # Overrides settings.agent_max_turns when set
+    conversation_history: list[dict] | None = None  # [{role, content}] from prior turns
 
 
 class AgentToolCall(BaseModel):

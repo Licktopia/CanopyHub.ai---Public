@@ -120,6 +120,10 @@ export function useConversation(): UseConversation {
   // going stale inside its useCallback closure.
   const isQueryingRef = useRef(false)
   useEffect(() => { isQueryingRef.current = isQuerying }, [isQuerying])
+  // Ref copy of messages so sendMessage can read conversation history without
+  // going stale inside its useCallback closure (same pattern as isQueryingRef).
+  const messagesRef = useRef<Message[]>(messages)
+  useEffect(() => { messagesRef.current = messages }, [messages])
 
   // Persist messages to sessionStorage whenever they change.
   useEffect(() => {
@@ -267,11 +271,26 @@ export function useConversation(): UseConversation {
       }
 
       if (agentMode) {
+        // Build conversation history from completed prior turns so the agent has
+        // context for follow-up queries. Capped at the last 6 messages (3 Q&A pairs)
+        // to avoid bloating the prompt. Uses messagesRef to avoid stale closure.
+        const priorMessages = messagesRef.current.filter(
+          (m) => !m.isStreaming && !m.error && (m.role === 'user' ? !!m.query : !!m.answer),
+        )
+        const conversationHistory = priorMessages
+          .map((m) => ({
+            role: m.role as 'user' | 'assistant',
+            content: m.role === 'user' ? (m.query ?? '') : (m.answer ?? ''),
+          }))
+          .filter((m) => m.content.length > 0)
+          .slice(-6)
+
         streamAgentQuery(
           {
             query: queryText,
             document_id: documentId ?? null,
             bundle_id: bundleId ?? null,
+            conversation_history: conversationHistory.length > 0 ? conversationHistory : undefined,
           },
           sharedCallbacks,
           abort.signal,
