@@ -207,12 +207,10 @@ export function useConversation(): UseConversation {
             ),
           )
           setIsQuerying(false)
-          // Fire any queued call now that the current query is done.
-          const pending = pendingRef.current
-          if (pending) {
-            pendingRef.current = null
-            sendMessage(...pending)
-          }
+          // Pending call is fired by the useEffect below — do NOT call sendMessage
+          // here. At this point isQueryingRef.current is still true (the ref lags
+          // the state update by one render cycle), so calling sendMessage would
+          // re-queue the pending call instead of executing it.
         },
         onError(err: Error) {
           if (err.name === 'AbortError') return
@@ -224,13 +222,7 @@ export function useConversation(): UseConversation {
             ),
           )
           setIsQuerying(false)
-          // Fire any queued call even after an error — the user's queued question
-          // should still be answered even if the previous query failed.
-          const pending = pendingRef.current
-          if (pending) {
-            pendingRef.current = null
-            sendMessage(...pending)
-          }
+          // Same as onDone — let the useEffect fire the pending call.
         },
         // Agent-specific callbacks
         onSynthesizing() {
@@ -304,6 +296,19 @@ export function useConversation(): UseConversation {
     },
     [],
   )
+
+  // Fire any pending queued call once isQuerying is confirmed false.
+  // This runs after the render that flushes setIsQuerying(false), so
+  // isQueryingRef.current is guaranteed to be false when sendMessage executes.
+  useEffect(() => {
+    if (!isQuerying) {
+      const pending = pendingRef.current
+      if (pending) {
+        pendingRef.current = null
+        sendMessage(...pending)
+      }
+    }
+  }, [isQuerying, sendMessage])
 
   const stopQuery = useCallback(() => {
     // Abort the in-flight fetch. fetchEventSource throws AbortError which is caught

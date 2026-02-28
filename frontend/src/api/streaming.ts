@@ -76,6 +76,7 @@ export async function streamQuery(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
     signal: internalAbort.signal,
+    openWhenHidden: true,  // prevent tab-switch from aborting and re-POSTing the request
 
     onmessage(event) {
       if (!event.data) return
@@ -113,6 +114,7 @@ export async function streamAgentQuery(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
     signal: internalAbort.signal,
+    openWhenHidden: true,  // prevent tab-switch from aborting and re-POSTing the request
 
     onmessage(event) {
       if (!event.data) return

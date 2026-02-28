@@ -62,6 +62,27 @@ export const TURBULENCE_TIERS: TurbulenceTier[] = [
 ]
 
 // ---------------------------------------------------------------------------
+// Synthesizing pool — shown immediately when synthesis begins, then interleaved
+// throughout the synthesis rotation. Clearly signals the writing phase.
+// ---------------------------------------------------------------------------
+
+export const SYNTHESIZING_PHRASES: string[] = [
+  'Composing your answer',
+  'Drafting the cited response',
+  'Turning pages into prose',
+  'Assembling the findings',
+  'Writing it up',
+  'Putting it all together',
+  'Almost there',
+  'Citations incoming',
+  'Drawing it all together',
+  'Making it make sense',
+  'Worth the wait',
+  'Good things take a moment',
+  'The pen is moving',
+]
+
+// ---------------------------------------------------------------------------
 // Main pool — tool_calls_processing (status log)
 // Fully random — describes what the retrieval system is doing, not what it's finding.
 // ---------------------------------------------------------------------------
@@ -77,6 +98,14 @@ export const STATUS_LOG_PHRASES: string[] = [
   'Mapping jurisdictional overlaps in the administrative record',
   'Isolating the most relevant passages from the document record',
   'Correlating query terms with the indexed knowledge base',
+  'Doing the reading so you can do the lawyering',
+  "This document did not come with a map. I'm making one",
+  'Finding the needle in a 400-page haystack',
+  "Summarizing the 400 pages. You're welcome, bestie",
+  "Reading the footnotes so you don't have to",
+  "Cooking",
+  "Diving deep",
+
 ]
 
 // ---------------------------------------------------------------------------
@@ -92,18 +121,13 @@ export const EDUCATIONAL_PHRASES: EngagementPhrase[] = [
   "Rachel Carson's Silent Spring is credited with launching the modern environmental movement in 1962",
   'Before the EPA was created in 1970, environmental regulation was spread across dozens of separate agencies',
   "Sea Otters hold hands while they sleep so they don't drift away",
-  { text: 'In every walk with nature, one receives far more than he seeks', author: 'John Muir' },
+  "An adult Panda eats up to 30,000 pounds of bamboo a year",
+  "Wombats produce cube-shaped poop to prevent it from rolling away while they mark their territory",
+  "Trees use underground fungal networks to trade nutrients and send \"data\" warnings to their neighbors",
+  "By slowing their heart rate, sloths can stay submerged underwater for up to 40 minutes",
   {
     text: 'The environment is where we all meet; where we all have a mutual interest; it is the one thing all of us share',
     author: 'Lady Bird Johnson',
-  },
-  {
-    text: 'The more clearly we can focus our attention on the wonders and realities of the universe about us, the less taste we shall have for destruction',
-    author: 'Rachel Carson',
-  },
-  {
-    text: "Conservation is a cause that has no end. There is no point at which we will say, 'Our work is finished'",
-    author: 'Rachel Carson',
   },
   'The Regional Haze Rule, first published in 1999, requires states to develop long-term plans to restore natural visibility in 156 Class I federal areas',
   "The 1970 Clean Air Act passed the Senate 73-0 — one of the most bipartisan votes in Congressional history",
@@ -123,16 +147,10 @@ export const EDUCATIONAL_PHRASES: EngagementPhrase[] = [
 // ---------------------------------------------------------------------------
 
 export const PERSONALITY_PHRASES: string[] = [
-  "I've summarized the 400 pages. You're welcome, bestie",
-  "I've read the footnotes so you don't have to",
   "Translating 'Non-Attainment' into 'This air quality is definitely not the vibe'",
-  'Double shot of clarity',
-  'Powered by dark roast',
-  'Let me cook',
+  'I\'m powered by dark roast',
   "Checking the vibes of the 1970 Clean Air Act. It's 'Vintage'",
-  'Doing the reading so you can do the lawyering',
-  "This document did not come with a map. I'm making one",
-  'Finding the needle in a 400-page haystack',
+  "Nine out of Ten Park Rangers think you're doing a great job",
   "SIP happens. Let's make sense of it",
 ]
 
@@ -141,14 +159,14 @@ export const PERSONALITY_PHRASES: string[] = [
 // ---------------------------------------------------------------------------
 
 export const COMPLETION_PHRASES: EngagementPhrase[] = [
-  'Summary complete. Slay the day.',
-  "Nine out of Ten Park Rangers think you're doing a great job.",
-  "I've read the footnotes so you don't have to. You're welcome.",
-  'Double shot of clarity, delivered.',
-  'The record has been read. The rest is yours.',
-  "Go get 'em, counselor.",
-  'The documents have been digested. Bon appétit.',
-  'Analysis complete. Now go make the argument.',
+  'Summary complete. Slay the day',
+  "I've read the footnotes so you don't have to. You're welcome",
+  'Double shot of clarity, delivered',
+  'The record has been read. The rest is yours',
+  "Go get 'em, counselor",
+  'The documents have been digested. Bon appétit',
+  'Analysis complete. Now go make the argument',
+  'Now I need a coffee break'
 ]
 
 // ---------------------------------------------------------------------------
@@ -179,7 +197,7 @@ export const INTERRUPTION_PHRASES: string[] = [
 // from the active theme is guaranteed to appear alongside main pool items.
 // ---------------------------------------------------------------------------
 
-const TR_THEME: EngagementPhrase[] = [
+export const TR_THEME: EngagementPhrase[] = [
   {
     text: 'The conservation of natural resources is the fundamental problem. Unless we solve that problem, it will avail us little to solve all others',
     author: 'Theodore Roosevelt',
@@ -205,7 +223,7 @@ const TR_THEME: EngagementPhrase[] = [
   'Roosevelt created the U.S. Forest Service in 1905, appointing Gifford Pinchot as its first chief — establishing that conservation required professional scientific management',
 ]
 
-const RBG_THEME: EngagementPhrase[] = [
+export const RBG_THEME: EngagementPhrase[] = [
   {
     text: 'Fight for the things that you care about, but do it in a way that will lead others to join you',
     author: 'Ruth Bader Ginsburg',
@@ -227,7 +245,7 @@ const RBG_THEME: EngagementPhrase[] = [
   'RBG did 20 push-ups a day into her 80s. This tool is doing the equivalent right now',
 ]
 
-const MUIR_THEME: EngagementPhrase[] = [
+export const MUIR_THEME: EngagementPhrase[] = [
   { text: 'The mountains are calling and I must go', author: 'John Muir' },
   {
     text: 'When we try to pick out anything by itself, we find it hitched to everything else in the Universe',
@@ -241,11 +259,12 @@ const MUIR_THEME: EngagementPhrase[] = [
     text: 'God has cared for these trees, saved them from drought, disease, avalanches, and a thousand tempering tempests and floods; but he cannot save them from fools',
     author: 'John Muir',
   },
+  { text: 'In every walk with nature, one receives far more than he seeks', author: 'John Muir' },
   'John Muir founded the Sierra Club in 1892, which has been a leading voice in environmental litigation ever since',
   "Muir's camping trip with President Roosevelt in Yosemite in 1903 directly influenced the protection of 148 million acres of forest reserves",
 ]
 
-const LEOPOLD_THEME: EngagementPhrase[] = [
+export const LEOPOLD_THEME: EngagementPhrase[] = [
   {
     text: 'A thing is right when it tends to preserve the integrity, stability, and beauty of the biotic community. It is wrong when it tends otherwise',
     author: 'Aldo Leopold',
@@ -266,7 +285,7 @@ const LEOPOLD_THEME: EngagementPhrase[] = [
   "Leopold's A Sand County Almanac (1949) introduced the 'land ethic' — the idea that humans are members of, not rulers over, the natural community",
 ]
 
-const CARSON_THEME: EngagementPhrase[] = [
+export const CARSON_THEME: EngagementPhrase[] = [
   {
     text: 'Those who contemplate the beauty of the earth find reserves of strength that will endure as long as life lasts',
     author: 'Rachel Carson',
@@ -275,12 +294,20 @@ const CARSON_THEME: EngagementPhrase[] = [
     text: 'The human race is challenged more than ever before to demonstrate our mastery — not over nature but of ourselves',
     author: 'Rachel Carson',
   },
+  {
+    text: 'The more clearly we can focus our attention on the wonders and realities of the universe about us, the less taste we shall have for destruction',
+    author: 'Rachel Carson',
+  },
+  {
+    text: "Conservation is a cause that has no end. There is no point at which we will say, 'Our work is finished'",
+    author: 'Rachel Carson',
+  },
   "Silent Spring's documentation of DDT's effects on bird populations directly led to the pesticide's ban in 1972 and was a catalyst for the creation of the EPA",
   "Carson testified before Congress in 1963, defending Silent Spring's findings against a $250,000 PR campaign mounted by the chemical industry",
   "Before Silent Spring, Rachel Carson wrote three celebrated books about the ocean — establishing her as one of America's great nature writers before she became its most influential environmental voice",
 ]
 
-const EMERSON_THEME: EngagementPhrase[] = [
+export const EMERSON_THEME: EngagementPhrase[] = [
   { text: 'In the woods, we return to reason and faith', author: 'Ralph Waldo Emerson' },
   {
     text: 'The creation of a thousand forests is in one acorn',
@@ -295,7 +322,7 @@ const EMERSON_THEME: EngagementPhrase[] = [
   "Emerson was Henry David Thoreau's mentor; Thoreau's Walden, dedicated to that friendship, became foundational to the environmental movement",
 ]
 
-const BEYONCE_THEME: EngagementPhrase[] = [
+export const BEYONCE_THEME: EngagementPhrase[] = [
   { text: "I don't like to gamble, but if there's one thing I'm willing to bet on, it's myself", author: 'Beyoncé' },
   { text: "Power's not given to you. You have to take it", author: 'Beyoncé' },
   { text: 'The most alluring thing a woman can have is confidence', author: 'Beyoncé' },
@@ -316,6 +343,49 @@ const ALL_THEMES: EngagementPhrase[][] = [
   EMERSON_THEME,
   BEYONCE_THEME,
 ]
+
+// ---------------------------------------------------------------------------
+// Phrase type — identifies which content pool a phrase came from.
+// Used by ThinkingSection to select the matching icon.
+// ---------------------------------------------------------------------------
+
+export type PhraseType =
+  | 'status'
+  | 'synthesizing'
+  | 'educational'
+  | 'personality'
+  | 'theme_tr'
+  | 'theme_rbg'
+  | 'theme_muir'
+  | 'theme_leopold'
+  | 'theme_carson'
+  | 'theme_emerson'
+  | 'theme_beyonce'
+  | 'completion'
+  | 'interruption'
+
+/**
+ * Identify which content pool a phrase came from.
+ * Uses reference equality — safe because shuffled arrays preserve object references.
+ */
+export function getPhraseType(phrase: EngagementPhrase): PhraseType {
+  if (typeof phrase === 'string') {
+    if (STATUS_LOG_PHRASES.includes(phrase)) return 'status'
+    if (SYNTHESIZING_PHRASES.includes(phrase)) return 'synthesizing'
+    if (PERSONALITY_PHRASES.includes(phrase)) return 'personality'
+    if (INTERRUPTION_PHRASES.includes(phrase)) return 'interruption'
+  }
+  if (COMPLETION_PHRASES.includes(phrase)) return 'completion'
+  if (EDUCATIONAL_PHRASES.includes(phrase)) return 'educational'
+  if (TR_THEME.includes(phrase)) return 'theme_tr'
+  if (RBG_THEME.includes(phrase)) return 'theme_rbg'
+  if (MUIR_THEME.includes(phrase)) return 'theme_muir'
+  if (LEOPOLD_THEME.includes(phrase)) return 'theme_leopold'
+  if (CARSON_THEME.includes(phrase)) return 'theme_carson'
+  if (EMERSON_THEME.includes(phrase)) return 'theme_emerson'
+  if (BEYONCE_THEME.includes(phrase)) return 'theme_beyonce'
+  return 'educational'
+}
 
 // ---------------------------------------------------------------------------
 // Utilities
@@ -341,17 +411,6 @@ function mulberry32(seed: number): () => number {
   }
 }
 
-/** Fisher-Yates shuffle using a seeded PRNG. */
-function seededShuffle<T>(arr: T[], seed: string): T[] {
-  const rng = mulberry32(hashString(seed))
-  const result = [...arr]
-  for (let i = result.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1))
-    ;[result[i], result[j]] = [result[j], result[i]]
-  }
-  return result
-}
-
 /** Pick a random element from an array. */
 export function pickRandom<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
@@ -373,20 +432,44 @@ export function getDailyThemeItems(): EngagementPhrase[] {
 }
 
 /**
+ * Builds the tool-call rotation sequence for a session.
+ *
+ * Rule: every other phrase must be a status log phrase so the UI always
+ * clearly communicates that the agent is researching.
+ *
+ * Sequence shape: status[0], non-status[0], status[1], non-status[1], …
+ * All pools are shuffled randomly each session.
+ * The sequence covers the full length of whichever pool is longer before repeating.
+ */
+export function buildToolCallSequence(): EngagementPhrase[] {
+  const statusPool = [...STATUS_LOG_PHRASES].sort(() => Math.random() - 0.5)
+  const nonStatusPool: EngagementPhrase[] = [
+    ...[...EDUCATIONAL_PHRASES].sort(() => Math.random() - 0.5),
+    ...[...PERSONALITY_PHRASES].sort(() => Math.random() - 0.5),
+    ...[...getDailyThemeItems()].sort(() => Math.random() - 0.5),
+  ]
+
+  const pairs = Math.max(statusPool.length, nonStatusPool.length)
+  const result: EngagementPhrase[] = []
+  for (let i = 0; i < pairs; i++) {
+    result.push(statusPool[i % statusPool.length])
+    result.push(nonStatusPool[i % nonStatusPool.length])
+  }
+  return result
+}
+
+/**
  * Builds the synthesis rotation sequence for a session.
  *
- * Educational phrases are seeded by date for daily consistency.
- * Personality phrases are random.
- * Theme items are interleaved — one theme item for every three pool items —
- * ensuring the daily theme is visible throughout a session.
+ * All pools are shuffled randomly each session.
+ * Theme items are interleaved — one every three pool items.
  */
 export function buildSynthesisSequence(): EngagementPhrase[] {
-  const seed = new Date().toDateString()
-  const educational = seededShuffle(EDUCATIONAL_PHRASES, seed)
+  const educational = [...EDUCATIONAL_PHRASES].sort(() => Math.random() - 0.5)
   const personality = [...PERSONALITY_PHRASES].sort(() => Math.random() - 0.5)
   const pool = [...educational, ...personality]
 
-  const themeItems = seededShuffle(getDailyThemeItems(), seed + '-theme')
+  const themeItems = [...getDailyThemeItems()].sort(() => Math.random() - 0.5)
 
   // Interleave: insert one theme item every 3 pool items
   const result: EngagementPhrase[] = []

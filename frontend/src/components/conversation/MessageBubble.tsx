@@ -21,12 +21,16 @@ import { usePdfViewer } from '@/context/PdfViewerContext'
 import { SourcePanel } from '@/components/sources/SourcePanel'
 import {
   type EngagementPhrase,
+  type PhraseType,
   isQuote,
   STATUS_LOG_PHRASES,
+  SYNTHESIZING_PHRASES,
   COMPLETION_PHRASES,
   INTERRUPTION_PHRASES,
   TURBULENCE_TIERS_INDICES,
+  buildToolCallSequence,
   buildSynthesisSequence,
+  getPhraseType,
   getTurbulenceTier,
   pickRandom,
 } from '@/lib/engagementContent'
@@ -191,8 +195,83 @@ function PhraseDisplay({ phrase, className }: { phrase: EngagementPhrase; classN
   )
 }
 
+/** Static icon identifying which content pool the current phrase comes from. */
+function PhraseIcon({ type }: { type: PhraseType }) {
+  const base = 'h-3.5 w-3.5 shrink-0'
+  switch (type) {
+    case 'educational':
+      return (
+        <svg className={`${base} text-blue-500`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
+        </svg>
+      )
+    case 'personality':
+      return (
+        <svg className={`${base} text-violet-500`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+        </svg>
+      )
+    case 'theme_tr':
+      return (
+        <svg className={`${base} text-green-600`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4L5 14h14L12 4zM12 14v6M9 20h6" />
+        </svg>
+      )
+    case 'theme_rbg':
+      return (
+        <svg className={`${base} text-purple-500`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v18M5 9h14M5 9L3 15h4M19 9l2 6h-4" />
+        </svg>
+      )
+    case 'theme_muir':
+      return (
+        <svg className={`${base} text-sky-500`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2 18L8 6l4 8 3-5 7 9H2z" />
+        </svg>
+      )
+    case 'theme_leopold':
+      return (
+        <svg className={`${base} text-emerald-600`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 2C8 8 6 12 6 15a6 6 0 0012 0c0-3-2-7-6-13z" />
+        </svg>
+      )
+    case 'theme_carson':
+      return (
+        <svg className={`${base} text-teal-500`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2 12c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0 3 4 4.5 0" />
+        </svg>
+      )
+    case 'theme_emerson':
+      return (
+        <svg className={`${base} text-amber-500`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v1M12 20v1M4.22 4.22l.7.7M19.08 19.08l.7.7M3 12h1M20 12h1M4.22 19.78l.7-.7M19.08 4.92l-.7.7M12 7a5 5 0 100 10 5 5 0 000-10z" />
+        </svg>
+      )
+    case 'theme_beyonce':
+      return (
+        <svg className={`${base} text-yellow-500`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2 19l2-9 4 4 4-8 4 8 4-4 2 9H2z" />
+        </svg>
+      )
+    case 'completion':
+      return (
+        <svg className={`${base} text-emerald-500`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
+        </svg>
+      )
+    case 'interruption':
+      return (
+        <svg className={`${base} text-slate-400`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 9v6M14 9v6M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
+        </svg>
+      )
+    default:
+      return null
+  }
+}
+
 /** Collapsible "Thinking" section showing the agent's tool-calling trace. */
-function ThinkingSection({ steps, isStreaming, isSynthesizing, hasAnswer, stopped }: { steps: ToolStep[]; isStreaming: boolean; isSynthesizing: boolean; hasAnswer: boolean; stopped: boolean }) {
+function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: ToolStep[]; isStreaming: boolean; hasAnswer: boolean; stopped: boolean }) {
   // Expanded while streaming (live progress), collapsed by default once done.
   const [open, setOpen] = useState(isStreaming)
 
@@ -203,6 +282,7 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing, hasAnswer, stoppe
 
   // Current phrase shown in header (plain string or Quote)
   const [phrase, setPhrase] = useState<EngagementPhrase>(() => pickRandom(STATUS_LOG_PHRASES))
+  const [phraseType, setPhraseType] = useState<PhraseType>('status')
   const [fading, setFading] = useState(false)
 
   // Turbulence meter — locks in a label when elapsed time crosses a tier threshold
@@ -224,20 +304,38 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing, hasAnswer, stoppe
 
   const startTimeRef = useRef<number>(0)
   const lockedTierIndexRef = useRef<number>(-1)
+  const toolCallSequenceRef = useRef<EngagementPhrase[]>([])
+  const toolCallIndexRef = useRef<number>(0)
   const synthesisSequenceRef = useRef<EngagementPhrase[]>([])
   const sequenceIndexRef = useRef<number>(0)
+  // Alternates between pool (false) and synthesizing phrases (true) each tick
+  const synthesisSlotRef = useRef<boolean>(false)
   // Tracks whether the synthesis sequence has been built for this streaming session.
   // Prevents rebuilding (and resetting sequenceIndex) on every isSynthesizing toggle.
   const synthBuiltRef = useRef<boolean>(false)
 
-  // isSynthesizing fires at the start of every non-first LLM turn (not only final
-  // synthesis), so we only use it to clear the turbulence meter promptly.
+  // When synthesis begins: clear turbulence, pre-build the synthesis sequence, and
+  // immediately switch to a synthesizing phrase without waiting for the 8s tick.
   useEffect(() => {
-    if (isSynthesizing) {
-      setTurbulenceLabel(null)
-      lockedTierIndexRef.current = -1
+    if (!synthesisActive) return
+    setTurbulenceLabel(null)
+    lockedTierIndexRef.current = -1
+    if (!synthBuiltRef.current) {
+      synthBuiltRef.current = true
+      synthesisSequenceRef.current = buildSynthesisSequence()
+      sequenceIndexRef.current = 0
     }
-  }, [isSynthesizing])
+    // After the immediate synthesizing phrase, the next interval tick should pick from pool
+    synthesisSlotRef.current = false
+    if (SYNTHESIZING_PHRASES.length > 0) {
+      setFading(true)
+      setTimeout(() => {
+        setPhrase(pickRandom(SYNTHESIZING_PHRASES))
+        setPhraseType('synthesizing')
+        setFading(false)
+      }, 250)
+    }
+  }, [synthesisActive])
 
   // The equalizer latches on the first answer token — the only reliable signal
   // that Claude is actually writing its final answer.
@@ -261,11 +359,14 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing, hasAnswer, stoppe
     synthBuiltRef.current = false
     setTurbulenceLabel(null)
     setSynthesisActive(false)
-    setPhrase(pickRandom(STATUS_LOG_PHRASES))
+    toolCallSequenceRef.current = buildToolCallSequence()
+    toolCallIndexRef.current = 0
+    setPhrase(pickRandom(STATUS_LOG_PHRASES))  // position 0 is a status slot — pick randomly
+    setPhraseType('status')
     setFading(false)
 
-    const INTERVAL_MS = 12000
-    const FADE_MS = 250
+    const INTERVAL_MS = 8000
+    const FADE_MS = 500
 
     const id = setInterval(() => {
       if (isSynthesizingRef.current) {
@@ -278,18 +379,29 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing, hasAnswer, stoppe
           lockedTierIndexRef.current = -1
         }
 
-        // Advance through the synthesis sequence
+        // Alternate: pool pick (false) → synthesizing pick (true) → pool → …
+        const wantSynth = synthesisSlotRef.current
+        synthesisSlotRef.current = !synthesisSlotRef.current
         setFading(true)
         setTimeout(() => {
-          sequenceIndexRef.current = (sequenceIndexRef.current + 1) % synthesisSequenceRef.current.length
-          setPhrase(synthesisSequenceRef.current[sequenceIndexRef.current])
+          const picked = wantSynth && SYNTHESIZING_PHRASES.length > 0
+            ? pickRandom(SYNTHESIZING_PHRASES)
+            : pickRandom(synthesisSequenceRef.current)
+          setPhrase(picked)
+          setPhraseType(getPhraseType(picked))
           setFading(false)
         }, FADE_MS)
       } else {
-        // tool_calls phase — cycle status log phrases
+        // tool_calls phase — alternate status (random pick) / non-status (sequential)
         setFading(true)
         setTimeout(() => {
-          setPhrase(pickRandom(STATUS_LOG_PHRASES))
+          toolCallIndexRef.current = (toolCallIndexRef.current + 1) % toolCallSequenceRef.current.length
+          const isStatusSlot = toolCallIndexRef.current % 2 === 0
+          const nextPhrase = isStatusSlot
+            ? pickRandom(STATUS_LOG_PHRASES)
+            : toolCallSequenceRef.current[toolCallIndexRef.current]
+          setPhrase(nextPhrase)
+          setPhraseType(isStatusSlot ? 'status' : getPhraseType(nextPhrase))
           setFading(false)
         }, FADE_MS)
       }
@@ -319,6 +431,7 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing, hasAnswer, stoppe
   if (steps.length === 0) return null
 
   const currentPhrase = isStreaming ? phrase : (stopped ? interruptionPhrase : completionPhrase)
+  const currentPhraseType: PhraseType = isStreaming ? phraseType : (stopped ? 'interruption' : 'completion')
 
   return (
     <div className={`mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs${isStreaming ? ' sticky top-0 z-10 shadow-sm' : ''}`}>
@@ -335,23 +448,28 @@ function ThinkingSection({ steps, isStreaming, isSynthesizing, hasAnswer, stoppe
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
         </svg>
 
-        {/* Research phase: spinning ring. Synthesis phase: equalizer bars. */}
-        {isStreaming && (
-          synthesisActive ? (
+        {/* Icon + phrase fade together as one unit */}
+        <span className={`flex items-center gap-1.5 transition-opacity duration-500 ${fading ? 'opacity-0' : 'opacity-100'}`}>
+          {/* Animated icons for status/synthesizing; static icons for all other phrase types */}
+          {currentPhraseType === 'status' && isStreaming && (
+            <span className="inline-block h-3 w-3 shrink-0 rounded-full border-2 border-slate-200 border-t-emerald-500 animate-spin" aria-hidden />
+          )}
+          {currentPhraseType === 'synthesizing' && isStreaming && (
             <span className="flex shrink-0 items-center gap-px h-3.5" aria-hidden>
               <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:0ms]" />
               <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:200ms]" />
               <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:400ms]" />
             </span>
-          ) : (
-            <span className="inline-block h-3 w-3 shrink-0 rounded-full border-2 border-slate-200 border-t-emerald-500 animate-spin" aria-hidden />
-          )
-        )}
+          )}
+          {currentPhraseType !== 'status' && currentPhraseType !== 'synthesizing' && (
+            <PhraseIcon type={currentPhraseType} />
+          )}
 
-        <PhraseDisplay
-          phrase={currentPhrase}
-          className={`transition-opacity duration-250 ${fading ? 'opacity-0' : 'opacity-100'}`}
-        />
+          <PhraseDisplay
+            phrase={currentPhrase}
+            className=""
+          />
+        </span>
 
         {/* Right-side cluster: turbulence meter (when active) + steps counter */}
         <span className="ml-auto shrink-0 flex items-center gap-2">
@@ -523,7 +641,6 @@ export function MessageBubble({ message }: MessageBubbleProps) {
           <ThinkingSection
             steps={message.toolSteps!}
             isStreaming={message.isStreaming ?? false}
-            isSynthesizing={message.isSynthesizing ?? false}
             hasAnswer={(message.answer?.length ?? 0) > 0}
             stopped={message.stopped ?? false}
           />

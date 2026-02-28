@@ -90,7 +90,7 @@ class Settings(BaseSettings):
     # ── Agent ─────────────────────────────────────────────────────────────────
     # Maximum tool-call iterations before the agent is forced to produce a final
     # answer. Raise this for complex multi-facility or multi-document queries.
-    agent_max_turns: int = 5
+    agent_max_turns: int = 6
 
     # ── Entity Extraction ─────────────────────────────────────────────────────
     # Set ENTITY_EXTRACTION_ENABLED=false to skip entity extraction during
