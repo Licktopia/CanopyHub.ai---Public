@@ -5,7 +5,7 @@ Each entry is an OpenAI-format function schema. LiteLLM translates these to
 Anthropic's native tool format automatically, so the same definitions work for
 any provider configured via MODEL_HEAVY / MODEL_LIGHT.
 
-Add new tools here and wire their implementations into AgentService._execute_tool().
+Add new tools here, implement them in implementations.py, and wire them into AgentService._execute_tool().
 
 Note: list_documents is intentionally omitted. Every agent query is scoped to a
 document or bundle, and the scope context block injected into the first user message

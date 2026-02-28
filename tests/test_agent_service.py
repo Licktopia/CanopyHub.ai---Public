@@ -34,6 +34,13 @@ from app.models.schemas import (
 from app.query.agent_service import AgentService
 from app.query.llm import CallUsage, ChatResult, ToolCall
 from app.query.tools.definitions import TOOL_DEFINITIONS
+from app.query.tools.implementations import (
+    build_result_summary,
+    tool_get_document_sections,
+    tool_list_documents,
+    tool_list_entities,
+    tool_query_documents,
+)
 
 
 # ── Fixtures ───────────────────────────────────────────────────────────────────
@@ -167,9 +174,12 @@ class TestToolDefinitions:
 class TestToolQueryDocuments:
     def test_calls_retriever_with_query(self):
         chunk = _make_source_chunk(chunk_id="c1")
-        service, mock_retriever, _, _ = _make_service(sources=[chunk])
-        service._all_sources = []
-        result_str, count = service._tool_query_documents("BART for AES")
+        _, mock_retriever, _, _ = _make_service(sources=[chunk])
+        all_sources: list[SourceChunk] = []
+        result_str, count = tool_query_documents(
+            query="BART for AES", n_results=10, document_id=None, bundle_id=None,
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
         mock_retriever.retrieve.assert_called_once_with(
             query="BART for AES", n_results=10, document_id=None, bundle_id=None
         )
@@ -177,17 +187,23 @@ class TestToolQueryDocuments:
 
     def test_returned_string_contains_excerpt_header(self):
         chunk = _make_source_chunk(chunk_id="c1", document_name="Hawaii SIP")
-        service, _, _, _ = _make_service(sources=[chunk])
-        service._all_sources = []
-        result_str, _ = service._tool_query_documents("query")
+        _, mock_retriever, _, _ = _make_service(sources=[chunk])
+        all_sources: list[SourceChunk] = []
+        result_str, _ = tool_query_documents(
+            query="query", n_results=10, document_id=None, bundle_id=None,
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
         assert "[Excerpt 1 |" in result_str
         assert "Hawaii SIP" in result_str
 
     def test_excerpt_numbering_starts_at_1_when_no_prior_sources(self):
         chunk = _make_source_chunk(chunk_id="c1")
-        service, _, _, _ = _make_service(sources=[chunk])
-        service._all_sources = []
-        result_str, count = service._tool_query_documents("query")
+        _, mock_retriever, _, _ = _make_service(sources=[chunk])
+        all_sources: list[SourceChunk] = []
+        result_str, count = tool_query_documents(
+            query="query", n_results=10, document_id=None, bundle_id=None,
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
         assert "[Excerpt 1 |" in result_str
         assert count == 1
 
@@ -196,56 +212,72 @@ class TestToolQueryDocuments:
         chunk1 = _make_source_chunk(chunk_id="c1", text="First chunk")
         chunk2 = _make_source_chunk(chunk_id="c2", text="Second chunk")
 
-        service, mock_retriever, _, _ = _make_service()
-        service._all_sources = []
+        _, mock_retriever, _, _ = _make_service()
+        all_sources: list[SourceChunk] = []
 
         # First call → Excerpt 1
         mock_retriever.retrieve.return_value = [chunk1]
-        result1, count1 = service._tool_query_documents("first query")
+        result1, count1 = tool_query_documents(
+            query="first query", n_results=10, document_id=None, bundle_id=None,
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
         assert "[Excerpt 1 |" in result1
         assert count1 == 1
 
         # Second call → Excerpt 2 (continuation)
         mock_retriever.retrieve.return_value = [chunk2]
-        result2, count2 = service._tool_query_documents("second query")
+        result2, count2 = tool_query_documents(
+            query="second query", n_results=10, document_id=None, bundle_id=None,
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
         assert "[Excerpt 2 |" in result2
         assert count2 == 1
 
     def test_source_deduplication_same_chunk_id(self):
-        """Chunk already in _all_sources should not be re-added or counted."""
+        """Chunk already in all_sources should not be re-added or counted."""
         chunk = _make_source_chunk(chunk_id="c1")
-        service, mock_retriever, _, _ = _make_service()
-        service._all_sources = [chunk]  # pre-populate
+        _, mock_retriever, _, _ = _make_service()
+        all_sources: list[SourceChunk] = [chunk]  # pre-populate
 
         mock_retriever.retrieve.return_value = [chunk]  # same chunk again
-        result_str, count = service._tool_query_documents("query")
-        # count should be 0 since the chunk was already seen
+        result_str, count = tool_query_documents(
+            query="query", n_results=10, document_id=None, bundle_id=None,
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
         assert count == 0
-        # _all_sources should not grow
-        assert len(service._all_sources) == 1
+        assert len(all_sources) == 1
 
     def test_dedup_no_excerpt_message_when_all_seen(self):
         chunk = _make_source_chunk(chunk_id="c1")
-        service, mock_retriever, _, _ = _make_service()
-        service._all_sources = [chunk]
+        _, mock_retriever, _, _ = _make_service()
+        all_sources: list[SourceChunk] = [chunk]
         mock_retriever.retrieve.return_value = [chunk]
-        result_str, count = service._tool_query_documents("query")
+        result_str, count = tool_query_documents(
+            query="query", n_results=10, document_id=None, bundle_id=None,
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
         assert "No new excerpts" in result_str
         assert count == 0
 
     def test_clamps_n_results_to_15(self):
         chunk = _make_source_chunk()
-        service, mock_retriever, _, _ = _make_service(sources=[chunk])
-        service._all_sources = []
-        service._tool_query_documents("query", n_results=999)
+        _, mock_retriever, _, _ = _make_service(sources=[chunk])
+        all_sources: list[SourceChunk] = []
+        tool_query_documents(
+            query="query", n_results=999, document_id=None, bundle_id=None,
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
         call_kwargs = mock_retriever.retrieve.call_args
         assert call_kwargs.kwargs["n_results"] == 15
 
     def test_passes_document_id_and_bundle_id(self):
         chunk = _make_source_chunk()
-        service, mock_retriever, _, _ = _make_service(sources=[chunk])
-        service._all_sources = []
-        service._tool_query_documents("q", document_id="doc-1", bundle_id="bundle-1")
+        _, mock_retriever, _, _ = _make_service(sources=[chunk])
+        all_sources: list[SourceChunk] = []
+        tool_query_documents(
+            query="q", n_results=10, document_id="doc-1", bundle_id="bundle-1",
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
         mock_retriever.retrieve.assert_called_once_with(
             query="q", n_results=10, document_id="doc-1", bundle_id="bundle-1"
         )
@@ -253,17 +285,23 @@ class TestToolQueryDocuments:
     def test_chunks_added_to_all_sources(self):
         chunk1 = _make_source_chunk(chunk_id="c1")
         chunk2 = _make_source_chunk(chunk_id="c2")
-        service, mock_retriever, _, _ = _make_service()
-        service._all_sources = []
+        _, mock_retriever, _, _ = _make_service()
+        all_sources: list[SourceChunk] = []
 
         mock_retriever.retrieve.return_value = [chunk1]
-        service._tool_query_documents("q1")
+        tool_query_documents(
+            query="q1", n_results=10, document_id=None, bundle_id=None,
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
         mock_retriever.retrieve.return_value = [chunk2]
-        service._tool_query_documents("q2")
+        tool_query_documents(
+            query="q2", n_results=10, document_id=None, bundle_id=None,
+            retriever=mock_retriever, all_sources=all_sources, queries_run=[],
+        )
 
-        assert len(service._all_sources) == 2
-        assert service._all_sources[0].chunk_id == "c1"
-        assert service._all_sources[1].chunk_id == "c2"
+        assert len(all_sources) == 2
+        assert all_sources[0].chunk_id == "c1"
+        assert all_sources[1].chunk_id == "c2"
 
 
 # ── list_documents tool ────────────────────────────────────────────────────────
@@ -289,49 +327,49 @@ class TestToolListDocuments:
         ]
 
     def test_returns_no_documents_message_when_empty(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_documents.return_value = []
-        result = service._tool_list_documents()
+        result = tool_list_documents(document_id=None, bundle_id=None, vector_store=mock_vs)
         assert "No documents" in result
 
     def test_unscoped_returns_all_documents(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_documents.return_value = self._make_records()
-        result = service._tool_list_documents()
+        result = tool_list_documents(document_id=None, bundle_id=None, vector_store=mock_vs)
         assert "hawaii_sip.pdf" in result
         assert "appendix_a.pdf" in result
 
     def test_document_scope_returns_only_that_document(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_documents.return_value = self._make_records()
-        result = service._tool_list_documents(document_id="doc-1")
+        result = tool_list_documents(document_id="doc-1", bundle_id=None, vector_store=mock_vs)
         assert "hawaii_sip.pdf" in result
         assert "appendix_a.pdf" not in result
 
     def test_bundle_scope_returns_only_bundle_members(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_documents.return_value = self._make_records()
         mock_vs.get_bundle_document_ids.return_value = ["doc-2"]
-        result = service._tool_list_documents(bundle_id="bun-1")
+        result = tool_list_documents(document_id=None, bundle_id="bun-1", vector_store=mock_vs)
         assert "appendix_a.pdf" in result
         assert "hawaii_sip.pdf" not in result
 
     def test_document_scope_unknown_id_returns_empty_notice(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_documents.return_value = self._make_records()
-        result = service._tool_list_documents(document_id="doc-unknown")
+        result = tool_list_documents(document_id="doc-unknown", bundle_id=None, vector_store=mock_vs)
         assert "No documents" in result
 
     def test_returns_document_info(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_documents.return_value = self._make_records()
-        result = service._tool_list_documents(document_id="doc-1")
+        result = tool_list_documents(document_id="doc-1", bundle_id=None, vector_store=mock_vs)
         assert "doc-1" in result
         assert "150" in result
 
     def test_calls_vector_store_list_documents(self):
-        service, _, _, mock_vs = _make_service()
-        service._tool_list_documents()
+        _, _, _, mock_vs = _make_service()
+        tool_list_documents(document_id=None, bundle_id=None, vector_store=mock_vs)
         mock_vs.list_documents.assert_called_once()
 
 
@@ -339,13 +377,13 @@ class TestToolListDocuments:
 
 class TestToolGetDocumentSections:
     def test_returns_not_found_message_when_empty(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.get_document_sections.return_value = []
-        result = service._tool_get_document_sections("doc-1")
+        result = tool_get_document_sections("doc-1", vector_store=mock_vs, sections_retrieved=set())
         assert "No sections found" in result or "not indexed" in result
 
     def test_returns_section_table(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.get_document_sections.return_value = [
             {
                 "section_title": "Chapter 1",
@@ -355,14 +393,14 @@ class TestToolGetDocumentSections:
                 "end_doc_page": "11",
             }
         ]
-        result = service._tool_get_document_sections("doc-1")
+        result = tool_get_document_sections("doc-1", vector_store=mock_vs, sections_retrieved=set())
         assert "Chapter 1" in result
         assert "10" in result
 
     def test_calls_vector_store_with_document_id(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.get_document_sections.return_value = []
-        service._tool_get_document_sections("doc-xyz")
+        tool_get_document_sections("doc-xyz", vector_store=mock_vs, sections_retrieved=set())
         mock_vs.get_document_sections.assert_called_once_with("doc-xyz")
 
 
@@ -378,79 +416,79 @@ class TestToolListEntities:
         )
 
     def test_calls_vector_store_list_entities(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_entities.return_value = []
-        service._tool_list_entities()
+        tool_list_entities(entity_type=None, document_id=None, bundle_id=None, vector_store=mock_vs)
         mock_vs.list_entities.assert_called_once_with(
             document_id=None, bundle_id=None, entity_type=None
         )
 
     def test_passes_entity_type_to_vector_store(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_entities.return_value = []
-        service._tool_list_entities(entity_type="facilities")
+        tool_list_entities(entity_type="facilities", document_id=None, bundle_id=None, vector_store=mock_vs)
         mock_vs.list_entities.assert_called_once_with(
             document_id=None, bundle_id=None, entity_type="facilities"
         )
 
     def test_passes_document_id_to_vector_store(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_entities.return_value = []
-        service._tool_list_entities(document_id="doc-1")
+        tool_list_entities(entity_type=None, document_id="doc-1", bundle_id=None, vector_store=mock_vs)
         mock_vs.list_entities.assert_called_once_with(
             document_id="doc-1", bundle_id=None, entity_type=None
         )
 
     def test_passes_bundle_id_to_vector_store(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_entities.return_value = []
-        service._tool_list_entities(bundle_id="bundle-1")
+        tool_list_entities(entity_type=None, document_id=None, bundle_id="bundle-1", vector_store=mock_vs)
         mock_vs.list_entities.assert_called_once_with(
             document_id=None, bundle_id="bundle-1", entity_type=None
         )
 
     def test_returns_not_found_when_empty(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_entities.return_value = []
-        result = service._tool_list_entities()
+        result = tool_list_entities(entity_type=None, document_id=None, bundle_id=None, vector_store=mock_vs)
         assert "No entities" in result
 
     def test_returns_entity_names_in_output(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_entities.return_value = [
             self._entry("Navajo Generating Station", "facilities", 5, ["3", "7"]),
             self._entry("AES Hawaii", "facilities", 2, ["1"]),
         ]
-        result = service._tool_list_entities(entity_type="facilities")
+        result = tool_list_entities(entity_type="facilities", document_id=None, bundle_id=None, vector_store=mock_vs)
         assert "Navajo Generating Station" in result
         assert "AES Hawaii" in result
 
     def test_shows_mention_count_and_pages(self):
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_entities.return_value = [
             self._entry("SO2", "pollutants", 8, ["1", "2", "3"]),
         ]
-        result = service._tool_list_entities()
+        result = tool_list_entities(entity_type=None, document_id=None, bundle_id=None, vector_store=mock_vs)
         assert "8×" in result
         assert "1" in result
 
     def test_shows_type_header_when_not_filtered(self):
         """When no entity_type filter, entity type names are shown as headers."""
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_entities.return_value = [
             self._entry("SO2", "pollutants", 3, ["1"]),
         ]
-        result = service._tool_list_entities()
+        result = tool_list_entities(entity_type=None, document_id=None, bundle_id=None, vector_store=mock_vs)
         assert "pollutants" in result
 
     def test_truncates_long_page_lists(self):
         """More than 5 page refs should be truncated with a count."""
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         pages = [str(i) for i in range(1, 10)]  # 9 pages
         mock_vs.list_entities.return_value = [
             self._entry("Grand Canyon NP", "class_i_areas", 9, pages),
         ]
-        result = service._tool_list_entities()
+        result = tool_list_entities(entity_type=None, document_id=None, bundle_id=None, vector_store=mock_vs)
         assert "+4 more" in result
 
     def test_list_entities_in_tool_definitions(self):
@@ -467,7 +505,7 @@ class TestToolListEntities:
         assert le["function"]["parameters"].get("required", []) == []
 
     def test_execute_tool_dispatches_list_entities(self):
-        """_execute_tool routes 'list_entities' to _tool_list_entities."""
+        """_execute_tool routes 'list_entities' to tool_list_entities."""
         service, _, _, mock_vs = _make_service()
         mock_vs.list_entities.return_value = [
             self._entry("AES Hawaii", "facilities", 3, ["1"]),
@@ -483,13 +521,13 @@ class TestToolListEntities:
 
     def test_build_result_summary_for_list_entities(self):
         """Result summary counts bullet points in the entity list."""
-        service, _, _, mock_vs = _make_service()
+        _, _, _, mock_vs = _make_service()
         mock_vs.list_entities.return_value = [
             self._entry("Navajo Generating Station", "facilities", 5, ["1"]),
             self._entry("AES Hawaii", "facilities", 2, ["2"]),
         ]
-        result_str = service._tool_list_entities(entity_type="facilities")
-        summary = service._build_result_summary("list_entities", result_str, 0)
+        result_str = tool_list_entities(entity_type="facilities", document_id=None, bundle_id=None, vector_store=mock_vs)
+        summary = build_result_summary("list_entities", result_str, 0)
         assert "2" in summary
         assert "entit" in summary  # "entities" or "entity"
 
