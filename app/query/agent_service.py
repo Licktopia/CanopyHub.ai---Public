@@ -361,10 +361,10 @@ class AgentService:
         max_turns = request.max_turns if request.max_turns is not None else self._max_turns
 
         scope_context = self._build_scope_context(request)
-        messages: list[dict] = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": scope_context + request.query},
-        ]
+        messages: list[dict] = [{"role": "system", "content": system_prompt}]
+        if request.conversation_history:
+            messages.extend(request.conversation_history)
+        messages.append({"role": "user", "content": scope_context + request.query})
 
         turns_used = 0
         for _turn in range(max_turns):
@@ -468,11 +468,26 @@ class AgentService:
             self._append_tool_turn(messages, result, raw_tc, tool_results)
             turns_used += 1
 
-        # max_turns exhausted — force a final answer with no tools
+        # max_turns exhausted — force a final answer with no tools.
+        # Append an explicit instruction so Claude stops planning and composes the answer.
+        # (Without this, it continues outputting "Status/Next step" planning text rather
+        # than switching to answer mode — the same instruction finish_research uses.)
         logger.warning(
             "AgentService.query: max_turns=%d reached without final answer; forcing synthesis",
             max_turns,
         )
+        messages.append({
+            "role": "user",
+            "content": (
+                "You have reached the maximum number of research steps. "
+                "Based on all the evidence gathered so far, write your complete final answer now "
+                "with specific citations and page numbers. Do not continue planning. "
+                "At the end of your answer, add a brief **Still needed** section listing any "
+                "specific information you were still searching for that would make the answer "
+                "more complete — phrased specifically enough that the user can ask a targeted "
+                "follow-up question to retrieve it."
+            ),
+        })
         final_result = self._llm_client.chat(
             messages=messages,
             tools=TOOL_DEFINITIONS,
@@ -534,10 +549,10 @@ class AgentService:
         max_turns = request.max_turns if request.max_turns is not None else self._max_turns
 
         scope_context = self._build_scope_context(request)
-        messages: list[dict] = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": scope_context + request.query},
-        ]
+        messages: list[dict] = [{"role": "system", "content": system_prompt}]
+        if request.conversation_history:
+            messages.extend(request.conversation_history)
+        messages.append({"role": "user", "content": scope_context + request.query})
 
         turns_used = 0
         for _turn in range(max_turns):
@@ -642,11 +657,26 @@ class AgentService:
             self._append_tool_turn(messages, result, assistant_tool_calls_raw, tool_results_for_messages)
             turns_used += 1
 
-        # max_turns exhausted — warn and force streaming synthesis via Sonnet
+        # max_turns exhausted — warn and force streaming synthesis via Sonnet.
+        # Append an explicit instruction so Claude stops planning and composes the answer.
+        # (Without this, it continues outputting "Status/Next step" planning text rather
+        # than switching to answer mode — the same instruction finish_research uses.)
         logger.warning(
             "AgentService.stream_query: max_turns=%d reached without final answer",
             max_turns,
         )
+        messages.append({
+            "role": "user",
+            "content": (
+                "You have reached the maximum number of research steps. "
+                "Based on all the evidence gathered so far, write your complete final answer now "
+                "with specific citations and page numbers. Do not continue planning. "
+                "At the end of your answer, add a brief **Still needed** section listing any "
+                "specific information you were still searching for that would make the answer "
+                "more complete — phrased specifically enough that the user can ask a targeted "
+                "follow-up question to retrieve it."
+            ),
+        })
         warning_msg = (
             "Agent reached the maximum number of reasoning steps — the answer below may be "
             "incomplete. Consider raising AGENT_MAX_TURNS."

@@ -240,6 +240,7 @@ export interface AgentRequest {
   document_id?: string | null
   bundle_id?: string | null
   max_turns?: number
+  conversation_history?: Array<{ role: 'user' | 'assistant'; content: string }>
 }
 
 export interface AgentResponse {

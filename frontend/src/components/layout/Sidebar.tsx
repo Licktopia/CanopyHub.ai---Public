@@ -50,7 +50,7 @@ export function Sidebar({
     <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-white overflow-hidden">
       {/* App header */}
       <div className="border-b border-slate-200 px-4 py-4 flex items-center gap-3">
-        <img src="/logo.png" alt="SIP Squirrel logo" className="h-14 w-14 object-contain flex-shrink-0" />
+        <img src="/logo.png" alt="SIP Squirrel logo" className="h-20 w-20 object-contain flex-shrink-0" />
         <div>
           <h1 className="text-xl font-extrabold leading-tight tracking-tight">
             <span className="text-[#6B7A2A]">SIP</span>
