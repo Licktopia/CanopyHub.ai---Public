@@ -1,46 +1,3 @@
-### Phase 5: Cloud Deployment & Microservices Migration (Week 5-7)
-
-**Goal:** Deploy as a web application accessible from anywhere, and incrementally decompose the monolith into independently deployable services where it provides real operational value.
-
-#### Architecture Philosophy
-
-The natural split for this application is **ingestion vs. query/API**, with a corresponding frontend split:
-
-**Backend services:**
-- **Ingestion service** — long-running, GPU-heavy, bursty (a lawyer uploads documents occasionally); ideal for a job queue worker model
-- **Query/API service** — latency-sensitive, stateless, horizontally scalable; the user-facing service
-- **Embedding service** — shared GPU resource; both ingestion (at store time) and query (at retrieval time) need the same embedder; best isolated as its own container
-
-**Frontend applications:**
-- **Query app** (`frontend/`) — the existing React app, simplified: the left sidebar becomes a read-only document-scope selector (click a document or bundle to scope the query; no upload UI). Document management is not the job of the research tool.
-- **Ingestion app** (`frontend-ingestion/`) — a new, separate React app with a full-page document management UI: upload PDFs, create and manage bundles, track ingestion job status, delete documents. This is the librarian's interface; the lawyer uses the query app.
-
-Both frontend apps talk to the same backend API — they can be split before or after the backend service split, independently of each other.
-
-**Do not split prematurely.** Steps 1–2 below (Phase 5A) are foundational — containerize and externalize state first. Steps 3–5 (Phase 5B) are the actual service splits — only proceed when scaling demands justify the operational overhead.
-
-#### Monorepo Structure
-
-Keep all services in one git repository. Claude Code operates within a working directory; a monorepo preserves full cross-service visibility for features that touch both ingestion and query. A polyrepo would require separate sessions and shared schema packages to stay in sync — noticeably more friction for LLM-assisted development.
-
-```
-sip-document-analyzer/
-├── frontend/             # Query app — research assistant UI (scope selector, conversation)
-├── frontend-ingestion/   # Ingestion app — document management UI (upload, bundles, status)
-├── services/             # (Phase 5B) backend service split
-│   ├── ingestion/        # PDF processing, chunking, embedding storage
-│   └── query/            # Retrieval, reranking, LLM, agent, REST API
-├── packages/
-│   └── shared/           # Pydantic schemas shared across services (Phase 5B)
-├── docker-compose.yml    # Orchestrates all containers locally
-├── PROJECT_PLAN.md
-└── CLAUDE.md
-```
-
-In Phase 5A the `app/` monolith stays intact — only the infrastructure layer changes. The frontend split and the backend `services/` split both happen in Phase 5B and can be done independently of each other.
-
----
-
 #### Phase 5A: Containerize & Externalize State
 
 **Step 1 — ChromaDB Server Mode**
@@ -120,7 +77,11 @@ Ingestion is long-running (minutes per PDF), GPU-heavy, and has no real-time lat
 BM25 index handling: the BM25 pickle file cannot be shared across processes cleanly. The query service rebuilds its BM25 index from ChromaDB on startup — fast (seconds at this scale). Elasticsearch/OpenSearch is the upgrade path if BM25 rebuild becomes a bottleneck.
 
 - [ ] Create `services/ingestion/` and `services/query/`; move code from `app/` following the monorepo structure above
-- [ ] Extract `packages/shared/` with the Pydantic schemas from `app/models/schemas.py`
+- [ ] Extract `packages/shared/` with all cross-service modules:
+  - `app/models/schemas.py` → `packages/shared/models/` — Pydantic schemas used across service boundaries
+  - `app/cost/` → `packages/shared/cost/` — `CostTracker` class and price table; each service instantiates its own tracker with its own log path (`ingestion_usage.jsonl` / `query_usage.jsonl`)
+  - `app/db/vector_store.py` → `packages/shared/db/` — ChromaDB client and document/bundle registry; ingestion writes, query reads, neither owns it
+  - `app/ingestion/embedder.py` → `packages/shared/embedder/` — `BaseEmbedder` interface + `TEIEmbedder`; both services call the TEI HTTP endpoint through this abstraction (already established in Step 3)
 - [ ] Add Redis to `docker-compose.yml`; add Celery worker to the ingestion service
 - [ ] Replace synchronous ingestion in `documents_api.py` with Celery task dispatch; return a `job_id` immediately
 - [ ] Add `GET /api/documents/{job_id}/status` endpoint for polling ingestion progress
@@ -150,6 +111,9 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 **Storage**
 - [ ] Provision managed Postgres instance: AWS RDS or GCP Cloud SQL (enable `pgvector` extension on creation)
 - [ ] Run schema migrations to create the vector and metadata tables (replaces ChromaDB)
+- [ ] **Migrate existing data from ChromaDB to pgvector** — one-time transfer script: read all chunks (embeddings + metadata) from the ChromaDB container and insert into Postgres. Vectors are portable (same float arrays); no re-embedding required. Document and bundle registries (currently JSON files) also migrate to Postgres tables at this step.
+- [ ] Add `pgvector/pgvector` container to `docker-compose.yml` for local development — local dev mirrors production after this point; ChromaDB container is removed. Tests that previously used ChromaDB's `EphemeralClient` will need a test Postgres container (`pytest-docker` or a dedicated test DB).
+- [ ] Implement pgvector backend in `packages/shared/db/vector_store.py` — replaces ChromaDB client with SQL + `<=>` cosine similarity operator. All service logic above this layer is unchanged.
 - [ ] Create S3 bucket or GCS bucket for document storage; set bucket policy (private, accessible only by the app service account)
 - [ ] Update `app/config.py` with `DATABASE_URL`, `DOCUMENT_BUCKET`, and related settings
 - [ ] BM25 at scale (if needed): provision AWS OpenSearch Service — replaces the pickle file with a managed BM25 + vector search service

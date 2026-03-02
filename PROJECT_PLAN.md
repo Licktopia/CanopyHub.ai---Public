@@ -661,13 +661,36 @@ sip-document-analyzer/
 │   ├── ingestion/        # PDF processing, chunking, embedding storage
 │   └── query/            # Retrieval, reranking, LLM, agent, REST API
 ├── packages/
-│   └── shared/           # Pydantic schemas shared across services (Phase 5B)
+│   └── shared/           # Cross-service code (Phase 5B)
+│       ├── models/       # Pydantic schemas (from app/models/)
+│       ├── cost/         # CostTracker class and price table (from app/cost/)
+│       ├── db/           # ChromaDB client + document/bundle registry (from app/db/vector_store.py)
+│       └── embedder/     # BaseEmbedder interface + TEIEmbedder (from app/ingestion/embedder.py)
 ├── docker-compose.yml    # Orchestrates all containers locally
 ├── PROJECT_PLAN.md
 └── CLAUDE.md
 ```
 
 In Phase 5A the `app/` monolith stays intact — only the infrastructure layer changes. The frontend split and the backend `services/` split both happen in Phase 5B and can be done independently of each other.
+
+**What belongs in `packages/shared/`:**
+
+| Module | Shared? | Reason |
+|---|---|---|
+| `app/models/` | yes | API schemas used across service boundaries |
+| `app/cost/tracker.py` + `stats.py` | yes — code only | price table and `CostTracker` class are identical for both services; duplicating them means keeping two price tables in sync when API pricing changes |
+| `app/config.py` | partial | each service gets its own config class, but common settings (model names, cost log paths) can inherit from a shared `BaseSettings` |
+
+**Cost tracking strategy — shared code, separate log files:**
+
+Both services make LLM API calls and need cost attribution, but they have distinct budgets: ingestion cost is per-document (figure/table/entity extraction); query cost is per-session (agent turns, synthesis, streaming). Keep these separate so each can be reported and budgeted independently.
+
+- The `CostTracker` class, `UsageRecord` schema, and price table live in `packages/shared/cost/` — one place to update when API pricing changes
+- Each service instantiates its own `CostTracker` pointing to its own log file: `ingestion_usage.jsonl` and `query_usage.jsonl`
+- The `call_type` field already draws the boundary: `figure_extraction` / `table_extraction` / `entity_extraction` are ingestion; `agent_turn` / `stream_query` / `agent_synthesis` are query
+- `stats.py` accepts a `--log` path argument and can be run against either file individually
+- **Local dev (Docker Compose):** each service writes to its own file in a mounted `./data/logs/` volume — no coordination needed
+- **Production (Phase 5C):** each service emits cost records to stdout as structured JSON; aggregate in CloudWatch / Cloud Logging per service. The JSONL files become dev-only artifacts.
 
 ---
 
@@ -750,7 +773,11 @@ Ingestion is long-running (minutes per PDF), GPU-heavy, and has no real-time lat
 BM25 index handling: the BM25 pickle file cannot be shared across processes cleanly. The query service rebuilds its BM25 index from ChromaDB on startup — fast (seconds at this scale). Elasticsearch/OpenSearch is the upgrade path if BM25 rebuild becomes a bottleneck.
 
 - [ ] Create `services/ingestion/` and `services/query/`; move code from `app/` following the monorepo structure above
-- [ ] Extract `packages/shared/` with the Pydantic schemas from `app/models/schemas.py`
+- [ ] Extract `packages/shared/` with all cross-service modules:
+  - `app/models/schemas.py` → `packages/shared/models/` — Pydantic schemas used across service boundaries
+  - `app/cost/` → `packages/shared/cost/` — `CostTracker` class and price table; each service instantiates its own tracker with its own log path (`ingestion_usage.jsonl` / `query_usage.jsonl`)
+  - `app/db/vector_store.py` → `packages/shared/db/` — ChromaDB client and document/bundle registry; ingestion writes, query reads, neither owns it
+  - `app/ingestion/embedder.py` → `packages/shared/embedder/` — `BaseEmbedder` interface + `TEIEmbedder`; both services call the TEI HTTP endpoint through this abstraction (already established in Step 3)
 - [ ] Add Redis to `docker-compose.yml`; add Celery worker to the ingestion service
 - [ ] Replace synchronous ingestion in `documents_api.py` with Celery task dispatch; return a `job_id` immediately
 - [ ] Add `GET /api/documents/{job_id}/status` endpoint for polling ingestion progress
@@ -780,6 +807,9 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 **Storage**
 - [ ] Provision managed Postgres instance: AWS RDS or GCP Cloud SQL (enable `pgvector` extension on creation)
 - [ ] Run schema migrations to create the vector and metadata tables (replaces ChromaDB)
+- [ ] **Migrate existing data from ChromaDB to pgvector** — one-time transfer script: read all chunks (embeddings + metadata) from the ChromaDB container and insert into Postgres. Vectors are portable (same float arrays); no re-embedding required. Document and bundle registries (currently JSON files) also migrate to Postgres tables at this step.
+- [ ] Add `pgvector/pgvector` container to `docker-compose.yml` for local development — local dev mirrors production after this point; ChromaDB container is removed. Tests that previously used ChromaDB's `EphemeralClient` will need a test Postgres container (`pytest-docker` or a dedicated test DB).
+- [ ] Implement pgvector backend in `packages/shared/db/vector_store.py` — replaces ChromaDB client with SQL + `<=>` cosine similarity operator. All service logic above this layer is unchanged.
 - [ ] Create S3 bucket or GCS bucket for document storage; set bucket policy (private, accessible only by the app service account)
 - [ ] Update `app/config.py` with `DATABASE_URL`, `DOCUMENT_BUCKET`, and related settings
 - [ ] BM25 at scale (if needed): provision AWS OpenSearch Service — replaces the pickle file with a managed BM25 + vector search service
