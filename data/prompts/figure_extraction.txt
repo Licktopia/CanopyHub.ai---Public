@@ -140,6 +140,44 @@ What to capture:
 - Any threshold lines shown (e.g., a cost-effectiveness cutoff referenced in the analysis)
 - Which controls appear cost-effective vs. economically infeasible based on the chart layout
 
+### 8. Fire and Wildfire Smoke Contribution Charts
+
+Charts isolating the contribution of natural wildfire and prescribed burn smoke to visibility
+impairment or light extinction at Class I areas. These appear most frequently in SIPs for western
+states where wildfire smoke is a dominant driver of worst-day haze. Common formats include stacked
+bar charts separating "fire" and "non-fire" extinction contributions, time-series charts with
+individual years flagged as high-fire years, and comparison charts showing measured visibility with
+and without fire-influenced days excluded.
+
+What to capture:
+- The metric used (Mm⁻¹, deciview values, or percentage of total extinction)
+- Years identified as high-fire-impact years and their quantified contribution
+- How the fire contribution is separated from anthropogenic sources (e.g., IMPROVE CMB analysis,
+  WRAP fire flags, or EPA's Fire Influence on Regional to Global Environments dataset)
+- Whether the analysis invokes EPA's Exceptional Events Rule methodology
+- The Class I area and IMPROVE monitoring site name
+- Whether fire events are treated as natural events excluded from SIP compliance demonstrations,
+  and whether that treatment was accepted or disputed by EPA
+
+### 9. Modeled Facility Visibility Impact Charts
+
+Charts showing results from CALPUFF or other dispersion modeling quantifying the visibility impact
+of specific facilities at Class I areas, measured in deciviews (dv). These are central to BART
+determinations under 40 CFR Part 51, Appendix Y (BART Guidelines). Common formats include bar
+charts showing each subject facility's modeled dv impact at one or more Class I areas, or scatter
+plots showing cost versus visibility improvement across multiple control options for a single
+facility.
+
+What to capture:
+- The facility name, state, and industry sector if labeled (e.g., electric generating unit, cement
+  kiln, glass manufacturer, refinery)
+- The Class I area(s) analyzed as receptors, and the distance from facility to each receptor
+- The modeled peak or 98th-percentile impact value (dv) for each facility-receptor pair
+- The BART applicability threshold of 0.5 dv — note which facilities exceed it at any Class I area
+- Control technology scenarios modeled, if shown (e.g., different SO2 scrubber efficiencies, SCR
+  vs. SNCR for NOX)
+- The modeling year or representative meteorological period used
+
 ---
 
 ## Precision Standards

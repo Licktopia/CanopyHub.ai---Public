@@ -1,3 +1,69 @@
+### Phase 5: Cloud Deployment & Microservices Migration (Week 5-7)
+
+**Goal:** Deploy as a web application accessible from anywhere, and incrementally decompose the monolith into independently deployable services where it provides real operational value.
+
+#### Architecture Philosophy
+
+The natural split for this application is **ingestion vs. query/API**, with a corresponding frontend split:
+
+**Backend services:**
+- **Ingestion service** — long-running, GPU-heavy, bursty (a lawyer uploads documents occasionally); ideal for a job queue worker model
+- **Query/API service** — latency-sensitive, stateless, horizontally scalable; the user-facing service
+- **Embedding service** — shared GPU resource; both ingestion (at store time) and query (at retrieval time) need the same embedder; best isolated as its own container
+
+**Frontend applications:**
+- **Query app** (`frontend/`) — the existing React app, simplified: the left sidebar becomes a read-only document-scope selector (click a document or bundle to scope the query; no upload UI). Document management is not the job of the research tool.
+- **Ingestion app** (`frontend-ingestion/`) — a new, separate React app with a full-page document management UI: upload PDFs, create and manage bundles, track ingestion job status, delete documents. This is the librarian's interface; the lawyer uses the query app.
+
+Both frontend apps talk to the same backend API — they can be split before or after the backend service split, independently of each other.
+
+**Do not split prematurely.** Steps 1–2 below (Phase 5A) are foundational — containerize and externalize state first. Steps 3–5 (Phase 5B) are the actual service splits — only proceed when scaling demands justify the operational overhead.
+
+#### Monorepo Structure
+
+Keep all services in one git repository. Claude Code operates within a working directory; a monorepo preserves full cross-service visibility for features that touch both ingestion and query. A polyrepo would require separate sessions and shared schema packages to stay in sync — noticeably more friction for LLM-assisted development.
+
+```
+sip-document-analyzer/
+├── frontend/             # Query app — research assistant UI (scope selector, conversation)
+├── frontend-ingestion/   # Ingestion app — document management UI (upload, bundles, status)
+├── services/             # (Phase 5B) backend service split
+│   ├── ingestion/        # PDF processing, chunking, embedding storage
+│   └── query/            # Retrieval, reranking, LLM, agent, REST API
+├── packages/
+│   └── shared/           # Cross-service code (Phase 5B)
+│       ├── models/       # Pydantic schemas (from app/models/)
+│       ├── cost/         # CostTracker class and price table (from app/cost/)
+│       ├── db/           # ChromaDB client + document/bundle registry (from app/db/vector_store.py)
+│       └── embedder/     # BaseEmbedder interface + TEIEmbedder (from app/ingestion/embedder.py)
+├── docker-compose.yml    # Orchestrates all containers locally
+├── PROJECT_PLAN.md
+└── CLAUDE.md
+```
+
+In Phase 5A the `app/` monolith stays intact — only the infrastructure layer changes. The frontend split and the backend `services/` split both happen in Phase 5B and can be done independently of each other.
+
+**What belongs in `packages/shared/`:**
+
+| Module | Shared? | Reason |
+|---|---|---|
+| `app/models/` | yes | API schemas used across service boundaries |
+| `app/cost/tracker.py` + `stats.py` | yes — code only | price table and `CostTracker` class are identical for both services; duplicating them means keeping two price tables in sync when API pricing changes |
+| `app/config.py` | partial | each service gets its own config class, but common settings (model names, cost log paths) can inherit from a shared `BaseSettings` |
+
+**Cost tracking strategy — shared code, separate log files:**
+
+Both services make LLM API calls and need cost attribution, but they have distinct budgets: ingestion cost is per-document (figure/table/entity extraction); query cost is per-session (agent turns, synthesis, streaming). Keep these separate so each can be reported and budgeted independently.
+
+- The `CostTracker` class, `UsageRecord` schema, and price table live in `packages/shared/cost/` — one place to update when API pricing changes
+- Each service instantiates its own `CostTracker` pointing to its own log file: `ingestion_usage.jsonl` and `query_usage.jsonl`
+- The `call_type` field already draws the boundary: `figure_extraction` / `table_extraction` / `entity_extraction` are ingestion; `agent_turn` / `stream_query` / `agent_synthesis` are query
+- `stats.py` accepts a `--log` path argument and can be run against either file individually
+- **Local dev (Docker Compose):** each service writes to its own file in a mounted `./data/logs/` volume — no coordination needed
+- **Production (Phase 5C):** each service emits cost records to stdout as structured JSON; aggregate in CloudWatch / Cloud Logging per service. The JSONL files become dev-only artifacts.
+
+---
+
 #### Phase 5A: Containerize & Externalize State
 
 **Step 1 — ChromaDB Server Mode**
@@ -6,23 +72,30 @@ Tool: `chromadb` server (already a dependency; no new packages needed)
 
 ChromaDB supports a networked server mode out of the box. Switching to it decouples the vector store from the application process — the first prerequisite for any service split — with zero changes to business logic.
 
-- [ ] Run ChromaDB as a standalone process: `chroma run --path ./data/chroma --port 8001`
-- [ ] Update `app/db/vector_store.py` to use `chromadb.HttpClient(host, port)` instead of `PersistentClient`
-- [ ] Add `CHROMA_HOST` and `CHROMA_PORT` settings to `app/config.py`
-- [ ] Tests remain on `EphemeralClient` for isolation; only the production path changes
-- [ ] Verify: ingest a document, query it — identical results as before
+- [x] Run ChromaDB as a standalone process: `docker compose up chromadb` (port 8001 on host)
+- [x] Update `app/db/vector_store.py` to use `chromadb.HttpClient(host, port)` instead of `PersistentClient`
+- [x] Add `CHROMA_HOST` and `CHROMA_PORT` settings to `app/config.py`
+- [x] Tests remain on `EphemeralClient` for isolation; only the production path changes
+- [x] Verified: app connected via HttpClient, documents listed correctly
 
 **Step 2 — Docker Compose (containerize the monolith first)**
 
 Tools: Docker, Docker Compose
 
-Containerize the existing monolith before splitting it. Getting multi-container orchestration working with a single app service is far easier than debugging it while simultaneously refactoring the app.
+Notes from implementation:
+- Runtime base: `python:3.11-slim` (multi-arch) rather than `nvidia/cuda` — PyTorch CUDA wheels bundle their own runtime; GPU passthrough handled by NVIDIA Container Toolkit on the host
+- GPU config split into `docker-compose.gpu.yml` override (used on RTX 4090 / Linux server); base file works on Mac and CPU-only machines
+- `docker-compose.gpu.yml` for GPU machines; production will use voyage-law-2 API (no GPU needed)
+- ChromaDB 1.5.1 uses `/data` (not `/chroma/chroma`) and `/api/v2/heartbeat` (not v1)
+- `HF_HOME` volume added for HuggingFace model cache persistence
+- Full image build not done on Mac (CUDA .venv ~10GB); verified via `docker compose up chromadb` + local uvicorn instead
 
-- [ ] Write `Dockerfile` for the FastAPI app (multi-stage: builder + runtime; CUDA base image for GPU)
-- [ ] Write `docker-compose.yml` with two services: `app` (FastAPI monolith) and `chromadb` (from Step 1)
-- [ ] Mount `./data/documents` and `./data/chroma` as volumes
-- [ ] Write `docker-compose.dev.yml` override for local development (hot reload, mounted source)
-- [ ] Verify: `docker compose up` → upload a PDF → query it end-to-end
+- [x] Write `Dockerfile` (multi-stage: ubuntu builder + python:3.11-slim runtime; platform linux/amd64)
+- [x] Write `docker-compose.yml` with two services: `app` and `chromadb`
+- [x] Write `docker-compose.gpu.yml` override for GPU machines
+- [x] Mount `./data/documents`, `./data/chroma`, `./data/logs`, `./data/model-cache` as volumes
+- [x] Write `docker-compose.dev.yml` override for local development (hot reload, mounted source)
+- [x] Verified: ChromaDB container started, app connected via HttpClient, `/api/documents` returned correct data
 
 ---
 
@@ -48,11 +121,11 @@ The two frontend apps can be created as soon as Phase 5A is complete (or even ea
 - Bundle management: create, edit, assign documents, set master document, delete
 - Links or navigates to the query app when the user wants to start researching
 
-- [ ] Strip upload/management UI from `frontend/` query app (sidebar becomes scope-only)
-- [ ] Create `frontend-ingestion/` as a new Vite/React/TypeScript project
-- [ ] Implement full document management UI in `frontend-ingestion/`
-- [ ] Both apps point to the same backend API base URL (configured via env var)
-- [ ] Verify: upload a document in ingestion app → it appears in query app sidebar → query it end-to-end
+- [x] Strip upload/management UI from `frontend/` query app (sidebar becomes scope-only); added "Manage Documents ↗" link to ingestion app
+- [x] Create `frontend-ingestion/` as a new Vite/React/TypeScript project (port 5174)
+- [x] Implement full document management UI in `frontend-ingestion/`: upload zone, ingestion progress, document list with delete, bundle management modal
+- [x] Both apps proxy `/api` to the same backend at `localhost:8000`; CORS updated to allow both ports
+- [x] Verify: upload a document in ingestion app → it appears in query app sidebar → query it end-to-end
 
 ---
 

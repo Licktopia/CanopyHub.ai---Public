@@ -4,6 +4,40 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-015 — Figure/table extraction fails with "extra_body: Extra inputs are not permitted"
+**Status:** Fixed
+**Discovered:** Phase 5 — document ingestion after litellm upgrade to 1.81.15
+
+**Symptom:** Every page with an image (or complex table) logged `Figure extraction failed on page N: litellm.BadRequestError: AnthropicException - {"type":"error","error":{"type":"invalid_request_error","message":"extra_body: Extra inputs are not permitted"}}`. Figure and table description chunks were silently skipped.
+
+**Root cause:** The BUG-012 fix (see below) used `extra_body={"system": [...cache_control...]}` to inject the system prompt after LiteLLM's message translation, bypassing the layer that stripped `cache_control` from vision calls. In LiteLLM 1.81.15 the behavior of `extra_body` changed: instead of merging its contents into the HTTP request body, LiteLLM now passes `extra_body` as a literal top-level key in the JSON body. Anthropic rejects any unknown top-level field.
+
+**Fix (part 1):** Removed the `extra_body` approach entirely. `_build_vision_call_args()` now returns a messages list (not a tuple) with the system prompt as a structured content block with `cache_control` in the list. This stopped the crashes.
+
+**Fix (part 2):** After observing that `cache_write_tokens` remained 0 in `usage.jsonl` even with the messages-list approach (LiteLLM 1.81.15 still strips `cache_control` from vision messages), switched vision calls for Anthropic models to use the `anthropic` SDK directly (`_call_anthropic_vision_direct()`), bypassing LiteLLM entirely. The `_build_vision_call_args()` / LiteLLM path is retained as a fallback for non-Anthropic models.
+
+**Fix (part 3):** The initial SDK approach used top-level automatic caching (`cache_control={"type":"ephemeral"}` as a top-level `messages.create()` parameter). This produced `cache_write_tokens=5267, cache_read_tokens=0` on every call — all writes, no reads. Root cause: automatic caching keys on the full request including the user message, and since each page carries a unique image, every call creates a separate cache entry that no other call can read. Switched to explicit caching (`cache_control` inside the `system` content block as a list entry), which places the cache breakpoint at the end of the system text only, independent of the image that follows. All page calls sharing the same prompt now share one cache entry.
+
+**Future:** When LiteLLM PR [BerriAI/litellm#22442](https://github.com/BerriAI/litellm/pull/22442) lands (top-level `cache_control` support), the Anthropic SDK bypass can be reverted. At that point, use `cache_control={"type":"ephemeral"}` at the LiteLLM call level so LiteLLM sets the explicit breakpoint on the system content block. The TODO comment in `_call_anthropic_vision_direct()` tracks this.
+
+---
+
+## BUG-016 — Figure extraction prompt below Haiku 4.5 caching minimum; no reads ever observed
+**Status:** Fixed
+**Discovered:** Phase 4 — investigating why figure extraction showed `cache_write_tokens=0, cache_read_tokens=0` in usage.jsonl even after BUG-015 was fixed and explicit content-block caching was in place
+
+**Symptom:** Table extraction cached correctly (first call: `write=4463`; subsequent: `read=4463`). Figure extraction never wrote to cache (`write=0, read=0`) despite identical code in `_call_anthropic_vision_direct()` and a prompt above 4096 chars.
+
+**Root cause:** Prompt *length in characters* ≠ token count. The figure extraction prompt was ~14,083 chars but tokenized to only ~3,765 tokens — below the 4,096-token minimum required for prompt caching on `claude-haiku-4-5` (Anthropic's stated minimum for this model). The table prompt (14,992 chars) tokenized to 4,463 tokens, which is above the threshold. The mismatch was invisible: `prompt_tokens` in usage.jsonl showed 5,270 total tokens per figure call (system prompt + page image), which looked like it should be cacheable, but the system prompt alone was only ~3,765 tokens — the image made up the rest.
+
+Confirmed by calling the Anthropic SDK directly with both prompts and a minimal test image:
+- Figure: `input=3778, write=0, read=0` — no caching
+- Table: `input=13, write=4463, read=0` on call 1; `write=0, read=4463` on call 2 — caching works
+
+**Fix:** Expanded `data/prompts/figure_extraction.txt` by ~2,380 chars (~556 tokens) with two genuinely useful new figure-type sections: "### 8. Fire and Wildfire Smoke Contribution Charts" and "### 9. Modeled Facility Visibility Impact Charts". These cover real figure types that appear in SIP documents and were absent from the original prompt. After expansion: first call `write=4321`, subsequent calls `read=4321` — explicit caching fires correctly.
+
+---
+
 ## BUG-013 — Agent synthesis Sonnet call returns tool_calls instead of final answer
 **Status:** Fixed
 **Discovered:** Phase 4 — agentic query loop, post prompt-caching commit (`aa2a5ff`)
