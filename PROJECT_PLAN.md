@@ -634,13 +634,20 @@ SIP documents contain a rich set of named entities beyond just facilities. Extra
 
 #### Architecture Philosophy
 
-The natural split for this application is **ingestion vs. query/API**:
+The natural split for this application is **ingestion vs. query/API**, with a corresponding frontend split:
 
+**Backend services:**
 - **Ingestion service** — long-running, GPU-heavy, bursty (a lawyer uploads documents occasionally); ideal for a job queue worker model
 - **Query/API service** — latency-sensitive, stateless, horizontally scalable; the user-facing service
 - **Embedding service** — shared GPU resource; both ingestion (at store time) and query (at retrieval time) need the same embedder; best isolated as its own container
 
-**Do not split prematurely.** Steps 1–2 below (Phase 5A) are foundational — containerize and externalize state first. Steps 3–4 (Phase 5B) are the actual service split — only proceed when scaling demands justify the operational overhead.
+**Frontend applications:**
+- **Query app** (`frontend/`) — the existing React app, simplified: the left sidebar becomes a read-only document-scope selector (click a document or bundle to scope the query; no upload UI). Document management is not the job of the research tool.
+- **Ingestion app** (`frontend-ingestion/`) — a new, separate React app with a full-page document management UI: upload PDFs, create and manage bundles, track ingestion job status, delete documents. This is the librarian's interface; the lawyer uses the query app.
+
+Both frontend apps talk to the same backend API — they can be split before or after the backend service split, independently of each other.
+
+**Do not split prematurely.** Steps 1–2 below (Phase 5A) are foundational — containerize and externalize state first. Steps 3–5 (Phase 5B) are the actual service splits — only proceed when scaling demands justify the operational overhead.
 
 #### Monorepo Structure
 
@@ -648,9 +655,11 @@ Keep all services in one git repository. Claude Code operates within a working d
 
 ```
 sip-document-analyzer/
-├── services/
-│   ├── ingestion/        # PDF processing, chunking, embedding storage (Phase 5B)
-│   └── query/            # Retrieval, reranking, LLM, agent, REST API (Phase 5B)
+├── frontend/             # Query app — research assistant UI (scope selector, conversation)
+├── frontend-ingestion/   # Ingestion app — document management UI (upload, bundles, status)
+├── services/             # (Phase 5B) backend service split
+│   ├── ingestion/        # PDF processing, chunking, embedding storage
+│   └── query/            # Retrieval, reranking, LLM, agent, REST API
 ├── packages/
 │   └── shared/           # Pydantic schemas shared across services (Phase 5B)
 ├── docker-compose.yml    # Orchestrates all containers locally
@@ -658,7 +667,7 @@ sip-document-analyzer/
 └── CLAUDE.md
 ```
 
-In Phase 5A the `app/` monolith stays intact — only the infrastructure layer changes. The `services/` split happens in Phase 5B.
+In Phase 5A the `app/` monolith stays intact — only the infrastructure layer changes. The frontend split and the backend `services/` split both happen in Phase 5B and can be done independently of each other.
 
 ---
 
@@ -691,6 +700,34 @@ Containerize the existing monolith before splitting it. Getting multi-container 
 ---
 
 #### Phase 5B: Extract Services (when scaling demands it)
+
+**Step 2.5 — Frontend Split**
+
+The two frontend apps can be created as soon as Phase 5A is complete (or even earlier — they both point to the same monolith API). This split is independent of the backend service split.
+
+**Query app (`frontend/`) — changes:**
+- Remove `DocumentUpload` component and all upload-related props/state from `Sidebar` and `App`
+- Remove `ingestionJob`, `isUploading`, `uploadError` state from `useDocuments` (or keep the hook but remove it from the query app's dependency tree)
+- Remove `onUpload`, `onDelete`, `onCreateBundle`, `onDeleteBundle`, `onAssignToBundle`, `onRemoveFromBundle` from `Sidebar` props
+- `DocumentLibrary` becomes read-only: clicking a document or bundle sets the query scope; no delete button
+- `BundleManager` modal is removed (it's a management tool, not a research tool)
+- The left sidebar communicates one thing to the user: "which documents am I searching right now"
+
+**Ingestion app (`frontend-ingestion/`) — new Vite/React project:**
+- Full-page layout (no conversation panel) — the whole screen is document management
+- Upload zone with drag-and-drop, multi-file support
+- Ingestion job status tracking (progress, errors)
+- Document library with full CRUD: rename, delete, view metadata
+- Bundle management: create, edit, assign documents, set master document, delete
+- Links or navigates to the query app when the user wants to start researching
+
+- [ ] Strip upload/management UI from `frontend/` query app (sidebar becomes scope-only)
+- [ ] Create `frontend-ingestion/` as a new Vite/React/TypeScript project
+- [ ] Implement full document management UI in `frontend-ingestion/`
+- [ ] Both apps point to the same backend API base URL (configured via env var)
+- [ ] Verify: upload a document in ingestion app → it appears in query app sidebar → query it end-to-end
+
+---
 
 **Step 3 — Extract Embedding Service (Hugging Face TEI)**
 

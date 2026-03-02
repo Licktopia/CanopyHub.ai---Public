@@ -170,7 +170,7 @@ uv run pytest
 - [ ] Phase 4: voyage-law-2 embeddings (`VoyageLawEmbedder` full implementation)
 - [ ] Phase 4: Evaluation harness (test cases, scoring)
 - [ ] Phase 4: Figure extraction improvement (vision pipeline for figure content)
-- [ ] Phase 5: Cloud Deployment (database migration, API hosting, frontend deployment)
+- [ ] Phase 5: Cloud Deployment — containerize, split into 3 services (ingestion, query, embedding), split frontend into query app + separate ingestion app (see PROJECT_PLAN.md Phase 5)
 - [ ] Phase 6: MCP Server Integration (Claude Desktop, Claude Code integration)
 
 ## Key Files to Understand
