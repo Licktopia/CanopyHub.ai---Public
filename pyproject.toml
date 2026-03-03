@@ -8,34 +8,28 @@ dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "python-multipart>=0.0.12",  # File upload support for FastAPI
-
     # Configuration
     "pydantic>=2.0.0",
     "pydantic-settings>=2.0.0",
     "python-dotenv>=1.0.0",
-
     # PDF processing
     "pymupdf>=1.25.0",       # fitz — text extraction, structure, image detection
     "pdfplumber>=0.11.0",    # Table extraction
-
     # Embeddings (Phase 1-3: local GPU)
     "sentence-transformers>=3.0.0",  # BAAI/bge-m3 and other HuggingFace models
     "torch>=2.6.0",                   # 2.6+ required for CVE-2025-32434 fix; 2.5+ dropped Intel Mac support (aarch64 unaffected)
-
     # Vector store
     "chromadb>=0.6.0",
-
     # Keyword search
     "rank-bm25>=0.2.2",
-
     # Token counting (for chunk size enforcement)
     "tiktoken>=0.8.0",
-
     # HTTP client (for LLM calls via LiteLLM)
     "httpx>=0.27.0",
-
     # LLM abstraction — single interface for Claude, OpenAI, Gemini, etc.
     "litellm>=1.55.0",
+    "anthropic>=0.84.0",
+    "voyageai>=0.3.7",
 ]
 
 # PyTorch source configuration.

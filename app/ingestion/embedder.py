@@ -5,7 +5,7 @@ The embedder is designed as a swappable interface so the underlying model can be
 changed by config without touching any other code:
 
   - Phase 1-3: LocalEmbedder  — BAAI/bge-m3 running on local GPU (free, 8192-token context)
-  - Phase 4+:  VoyageLawEmbedder — voyage-law-2 via Voyage AI API (legal-specific, 16K context)
+  - Phase 4+:  VoyageEmbedder — voyage-law-2 via Voyage AI API (legal-specific, 16K context)
 
 Controlled by EMBEDDING_PROVIDER env var ("local" or "voyage").
 
@@ -16,6 +16,7 @@ without any code changes. See PROJECT_PLAN.md "Embedding Model Strategy" for det
 """
 
 import logging
+import math
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -270,11 +271,11 @@ class LocalEmbedder(BaseEmbedder):
         return vector.tolist()
 
 
-# ── Voyage Law Embedder (Phase 4+) ─────────────────────────────────────────────
+# ── Voyage Embedder (Phase 4+) ─────────────────────────────────────────────────
 
-class VoyageLawEmbedder(BaseEmbedder):
+class VoyageEmbedder(BaseEmbedder):
     """
-    Embedder using voyage-law-2 via the Voyage AI API.  [Phase 4+ — not yet implemented]
+    Embedder using voyage-law-2 via the Voyage AI API.
 
     voyage-law-2 is purpose-built for legal retrieval:
       - Trained on massive legal corpora (case law, statutes, regulations)
@@ -282,36 +283,95 @@ class VoyageLawEmbedder(BaseEmbedder):
       - 16K token context window — handles the longest legal sections without truncation
       - Voyage provides 50M free tokens, enough for extensive testing
 
-    Phase 4 plan:
-      1. pip install voyageai
-      2. Set VOYAGE_API_KEY in .env
-      3. Replace this stub with a real implementation using voyageai.Client
-      4. Benchmark against LocalEmbedder on the same SIP test queries
+    Asymmetric embedding: chunks use input_type="document" at ingest time; queries
+    use input_type="query" at retrieval time. Voyage's recommended practice — the
+    model produces different representations optimized for each role, improving
+    retrieval precision vs. using the same representation for both.
 
-    To enable: set EMBEDDING_PROVIDER=voyage in .env.
+    No threading lock needed: Voyage calls are HTTP (network I/O), inherently
+    thread-safe. Unlike LocalEmbedder, there is no shared CUDA state to protect.
+
+    To enable: set EMBEDDING_PROVIDER=voyage and VOYAGE_API_KEY in .env.
     """
 
-    _EMBEDDING_DIM = 1024  # voyage-law-2 output dimension
+    _EMBED_BATCH_SIZE = 128  # Voyage API max texts per request
 
     def __init__(self) -> None:
-        raise NotImplementedError(
-            "VoyageLawEmbedder is a Phase 4+ feature and has not been implemented yet. "
-            "Set EMBEDDING_PROVIDER=local in your .env to use the local bge-m3 embedder."
-        )
+        import voyageai
+        if not settings.voyage_api_key:
+            raise RuntimeError(
+                "VOYAGE_API_KEY is not set. Add it to your .env file "
+                "or set EMBEDDING_PROVIDER=local to use the local bge-m3 embedder."
+            )
+        self._client = voyageai.Client(api_key=settings.voyage_api_key)
+        self._model = settings.voyage_embedding_model
+        logger.info("VoyageEmbedder initialized: model=%s", self._model)
 
     @property
     def embedding_dim(self) -> int:
-        return self._EMBEDDING_DIM
+        # voyage-law-2 (and the voyage-3 family) output 1024-dimensional vectors.
+        # Not runtime-queryable from the API, so it's a fixed constant.
+        return 1024
 
     def embed_chunks(
         self,
         chunks: list[DocumentChunk],
         on_batch_progress: Callable[[int, int], None] | None = None,
     ) -> list[EmbeddedChunk]:
-        raise NotImplementedError("Phase 4+")
+        """
+        Embed a list of document chunks via the Voyage API.
+
+        Sends texts in batches of up to 128 (Voyage API maximum). Uses
+        input_type="document" so the model applies its document-optimized
+        representation — the counterpart to input_type="query" used in embed_query().
+
+        Args:
+            chunks:             DocumentChunks to embed.
+            on_batch_progress:  Optional callback invoked after each batch with
+                                (batch_num, total_batches). Used by the API layer
+                                to update the ingestion progress job entry.
+
+        Returns:
+            EmbeddedChunk list in the same order as the input.
+        """
+        if not chunks:
+            return []
+
+        results: list[EmbeddedChunk] = []
+        total_batches = math.ceil(len(chunks) / self._EMBED_BATCH_SIZE)
+        logger.info(
+            "Embedding %d chunks via Voyage API in %d batches (model=%s)",
+            len(chunks), total_batches, self._model,
+        )
+
+        for batch_idx in range(total_batches):
+            batch = chunks[batch_idx * self._EMBED_BATCH_SIZE:(batch_idx + 1) * self._EMBED_BATCH_SIZE]
+            texts = [c.text for c in batch]
+            response = self._client.embed(texts, model=self._model, input_type="document")
+            for chunk, vector in zip(batch, response.embeddings):
+                results.append(EmbeddedChunk(chunk=chunk, embedding=vector))
+            if on_batch_progress:
+                on_batch_progress(batch_idx + 1, total_batches)
+            logger.info("  batch %d/%d complete (%d chunks)", batch_idx + 1, total_batches, len(batch))
+
+        logger.info("Embedding complete: %d chunks", len(chunks))
+        return results
 
     def embed_query(self, query: str) -> list[float]:
-        raise NotImplementedError("Phase 4+")
+        """
+        Embed a single query string for retrieval via the Voyage API.
+
+        Uses input_type="query" — Voyage produces a query-optimized representation
+        that pairs with the document-optimized vectors stored at ingest time.
+
+        Args:
+            query: The raw user query string.
+
+        Returns:
+            1024-dimensional embedding vector as a plain list[float].
+        """
+        response = self._client.embed([query], model=self._model, input_type="query")
+        return response.embeddings[0]
 
 
 # ── Factory ────────────────────────────────────────────────────────────────────
@@ -326,21 +386,20 @@ def get_embedder() -> BaseEmbedder:
 
     Provider values:
       "local"  — LocalEmbedder (BAAI/bge-m3 on GPU, Phase 1-3)
-      "voyage" — VoyageLawEmbedder (voyage-law-2 API, Phase 4+)
+      "voyage" — VoyageEmbedder (voyage-law-2 API, Phase 4+)
 
     Returns:
         Configured BaseEmbedder implementation.
 
     Raises:
-        ValueError:          If EMBEDDING_PROVIDER is set to an unknown value.
-        NotImplementedError: If EMBEDDING_PROVIDER=voyage (Phase 4+ not yet built).
+        ValueError: If EMBEDDING_PROVIDER is set to an unknown value.
     """
     provider = settings.embedding_provider.lower()
 
     if provider == "local":
         return LocalEmbedder()
     elif provider == "voyage":
-        return VoyageLawEmbedder()
+        return VoyageEmbedder()
     else:
         raise ValueError(
             f"Unknown embedding provider: {provider!r}. "

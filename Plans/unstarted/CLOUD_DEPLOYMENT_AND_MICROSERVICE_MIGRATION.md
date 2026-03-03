@@ -7,9 +7,9 @@
 The natural split for this application is **ingestion vs. query/API**, with a corresponding frontend split:
 
 **Backend services:**
-- **Ingestion service** — long-running, GPU-heavy, bursty (a lawyer uploads documents occasionally); ideal for a job queue worker model
+- **Ingestion service** — long-running, bursty (a lawyer uploads documents occasionally); ideal for a job queue worker model
 - **Query/API service** — latency-sensitive, stateless, horizontally scalable; the user-facing service
-- **Embedding service** — shared GPU resource; both ingestion (at store time) and query (at retrieval time) need the same embedder; best isolated as its own container
+- ~~**Embedding service**~~ — **eliminated.** The original rationale was GPU isolation: both services needed to share one bge-m3 model load rather than each loading 1.5GB into VRAM. With `VoyageEmbedder`, there is no model, no GPU, no shared state — just an HTTP client that calls the Voyage API. Both services instantiate `VoyageEmbedder` independently. The embedder code lives in `packages/shared/embedder/` as importable library code, not a deployable container.
 
 **Frontend applications:**
 - **Query app** (`frontend/`) — the existing React app, simplified: the left sidebar becomes a read-only document-scope selector (click a document or bundle to scope the query; no upload UI). Document management is not the job of the research tool.
@@ -35,7 +35,7 @@ sip-document-analyzer/
 │       ├── models/       # Pydantic schemas (from app/models/)
 │       ├── cost/         # CostTracker class and price table (from app/cost/)
 │       ├── db/           # ChromaDB client + document/bundle registry (from app/db/vector_store.py)
-│       └── embedder/     # BaseEmbedder interface + TEIEmbedder (from app/ingestion/embedder.py)
+│       └── embedder/     # BaseEmbedder interface + VoyageEmbedder (from app/ingestion/embedder.py) — shared library, not a service
 ├── docker-compose.yml    # Orchestrates all containers locally
 ├── PROJECT_PLAN.md
 └── CLAUDE.md
@@ -129,17 +129,37 @@ The two frontend apps can be created as soon as Phase 5A is complete (or even ea
 
 ---
 
-**Step 3 — Extract Embedding Service (Hugging Face TEI)**
+**Step 3 — Implement VoyageEmbedder (replaces TEI)**
 
-Tool: [Hugging Face Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference) — a purpose-built Docker container for serving embedding models, GPU-optimized with a simple REST API
+> **Decision:** HF TEI self-hosting is eliminated. We use `voyage-law-2` via API everywhere — dev and prod. This avoids GPU-dependent infrastructure entirely (no TEI container, no CUDA image, no GPU passthrough in Docker). The `voyage-law-2` model is purpose-built for legal retrieval, outperforms `bge-m3` on legal benchmarks, and the Voyage API provides 50M free tokens for extensive testing. This also completes the deferred Phase 4 backlog item.
 
-TEI handles GPU batching and CUDA optimization. Both ingestion and query call it via HTTP — the embedder becomes a network call, not an in-process model load. Additional benefits: independent GPU scaling; clean swap point for `voyage-law-2` (just change the URL and model name); avoids loading a 1.5GB model in two separate processes.
+**What changes:**
+- `VoyageLawEmbedder` stub in `app/ingestion/embedder.py` → renamed `VoyageEmbedder` and fully implemented
+- `pyproject.toml` → add `voyageai` dependency
+- `.env.example` → `EMBEDDING_PROVIDER=voyage` as default; `VOYAGE_API_KEY` required
+- `tests/test_embedder.py` → remove `NotImplementedError` test; add `TestVoyageEmbedder` class with mocked client
 
-- [ ] Add `embedding` service to `docker-compose.yml`: `ghcr.io/huggingface/text-embeddings-inference` with GPU passthrough and `BAAI/bge-m3`
-- [ ] Implement `TEIEmbedder` in `app/ingestion/embedder.py` — HTTP client calling TEI's `/embed` endpoint
-- [ ] Add `TEI_BASE_URL` to `app/config.py`; `embedding_provider: "tei"` selects it via the existing factory
-- [ ] `HybridRetriever` already depends on the `BaseEmbedder` abstraction — no retrieval logic changes needed
-- [ ] Verify: ingestion and retrieval produce identical embedding vectors vs. the previous local embedder
+**Design decisions baked in:**
+- **Asymmetric embedding:** `input_type="document"` for chunks at ingest time, `input_type="query"` for queries at retrieval time. Voyage's recommended practice — the model produces different representations optimized for each role.
+- **Batch size 128:** Voyage API maximum per request. No CUDA memory management needed (it's HTTP).
+- **No threading lock:** Voyage calls are network I/O, inherently thread-safe. The `threading.Lock` used in `LocalEmbedder` for CUDA safety is not needed here.
+- **`embedding_dim` = 1024:** Fixed for `voyage-law-2` and `voyage-3` family; not runtime-queryable from the API, so it's a class constant.
+
+**Implementation steps:**
+- [x] Add `voyageai` to `pyproject.toml` via `uv add voyageai`
+- [x] Rename `VoyageLawEmbedder` → `VoyageEmbedder` throughout `app/ingestion/embedder.py`
+- [x] Implement `__init__`: instantiate `voyageai.Client(api_key=settings.voyage_api_key)`; raise `RuntimeError` if key is missing
+- [x] Implement `embed_chunks`: batch texts in groups of 128, call `client.embed(texts, model=..., input_type="document")`, return `EmbeddedChunk` list
+- [x] Implement `embed_query`: call `client.embed([query], model=..., input_type="query")`, return `embeddings[0]`
+- [x] Update factory `get_embedder()` to reference renamed class
+- [x] Remove `test_get_embedder_voyage_raises_not_implemented` from `tests/test_embedder.py`
+- [x] Add `TestVoyageEmbedder` with 8 unit tests (all mocked — no real API calls): `test_embedding_dim_is_1024`, `test_embed_query_calls_voyage_with_query_input_type`, `test_embed_chunks_calls_voyage_with_document_input_type`, `test_embed_chunks_batches_correctly`, `test_embed_chunks_returns_embedded_chunks_with_correct_metadata`, `test_embed_chunks_empty_returns_empty`, `test_raises_if_no_api_key`, `test_get_embedder_returns_voyage_embedder`
+- [x] Set `EMBEDDING_PROVIDER=voyage` as default in `.env.example`
+
+**Downstream impact (Step 4):**
+- `app/ingestion/embedder.py` → `packages/shared/embedder/` in the service split still applies, but ships `VoyageEmbedder` instead of `TEIEmbedder`
+- No GPU container in `docker-compose.yml`; no TEI service needed at any phase
+- `HybridRetriever` depends only on `BaseEmbedder` — no changes needed there
 
 **Step 4 — Split Ingestion Service + Job Queue**
 
@@ -154,7 +174,7 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
   - `app/models/schemas.py` → `packages/shared/models/` — Pydantic schemas used across service boundaries
   - `app/cost/` → `packages/shared/cost/` — `CostTracker` class and price table; each service instantiates its own tracker with its own log path (`ingestion_usage.jsonl` / `query_usage.jsonl`)
   - `app/db/vector_store.py` → `packages/shared/db/` — ChromaDB client and document/bundle registry; ingestion writes, query reads, neither owns it
-  - `app/ingestion/embedder.py` → `packages/shared/embedder/` — `BaseEmbedder` interface + `TEIEmbedder`; both services call the TEI HTTP endpoint through this abstraction (already established in Step 3)
+  - `app/ingestion/embedder.py` → `packages/shared/embedder/` — `BaseEmbedder` interface + `VoyageEmbedder`; both services call the Voyage API through this abstraction (established in Step 3)
 - [ ] Add Redis to `docker-compose.yml`; add Celery worker to the ingestion service
 - [ ] Replace synchronous ingestion in `documents_api.py` with Celery task dispatch; return a `job_id` immediately
 - [ ] Add `GET /api/documents/{job_id}/status` endpoint for polling ingestion progress
@@ -179,7 +199,7 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 **Compute**
 - [ ] Provision ECS cluster (Fargate) or GCP Cloud Run project for the query service — stateless, scales to zero
 - [ ] Configure ingestion as an ECS task or Cloud Run Job — GPU instance type, triggered on job queue messages
-- [ ] Embedding service: ECS task with GPU; or swap to `voyage-law-2` API (eliminates GPU hosting cost entirely)
+- [ ] Embeddings: `voyage-law-2` API via `VoyageEmbedder` (already implemented in Step 3 — no GPU instance or TEI container needed)
 
 **Storage**
 - [ ] Provision managed Postgres instance: AWS RDS or GCP Cloud SQL (enable `pgvector` extension on creation)
@@ -212,7 +232,7 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 - Incremental decomposition: containerize before splitting, split before distributing
 - Shared state is the hardest part of microservices — externalize it first (ChromaDB server mode, then pgvector)
 - Monorepo vs. polyrepo trade-offs for LLM-assisted development
-- GPU resource isolation and model serving (HF TEI pattern)
+- API-based embedding (Voyage AI) vs. self-hosted GPU serving (HF TEI) — trade-off: cost-per-call vs. infra complexity
 - Async job queues for long-running ML workloads (Celery + Redis)
 - Productionizing AI applications: cost, security, observability
 - Security considerations for legal documents
