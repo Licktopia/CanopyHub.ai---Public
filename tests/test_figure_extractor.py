@@ -17,12 +17,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.ingestion.figure_extractor import (
+from services.ingestion.figure_extractor import (
     FigureExtractor,
+    _AnthropicUsageAdapter,
     _build_vision_call_args,
     _is_anthropic_model,
 )
-from app.models.schemas import (
+from packages.shared.models.schemas import (
     ChunkType,
     DocumentType,
     ParsedBlock,
@@ -71,7 +72,7 @@ def _make_image_block(page_number: int, doc_page_number: str | None = None) -> P
 # ── Vision Call Args Tests ─────────────────────────────────────────────────────
 
 class TestVisionCallArgs:
-    """Unit tests for _build_vision_call_args() and _is_anthropic_model()."""
+    """Unit tests for _build_vision_call_args(), _is_anthropic_model(), and _AnthropicUsageAdapter."""
 
     # ── _is_anthropic_model ────────────────────────────────────────────────────
 
@@ -87,56 +88,47 @@ class TestVisionCallArgs:
     def test_empty_string_is_not_anthropic(self):
         assert _is_anthropic_model("") is False
 
-    # ── _build_vision_call_args — Anthropic ───────────────────────────────────
+    # ── _AnthropicUsageAdapter ─────────────────────────────────────────────────
+    # The adapter maps Anthropic SDK field names (input_tokens/output_tokens) to
+    # cost_tracker's expected names (prompt_tokens/completion_tokens).
 
-    def test_anthropic_messages_contains_only_user_message(self):
-        """System must NOT be in the messages list for Anthropic (goes via extra_body)."""
-        msgs, _ = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
-        assert len(msgs) == 1
-        assert msgs[0]["role"] == "user"
+    def test_adapter_maps_token_fields(self):
+        adapter = _AnthropicUsageAdapter(
+            prompt_tokens=100,
+            completion_tokens=50,
+            cache_read_input_tokens=200,
+            cache_creation_input_tokens=300,
+        )
+        assert adapter.prompt_tokens == 100
+        assert adapter.completion_tokens == 50
+        assert adapter.cache_read_input_tokens == 200
+        assert adapter.cache_creation_input_tokens == 300
 
-    def test_anthropic_extra_body_has_system_list(self):
-        _, extra_body = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
-        assert extra_body is not None
-        assert isinstance(extra_body.get("system"), list)
+    def test_adapter_zero_cache_tokens_by_default(self):
+        """Zero cache tokens mean no caching — should not raise."""
+        adapter = _AnthropicUsageAdapter(
+            prompt_tokens=100,
+            completion_tokens=50,
+            cache_read_input_tokens=0,
+            cache_creation_input_tokens=0,
+        )
+        assert adapter.cache_read_input_tokens == 0
+        assert adapter.cache_creation_input_tokens == 0
 
-    def test_anthropic_extra_body_system_block_has_cache_control(self):
-        _, extra_body = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
-        block = extra_body["system"][0]
-        assert block["type"] == "text"
-        assert block["text"] == "Extract figures."
-        assert block["cache_control"] == {"type": "ephemeral"}
-
-    def test_anthropic_user_message_contains_image(self):
-        msgs, _ = _build_vision_call_args("mybase64data", "prompt", "anthropic/claude-haiku-4-5")
-        user = msgs[0]
-        assert user["role"] == "user"
-        assert len(user["content"]) == 1
-        assert user["content"][0]["type"] == "image_url"
-        assert "mybase64data" in user["content"][0]["image_url"]["url"]
-
-    def test_anthropic_prompt_not_in_user_message(self):
-        """Extraction instructions must not appear in the user turn."""
-        msgs, _ = _build_vision_call_args("abc", "Extract figures.", "anthropic/claude-haiku-4-5")
-        user_content = msgs[0]["content"]
-        for item in user_content:
-            assert item.get("type") != "text", "Prompt text leaked into user message"
-
-    # ── _build_vision_call_args — non-Anthropic ───────────────────────────────
-
-    def test_non_anthropic_extra_body_is_none(self):
-        _, extra_body = _build_vision_call_args("abc", "Extract figures.", "openai/gpt-4o")
-        assert extra_body is None
+    # ── _build_vision_call_args — non-Anthropic (LiteLLM fallback) ───────────
+    # For Anthropic models, _build_vision_call_args is bypassed entirely;
+    # _call_anthropic_vision_direct is used instead. These tests cover the
+    # non-Anthropic LiteLLM path.
 
     def test_non_anthropic_system_message_is_plain_string(self):
-        msgs, _ = _build_vision_call_args("abc", "Extract figures.", "openai/gpt-4o")
+        msgs = _build_vision_call_args("abc", "Extract figures.", "openai/gpt-4o")
         system = msgs[0]
         assert system["role"] == "system"
         assert isinstance(system["content"], str)
         assert system["content"] == "Extract figures."
 
     def test_non_anthropic_user_message_contains_image(self):
-        msgs, _ = _build_vision_call_args("mybase64data", "prompt", "openai/gpt-4o")
+        msgs = _build_vision_call_args("mybase64data", "prompt", "openai/gpt-4o")
         user = msgs[1]
         assert user["role"] == "user"
         assert user["content"][0]["type"] == "image_url"
@@ -309,20 +301,24 @@ class TestMakeFigureChunk:
         assert chunk.metadata.figure_caption == "Some caption"
 
 
-# ── extract_figures() with mocked LiteLLM ─────────────────────────────────────
+# ── extract_figures() with mocked Anthropic SDK ────────────────────────────────
+
+_ZERO_USAGE = _AnthropicUsageAdapter(
+    prompt_tokens=10, completion_tokens=5,
+    cache_read_input_tokens=0, cache_creation_input_tokens=0,
+)
+
 
 class TestExtractFigures:
-    """Unit tests for FigureExtractor.extract_figures() with mocked dependencies."""
+    """Unit tests for FigureExtractor.extract_figures() with mocked dependencies.
 
-    def _make_litellm_response(self, content: str) -> MagicMock:
-        """Build a minimal LiteLLM-style response object."""
-        msg = MagicMock()
-        msg.content = content
-        choice = MagicMock()
-        choice.message = msg
-        resp = MagicMock()
-        resp.choices = [choice]
-        return resp
+    Anthropic models (the default) bypass LiteLLM entirely — all mocks target
+    _call_anthropic_vision_direct rather than litellm.completion.
+    """
+
+    def _sdk_return(self, content: str) -> tuple[str, _AnthropicUsageAdapter]:
+        """Build a minimal return value for a mocked _call_anthropic_vision_direct."""
+        return content, _ZERO_USAGE
 
     def test_returns_empty_when_no_image_pages(self, tmp_path):
         """Documents without image blocks should return [] without any API calls."""
@@ -333,11 +329,11 @@ class TestExtractFigures:
         pdf.write_bytes(b"%PDF placeholder")
 
         extractor = FigureExtractor()
-        with patch("app.ingestion.figure_extractor.litellm.completion") as mock_llm:
+        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
             result = extractor.extract_figures(pdf, doc)
 
         assert result == []
-        mock_llm.assert_not_called()
+        mock_sdk.assert_not_called()
 
     def test_skips_pages_on_api_failure(self, tmp_path):
         """If the Vision API call raises, that page is skipped without failing ingestion."""
@@ -353,7 +349,8 @@ class TestExtractFigures:
         fitz_doc.close()
 
         extractor = FigureExtractor()
-        with patch("app.ingestion.figure_extractor.litellm.completion", side_effect=Exception("API error")):
+        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+                   side_effect=Exception("API error")):
             result = extractor.extract_figures(pdf, doc)
 
         # Should return empty rather than raising
@@ -372,8 +369,8 @@ class TestExtractFigures:
         fitz_doc.close()
 
         extractor = FigureExtractor()
-        empty_response = self._make_litellm_response("[]")
-        with patch("app.ingestion.figure_extractor.litellm.completion", return_value=empty_response):
+        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+                   return_value=self._sdk_return("[]")):
             result = extractor.extract_figures(pdf, doc)
 
         assert result == []
@@ -395,8 +392,8 @@ class TestExtractFigures:
             '{"figure_label": "Fig 2", "figure_type": "map", "description": "Map of area."}]'
         )
         extractor = FigureExtractor()
-        response = self._make_litellm_response(two_figures_json)
-        with patch("app.ingestion.figure_extractor.litellm.completion", return_value=response):
+        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+                   return_value=self._sdk_return(two_figures_json)):
             result = extractor.extract_figures(pdf, doc)
 
         assert len(result) == 2
@@ -419,8 +416,8 @@ class TestExtractFigures:
 
         calls = []
         extractor = FigureExtractor()
-        with patch("app.ingestion.figure_extractor.litellm.completion",
-                   return_value=self._make_litellm_response("[]")):
+        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+                   return_value=self._sdk_return("[]")):
             extractor.extract_figures(pdf, doc, on_progress=lambda p, t: calls.append((p, t)))
 
         assert calls == [(1, 1)]
@@ -447,7 +444,7 @@ class TestFigureExtractorIntegration:
         if not HAWAII_SIP.exists():
             pytest.skip(f"Test PDF not found: {HAWAII_SIP}")
 
-        from app.ingestion.pdf_parser import PDFParser
+        from services.ingestion.pdf_parser import PDFParser
 
         parser = PDFParser()
         parsed_doc = parser.parse(
@@ -624,14 +621,15 @@ def _make_complex_table_block(page_number: int, doc_page_number: str | None = No
 
 
 class TestExtractComplexTables:
-    def _make_litellm_response(self, content: str) -> MagicMock:
-        msg = MagicMock()
-        msg.content = content
-        choice = MagicMock()
-        choice.message = msg
-        resp = MagicMock()
-        resp.choices = [choice]
-        return resp
+    """Unit tests for FigureExtractor.extract_complex_tables() with mocked dependencies.
+
+    Anthropic models (the default) bypass LiteLLM entirely — all mocks target
+    _call_anthropic_vision_direct rather than litellm.completion.
+    """
+
+    def _sdk_return(self, content: str) -> tuple[str, _AnthropicUsageAdapter]:
+        """Build a minimal return value for a mocked _call_anthropic_vision_direct."""
+        return content, _ZERO_USAGE
 
     def test_returns_empty_when_no_complex_tables(self, tmp_path):
         """Documents without complex table blocks return [] without API calls."""
@@ -642,11 +640,11 @@ class TestExtractComplexTables:
         pdf.write_bytes(b"%PDF placeholder")
 
         extractor = FigureExtractor()
-        with patch("app.ingestion.figure_extractor.litellm.completion") as mock_llm:
+        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
             result = extractor.extract_complex_tables(pdf, doc)
 
         assert result == []
-        mock_llm.assert_not_called()
+        mock_sdk.assert_not_called()
 
     def test_skips_pages_on_api_failure(self, tmp_path):
         """API failure on a page skips that page without failing ingestion."""
@@ -661,7 +659,7 @@ class TestExtractComplexTables:
         fitz_doc.close()
 
         extractor = FigureExtractor()
-        with patch("app.ingestion.figure_extractor.litellm.completion",
+        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
                    side_effect=Exception("API error")):
             result = extractor.extract_complex_tables(pdf, doc)
 
@@ -684,8 +682,8 @@ class TestExtractComplexTables:
             '{"table_label": "Table 2", "caption": "Second table", "data": "Plant B: SO2: 200"}]'
         )
         extractor = FigureExtractor()
-        response = self._make_litellm_response(two_tables_json)
-        with patch("app.ingestion.figure_extractor.litellm.completion", return_value=response):
+        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+                   return_value=self._sdk_return(two_tables_json)):
             result = extractor.extract_complex_tables(pdf, doc)
 
         assert len(result) == 2
@@ -704,11 +702,11 @@ class TestExtractComplexTables:
         pdf.write_bytes(b"%PDF placeholder")
 
         extractor = FigureExtractor()
-        with patch("app.ingestion.figure_extractor.litellm.completion") as mock_llm:
+        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
             result = extractor.extract_complex_tables(pdf, doc)
 
         assert result == []
-        mock_llm.assert_not_called()
+        mock_sdk.assert_not_called()
 
     def test_progress_callback_called(self, tmp_path):
         """on_progress should be called once per complex-table page."""
@@ -724,8 +722,8 @@ class TestExtractComplexTables:
 
         calls = []
         extractor = FigureExtractor()
-        with patch("app.ingestion.figure_extractor.litellm.completion",
-                   return_value=self._make_litellm_response("[]")):
+        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+                   return_value=self._sdk_return("[]")):
             extractor.extract_complex_tables(pdf, doc, on_progress=lambda p, t: calls.append((p, t)))
 
         assert calls == [(1, 1)]

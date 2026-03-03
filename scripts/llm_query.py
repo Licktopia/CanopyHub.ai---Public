@@ -18,14 +18,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.db.bm25_index import BM25Index
-from app.db.vector_store import ChromaVectorStore
-from app.ingestion.embedder import get_embedder
-from app.models.schemas import QueryRequest
-from app.query.llm import get_llm_client
-from app.query.query_service import QueryService
-from app.query.retriever import HybridRetriever
-from app.query.templates import list_templates
+from packages.shared.db.bm25_index import BM25Index
+from packages.shared.db.vector_store import ChromaVectorStore
+from packages.shared.embedder.embedder import get_embedder
+from packages.shared.models.schemas import QueryRequest
+from services.query.llm import get_llm_client
+from services.query.query_service import QueryService
+from services.query.retriever import HybridRetriever
+from services.query.templates import list_templates
 
 
 def _hr(char: str = "─", width: int = 72) -> str:
@@ -93,7 +93,7 @@ def main() -> None:
 
     print("Loading LLM client...")
     llm_client = get_llm_client()
-    from app.config import settings
+    from packages.shared.config import settings
     print(f"  Heavy model : {settings.model_heavy}")
     print(f"  Light model : {settings.model_light}")
 

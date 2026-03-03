@@ -169,17 +169,17 @@ Ingestion is long-running (minutes per PDF), GPU-heavy, and has no real-time lat
 
 BM25 index handling: the BM25 pickle file cannot be shared across processes cleanly. The query service rebuilds its BM25 index from ChromaDB on startup — fast (seconds at this scale). Elasticsearch/OpenSearch is the upgrade path if BM25 rebuild becomes a bottleneck.
 
-- [ ] Create `services/ingestion/` and `services/query/`; move code from `app/` following the monorepo structure above
-- [ ] Extract `packages/shared/` with all cross-service modules:
+- [x] Create `services/ingestion/` and `services/query/`; move code from `app/` following the monorepo structure above
+- [x] Extract `packages/shared/` with all cross-service modules:
   - `app/models/schemas.py` → `packages/shared/models/` — Pydantic schemas used across service boundaries
   - `app/cost/` → `packages/shared/cost/` — `CostTracker` class and price table; each service instantiates its own tracker with its own log path (`ingestion_usage.jsonl` / `query_usage.jsonl`)
   - `app/db/vector_store.py` → `packages/shared/db/` — ChromaDB client and document/bundle registry; ingestion writes, query reads, neither owns it
   - `app/ingestion/embedder.py` → `packages/shared/embedder/` — `BaseEmbedder` interface + `VoyageEmbedder`; both services call the Voyage API through this abstraction (established in Step 3)
-- [ ] Add Redis to `docker-compose.yml`; add Celery worker to the ingestion service
-- [ ] Replace synchronous ingestion in `documents_api.py` with Celery task dispatch; return a `job_id` immediately
-- [ ] Add `GET /api/documents/{job_id}/status` endpoint for polling ingestion progress
-- [ ] Query service: rebuild BM25 index on startup by fetching all chunk texts from ChromaDB
-- [ ] Verify: upload PDF → job queued → worker processes it → query service retrieves from ChromaDB → end-to-end answer
+- [x] Add Redis to `docker-compose.yml`; add Celery worker to the ingestion service
+- [x] Replace synchronous ingestion in `documents_api.py` with Celery task dispatch; return a `job_id` immediately
+- [x] Add `GET /api/documents/{job_id}/status` endpoint for polling ingestion progress (`/jobs/{job_id}` updated to use Celery AsyncResult + Redis metadata)
+- [x] Query service: rebuild BM25 index on startup by fetching all chunk texts from ChromaDB (`BM25Index.rebuild_from_vector_store()` + `ChromaVectorStore.get_all_chunks()`; called in lifespan)
+- [x] Verify: upload PDF → job queued → worker processes it → query service retrieves from ChromaDB → end-to-end answer
 
 ---
 

@@ -19,7 +19,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.cost.tracker import (
+from packages.shared.cost.tracker import (
     CALL_TYPE_AGENT_SYNTHESIS,
     CALL_TYPE_AGENT_TURN,
     CALL_TYPE_FIGURE_EXTRACTION,
@@ -349,17 +349,17 @@ class TestJsonlLog:
 class TestShowCost:
     def test_show_cost_false_does_not_log(self, tracker: CostTracker):
         usage = _mock_usage(prompt=1000, completion=200)
-        with patch("app.cost.tracker.settings") as mock_settings:
+        with patch("packages.shared.cost.tracker.settings") as mock_settings:
             mock_settings.show_cost = False
             mock_settings.cost_log_path = tracker._log_path
-            with patch("app.cost.tracker.logger") as mock_logger:
+            with patch("packages.shared.cost.tracker.logger") as mock_logger:
                 tracker.record(usage, model="anthropic/claude-sonnet-4-6", call_type=CALL_TYPE_QUERY)
                 mock_logger.info.assert_not_called()
 
     def test_show_cost_true_emits_log_line(self, tracker: CostTracker):
         usage = _mock_usage(prompt=1000, completion=200)
         with patch.object(tracker, "_log_summary") as mock_summary:
-            with patch("app.cost.tracker.settings") as mock_settings:
+            with patch("packages.shared.cost.tracker.settings") as mock_settings:
                 mock_settings.show_cost = True
                 mock_settings.cost_log_path = str(tracker._log_path)
                 tracker.record(usage, model="anthropic/claude-sonnet-4-6", call_type=CALL_TYPE_QUERY)
@@ -378,7 +378,7 @@ class TestShowCost:
             document_id=None,
             query_preview=None,
         )
-        with patch("app.cost.tracker.logger") as mock_logger:
+        with patch("packages.shared.cost.tracker.logger") as mock_logger:
             CostTracker._log_summary(rec)
             call_args = mock_logger.info.call_args[0]
             # The format string and positional args should encode cache info
@@ -397,7 +397,7 @@ class TestShowCost:
             document_id=None,
             query_preview=None,
         )
-        with patch("app.cost.tracker.logger") as mock_logger:
+        with patch("packages.shared.cost.tracker.logger") as mock_logger:
             CostTracker._log_summary(rec)
             assert mock_logger.info.called
 

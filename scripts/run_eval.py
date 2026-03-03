@@ -31,13 +31,13 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.db.bm25_index import BM25Index
-from app.db.vector_store import ChromaVectorStore
-from app.ingestion.embedder import get_embedder
-from app.models.schemas import QueryRequest
-from app.query.llm import get_llm_client
-from app.query.query_service import QueryService
-from app.query.retriever import HybridRetriever
+from packages.shared.db.bm25_index import BM25Index
+from packages.shared.db.vector_store import ChromaVectorStore
+from packages.shared.embedder.embedder import get_embedder
+from packages.shared.models.schemas import QueryRequest
+from services.query.llm import get_llm_client
+from services.query.query_service import QueryService
+from services.query.retriever import HybridRetriever
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 

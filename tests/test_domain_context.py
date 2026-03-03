@@ -7,7 +7,7 @@ Covers:
   - Graceful degradation when glossary file is absent
 """
 
-import app.query.domain_context as dc
+import services.query.domain_context as dc
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────

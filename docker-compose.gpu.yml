@@ -1,0 +1,25 @@
+# GPU override for docker-compose.yml.
+#
+# Use this on machines with an NVIDIA GPU and the NVIDIA Container Toolkit installed.
+# It adds GPU passthrough to the app service so PyTorch can run bge-m3 and the
+# reranker on the GPU instead of CPU.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up
+#
+# Prerequisites on the host machine:
+#   1. NVIDIA driver installed (nvidia-smi should work)
+#   2. NVIDIA Container Toolkit installed:
+#      https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html
+#   3. Docker configured to use the NVIDIA runtime:
+#      sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+
+services:
+  app:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1           # Use one GPU — change to "all" to use every available GPU
+              capabilities: [gpu]

@@ -23,8 +23,8 @@ from unittest.mock import MagicMock
 import chromadb
 import pytest
 
-from app.db.vector_store import ChromaVectorStore
-from app.models.schemas import (
+from packages.shared.db.vector_store import ChromaVectorStore
+from packages.shared.models.schemas import (
     BundleDocumentEntry,
     BundleRecord,
     ChunkMetadata,

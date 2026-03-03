@@ -31,7 +31,6 @@ interface QueryBarProps {
   ) => void
   onStop: () => void
   isQuerying: boolean
-  isIngesting: boolean
   agentMode: boolean
   onAgentModeChange: (v: boolean) => void
 }
@@ -67,7 +66,6 @@ export function QueryBar({
   onSend,
   onStop,
   isQuerying,
-  isIngesting,
   agentMode,
   onAgentModeChange,
 }: QueryBarProps) {
@@ -135,16 +133,6 @@ export function QueryBar({
 
   return (
     <div className="flex h-full flex-col border-t border-slate-200 bg-white px-4 pt-3 pb-2 shadow-sm">
-
-      {/* Ingestion warning */}
-      {isIngesting && (
-        <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
-          <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-          </svg>
-          Document ingestion in progress — queries will wait for the current embedding batch to finish.
-        </div>
-      )}
 
       {/* Query / Agent mode toggle */}
       <div className="mb-2 flex gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 w-fit">

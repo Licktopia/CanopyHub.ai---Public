@@ -1,0 +1,42 @@
+# Python artifacts
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+
+# Git
+.git
+.gitignore
+
+# Data directories that are mounted as volumes at runtime — not baked into the image.
+# data/domain/ and data/prompts/ are intentionally NOT excluded (they are COPYed in).
+data/chroma
+data/documents
+data/logs
+data/eval
+data/model-cache
+
+# Secrets — never bake into the image
+.env
+.env.local
+.env.*.local
+
+# Dev tooling not needed at runtime
+tests
+scripts
+plans
+
+# Frontend has its own build pipeline and is not served by the FastAPI container
+frontend
+frontend-ingestion
+
+# Documentation
+*.md
+BUGS.md
+KNOWN_ISSUES.md
+
+# IDE
+.idea
+.vscode

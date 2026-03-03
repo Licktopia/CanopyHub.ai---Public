@@ -17,8 +17,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.models.schemas import ChunkMetadata, ChunkType, SourceChunk
-from app.query.reranker import BaseReranker, LocalReranker, VoyageReranker, get_reranker
+from packages.shared.models.schemas import ChunkMetadata, ChunkType, SourceChunk
+from services.query.reranker import BaseReranker, LocalReranker, VoyageReranker, get_reranker
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -131,7 +131,7 @@ class TestRerankerIntegrationWithRetriever:
 
     def _make_retriever_with_mock_reranker(self, mock_reranker: MagicMock):
         """Build a HybridRetriever with all stores mocked, plus the mock reranker."""
-        from app.query.retriever import HybridRetriever
+        from services.query.retriever import HybridRetriever
 
         # Stub SourceChunks that the mock stores will return
         rrf_chunks = [
@@ -148,7 +148,7 @@ class TestRerankerIntegrationWithRetriever:
         vector_store = MagicMock()
         vector_store.get_bundle_document_ids.return_value = []
         # vector search returns DocumentChunk-like objects with metadata
-        from app.models.schemas import ChunkMetadata, DocumentChunk
+        from packages.shared.models.schemas import ChunkMetadata, DocumentChunk
         dc_chunks = []
         for i, sc in enumerate(rrf_chunks):
             dc = MagicMock()
@@ -213,7 +213,7 @@ class TestRerankerIntegrationWithRetriever:
         is called with top_k=top_k_rerank. When n_results < top_k_rerank, the
         reranker respects n_results so the caller gets exactly what they asked for.
         """
-        from app.config import settings
+        from packages.shared.config import settings
 
         mock_reranker = MagicMock(spec=BaseReranker)
         mock_reranker.rerank.return_value = []
@@ -228,8 +228,8 @@ class TestRerankerIntegrationWithRetriever:
 
     def test_no_reranker_skips_reranking(self):
         """When reranker=None, HybridRetriever uses RRF-only path (no rerank call)."""
-        from app.query.retriever import HybridRetriever
-        from app.models.schemas import ChunkMetadata, DocumentChunk
+        from services.query.retriever import HybridRetriever
+        from packages.shared.models.schemas import ChunkMetadata, DocumentChunk
 
         # Minimal mocks for the no-reranker path
         embedder = MagicMock()
@@ -268,13 +268,141 @@ class TestRerankerIntegrationWithRetriever:
         assert isinstance(result[0], SourceChunk)
 
 
-# ── VoyageReranker stub ────────────────────────────────────────────────────────
+# ── VoyageReranker unit tests ──────────────────────────────────────────────────
 
-class TestVoyageRerankerStub:
-    def test_raises_not_implemented_on_init(self):
-        """VoyageReranker is a Phase 4+ stub — must raise NotImplementedError on init."""
-        with pytest.raises(NotImplementedError, match="Phase 4+"):
-            VoyageReranker()
+class TestVoyageRerankerUnit:
+    """Unit tests for VoyageReranker with a mocked voyageai.Client."""
+
+    def _make_mock_voyage_client(self, relevance_scores: list[float]):
+        """
+        Build a mock voyageai.Client whose rerank() returns results in descending
+        order of the provided relevance_scores.
+
+        Voyage returns results already sorted descending. We simulate this by
+        creating RerankingResult-like objects with .index and .relevance_score.
+        """
+        from unittest.mock import MagicMock
+
+        # Build mock rerank results sorted descending by score
+        indexed = sorted(enumerate(relevance_scores), key=lambda t: t[1], reverse=True)
+
+        mock_results = []
+        for idx, score in indexed:
+            r = MagicMock()
+            r.index = idx
+            r.relevance_score = score
+            mock_results.append(r)
+
+        mock_response = MagicMock()
+        mock_response.results = mock_results
+
+        mock_client = MagicMock()
+        mock_client.rerank.return_value = mock_response
+        return mock_client
+
+    def test_init_raises_if_no_api_key(self):
+        """VoyageReranker.__init__ must raise RuntimeError when VOYAGE_API_KEY is unset."""
+        with patch("services.query.reranker.settings") as mock_settings:
+            mock_settings.voyage_api_key = ""
+            import sys
+            import types
+            # Ensure voyageai is importable without a real install
+            fake_voyageai = types.ModuleType("voyageai")
+            fake_voyageai.Client = MagicMock()
+            with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
+                with pytest.raises(RuntimeError, match="VOYAGE_API_KEY"):
+                    VoyageReranker()
+
+    def test_rerank_calls_voyage_with_correct_args(self):
+        """rerank() must call client.rerank() with query, texts, model, and top_k."""
+        mock_client = self._make_mock_voyage_client([0.9, 0.7, 0.5])
+        chunks = [_make_source_chunk(f"doc1_{i:04d}", f"Chunk {i}") for i in range(3)]
+
+        import sys, types
+        fake_voyageai = types.ModuleType("voyageai")
+        fake_voyageai.Client = MagicMock(return_value=mock_client)
+
+        with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
+            with patch("services.query.reranker.settings") as mock_settings:
+                mock_settings.voyage_api_key = "test-key"
+                mock_settings.voyage_rerank_model = "rerank-2.5"
+                reranker = VoyageReranker()
+
+        reranker.rerank(query="BART determination", chunks=chunks, top_k=3)
+
+        mock_client.rerank.assert_called_once_with(
+            "BART determination",
+            ["Chunk 0", "Chunk 1", "Chunk 2"],
+            model="rerank-2.5",
+            top_k=3,
+        )
+
+    def test_rerank_returns_chunks_sorted_by_relevance(self):
+        """rerank() must return chunks in descending relevance order."""
+        # chunk index 2 has highest score, then 0, then 1
+        mock_client = self._make_mock_voyage_client([0.7, 0.3, 0.9])
+        chunks = [_make_source_chunk(f"doc1_{i:04d}", f"Chunk {i}") for i in range(3)]
+
+        import sys, types
+        fake_voyageai = types.ModuleType("voyageai")
+        fake_voyageai.Client = MagicMock(return_value=mock_client)
+
+        with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
+            with patch("services.query.reranker.settings") as mock_settings:
+                mock_settings.voyage_api_key = "test-key"
+                mock_settings.voyage_rerank_model = "rerank-2.5"
+                reranker = VoyageReranker()
+
+        result = reranker.rerank(query="BART", chunks=chunks, top_k=3)
+
+        assert len(result) == 3
+        assert result[0].chunk_id == "doc1_0002"  # highest score
+        assert result[1].chunk_id == "doc1_0000"  # second
+        assert result[2].chunk_id == "doc1_0001"  # lowest
+
+    def test_rerank_respects_top_k(self):
+        """rerank() must pass min(top_k, len(chunks)) to the API and return at most top_k."""
+        mock_client = self._make_mock_voyage_client([0.9, 0.7, 0.5, 0.3, 0.1])
+        chunks = [_make_source_chunk(f"doc1_{i:04d}", f"Chunk {i}") for i in range(5)]
+
+        import sys, types
+        fake_voyageai = types.ModuleType("voyageai")
+        fake_voyageai.Client = MagicMock(return_value=mock_client)
+
+        # Trim mock_client to return only top_k=2 results
+        mock_client.rerank.return_value.results = mock_client.rerank.return_value.results[:2]
+
+        with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
+            with patch("services.query.reranker.settings") as mock_settings:
+                mock_settings.voyage_api_key = "test-key"
+                mock_settings.voyage_rerank_model = "rerank-2.5"
+                reranker = VoyageReranker()
+
+        result = reranker.rerank(query="Four-Factor Analysis", chunks=chunks, top_k=2)
+
+        # Verify top_k was passed to API
+        call_args = mock_client.rerank.call_args
+        assert call_args.kwargs.get("top_k") == 2 or call_args.args[3] == 2
+
+        assert len(result) == 2
+
+    def test_rerank_empty_input_returns_empty(self):
+        """rerank() with an empty chunks list must return [] without calling the API."""
+        import sys, types
+        fake_voyageai = types.ModuleType("voyageai")
+        mock_client = MagicMock()
+        fake_voyageai.Client = MagicMock(return_value=mock_client)
+
+        with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
+            with patch("services.query.reranker.settings") as mock_settings:
+                mock_settings.voyage_api_key = "test-key"
+                mock_settings.voyage_rerank_model = "rerank-2.5"
+                reranker = VoyageReranker()
+
+        result = reranker.rerank(query="BART", chunks=[], top_k=5)
+
+        assert result == []
+        mock_client.rerank.assert_not_called()
 
 
 # ── Factory function ───────────────────────────────────────────────────────────
@@ -282,7 +410,7 @@ class TestVoyageRerankerStub:
 class TestGetReranker:
     def test_returns_local_reranker_for_local_provider(self):
         """get_reranker() with RERANKER_PROVIDER=local must return a LocalReranker."""
-        with patch("app.query.reranker.settings") as mock_settings:
+        with patch("services.query.reranker.settings") as mock_settings:
             mock_settings.reranker_provider = "local"
             mock_settings.local_rerank_model = "BAAI/bge-reranker-v2-m3"
             # Patch LocalReranker.__init__ to avoid loading the real model
@@ -292,21 +420,28 @@ class TestGetReranker:
 
     def test_raises_value_error_for_unknown_provider(self):
         """get_reranker() must raise ValueError for an unrecognised provider string."""
-        with patch("app.query.reranker.settings") as mock_settings:
+        with patch("services.query.reranker.settings") as mock_settings:
             mock_settings.reranker_provider = "unknown_provider_xyz"
             with pytest.raises(ValueError, match="Unknown reranker provider"):
                 get_reranker()
 
-    def test_voyage_provider_raises_not_implemented(self):
-        """get_reranker() with RERANKER_PROVIDER=voyage must raise NotImplementedError."""
-        with patch("app.query.reranker.settings") as mock_settings:
-            mock_settings.reranker_provider = "voyage"
-            with pytest.raises(NotImplementedError):
-                get_reranker()
+    def test_get_reranker_returns_voyage_reranker(self):
+        """get_reranker() with RERANKER_PROVIDER=voyage must return a VoyageReranker."""
+        import sys, types
+        fake_voyageai = types.ModuleType("voyageai")
+        fake_voyageai.Client = MagicMock()
+
+        with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
+            with patch("services.query.reranker.settings") as mock_settings:
+                mock_settings.reranker_provider = "voyage"
+                mock_settings.voyage_api_key = "test-key"
+                mock_settings.voyage_rerank_model = "rerank-2.5"
+                result = get_reranker()
+        assert isinstance(result, VoyageReranker)
 
     def test_provider_comparison_is_case_insensitive(self):
         """Provider string must be lowercased before comparison."""
-        with patch("app.query.reranker.settings") as mock_settings:
+        with patch("services.query.reranker.settings") as mock_settings:
             mock_settings.reranker_provider = "LOCAL"  # uppercase
             mock_settings.local_rerank_model = "BAAI/bge-reranker-v2-m3"
             with patch.object(LocalReranker, "__init__", return_value=None):

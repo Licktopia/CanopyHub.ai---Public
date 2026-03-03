@@ -4,6 +4,18 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-017 — Document list stale after ingestion by Celery worker
+**Status:** Fixed
+**Discovered:** Phase 5B Step 4 smoke test — document ingested via Celery appeared in the registry file but not in the frontend document list.
+
+**Symptom:** After a successful ingestion (Celery task returned SUCCESS), the document did not appear in `GET /api/documents` or either frontend app. The registry file on disk contained the new document.
+
+**Root cause:** `ChromaVectorStore` loads `self._registry` from the JSON file into memory at `__init__` time. The query service's `ChromaVectorStore` instance was initialised at startup; the Celery ingestion worker runs in a separate process and writes to the same JSON file. The query service's in-memory registry never reflected those writes.
+
+**Fix (`packages/shared/db/vector_store.py`):** `list_documents()` now calls `self._registry = self._load_registry()` at the top of the method before iterating. The registry file is small (one JSON object per document), so the per-call file read is negligible. All other methods that write to `self._registry` and call `_save_registry()` are unaffected — they operate on the ingestion worker's own instance which is always up to date.
+
+---
+
 ## BUG-015 — Figure/table extraction fails with "extra_body: Extra inputs are not permitted"
 **Status:** Fixed
 **Discovered:** Phase 5 — document ingestion after litellm upgrade to 1.81.15

@@ -25,8 +25,8 @@ import numpy as np
 import pytest
 from unittest.mock import MagicMock, patch
 
-from app.ingestion.embedder import LocalEmbedder, VoyageEmbedder, get_embedder
-from app.models.schemas import ChunkMetadata, ChunkType, DocumentChunk, EmbeddedChunk
+from packages.shared.embedder.embedder import LocalEmbedder, VoyageEmbedder, get_embedder
+from packages.shared.models.schemas import ChunkMetadata, ChunkType, DocumentChunk, EmbeddedChunk
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -92,8 +92,8 @@ def mock_embedder():
 
 def test_get_embedder_returns_local_embedder(monkeypatch):
     """Factory returns a LocalEmbedder when EMBEDDING_PROVIDER=local."""
-    monkeypatch.setattr("app.ingestion.embedder.settings.embedding_provider", "local")
-    with patch("app.ingestion.embedder.LocalEmbedder") as MockLocal:
+    monkeypatch.setattr("packages.shared.embedder.embedder.settings.embedding_provider", "local")
+    with patch("packages.shared.embedder.embedder.LocalEmbedder") as MockLocal:
         instance = MagicMock(spec=LocalEmbedder)
         MockLocal.return_value = instance
         result = get_embedder()
@@ -103,15 +103,15 @@ def test_get_embedder_returns_local_embedder(monkeypatch):
 
 def test_get_embedder_raises_for_unknown_provider(monkeypatch):
     """Factory raises ValueError for any provider value that isn't recognized."""
-    monkeypatch.setattr("app.ingestion.embedder.settings.embedding_provider", "openai")
+    monkeypatch.setattr("packages.shared.embedder.embedder.settings.embedding_provider", "openai")
     with pytest.raises(ValueError, match="Unknown embedding provider"):
         get_embedder()
 
 
 def test_get_embedder_returns_voyage_embedder(monkeypatch):
     """Factory returns a VoyageEmbedder when EMBEDDING_PROVIDER=voyage."""
-    monkeypatch.setattr("app.ingestion.embedder.settings.embedding_provider", "voyage")
-    with patch("app.ingestion.embedder.VoyageEmbedder") as MockVoyage:
+    monkeypatch.setattr("packages.shared.embedder.embedder.settings.embedding_provider", "voyage")
+    with patch("packages.shared.embedder.embedder.VoyageEmbedder") as MockVoyage:
         instance = MagicMock(spec=VoyageEmbedder)
         MockVoyage.return_value = instance
         result = get_embedder()
@@ -121,8 +121,8 @@ def test_get_embedder_returns_voyage_embedder(monkeypatch):
 
 def test_get_embedder_case_insensitive(monkeypatch):
     """Provider name comparison is case-insensitive (LOCAL == local == Local)."""
-    monkeypatch.setattr("app.ingestion.embedder.settings.embedding_provider", "LOCAL")
-    with patch("app.ingestion.embedder.LocalEmbedder") as MockLocal:
+    monkeypatch.setattr("packages.shared.embedder.embedder.settings.embedding_provider", "LOCAL")
+    with patch("packages.shared.embedder.embedder.LocalEmbedder") as MockLocal:
         MockLocal.return_value = MagicMock()
         get_embedder()
     MockLocal.assert_called_once()
@@ -271,8 +271,8 @@ def mock_voyage_client():
         MockClient.return_value = mock_client
         mock_client.embed.side_effect = lambda texts, **kwargs: make_response(len(texts))
 
-        with patch("app.ingestion.embedder.settings.voyage_api_key", "test-key"), \
-             patch("app.ingestion.embedder.settings.voyage_embedding_model", "voyage-law-2"):
+        with patch("packages.shared.embedder.embedder.settings.voyage_api_key", "test-key"), \
+             patch("packages.shared.embedder.embedder.settings.voyage_embedding_model", "voyage-law-2"):
             embedder = VoyageEmbedder()
 
         yield embedder, mock_client
@@ -341,7 +341,7 @@ class TestVoyageEmbedder:
 
     def test_raises_if_no_api_key(self):
         """VoyageEmbedder raises RuntimeError when VOYAGE_API_KEY is empty."""
-        with patch("app.ingestion.embedder.settings.voyage_api_key", ""):
+        with patch("packages.shared.embedder.embedder.settings.voyage_api_key", ""):
             with pytest.raises(RuntimeError, match="VOYAGE_API_KEY"):
                 VoyageEmbedder()
 

@@ -1,14 +1,13 @@
 /**
  * A single document entry in the sidebar library.
- * Shows filename, page/chunk counts, and action buttons.
+ * Shows filename, page/chunk counts, and a document type badge.
  *
- * Clicking the item (outside of action buttons) calls onSelect to scope
- * the query to this document. isSelected highlights the active scope.
+ * Clicking the item calls onSelect to scope the query to this document.
+ * isSelected highlights the active scope.
  *
- * When showBundleActions is true (document is in a bundle), also shows an
- * "Ungroup" button so the lawyer can remove the doc from the bundle.
+ * Read-only in the query app — no delete or management buttons.
+ * Document management lives in the ingestion app (frontend-ingestion/).
  */
-import { useState } from 'react'
 import type { DocumentRecord } from '@/types/api'
 
 const DOC_TYPE_LABELS: Record<string, string> = {
@@ -23,26 +22,15 @@ interface DocumentItemProps {
   doc: DocumentRecord
   isSelected?: boolean
   onSelect?: () => void
-  onDelete: (id: string) => void
-  onRemoveFromBundle?: (id: string) => void
-  showBundleActions?: boolean
 }
 
-export function DocumentItem({
-  doc,
-  isSelected,
-  onSelect,
-  onDelete,
-  onRemoveFromBundle,
-  showBundleActions,
-}: DocumentItemProps) {
-  const [confirming, setConfirming] = useState(false)
+export function DocumentItem({ doc, isSelected, onSelect }: DocumentItemProps) {
   const label = DOC_TYPE_LABELS[doc.document_type] ?? ''
 
   return (
     <div
       onClick={onSelect}
-      className={`group flex items-start gap-2 rounded-lg px-2 py-2 ${
+      className={`flex items-start gap-2 rounded-lg px-2 py-2 ${
         isSelected
           ? 'bg-blue-50 ring-1 ring-inset ring-blue-200'
           : 'cursor-pointer hover:bg-slate-100'
@@ -65,51 +53,6 @@ export function DocumentItem({
         <p className="text-xs text-slate-400">
           {doc.page_count}p · {doc.chunk_count} chunks{label ? ` · ${label}` : ''}
         </p>
-      </div>
-
-      {/* Action buttons — stop propagation so clicks don't trigger onSelect */}
-      <div onClick={(e) => e.stopPropagation()}>
-        {!confirming ? (
-          <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100">
-            {/* Ungroup button (only shown for bundle members) */}
-            {showBundleActions && onRemoveFromBundle && (
-              <button
-                onClick={() => onRemoveFromBundle(doc.document_id)}
-                className="rounded p-0.5 text-slate-300 transition-colors hover:text-amber-500"
-                title="Remove from bundle"
-              >
-                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-              </button>
-            )}
-            {/* Delete button */}
-            <button
-              onClick={() => setConfirming(true)}
-              className="rounded p-0.5 text-slate-300 transition-colors hover:text-red-400"
-              title="Delete document"
-            >
-              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-        ) : (
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              onClick={() => onDelete(doc.document_id)}
-              className="rounded px-1.5 py-0.5 text-xs font-medium text-red-600 hover:bg-red-50"
-            >
-              Delete
-            </button>
-            <button
-              onClick={() => setConfirming(false)}
-              className="rounded px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-100"
-            >
-              Cancel
-            </button>
-          </div>
-        )}
       </div>
     </div>
   )

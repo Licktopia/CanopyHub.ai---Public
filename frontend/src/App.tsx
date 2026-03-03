@@ -18,23 +18,7 @@ import { usePdfViewer } from '@/context/PdfViewerContext'
 export default function App() {
   const { viewerState } = usePdfViewer()
 
-  const {
-    documents,
-    bundles,
-    isLoading: isLoadingDocuments,
-    isUploading,
-    ingestionJob,
-    uploadError,
-    fetchDocuments,
-    fetchBundles,
-    upload,
-    remove,
-    createBundle,
-    removeBundle,
-    assignToBundle,
-    removeFromBundle,
-  } = useDocuments()
-
+  const { documents, bundles, isLoading: isLoadingDocuments, fetchDocuments, fetchBundles } = useDocuments()
   const { messages, isQuerying, sendMessage, stopQuery, clearConversation } = useConversation()
   const { templates } = useTemplates()
 
@@ -75,15 +59,8 @@ export default function App() {
             documents={documents}
             bundles={bundles}
             isLoadingDocuments={isLoadingDocuments}
-            ingestionJob={ingestionJob}
             templates={templates}
-            onUpload={upload}
-            onDelete={remove}
             onNewConversation={clearConversation}
-            onCreateBundle={createBundle}
-            onDeleteBundle={removeBundle}
-            onAssignToBundle={assignToBundle}
-            onRemoveFromBundle={removeFromBundle}
             isQuerying={isQuerying}
             scope={scope}
             onScopeChange={setScope}
@@ -116,7 +93,6 @@ export default function App() {
             bundles={bundles}
             templates={templates}
             isQuerying={isQuerying}
-            isIngesting={isUploading}
             scope={scope}
             onScopeChange={setScope}
             onSend={sendMessage}
@@ -136,13 +112,6 @@ export default function App() {
         )}
 
       </Group>
-
-      {/* Upload error toast */}
-      {uploadError && (
-        <div className="fixed bottom-4 right-4 max-w-sm rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 shadow-lg">
-          <strong>Upload failed:</strong> {uploadError}
-        </div>
-      )}
     </div>
   )
 }

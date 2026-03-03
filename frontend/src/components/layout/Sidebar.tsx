@@ -1,28 +1,21 @@
 /**
- * Left sidebar: app title, new conversation button, document upload zone,
- * bundle manager button, and the document library list.
+ * Left sidebar: app title, new conversation button, and the read-only
+ * document library (scope selector only — no upload or management UI).
+ *
+ * Document upload and bundle management live in the ingestion app
+ * (frontend-ingestion/, port 5174). A link at the bottom navigates there.
  */
-import { useState } from 'react'
-import type { AssignDocumentRequest, BundleRecord, DocumentRecord, IngestionJob, QueryScope } from '@/types/api'
+import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
 import type { TemplateDefinition } from '@/hooks/useTemplates'
 import { NewConversationButton } from '@/components/conversation/NewConversationButton'
-import { DocumentUpload } from '@/components/documents/DocumentUpload'
 import { DocumentLibrary } from '@/components/documents/DocumentLibrary'
-import { BundleManager } from '@/components/documents/BundleManager'
 
 interface SidebarProps {
   documents: DocumentRecord[]
   bundles: BundleRecord[]
   isLoadingDocuments: boolean
-  ingestionJob: IngestionJob | null
   templates: TemplateDefinition[]
-  onUpload: (file: File) => void
-  onDelete: (id: string) => void
   onNewConversation: () => void
-  onCreateBundle: (title: string) => Promise<BundleRecord>
-  onDeleteBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
-  onAssignToBundle: (documentId: string, req: AssignDocumentRequest) => Promise<void>
-  onRemoveFromBundle: (documentId: string) => Promise<void>
   isQuerying: boolean
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope) => void
@@ -32,20 +25,11 @@ export function Sidebar({
   documents,
   bundles,
   isLoadingDocuments,
-  ingestionJob,
-  onUpload,
-  onDelete,
   onNewConversation,
-  onCreateBundle,
-  onDeleteBundle,
-  onAssignToBundle,
-  onRemoveFromBundle,
   isQuerying,
   scope,
   onScopeChange,
 }: SidebarProps) {
-  const [showBundleManager, setShowBundleManager] = useState(false)
-
   return (
     <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-white overflow-hidden">
       {/* App header */}
@@ -67,55 +51,34 @@ export function Sidebar({
         <NewConversationButton onClick={onNewConversation} disabled={isQuerying} />
       </div>
 
-      {/* Upload */}
-      <DocumentUpload onUpload={onUpload} ingestionJob={ingestionJob} />
-
-      {/* Bundle manager button */}
-      <div className="px-3 pb-2">
-        <button
-          onClick={() => setShowBundleManager(true)}
-          className="flex w-full items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 transition-colors"
-        >
-          <svg className="h-4 w-4 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-          </svg>
-          Manage Bundles
-          {bundles.length > 0 && (
-            <span className="ml-auto rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
-              {bundles.length}
-            </span>
-          )}
-        </button>
-      </div>
-
-      {/* Document library (scrollable) */}
+      {/* Document library (scrollable, read-only scope selector) */}
       <DocumentLibrary
         documents={documents}
         bundles={bundles}
         isLoading={isLoadingDocuments}
         scope={scope}
         onScopeChange={onScopeChange}
-        onDelete={onDelete}
-        onRemoveFromBundle={onRemoveFromBundle}
       />
 
-      {/* Version */}
-      <div className="px-3 py-2 border-t border-slate-100">
+      {/* Footer: link to ingestion app + version */}
+      <div className="border-t border-slate-100 px-3 py-2 flex items-center justify-between">
+        <a
+          href="http://localhost:5174"
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-blue-600 transition-colors"
+          title="Open Document Manager"
+        >
+          <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v12m0 0l-3-3m3 3l3-3M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+          </svg>
+          Manage Documents
+          <svg className="h-2.5 w-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+          </svg>
+        </a>
         <span className="text-[9px] text-slate-300 select-none">v0.0.0</span>
       </div>
-
-      {/* Bundle Manager modal */}
-      {showBundleManager && (
-        <BundleManager
-          documents={documents}
-          bundles={bundles}
-          onClose={() => setShowBundleManager(false)}
-          onCreateBundle={onCreateBundle}
-          onDeleteBundle={onDeleteBundle}
-          onAssignToBundle={onAssignToBundle}
-          onRemoveFromBundle={onRemoveFromBundle}
-        />
-      )}
     </aside>
   )
 }
