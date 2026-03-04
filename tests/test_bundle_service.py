@@ -60,12 +60,14 @@ def store(db_url: str) -> PGVectorStore:
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
-EMBED_DIM = 4
+EMBED_DIM = 1024  # must match vector(1024) column
 
 
 def _unit_vec(*components: float) -> list[float]:
-    mag = math.sqrt(sum(c * c for c in components))
-    return [c / mag for c in components]
+    """Return a unit-length 1024-dim vector. First N dims carry the given values; rest are zero."""
+    padded = list(components) + [0.0] * (EMBED_DIM - len(components))
+    mag = math.sqrt(sum(c * c for c in padded))
+    return [c / mag for c in padded]
 
 
 def _make_chunk(document_id: str = "doc1", text: str = "Some legal text", chunk_index: int = 0) -> DocumentChunk:

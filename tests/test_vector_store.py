@@ -75,13 +75,20 @@ def store(db_url: str) -> "PGVectorStore":
 
 # ── Vector / chunk helpers ─────────────────────────────────────────────────────
 
-EMBED_DIM = 4  # tiny vectors — direction matters, magnitude doesn't
+EMBED_DIM = 1024  # must match vector(1024) column — pgvector rejects dimension mismatches
 
 
 def _unit_vec(*components: float) -> list[float]:
-    """Return a unit-length vector (L2-normalised) from the given components."""
-    mag = math.sqrt(sum(c * c for c in components))
-    return [c / mag for c in components]
+    """Return a unit-length 1024-dim vector (L2-normalised).
+
+    The first len(components) dimensions carry the given values; the remaining
+    dimensions are zero. This preserves direction-based test logic (e.g. two
+    chunks pointing in orthogonal directions) while satisfying the fixed-dimension
+    column requirement.
+    """
+    padded = list(components) + [0.0] * (EMBED_DIM - len(components))
+    mag = math.sqrt(sum(c * c for c in padded))
+    return [c / mag for c in padded]
 
 
 def _make_chunk(
