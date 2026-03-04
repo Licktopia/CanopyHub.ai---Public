@@ -35,6 +35,7 @@ export interface UseDocuments {
   bundles: BundleRecord[]
   isLoading: boolean
   isUploading: boolean
+  isFileSending: boolean
   ingestionJob: IngestionJob | null
   uploadError: string | null
   fetchDocuments: () => Promise<void>
@@ -59,6 +60,7 @@ export function useDocuments(): UseDocuments {
   const [documents, setDocuments] = useState<DocumentRecord[]>([])
   const [bundles, setBundles] = useState<BundleRecord[]>([])
   const [isLoading, setIsLoading] = useState(false)
+  const [isFileSending, setIsFileSending] = useState(false)
   const [ingestionJob, setIngestionJob] = useState<IngestionJob | null>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -136,9 +138,11 @@ export function useDocuments(): UseDocuments {
     ) => {
       stopPolling()
       setUploadError(null)
+      setIsFileSending(true)
 
       try {
         const accepted = await uploadDocument(file, name, type, bundleId, bundleRole, role, description)
+        setIsFileSending(false)
         setIngestionJob({
           job_id: accepted.job_id,
           document_id: accepted.document_id,
@@ -152,6 +156,7 @@ export function useDocuments(): UseDocuments {
         })
         startPolling(accepted.job_id)
       } catch (err) {
+        setIsFileSending(false)
         const message = err instanceof Error ? err.message : 'Upload failed'
         setUploadError(message)
         setIngestionJob(null)
@@ -216,6 +221,7 @@ export function useDocuments(): UseDocuments {
     bundles,
     isLoading,
     isUploading,
+    isFileSending,
     ingestionJob,
     uploadError,
     fetchDocuments,

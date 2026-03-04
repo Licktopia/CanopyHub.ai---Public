@@ -157,15 +157,7 @@ export function DocumentLibrary({
 
       {!isLoading && documents.length === 0 && (
         <p className="px-2 py-3 text-xs text-slate-400">
-          No documents yet.{' '}
-          <a
-            href="http://localhost:5174"
-            target="_blank"
-            rel="noreferrer"
-            className="text-blue-500 hover:underline"
-          >
-            Upload documents ↗
-          </a>
+          No documents yet.
         </p>
       )}
 

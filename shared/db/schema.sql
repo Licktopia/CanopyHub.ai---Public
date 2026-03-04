@@ -90,19 +90,6 @@ CREATE TABLE IF NOT EXISTS chunks (
         FOREIGN KEY (document_id) REFERENCES documents(document_id) ON DELETE CASCADE
 );
 
--- ── Migration: fix dimensionless embedding column from earlier deployments ─────
--- If the chunks table was created before this change (with "embedding vector"
--- instead of "embedding vector(1024)"), the HNSW index creation below would
--- fail with "column does not have dimensions". This DO block alters the column
--- type in-place (safe on an empty table). Errors are silently swallowed so this
--- is safe to run on a fresh install where the column already has the right type.
-DO $$
-BEGIN
-    ALTER TABLE chunks ALTER COLUMN embedding TYPE vector(1024);
-EXCEPTION WHEN others THEN
-    NULL;  -- already correct type, or table doesn't exist yet
-END $$;
-
 CREATE INDEX IF NOT EXISTS idx_chunks_document_id
     ON chunks (document_id);
 

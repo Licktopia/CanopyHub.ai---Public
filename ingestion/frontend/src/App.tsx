@@ -19,6 +19,7 @@ export default function App() {
     bundles,
     isLoading,
     isUploading,
+    isFileSending,
     ingestionJob,
     uploadError,
     fetchDocuments,
@@ -57,7 +58,7 @@ export default function App() {
 
           <div className="ml-auto flex items-center gap-3">
             <a
-              href="http://localhost:5173"
+              href="https://legal-document-analyzer-olive.vercel.app"
               target="_blank"
               rel="noreferrer"
               className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 transition-colors"
@@ -77,7 +78,7 @@ export default function App() {
         {/* Upload section */}
         <section>
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">Upload</h2>
-          <DocumentUpload onUpload={upload} ingestionJob={ingestionJob} />
+          <DocumentUpload onUpload={upload} ingestionJob={ingestionJob} isFileSending={isFileSending} />
 
           {/* Upload error */}
           {uploadError && (

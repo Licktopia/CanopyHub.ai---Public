@@ -139,8 +139,14 @@ class PGVectorStore:
         logger.info("PGVectorStore initialized")
 
     def _ensure_schema(self) -> None:
-        """Create all tables and indexes idempotently (IF NOT EXISTS)."""
+        """Create all tables and indexes idempotently (IF NOT EXISTS).
+
+        Sets a short lock_timeout so that DDL statements (like CREATE INDEX)
+        fail fast rather than waiting indefinitely if another session holds a
+        lock — this prevents the task from hanging on startup.
+        """
         with self._db.cursor() as cur:
+            cur.execute("SET lock_timeout = '10s'")
             cur.execute(_SCHEMA_SQL)
         self._db.commit()
 

@@ -60,23 +60,8 @@ export function Sidebar({
         onScopeChange={onScopeChange}
       />
 
-      {/* Footer: link to ingestion app + version */}
-      <div className="border-t border-slate-100 px-3 py-2 flex items-center justify-between">
-        <a
-          href="http://localhost:5174"
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-blue-600 transition-colors"
-          title="Open Document Manager"
-        >
-          <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v12m0 0l-3-3m3 3l3-3M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
-          </svg>
-          Manage Documents
-          <svg className="h-2.5 w-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-          </svg>
-        </a>
+      {/* Footer: version */}
+      <div className="border-t border-slate-100 px-3 py-2 flex items-center justify-end">
         <span className="text-[9px] text-slate-300 select-none">v0.0.0</span>
       </div>
     </aside>
