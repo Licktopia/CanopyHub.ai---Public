@@ -78,9 +78,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: build-and-push
 
-    # NOTE: This job will fail until Session 2 provisions the ECS cluster.
-    # build-and-push above runs fine today and confirms the ECR pipeline works.
-
     steps:
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
@@ -102,7 +99,7 @@ jobs:
         with:
           task-definition: task-def.json
           container-name: worker
-          image: ${{ needs.build-and-push.outputs.image-uri }}
+          image: ${{ secrets.ECR_REGISTRY }}/sip-ingestion:${{ github.sha }}
 
       - name: Deploy worker service
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
