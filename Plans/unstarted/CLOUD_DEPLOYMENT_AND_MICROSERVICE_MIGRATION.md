@@ -204,14 +204,16 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 - [ ] No GPU instances needed — embeddings use `voyage-law-2` API via `VoyageEmbedder` (HTTP client, no model to load)
 
 **Storage**
-- [ ] Provision managed Postgres instance: AWS RDS or GCP Cloud SQL (enable `pgvector` extension on creation)
-- [ ] Run schema migrations to create the vector and metadata tables (replaces ChromaDB)
-- [ ] **Migrate existing data from ChromaDB to pgvector** — one-time transfer script: read all chunks (embeddings + metadata) from the ChromaDB container and insert into Postgres. Vectors are portable (same float arrays); no re-embedding required. Document and bundle registries (currently JSON files) also migrate to Postgres tables at this step.
-- [ ] Add `pgvector/pgvector` container to `docker-compose.yml` for local development — local dev mirrors production after this point; ChromaDB container is removed. Tests that previously used ChromaDB's `EphemeralClient` will need a test Postgres container (`pytest-docker` or a dedicated test DB).
-- [ ] Implement pgvector backend in `packages/shared/db/vector_store.py` — replaces ChromaDB client with SQL + `<=>` cosine similarity operator. All service logic above this layer is unchanged.
-- [ ] Create S3 bucket or GCS bucket for document storage; set bucket policy (private, accessible only by the app service account)
-- [ ] Update `packages/shared/config.py` with `DATABASE_URL`, `DOCUMENT_BUCKET`, and related settings
-- [ ] BM25 at scale (if needed): provision AWS OpenSearch Service — replaces the pickle file with a managed BM25 + vector search service
+- [x] Implement pgvector backend in `shared/db/vector_store.py` — `PGVectorStore` replaces `ChromaVectorStore`; alias kept for backwards compatibility. SQL + `<=>` cosine similarity; HNSW index; FK constraints; ON CONFLICT idempotent upserts.
+- [x] Schema DDL in `shared/db/schema.sql` — `CREATE EXTENSION IF NOT EXISTS vector` runs automatically on first connection via `PGVectorStore._ensure_schema()`. No manual RDS migration step needed.
+- [x] ChromaDB dependency removed (`pyproject.toml`); replaced with `psycopg2-binary`.
+- [x] `shared/config.py` — `DATABASE_URL` setting added; `CHROMA_*` settings removed.
+- [x] No data migration needed — only 1 test document in ChromaDB; will re-ingest via the deployed app.
+- [x] Tests updated: `test_vector_store.py`, `test_bundle_service.py`, `test_retriever.py`, `test_ingestion_service.py` all use `DATABASE_TEST_URL`; skip gracefully when env var is unset.
+- [ ] Provision RDS PostgreSQL 16 on AWS (`scripts/aws/setup_compute.sh` — Step 4)
+- [ ] EFS for uploaded PDFs only (documents access point); no EFS volume for vector data
+- [ ] Create S3 bucket for document storage (future: replace EFS upload volume with S3)
+- [ ] BM25 at scale (if needed): provision AWS OpenSearch Service — replaces the pickle file
 
 **Authentication**
 - [ ] Implement JWT-based auth in FastAPI (`python-jose`): login endpoint, token validation middleware
@@ -220,24 +222,17 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 
 **CI/CD**
 - [ ] Write `.github/workflows/test.yml`: on push → `uv run pytest`
-- [x] Write `.github/workflows/deploy.yml`: on push to `main` → build Docker image → push to ECR → deploy to ECS (deploy job is a no-op until ECS is provisioned in Session 2)
+- [x] Write `deploy-query.yml` and `deploy-ingestion.yml` with path-based triggers — only the affected image rebuilds on each push to main
 - [x] Verify ECR push pipeline end-to-end: Docker build + push to ECR confirmed working
 
-**Image Split — Query vs. Ingestion (do before Session 2)**
+**Image Split — Query vs. Ingestion**
 
-Rationale: query and ingestion have different release rhythms. Splitting into two images
-allows independent deploys — a query change doesn't rebuild the ingestion image and vice versa.
-Changes to `packages/shared/` trigger both builds (unavoidable — both services depend on it).
-
-- [ ] Create `Dockerfile.query` — entry point: `uvicorn services.query.main:app`
-- [ ] Create `Dockerfile.ingestion` — entry point: `celery -A services.ingestion.celery_app worker`
-- [ ] Delete the original `Dockerfile` (superseded by the two above)
-- [ ] Create second ECR repository `sip-ingestion` (one CLI command via `setup_foundation.sh` or direct)
-- [ ] Split `deploy.yml` into two build jobs:
-  - `build-query`: triggered when `services/query/**` or `packages/shared/**` changes; pushes to `sip-analyzer` ECR repo
-  - `build-ingestion`: triggered when `services/ingestion/**` or `packages/shared/**` changes; pushes to `sip-ingestion` ECR repo
-  - `deploy`: runs after both build jobs; deploys each ECS service with its respective image
-- [ ] Update `docker-compose.yml` to reference `Dockerfile.query` and `Dockerfile.ingestion` for local dev
+- [x] Create `Dockerfile.query` — uvicorn entry point, no libgl1
+- [x] Create `Dockerfile.ingestion` — Celery entry point, includes libgl1 for PyMuPDF
+- [x] Delete original `Dockerfile`
+- [x] Create second ECR repository `sip-ingestion`
+- [x] Replace `deploy.yml` with `deploy-query.yml` and `deploy-ingestion.yml`, each with path filters scoped to their service + `packages/shared/` + `data/`
+- [x] Update `docker-compose.yml` to reference `Dockerfile.query` and `Dockerfile.ingestion`
 
 **Monitoring**
 - [ ] Add JSON log formatter to the Python `logging` config for cloud log aggregation (AWS CloudWatch Logs / GCP Cloud Logging)
