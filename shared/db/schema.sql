@@ -55,8 +55,9 @@ CREATE TABLE IF NOT EXISTS documents (
 -- reconstruct a DocumentChunk (for retrieval) or a SourceChunk (for citations).
 --
 -- Design notes:
---   - embedding uses vector without a fixed dimension so the schema is portable:
---     production uses 1024-dim (voyage-law-2); tests can use smaller vectors.
+--   - embedding is vector(1024) — matches voyage-law-2 output dimensions.
+--     HNSW indexes require a fixed dimension; dimensionless vector columns are
+--     not supported for HNSW in pgvector on Amazon RDS.
 --   - page_numbers INTEGER[] stores PDF page positions (1-indexed).
 --   - doc_page_numbers TEXT[] stores printed page numbers as they appear in the
 --     document footer (e.g. "1", "B-4"). NULL for unnumbered pages.
@@ -72,7 +73,7 @@ CREATE TABLE IF NOT EXISTS chunks (
     document_id      TEXT      NOT NULL,
     document_name    TEXT      NOT NULL,
     text             TEXT      NOT NULL,
-    embedding        vector,
+    embedding        vector(1024),
     page_numbers     INTEGER[] NOT NULL DEFAULT '{}',
     doc_page_numbers TEXT[],
     section_title    TEXT,
@@ -88,6 +89,19 @@ CREATE TABLE IF NOT EXISTS chunks (
     CONSTRAINT fk_chunks_document
         FOREIGN KEY (document_id) REFERENCES documents(document_id) ON DELETE CASCADE
 );
+
+-- ── Migration: fix dimensionless embedding column from earlier deployments ─────
+-- If the chunks table was created before this change (with "embedding vector"
+-- instead of "embedding vector(1024)"), the HNSW index creation below would
+-- fail with "column does not have dimensions". This DO block alters the column
+-- type in-place (safe on an empty table). Errors are silently swallowed so this
+-- is safe to run on a fresh install where the column already has the right type.
+DO $$
+BEGIN
+    ALTER TABLE chunks ALTER COLUMN embedding TYPE vector(1024);
+EXCEPTION WHEN others THEN
+    NULL;  -- already correct type, or table doesn't exist yet
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_chunks_document_id
     ON chunks (document_id);
