@@ -17,10 +17,10 @@ from pathlib import Path
 # Allow running from the project root without installing the package
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from packages.shared.db.bm25_index import BM25Index
-from packages.shared.db.vector_store import ChromaVectorStore
-from packages.shared.embedder.embedder import get_embedder
-from services.query.retriever import HybridRetriever
+from shared.db.bm25_index import BM25Index
+from shared.db.vector_store import ChromaVectorStore
+from shared.embedder.embedder import get_embedder
+from query.retriever import HybridRetriever
 
 
 def _hr(char: str = "─", width: int = 72) -> str:

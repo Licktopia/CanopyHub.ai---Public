@@ -54,15 +54,15 @@ for name in ("httpx", "httpcore", "chromadb", "sentence_transformers",
     logging.getLogger(name).setLevel(logging.WARNING)
 
 # ── App imports (after logging is configured) ──────────────────────────────────
-from packages.shared.config import settings
-from packages.shared.db.bm25_index import BM25Index
-from packages.shared.db.vector_store import ChromaVectorStore
-from packages.shared.embedder.embedder import get_embedder
-from packages.shared.models.schemas import AgentRequest
-from services.query.agent_service import AgentService
-from services.query.llm import get_llm_client
-from services.query.reranker import get_reranker
-from services.query.retriever import HybridRetriever
+from shared.config import settings
+from shared.db.bm25_index import BM25Index
+from shared.db.vector_store import ChromaVectorStore
+from shared.embedder.embedder import get_embedder
+from shared.models.schemas import AgentRequest
+from query.agent_service import AgentService
+from query.llm import get_llm_client
+from query.reranker import get_reranker
+from query.retriever import HybridRetriever
 
 # ── Test parameters ────────────────────────────────────────────────────────────
 # Set DOCUMENT_ID directly, or leave None to auto-discover by name hint.

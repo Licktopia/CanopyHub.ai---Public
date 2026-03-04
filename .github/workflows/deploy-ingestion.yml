@@ -1,8 +1,8 @@
 # =============================================================================
 # deploy-ingestion.yml — Build and deploy the Celery ingestion worker.
 #
-# Triggers when code under services/ingestion/ or packages/shared/ changes on main.
-# Changes to services/query/ alone do NOT trigger this workflow.
+# Triggers when code under ingestion/ or shared/ changes on main.
+# Changes to query/ alone do NOT trigger this workflow.
 #
 # Required GitHub repository secrets:
 #   AWS_ROLE_ARN  — arn:aws:iam::<account-id>:role/sip-github-actions-role
@@ -17,9 +17,8 @@ on:
     branches:
       - main
     paths:
-      - 'services/ingestion/**'
-      - 'packages/shared/**'
-      - 'data/domain/**'
+      - 'ingestion/**'
+      - 'shared/**'
       - 'Dockerfile.ingestion'
       - 'pyproject.toml'
       - 'uv.lock'

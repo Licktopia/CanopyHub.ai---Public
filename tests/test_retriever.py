@@ -17,10 +17,10 @@ from unittest.mock import MagicMock
 import chromadb
 import pytest
 
-from packages.shared.db.bm25_index import BM25Index
-from packages.shared.db.vector_store import ChromaVectorStore
-from packages.shared.models.schemas import ChunkMetadata, ChunkType, DocumentChunk, EmbeddedChunk, SourceChunk
-from services.query.retriever import HybridRetriever, _RRF_K
+from shared.db.bm25_index import BM25Index
+from shared.db.vector_store import ChromaVectorStore
+from shared.models.schemas import ChunkMetadata, ChunkType, DocumentChunk, EmbeddedChunk, SourceChunk
+from query.retriever import HybridRetriever, _RRF_K
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────

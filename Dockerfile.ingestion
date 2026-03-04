@@ -26,19 +26,14 @@ WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
 
-# Ingestion service source and shared packages
-COPY packages/ ./packages/
-COPY services/ingestion/ ./services/ingestion/
-
-# Domain YAML files used during chunking and entity extraction
-COPY data/domain/ ./data/domain/
-
-# LLM prompt templates for figure and table extraction
-COPY data/prompts/figure_extraction.txt ./data/prompts/figure_extraction.txt
-COPY data/prompts/table_extraction.txt  ./data/prompts/table_extraction.txt
+# Shared library code and ingestion service source.
+# ingestion/frontend/ is excluded via .dockerignore — not served by this container.
+# Prompts and domain YAMLs now live inside ingestion/ (ingestion/prompts/, ingestion/domain/).
+COPY shared/ ./shared/
+COPY ingestion/ ./ingestion/
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV VIRTUAL_ENV="/app/.venv"
 
 # Celery worker — no HTTP port exposed (not a web server)
-CMD ["celery", "-A", "services.ingestion.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+CMD ["celery", "-A", "ingestion.celery_app", "worker", "--loglevel=info", "--concurrency=2"]

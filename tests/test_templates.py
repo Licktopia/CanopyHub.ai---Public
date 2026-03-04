@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from services.query.templates import (
+from query.templates import (
     QueryTemplate,
     _load_templates,
     get_template,
@@ -239,7 +239,7 @@ class TestTemplateContent:
 class TestLoaderErrors:
     def test_missing_file_raises_runtime_error(self, tmp_path):
         """_load_templates raises RuntimeError when the YAML file is absent."""
-        import services.query.templates as mod
+        import query.templates as mod
 
         original_cache = mod._templates_cache
         original_path = mod._TEMPLATES_PATH
@@ -254,7 +254,7 @@ class TestLoaderErrors:
 
     def test_empty_templates_list_raises_runtime_error(self, tmp_path):
         """_load_templates raises RuntimeError when templates: [] in YAML."""
-        import services.query.templates as mod
+        import query.templates as mod
 
         f = tmp_path / "templates.yaml"
         f.write_text("templates: []\n")

@@ -25,17 +25,14 @@ WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
 
-# Query service source and shared packages
-COPY packages/ ./packages/
-COPY services/query/ ./services/query/
-
-# Domain YAML files and prompt templates read at startup
-COPY data/domain/ ./data/domain/
-COPY data/prompts/ ./data/prompts/
+# Shared library code and query service source.
+# query/frontend/ is excluded via .dockerignore — not served by this container.
+COPY shared/ ./shared/
+COPY query/ ./query/
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV VIRTUAL_ENV="/app/.venv"
 
 EXPOSE 8000
 
-CMD ["uvicorn", "services.query.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "query.main:app", "--host", "0.0.0.0", "--port", "8000"]

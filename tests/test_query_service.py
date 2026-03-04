@@ -15,8 +15,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from packages.shared.models.schemas import ChunkType, QueryRequest, QueryResponse, SourceChunk
-from services.query.query_service import QueryService
+from shared.models.schemas import ChunkType, QueryRequest, QueryResponse, SourceChunk
+from query.query_service import QueryService
 
 
 # ── Fixtures ───────────────────────────────────────────────────────────────────

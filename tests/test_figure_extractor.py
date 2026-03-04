@@ -17,13 +17,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from services.ingestion.figure_extractor import (
+from ingestion.figure_extractor import (
     FigureExtractor,
     _AnthropicUsageAdapter,
     _build_vision_call_args,
     _is_anthropic_model,
 )
-from packages.shared.models.schemas import (
+from shared.models.schemas import (
     ChunkType,
     DocumentType,
     ParsedBlock,
@@ -329,7 +329,7 @@ class TestExtractFigures:
         pdf.write_bytes(b"%PDF placeholder")
 
         extractor = FigureExtractor()
-        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
+        with patch("ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
             result = extractor.extract_figures(pdf, doc)
 
         assert result == []
@@ -349,7 +349,7 @@ class TestExtractFigures:
         fitz_doc.close()
 
         extractor = FigureExtractor()
-        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+        with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    side_effect=Exception("API error")):
             result = extractor.extract_figures(pdf, doc)
 
@@ -369,7 +369,7 @@ class TestExtractFigures:
         fitz_doc.close()
 
         extractor = FigureExtractor()
-        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+        with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    return_value=self._sdk_return("[]")):
             result = extractor.extract_figures(pdf, doc)
 
@@ -392,7 +392,7 @@ class TestExtractFigures:
             '{"figure_label": "Fig 2", "figure_type": "map", "description": "Map of area."}]'
         )
         extractor = FigureExtractor()
-        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+        with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    return_value=self._sdk_return(two_figures_json)):
             result = extractor.extract_figures(pdf, doc)
 
@@ -416,7 +416,7 @@ class TestExtractFigures:
 
         calls = []
         extractor = FigureExtractor()
-        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+        with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    return_value=self._sdk_return("[]")):
             extractor.extract_figures(pdf, doc, on_progress=lambda p, t: calls.append((p, t)))
 
@@ -444,7 +444,7 @@ class TestFigureExtractorIntegration:
         if not HAWAII_SIP.exists():
             pytest.skip(f"Test PDF not found: {HAWAII_SIP}")
 
-        from services.ingestion.pdf_parser import PDFParser
+        from ingestion.pdf_parser import PDFParser
 
         parser = PDFParser()
         parsed_doc = parser.parse(
@@ -640,7 +640,7 @@ class TestExtractComplexTables:
         pdf.write_bytes(b"%PDF placeholder")
 
         extractor = FigureExtractor()
-        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
+        with patch("ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
             result = extractor.extract_complex_tables(pdf, doc)
 
         assert result == []
@@ -659,7 +659,7 @@ class TestExtractComplexTables:
         fitz_doc.close()
 
         extractor = FigureExtractor()
-        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+        with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    side_effect=Exception("API error")):
             result = extractor.extract_complex_tables(pdf, doc)
 
@@ -682,7 +682,7 @@ class TestExtractComplexTables:
             '{"table_label": "Table 2", "caption": "Second table", "data": "Plant B: SO2: 200"}]'
         )
         extractor = FigureExtractor()
-        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+        with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    return_value=self._sdk_return(two_tables_json)):
             result = extractor.extract_complex_tables(pdf, doc)
 
@@ -702,7 +702,7 @@ class TestExtractComplexTables:
         pdf.write_bytes(b"%PDF placeholder")
 
         extractor = FigureExtractor()
-        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
+        with patch("ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
             result = extractor.extract_complex_tables(pdf, doc)
 
         assert result == []
@@ -722,7 +722,7 @@ class TestExtractComplexTables:
 
         calls = []
         extractor = FigureExtractor()
-        with patch("services.ingestion.figure_extractor._call_anthropic_vision_direct",
+        with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    return_value=self._sdk_return("[]")):
             extractor.extract_complex_tables(pdf, doc, on_progress=lambda p, t: calls.append((p, t)))
 

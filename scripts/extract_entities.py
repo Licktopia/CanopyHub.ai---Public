@@ -83,9 +83,9 @@ def _parse_args() -> argparse.Namespace:
 def main() -> None:
     args = _parse_args()
 
-    from packages.shared.config import settings
-    from packages.shared.db.vector_store import ChromaVectorStore
-    from services.ingestion.entity_extractor import EntityExtractor
+    from shared.config import settings
+    from shared.db.vector_store import ChromaVectorStore
+    from ingestion.entity_extractor import EntityExtractor
 
     if not settings.entity_extraction_enabled and not args.force:
         print(

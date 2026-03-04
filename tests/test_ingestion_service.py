@@ -21,9 +21,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from packages.shared.db.bm25_index import BM25Index
-from services.ingestion.ingestion_service import IngestionService
-from packages.shared.models.schemas import (
+from shared.db.bm25_index import BM25Index
+from ingestion.ingestion_service import IngestionService
+from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
@@ -548,9 +548,9 @@ class TestIngestionIntegration:
 
         import chromadb
 
-        from packages.shared.db.bm25_index import BM25Index
-        from packages.shared.db.vector_store import ChromaVectorStore
-        from packages.shared.embedder.embedder import LocalEmbedder
+        from shared.db.bm25_index import BM25Index
+        from shared.db.vector_store import ChromaVectorStore
+        from shared.embedder.embedder import LocalEmbedder
 
         tmp = tmp_path_factory.mktemp("integration")
         vector_store = ChromaVectorStore(
@@ -607,7 +607,7 @@ class TestIngestionIntegration:
         vs = ingested["vector_store"]
         doc_id = ingested["result"].document_id
 
-        from packages.shared.embedder.embedder import LocalEmbedder
+        from shared.embedder.embedder import LocalEmbedder
         embedder = LocalEmbedder()
         query_vec = embedder.embed_query("BART determination Best Available Retrofit Technology")
 

@@ -1,8 +1,8 @@
 # =============================================================================
 # deploy-query.yml — Build and deploy the query API service.
 #
-# Triggers when code under services/query/ or packages/shared/ changes on main.
-# Changes to services/ingestion/ alone do NOT trigger this workflow.
+# Triggers when code under query/ or shared/ changes on main.
+# Changes to ingestion/ alone do NOT trigger this workflow.
 #
 # Required GitHub repository secrets:
 #   AWS_ROLE_ARN  — arn:aws:iam::<account-id>:role/sip-github-actions-role
@@ -17,10 +17,8 @@ on:
     branches:
       - main
     paths:
-      - 'services/query/**'
-      - 'packages/shared/**'
-      - 'data/prompts/**'
-      - 'data/domain/**'
+      - 'query/**'
+      - 'shared/**'
       - 'Dockerfile.query'
       - 'pyproject.toml'
       - 'uv.lock'

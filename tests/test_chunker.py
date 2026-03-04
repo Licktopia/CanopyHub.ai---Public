@@ -13,9 +13,9 @@ Covers:
 
 import pytest
 
-from packages.shared.config import settings
-from services.ingestion.chunker import Chunker
-from packages.shared.models.schemas import (
+from shared.config import settings
+from ingestion.chunker import Chunker
+from shared.models.schemas import (
     ChunkType,
     DocumentType,
     ParsedBlock,
@@ -519,7 +519,7 @@ class TestHawaiiSIPIntegration:
     @pytest.fixture(scope="class")
     def hawaii_chunks(self):
         from pathlib import Path
-        from services.ingestion.pdf_parser import PDFParser
+        from ingestion.pdf_parser import PDFParser
 
         pdf_path = Path("tests/test_documents/Hawaii-2024-SIP-Revision.pdf")
         if not pdf_path.exists():
