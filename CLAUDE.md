@@ -282,6 +282,8 @@ The project is structured so that core logic lives in `app/ingestion/` and `app/
 
 ## Git Conventions
 
+**Never push directly to `main`.** main has branch protection enabled — all changes must go through a pull request. Always create a branch, commit there, and open a PR.
+
 ### Branch Naming
 
 Format: `type/short-description` (lowercase, hyphen-separated)
