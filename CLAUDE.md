@@ -97,7 +97,7 @@ tests/                   # pytest tests
 ### Embedding Model Strategy
 - **The embedder is a swappable interface** — abstract base class with concrete implementations
 - Phase 1-3: `LocalEmbedder` using `BAAI/bge-m3` on local GPU (free, fast iteration)
-- Phase 4+: `VoyageLawEmbedder` using `voyage-law-2` API (legal-specific, superior for legal docs)
+- Phase 4+: `VoyageEmbedder` using `voyage-law-2` API (legal-specific, superior for legal docs)
 - Controlled by `EMBEDDING_PROVIDER` env var ("local" or "voyage")
 - This design allows easy A/B comparison of models on the same data
 - See `PROJECT_PLAN.md` "Embedding Model Strategy" section for full details and model comparison table
@@ -149,7 +149,7 @@ uv run pytest
 
 ## Current Phase
 
-**Phase 4 in progress** — Core pipeline complete (ingestion, hybrid retrieval, reranking, agentic query loop, React frontend, entity extraction). Current focus: remaining Phase 4 items (voyage-law-2 embeddings, eval harness).
+**Phase 4 in progress** — Core pipeline complete (ingestion, hybrid retrieval, reranking, agentic query loop, React frontend, entity extraction). Current focus: remaining Phase 4 items (eval harness).
 
 ### Phase 4 Progress
 - [x] Task 2: Reranking layer (`app/query/reranker.py`)
@@ -163,14 +163,18 @@ uv run pytest
   - `data/domain/entity_taxonomy.yaml` — 12 entity types (8 original + 4 added by lawyer)
   - Config: `ENTITY_EXTRACTION_ENABLED`, `ENTITY_EXTRACTION_BATCH_SIZE`
   - 714 tests passing
+- [x] voyage-law-2 embeddings (`VoyageEmbedder`) — **COMPLETE**
+  - `app/ingestion/embedder.py` — `VoyageEmbedder` replacing `VoyageLawEmbedder` stub
+  - `voyageai` added to `pyproject.toml`; `EMBEDDING_PROVIDER=voyage` is now the default
+  - Asymmetric embedding: `input_type="document"` for chunks, `input_type="query"` for queries
+  - 8 unit tests in `TestVoyageEmbedder` (mocked client — no real API calls); 712 tests passing
 
 ## Current Tasks
 
 ### Backlog
-- [ ] Phase 4: voyage-law-2 embeddings (`VoyageLawEmbedder` full implementation)
 - [ ] Phase 4: Evaluation harness (test cases, scoring)
 - [ ] Phase 4: Figure extraction improvement (vision pipeline for figure content)
-- [ ] Phase 5: Cloud Deployment (database migration, API hosting, frontend deployment)
+- [ ] Phase 5: Cloud Deployment — containerize, split into 3 services (ingestion, query, embedding), split frontend into query app + separate ingestion app (see PROJECT_PLAN.md Phase 5)
 - [ ] Phase 6: MCP Server Integration (Claude Desktop, Claude Code integration)
 
 ## Key Files to Understand

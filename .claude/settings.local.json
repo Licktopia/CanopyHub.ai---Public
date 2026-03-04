@@ -3,7 +3,10 @@
     "allow": [
       "Bash(cd /c/Users/do_de/Documents/Projects/sip-document-analyzer && uv run python scripts/debug_agent.py 2>&1)",
       "Bash(.venv/Scripts/python:*)",
-      "Bash(uv run:*)"
+      "Bash(uv run:*)",
+      "Bash(gh auth status)",
+      "Bash(git add .claude/commands/push.md && git commit -m \"$\\(cat <<'EOF'\nchore\\(config\\): remove gh auth step from push skill\n\n`gh auth login` requires interactive input and cannot run in the\nterminal tool. Git HTTPS push works via macOS keychain independently.\n\nCo-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>\nEOF\n\\)\")",
+      "Bash(git push -u origin fix/torch-macos-arm-compat)"
     ]
   }
 }

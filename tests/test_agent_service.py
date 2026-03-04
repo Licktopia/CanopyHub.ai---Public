@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.models.schemas import (
+from packages.shared.models.schemas import (
     AgentRequest,
     AgentResponse,
     BundleDocumentEntry,
@@ -31,10 +31,10 @@ from app.models.schemas import (
     EntityIndexEntry,
     SourceChunk,
 )
-from app.query.agent_service import AgentService
-from app.query.llm import CallUsage, ChatResult, ToolCall
-from app.query.tools.definitions import TOOL_DEFINITIONS
-from app.query.tools.implementations import (
+from services.query.agent_service import AgentService
+from services.query.llm import CallUsage, ChatResult, ToolCall
+from services.query.tools.definitions import TOOL_DEFINITIONS
+from services.query.tools.implementations import (
     build_result_summary,
     tool_get_document_sections,
     tool_list_documents,

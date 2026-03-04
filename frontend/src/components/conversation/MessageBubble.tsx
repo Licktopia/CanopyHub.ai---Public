@@ -27,11 +27,9 @@ import {
   SYNTHESIZING_PHRASES,
   COMPLETION_PHRASES,
   INTERRUPTION_PHRASES,
-  TURBULENCE_TIERS_INDICES,
   buildToolCallSequence,
   buildSynthesisSequence,
   getPhraseType,
-  getTurbulenceTier,
   pickRandom,
 } from '@/lib/engagementContent'
 
@@ -285,9 +283,6 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
   const [phraseType, setPhraseType] = useState<PhraseType>('status')
   const [fading, setFading] = useState(false)
 
-  // Turbulence meter — locks in a label when elapsed time crosses a tier threshold
-  const [turbulenceLabel, setTurbulenceLabel] = useState<string | null>(null)
-
   // Latch: once synthesis has started it never reverts, even if isSynthesizing prop
   // flickers back to false (e.g. if an onToolCall fires after onSynthesizing).
   const [synthesisActive, setSynthesisActive] = useState(false)
@@ -302,8 +297,6 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
   // to the synthesis sequence only when Claude is actually writing the final answer.
   isSynthesizingRef.current = synthesisActive
 
-  const startTimeRef = useRef<number>(0)
-  const lockedTierIndexRef = useRef<number>(-1)
   const toolCallSequenceRef = useRef<EngagementPhrase[]>([])
   const toolCallIndexRef = useRef<number>(0)
   const synthesisSequenceRef = useRef<EngagementPhrase[]>([])
@@ -318,8 +311,6 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
   // immediately switch to a synthesizing phrase without waiting for the 8s tick.
   useEffect(() => {
     if (!synthesisActive) return
-    setTurbulenceLabel(null)
-    lockedTierIndexRef.current = -1
     if (!synthBuiltRef.current) {
       synthBuiltRef.current = true
       synthesisSequenceRef.current = buildSynthesisSequence()
@@ -354,10 +345,7 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
     }
 
     // Streaming just started — reset everything
-    startTimeRef.current = Date.now()
-    lockedTierIndexRef.current = -1
     synthBuiltRef.current = false
-    setTurbulenceLabel(null)
     setSynthesisActive(false)
     toolCallSequenceRef.current = buildToolCallSequence()
     toolCallIndexRef.current = 0
@@ -370,13 +358,11 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
 
     const id = setInterval(() => {
       if (isSynthesizingRef.current) {
-        // First entry into synthesis phase — build sequence once and clear turbulence
+        // First entry into synthesis phase — build sequence once
         if (!synthBuiltRef.current) {
           synthBuiltRef.current = true
           synthesisSequenceRef.current = buildSynthesisSequence()
           sequenceIndexRef.current = 0
-          setTurbulenceLabel(null)
-          lockedTierIndexRef.current = -1
         }
 
         // Alternate: pool pick (false) → synthesizing pick (true) → pool → …
@@ -409,24 +395,6 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
 
     return () => clearInterval(id)
   }, [isStreaming]) // isSynthesizing intentionally omitted — read via ref
-
-  // Separate 1s turbulence tier checker — detects threshold crossings promptly
-  // without waiting for the 8s phrase rotation interval.
-  useEffect(() => {
-    if (!isStreaming) return
-    const id = setInterval(() => {
-      if (isSynthesizingRef.current) return
-      const elapsed = Date.now() - startTimeRef.current
-      const tier = getTurbulenceTier(elapsed)
-      if (!tier) return
-      const tierIndex = TURBULENCE_TIERS_INDICES.get(tier) ?? -1
-      if (tierIndex !== lockedTierIndexRef.current) {
-        lockedTierIndexRef.current = tierIndex
-        setTurbulenceLabel(pickRandom(tier.options))
-      }
-    }, 1000)
-    return () => clearInterval(id)
-  }, [isStreaming])
 
   if (steps.length === 0) return null
 
@@ -471,14 +439,9 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
           />
         </span>
 
-        {/* Right-side cluster: turbulence meter (when active) + steps counter */}
-        <span className="ml-auto shrink-0 flex items-center gap-2">
-          {isStreaming && !synthesisActive && turbulenceLabel && (
-            <span className="font-mono uppercase tracking-widest text-amber-500">
-              {turbulenceLabel}
-            </span>
-          )}
-          <span className="text-slate-400">({steps.length} step{steps.length !== 1 ? 's' : ''})</span>
+        {/* Steps counter */}
+        <span className="ml-auto shrink-0 text-slate-400">
+          ({steps.length} step{steps.length !== 1 ? 's' : ''})
         </span>
       </button>
       {open && (

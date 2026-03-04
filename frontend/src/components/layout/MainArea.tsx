@@ -16,7 +16,6 @@ interface MainAreaProps {
   bundles: BundleRecord[]
   templates: TemplateDefinition[]
   isQuerying: boolean
-  isIngesting: boolean
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope | null) => void
   onSend: (
@@ -37,7 +36,6 @@ export function MainArea({
   bundles,
   templates,
   isQuerying,
-  isIngesting,
   scope,
   onScopeChange,
   onSend,
@@ -65,7 +63,6 @@ export function MainArea({
           onSend={onSend}
           onStop={onStop}
           isQuerying={isQuerying}
-          isIngesting={isIngesting}
           agentMode={agentMode}
           onAgentModeChange={setAgentMode}
         />

@@ -18,9 +18,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-import app.ingestion.entity_extractor as ee_module
-from app.ingestion.entity_extractor import EntityExtractor
-from app.models.schemas import (
+import services.ingestion.entity_extractor as ee_module
+from services.ingestion.entity_extractor import EntityExtractor
+from packages.shared.models.schemas import (
     ChunkEntityMentions,
     ChunkMetadata,
     ChunkType,
@@ -354,7 +354,7 @@ class TestExtract:
         resp = _make_litellm_response(
             _json_with({"facilities": ["AES Hawaii, Inc."], "pollutants": ["SO2"]})
         )
-        with patch("app.ingestion.entity_extractor.litellm.completion", return_value=resp):
+        with patch("services.ingestion.entity_extractor.litellm.completion", return_value=resp):
             chunks, _ = self.extractor.extract([chunk])
         assert chunks[0].metadata.entity_mentions is not None
         assert "AES Hawaii, Inc." in chunks[0].metadata.entity_mentions["facilities"]
@@ -364,7 +364,7 @@ class TestExtract:
         """entity_mentions should only contain non-empty types to keep metadata compact."""
         chunk = _make_chunk()
         resp = _make_litellm_response(_json_with({"facilities": ["AES Hawaii"]}))
-        with patch("app.ingestion.entity_extractor.litellm.completion", return_value=resp):
+        with patch("services.ingestion.entity_extractor.litellm.completion", return_value=resp):
             chunks, _ = self.extractor.extract([chunk])
         assert "pollutants" not in chunks[0].metadata.entity_mentions
         assert "class_i_areas" not in chunks[0].metadata.entity_mentions
@@ -372,7 +372,7 @@ class TestExtract:
     def test_document_entity_index_built_from_all_chunks(self):
         chunks = [_make_chunk("doc1_0001"), _make_chunk("doc1_0002")]
         resp = _make_litellm_response(_json_with({"facilities": ["AES Hawaii, Inc."]}))
-        with patch("app.ingestion.entity_extractor.litellm.completion", return_value=resp):
+        with patch("services.ingestion.entity_extractor.litellm.completion", return_value=resp):
             _, index = self.extractor.extract(chunks)
         assert index.document_id == "doc1"
         assert any(e.name == "AES Hawaii, Inc." for e in index.entities)
@@ -380,7 +380,7 @@ class TestExtract:
     def test_mention_count_accumulates_across_chunks(self):
         chunks = [_make_chunk(f"doc1_{i:04d}", doc_page_numbers=[str(i + 1)]) for i in range(3)]
         resp = _make_litellm_response(_json_with({"facilities": ["AES Hawaii, Inc."]}))
-        with patch("app.ingestion.entity_extractor.litellm.completion", return_value=resp):
+        with patch("services.ingestion.entity_extractor.litellm.completion", return_value=resp):
             _, index = self.extractor.extract(chunks)
         entry = next(e for e in index.entities if e.name == "AES Hawaii, Inc.")
         assert entry.mention_count == 3
@@ -388,7 +388,7 @@ class TestExtract:
     def test_llm_failure_skips_chunk_without_raising(self):
         chunk = _make_chunk()
         with patch(
-            "app.ingestion.entity_extractor.litellm.completion",
+            "services.ingestion.entity_extractor.litellm.completion",
             side_effect=Exception("API error"),
         ):
             chunks, index = self.extractor.extract([chunk])
@@ -399,7 +399,7 @@ class TestExtract:
         """None means 'not run'; {} would mean 'ran and found nothing' — they are distinct."""
         chunk = _make_chunk()
         with patch(
-            "app.ingestion.entity_extractor.litellm.completion",
+            "services.ingestion.entity_extractor.litellm.completion",
             side_effect=Exception("API error"),
         ):
             chunks, _ = self.extractor.extract([chunk])
@@ -410,7 +410,7 @@ class TestExtract:
         chunks = [_make_chunk("doc1_0001"), _make_chunk("doc1_0002")]
         good_resp = _make_litellm_response(_json_with({"facilities": ["AES Hawaii, Inc."]}))
         with patch(
-            "app.ingestion.entity_extractor.litellm.completion",
+            "services.ingestion.entity_extractor.litellm.completion",
             side_effect=[Exception("fail"), good_resp],
         ):
             _, index = self.extractor.extract(chunks)
@@ -419,7 +419,7 @@ class TestExtract:
     def test_malformed_json_produces_empty_index(self):
         chunk = _make_chunk()
         resp = _make_litellm_response("not valid json at all")
-        with patch("app.ingestion.entity_extractor.litellm.completion", return_value=resp):
+        with patch("services.ingestion.entity_extractor.litellm.completion", return_value=resp):
             chunks, index = self.extractor.extract([chunk])
         assert index.entities == []
 
@@ -427,21 +427,21 @@ class TestExtract:
         chunks = [_make_chunk(f"doc1_{i:04d}") for i in range(4)]
         resp = _make_litellm_response(_all_empty_json())
         calls: list[tuple[int, int]] = []
-        with patch("app.ingestion.entity_extractor.litellm.completion", return_value=resp):
+        with patch("services.ingestion.entity_extractor.litellm.completion", return_value=resp):
             self.extractor.extract(chunks, on_progress=lambda done, total: calls.append((done, total)))
         assert calls == [(1, 4), (2, 4), (3, 4), (4, 4)]
 
     def test_progress_callback_none_does_not_raise(self):
         chunk = _make_chunk()
         resp = _make_litellm_response(_all_empty_json())
-        with patch("app.ingestion.entity_extractor.litellm.completion", return_value=resp):
+        with patch("services.ingestion.entity_extractor.litellm.completion", return_value=resp):
             self.extractor.extract([chunk], on_progress=None)
 
     def test_facilities_not_normalized(self):
         """Facility names are open-ended and pass through as-is in the entity index."""
         chunk = _make_chunk()
         resp = _make_litellm_response(_json_with({"facilities": ["AES Hawaii, Inc."]}))
-        with patch("app.ingestion.entity_extractor.litellm.completion", return_value=resp):
+        with patch("services.ingestion.entity_extractor.litellm.completion", return_value=resp):
             _, index = self.extractor.extract([chunk])
         entry = next(e for e in index.entities if e.entity_type == "facilities")
         assert entry.name == "AES Hawaii, Inc."
@@ -450,7 +450,7 @@ class TestExtract:
         """'sulfur dioxide' in the LLM response should appear as 'SO2' in the index."""
         chunk = _make_chunk()
         resp = _make_litellm_response(_json_with({"pollutants": ["sulfur dioxide"]}))
-        with patch("app.ingestion.entity_extractor.litellm.completion", return_value=resp):
+        with patch("services.ingestion.entity_extractor.litellm.completion", return_value=resp):
             _, index = self.extractor.extract([chunk])
         entry = next(e for e in index.entities if e.entity_type == "pollutants")
         assert entry.name == "SO2"

@@ -1,8 +1,10 @@
 /**
  * Scrollable list of ingested documents in the sidebar.
  *
- * Doubles as the scope selector: clicking a bundle header or document row
- * calls onScopeChange to scope the next query. The active scope is highlighted.
+ * Read-only scope selector: clicking a bundle header or document row calls
+ * onScopeChange to scope the next query. The active scope is highlighted.
+ *
+ * No delete or management buttons — those live in the ingestion app.
  *
  * Layout:
  *   Bundle sections (collapsible): bundle title as header → member docs indented
@@ -29,18 +31,9 @@ interface BundleSectionProps {
   documents: DocumentRecord[]
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope) => void
-  onDelete: (id: string) => void
-  onRemoveFromBundle: (id: string) => void
 }
 
-function BundleSection({
-  bundle,
-  documents,
-  scope,
-  onScopeChange,
-  onDelete,
-  onRemoveFromBundle,
-}: BundleSectionProps) {
+function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectionProps) {
   const [expanded, setExpanded] = useState(true)
   const memberDocs = documents.filter((d) => d.bundle_id === bundle.bundle_id)
   const isBundleSelected = scope?.type === 'bundle' && scope.bundle_id === bundle.bundle_id
@@ -121,9 +114,6 @@ function BundleSection({
                     doc={doc}
                     isSelected={isDocSelected}
                     onSelect={() => onScopeChange({ type: 'document', document_id: doc.document_id })}
-                    onDelete={onDelete}
-                    onRemoveFromBundle={onRemoveFromBundle}
-                    showBundleActions
                   />
                 </div>
               )
@@ -141,8 +131,6 @@ interface DocumentLibraryProps {
   isLoading: boolean
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope) => void
-  onDelete: (id: string) => void
-  onRemoveFromBundle: (id: string) => void
 }
 
 export function DocumentLibrary({
@@ -151,8 +139,6 @@ export function DocumentLibrary({
   isLoading,
   scope,
   onScopeChange,
-  onDelete,
-  onRemoveFromBundle,
 }: DocumentLibraryProps) {
   const ungrouped = documents.filter((d) => !d.bundle_id)
 
@@ -170,7 +156,17 @@ export function DocumentLibrary({
       )}
 
       {!isLoading && documents.length === 0 && (
-        <p className="px-2 py-3 text-xs text-slate-400">No documents yet. Upload a PDF to get started.</p>
+        <p className="px-2 py-3 text-xs text-slate-400">
+          No documents yet.{' '}
+          <a
+            href="http://localhost:5174"
+            target="_blank"
+            rel="noreferrer"
+            className="text-blue-500 hover:underline"
+          >
+            Upload documents ↗
+          </a>
+        </p>
       )}
 
       {/* Bundle sections */}
@@ -181,8 +177,6 @@ export function DocumentLibrary({
           documents={documents}
           scope={scope}
           onScopeChange={onScopeChange}
-          onDelete={onDelete}
-          onRemoveFromBundle={onRemoveFromBundle}
         />
       ))}
 
@@ -201,7 +195,6 @@ export function DocumentLibrary({
                 doc={doc}
                 isSelected={scope?.type === 'document' && scope.document_id === doc.document_id}
                 onSelect={() => onScopeChange({ type: 'document', document_id: doc.document_id })}
-                onDelete={onDelete}
               />
             ))}
           </div>

@@ -23,7 +23,7 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 
-from app.eval.evaluator import (
+from services.query.eval.evaluator import (
     AnswerMetrics,
     EvalResult,
     EvalRunner,
@@ -35,7 +35,7 @@ from app.eval.evaluator import (
     load_test_cases,
     print_report,
 )
-from app.models.schemas import ChunkType, SourceChunk
+from packages.shared.models.schemas import ChunkType, SourceChunk
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -437,7 +437,7 @@ def test_run_full_no_service_raises() -> None:
 
 
 def test_run_full_happy_path() -> None:
-    from app.models.schemas import QueryResponse
+    from packages.shared.models.schemas import QueryResponse
 
     sources = [_make_source("doc_0001")]
     retriever = _make_retriever(sources)
@@ -518,7 +518,7 @@ def test_run_all_retrieval_mode() -> None:
 
 
 def test_run_all_full_mode_calls_service() -> None:
-    from app.models.schemas import QueryResponse
+    from packages.shared.models.schemas import QueryResponse
 
     sources = [_make_source()]
     retriever = _make_retriever(sources)

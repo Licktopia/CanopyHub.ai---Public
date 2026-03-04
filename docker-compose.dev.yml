@@ -1,0 +1,30 @@
+# Development override for docker-compose.yml.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#
+# What this adds on top of the base file:
+#   - Mounts app source and data files so edits are reflected immediately
+#     without rebuilding the image (no `docker compose build` needed per change)
+#   - Adds --reload so uvicorn restarts automatically when Python files change
+
+services:
+  app:
+    volumes:
+      # Mount the monorepo source packages so code changes are live inside the
+      # container. These overlay the COPY layers from the Dockerfile — the mounted
+      # versions take precedence, so you edit locally and uvicorn picks it up on reload.
+      - ./packages:/app/packages
+      - ./services:/app/services
+      # Mount domain YAMLs and prompts so changes to glossary, templates, or
+      # prompt text files don't require a rebuild either.
+      - ./data/domain:/app/data/domain
+      - ./data/prompts:/app/data/prompts
+    command:
+      - uvicorn
+      - services.query.main:app
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --reload  # Restart on any .py file change inside the mounted source directories

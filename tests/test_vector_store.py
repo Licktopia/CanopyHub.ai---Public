@@ -20,12 +20,12 @@ import uuid
 import chromadb
 import pytest
 
-from app.db.vector_store import (
+from packages.shared.db.vector_store import (
     ChromaVectorStore,
     _chroma_to_metadata,
     _metadata_to_chroma,
 )
-from app.models.schemas import (
+from packages.shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
