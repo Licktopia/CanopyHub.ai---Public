@@ -6,7 +6,7 @@ and runs queries through the complete RAG pipeline: retrieve → prompt → Clau
 → cited answer. Useful for testing the query pipeline without starting the server.
 
 Usage:
-    uv run python scripts/llm_query.py
+    uv run python query/scripts/llm_query.py
 
 Requires ANTHROPIC_API_KEY in .env (or already in your environment).
 Press Ctrl+C or type "quit" to exit.

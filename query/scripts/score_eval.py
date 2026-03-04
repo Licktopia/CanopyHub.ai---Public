@@ -10,8 +10,8 @@ data/eval/grades.yaml (grading history) and prints a formatted summary:
   - Historical grades if a test case has been run more than once
 
 Usage:
-    uv run python scripts/score_eval.py            # full summary
-    uv run python scripts/score_eval.py --history  # include all runs per case
+    uv run python query/scripts/score_eval.py            # full summary
+    uv run python query/scripts/score_eval.py --history  # include all runs per case
 """
 
 import argparse
@@ -135,7 +135,7 @@ def print_summary(show_history: bool = False) -> None:
 
     if not grades:
         print("\n  No grades recorded yet.")
-        print(f"  Run:  uv run python scripts/run_eval.py\n")
+        print(f"  Run:  uv run python query/scripts/run_eval.py\n")
         return
 
     latest = _latest_grade_per_case(grades)

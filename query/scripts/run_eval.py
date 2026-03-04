@@ -12,9 +12,9 @@ answer, checks a cited page, and enters a grade. No server required — the
 same service stack used by the backend runs directly in this process.
 
 Usage:
-    uv run python scripts/run_eval.py              # run all test cases
-    uv run python scripts/run_eval.py --id tc001   # run one test case
-    uv run python scripts/run_eval.py --id tc001 --id tc004  # run several
+    uv run python query/scripts/run_eval.py              # run all test cases
+    uv run python query/scripts/run_eval.py --id tc001   # run one test case
+    uv run python query/scripts/run_eval.py --id tc001 --id tc004  # run several
 
 Grades:
     Answer quality:  g = good   p = partial   x = poor   s = skip

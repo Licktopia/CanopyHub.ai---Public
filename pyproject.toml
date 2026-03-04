@@ -65,6 +65,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 # Exclude slow tests by default — they make real API/GPU calls and incur cost/time.
 # Run slow tests explicitly with: uv run pytest -m slow
 addopts = "-m 'not slow'"

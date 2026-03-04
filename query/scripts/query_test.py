@@ -5,7 +5,7 @@ Initializes the same stores as the server lifespan, then prompts for a query
 and prints the top results from HybridRetriever in a human-readable format.
 
 Usage:
-    uv run python scripts/query_test.py
+    uv run python query/scripts/query_test.py
 
 Press Ctrl+C or type "quit" / "exit" to stop.
 """

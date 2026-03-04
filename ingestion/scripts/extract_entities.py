@@ -14,16 +14,16 @@ not necessary for the list_entities tool to work).
 
 Usage:
     # Extract entities for all documents that don't have an index yet
-    uv run python scripts/extract_entities.py
+    uv run python ingestion/scripts/extract_entities.py
 
     # Re-extract even if an index already exists (useful after taxonomy updates)
-    uv run python scripts/extract_entities.py --force
+    uv run python ingestion/scripts/extract_entities.py --force
 
     # Process a single document only
-    uv run python scripts/extract_entities.py --document-id <uuid>
+    uv run python ingestion/scripts/extract_entities.py --document-id <uuid>
 
     # Dry run — show what would be processed without making API calls
-    uv run python scripts/extract_entities.py --dry-run
+    uv run python ingestion/scripts/extract_entities.py --dry-run
 
 Requires ANTHROPIC_API_KEY in .env (or already in your environment).
 """

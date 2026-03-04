@@ -12,7 +12,7 @@ The output shows:
   - The final answer and sources cited
 
 Usage:
-    uv run python scripts/debug_agent.py
+    uv run python query/scripts/debug_agent.py
 
 To test a different document or query, edit DOCUMENT_NAME_HINT / QUERY below.
 To target a specific document ID directly, set DOCUMENT_ID (overrides DOCUMENT_NAME_HINT).
