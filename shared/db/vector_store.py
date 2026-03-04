@@ -672,10 +672,14 @@ class ChromaVectorStore:
         reflects documents written by the Celery ingestion worker after startup.
         The file is small (one JSON object per document), so the I/O cost is negligible.
 
+        In test mode (_persist_registry=False) the registry is in-memory only, so
+        re-reading from disk would return an empty dict — skip the reload in that case.
+
         Returns:
             One DocumentRecord per document, in insertion order.
         """
-        self._registry = self._load_registry()
+        if self._persist_registry:
+            self._registry = self._load_registry()
         records = []
         for rec in self._registry.values():
             bundle_role = rec.get("bundle_role")
