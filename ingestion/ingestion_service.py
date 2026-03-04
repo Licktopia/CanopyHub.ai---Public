@@ -262,32 +262,9 @@ class IngestionService:
         )
 
         # ── Step 7 (or 6): Store ───────────────────────────────────────────────
-        # ChromaDB's HNSW index construction is CPU-intensive — inserting 7,000+
-        # vectors in one call causes a long silent CPU spike with no visibility.
-        # Batching into groups of _STORE_BATCH_SIZE spreads the work and keeps
-        # progress visible in both the terminal and the UI progress bar.
-        _STORE_BATCH_SIZE = 500
-        n = len(embedded_chunks)
-        logger.info(
-            "[%d/%d] Storing %d chunks in ChromaDB (batches of %d)",
-            _store_step, _total_steps, n, _STORE_BATCH_SIZE,
-        )
-        report("storing", f"Storing {n:,} chunks…", 0, n)
-
-        # Pass bundle_id so it's baked into chunk metadata from the start.
-        # If no bundle is assigned yet, pass "" (the "unassigned" sentinel).
-        chroma_bundle_id = bundle_id or ""
-
-        for start in range(0, n, _STORE_BATCH_SIZE):
-            batch = embedded_chunks[start : start + _STORE_BATCH_SIZE]
-            self._vector_store.add_chunks(batch, bundle_id=chroma_bundle_id)
-            stored = min(start + _STORE_BATCH_SIZE, n)
-            logger.info(
-                "[%d/%d] Stored %d / %d chunks in ChromaDB",
-                _store_step, _total_steps, stored, n,
-            )
-            report("storing", f"Storing chunk {stored:,} / {n:,}", stored, n)
-
+        # register_document() runs FIRST so the FK constraint on chunks.document_id
+        # is satisfied when we start inserting chunk rows.  chunk_count is already
+        # known (all processing steps are complete before storage begins).
         self._vector_store.register_document(
             document_id=document_id,
             filename=filename,
@@ -302,8 +279,28 @@ class IngestionService:
             description=description,
         )
 
+        # Batch inserts spread the HNSW index work and keep the progress bar
+        # responsive for large documents (7,000+ chunks).
+        _STORE_BATCH_SIZE = 500
+        n = len(embedded_chunks)
+        logger.info(
+            "[%d/%d] Storing %d chunks (batches of %d)",
+            _store_step, _total_steps, n, _STORE_BATCH_SIZE,
+        )
+        report("storing", f"Storing {n:,} chunks…", 0, n)
+
+        for start in range(0, n, _STORE_BATCH_SIZE):
+            batch = embedded_chunks[start : start + _STORE_BATCH_SIZE]
+            self._vector_store.add_chunks(batch, bundle_id=bundle_id)
+            stored = min(start + _STORE_BATCH_SIZE, n)
+            logger.info(
+                "[%d/%d] Stored %d / %d chunks",
+                _store_step, _total_steps, stored, n,
+            )
+            report("storing", f"Storing chunk {stored:,} / {n:,}", stored, n)
+
         # Entity index stored after register_document() — store_entity_index()
-        # requires the document to already be in the registry.
+        # requires the document to already be in the documents table.
         if entity_index is not None:
             self._vector_store.store_entity_index(entity_index)
 

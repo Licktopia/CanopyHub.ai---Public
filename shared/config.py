@@ -6,7 +6,7 @@ All configuration lives here — nothing is hardcoded elsewhere in the app.
 
 Usage:
     from shared.config import settings
-    print(settings.chroma_persist_dir)
+    print(settings.database_url)
 """
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -48,12 +48,14 @@ class Settings(BaseSettings):
     voyage_rerank_model: str = "rerank-2.5"
 
     # ── Storage ───────────────────────────────────────────────────────────────
-    # ChromaDB connection — two modes:
-    #   Local dev (no Docker): CHROMA_HOST="" → PersistentClient at chroma_persist_dir
-    #   Docker / cloud:        CHROMA_HOST=chromadb → HttpClient(host, port)
-    chroma_host: str = ""
-    chroma_port: int = 8001
-    chroma_persist_dir: str = "./data/chroma"
+    # PostgreSQL + pgvector connection string.
+    # Local dev:   postgresql://postgres:postgres@localhost:5432/sip_analyzer
+    # Docker:      postgresql://postgres:postgres@db:5432/sip_analyzer
+    # AWS RDS:     pulled from Secrets Manager and injected as DATABASE_URL
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/sip_analyzer"
+    # Root data directory. Holds the BM25 index pickle, uploaded PDFs, and logs.
+    # In Docker / ECS: set to the EFS mount point (e.g. /app/data).
+    data_dir: str = "./data"
     upload_dir: str = "./data/documents"
 
     # ── Chunking ──────────────────────────────────────────────────────────────

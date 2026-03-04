@@ -1,40 +1,37 @@
 """
-ChromaDB vector store repository.
+PostgreSQL + pgvector vector store repository.
 
-This module is the *only* place in the codebase that touches ChromaDB directly.
-Services and API handlers go through this class — never call ChromaDB from anywhere else.
+This module is the *only* place in the codebase that touches PostgreSQL directly.
+Services and API handlers go through this class — never call psycopg2 from anywhere else.
 
 Design:
-  - One ChromaDB collection ("sip_chunks") holds all chunks for all documents.
-    Per-document filtering is done via ChromaDB's `where` clause on `document_id`.
-  - A separate JSON file ("document_registry.json") stores one lightweight record
-    per document for fast listing without scanning the chunk collection.
-  - A second JSON file ("bundle_registry.json") stores bundle-level metadata
-    (bundle_id, title, created_at). Document membership is tracked in the document
-    registry via bundle_id / bundle_role fields.
-  - Metadata must be serialized to ChromaDB-compatible flat types (str/int/float/bool).
-    Helpers _metadata_to_chroma() / _chroma_to_metadata() handle conversion.
-
-Why a separate registry file instead of a second ChromaDB collection?
-  ChromaDB is a vector database — it's designed for similarity search, not
-  relational lookups. For the simple task of listing documents (no embeddings
-  involved), a JSON file is faster, simpler, and requires no ChromaDB overhead.
+  - One `chunks` table holds all chunks for all documents.
+    Per-document filtering is done via SQL WHERE on document_id.
+  - A `documents` table stores document-level metadata (replacing document_registry.json).
+  - A `bundles` table stores bundle-level metadata (replacing bundle_registry.json).
+  - pgvector's <=> cosine-distance operator handles similarity search.
 
 Bundle design:
-  - bundle_id is stored in every chunk's ChromaDB metadata (empty string when
-    the document is not in a bundle). This allows in-place updates when a document
-    is assigned or removed from a bundle without re-embedding.
-  - Bundle-scoped queries filter ChromaDB and BM25 by doc_id list (retrieved from
-    the document registry), not by bundle_id directly — keeps BM25 consistent.
+  - bundle_id is stored in every chunk row (empty string when unassigned).
+    This allows assign/remove to update in-place without re-embedding.
+  - Bundle-scoped queries filter chunks by document_id list derived from
+    the documents table — keeps BM25 consistent.
+
+Connection modes:
+  - Production: pass a DSN (or rely on DATABASE_URL env var); a persistent
+    psycopg2 connection is created and reused.
+  - Tests: pass a pre-built `conn` object (psycopg2 connection opened against
+    a test database). The store does not close injected connections.
 """
 
 import json
 import logging
-import os
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-import chromadb
+import psycopg2
+import psycopg2.extras
 
 from shared.config import settings
 from shared.models.schemas import (
@@ -54,307 +51,175 @@ from shared.models.schemas import (
 logger = logging.getLogger(__name__)
 
 
-# ── Metadata Serialization Helpers ────────────────────────────────────────────
-#
-# ChromaDB metadata values must be scalar: str, int, float, or bool.
-# Lists, dicts, tuples, and None are not accepted. We convert:
-#   list[int]  → "|"-delimited string  (e.g. "1|2|3")
-#   list[str]  → "|"-delimited string  (e.g. "1|23")
-#   dict       → JSON string
-#   None       → empty string ""  (we use "" as the "not set" sentinel)
-#   ChunkType  → str (it's already a StrEnum)
+# ── Schema DDL ────────────────────────────────────────────────────────────────
+# Keep the DDL here (not only in schema.sql) so the store is self-bootstrapping.
+# All statements use IF NOT EXISTS — safe to run repeatedly.
 
-def _metadata_to_chroma(metadata: ChunkMetadata, bundle_id: str = "") -> dict:
+_SCHEMA_SQL = (Path(__file__).parent / "schema.sql").read_text()
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _vec_str(v: list[float]) -> str:
+    """Format a float list as a pgvector literal: '[1.0,2.0,...]'.
+
+    pgvector accepts this format in a SQL cast: %s::vector
     """
-    Serialize a ChunkMetadata object to a flat ChromaDB-compatible dict.
+    return "[" + ",".join(str(x) for x in v) + "]"
 
-    All values must be str, int, float, or bool — no nested structures.
 
-    Args:
-        metadata:  The chunk metadata to serialize.
-        bundle_id: The bundle this document belongs to ("" when unassigned).
-                   Stored so bundle-scoped queries can filter at the DB level
-                   and so assign/remove operations can update in-place.
+def _row_to_chunk(row: dict) -> DocumentChunk:
+    """Deserialize a psycopg2 RealDictRow into a DocumentChunk.
+
+    psycopg2 returns JSONB columns as Python dicts/lists and array columns as
+    Python lists, so no manual JSON parsing is needed here.
     """
-    return {
-        "document_id":    metadata.document_id,
-        "document_name":  metadata.document_name,
-        "chunk_id":       metadata.chunk_id,
-        # page_numbers: list[int] → "|"-joined string; empty list becomes ""
-        "page_numbers":   "|".join(str(p) for p in metadata.page_numbers),
-        # doc_page_numbers: list[str] | None → "|"-joined string, "" when None
-        "doc_page_numbers": (
-            "|".join(metadata.doc_page_numbers)
-            if metadata.doc_page_numbers is not None
-            else ""
-        ),
-        # section_title: str | None → "" when None
-        "section_title":  metadata.section_title or "",
-        # chunk_type: ChunkType (StrEnum) → its string value
-        "chunk_type":     metadata.chunk_type.value,
-        "token_count":    metadata.token_count,
-        # page_bboxes: dict[str, tuple] | None → JSON string, "" when None
-        "page_bboxes":    json.dumps(metadata.page_bboxes) if metadata.page_bboxes else "",
-        "has_figure":     metadata.has_figure,
-        # figure_caption: str | None → "" when None
-        "figure_caption": metadata.figure_caption or "",
-        # entity_mentions: dict[str, list[str]] | None → JSON string, "" when None
-        # None means "extraction not run"; {} means "ran, found nothing".
-        "entity_mentions": (
-            json.dumps(metadata.entity_mentions)
-            if metadata.entity_mentions is not None
-            else ""
-        ),
-        # bundle_id: "" when unassigned, bundle UUID when part of a bundle.
-        # Stored here so assign/remove can update it in-place without re-embedding.
-        "bundle_id":      bundle_id,
-    }
+    # page_bboxes: JSONB → dict[str, tuple[float,...]] | None
+    page_bboxes = None
+    if row.get("page_bboxes"):
+        page_bboxes = {k: tuple(v) for k, v in row["page_bboxes"].items()}
 
-
-def _chroma_to_metadata(chroma_meta: dict) -> ChunkMetadata:
-    """
-    Deserialize a ChromaDB metadata dict back to a ChunkMetadata object.
-
-    Handles the reverse of every serialization step in _metadata_to_chroma().
-    The bundle_id field is intentionally not included in ChunkMetadata — it lives
-    only in ChromaDB for filtering and is tracked at the document registry level.
-    """
-    # page_numbers: "|"-joined string → list[int]
-    page_numbers_raw = chroma_meta.get("page_numbers", "")
-    page_numbers = [int(p) for p in page_numbers_raw.split("|") if p] if page_numbers_raw else []
-
-    # doc_page_numbers: "|"-joined string → list[str] | None
-    # "" means "was None" (front-matter pages without a printed page number)
-    doc_page_numbers_raw = chroma_meta.get("doc_page_numbers", "")
-    doc_page_numbers: list[str] | None = (
-        doc_page_numbers_raw.split("|") if doc_page_numbers_raw else None
-    )
-
-    # page_bboxes: JSON string → dict[str, tuple[float,...]] | None
-    page_bboxes_raw = chroma_meta.get("page_bboxes", "")
-    page_bboxes: dict[str, tuple[float, float, float, float]] | None = None
-    if page_bboxes_raw:
-        raw_dict = json.loads(page_bboxes_raw)
-        # json.loads produces lists, not tuples — convert values back to tuples
-        page_bboxes = {k: tuple(v) for k, v in raw_dict.items()}  # type: ignore[assignment]
-
-    # entity_mentions: JSON string → dict[str, list[str]] | None
-    # "" means "extraction not run" (None); non-empty JSON may be "{}" (ran, found nothing).
-    entity_mentions_raw = chroma_meta.get("entity_mentions", "")
-    entity_mentions: dict[str, list[str]] | None = (
-        json.loads(entity_mentions_raw) if entity_mentions_raw else None
-    )
-
-    return ChunkMetadata(
-        document_id=chroma_meta["document_id"],
-        document_name=chroma_meta["document_name"],
-        chunk_id=chroma_meta["chunk_id"],
-        page_numbers=page_numbers,
-        doc_page_numbers=doc_page_numbers,
-        # "" sentinel → None for optional string fields
-        section_title=chroma_meta.get("section_title") or None,
-        chunk_type=ChunkType(chroma_meta.get("chunk_type", ChunkType.TEXT.value)),
-        token_count=int(chroma_meta.get("token_count", 0)),
+    meta = ChunkMetadata(
+        document_id=row["document_id"],
+        document_name=row["document_name"],
+        chunk_id=row["chunk_id"],
+        page_numbers=list(row["page_numbers"]) if row["page_numbers"] else [],
+        doc_page_numbers=list(row["doc_page_numbers"]) if row["doc_page_numbers"] else None,
+        section_title=row["section_title"],
+        chunk_type=ChunkType(row["chunk_type"]),
+        token_count=int(row["token_count"]),
         page_bboxes=page_bboxes,
-        has_figure=bool(chroma_meta.get("has_figure", False)),
-        figure_caption=chroma_meta.get("figure_caption") or None,
-        entity_mentions=entity_mentions,
+        has_figure=bool(row["has_figure"]),
+        figure_caption=row["figure_caption"],
+        entity_mentions=row.get("entity_mentions"),
     )
+    return DocumentChunk(text=row["text"], metadata=meta)
 
 
-# ── ChromaVectorStore ──────────────────────────────────────────────────────────
+# ── PGVectorStore ─────────────────────────────────────────────────────────────
 
-class ChromaVectorStore:
+class PGVectorStore:
     """
-    Repository layer for storing and retrieving document chunks via ChromaDB.
+    Repository layer for storing and retrieving document chunks via PostgreSQL + pgvector.
 
     The calling pattern throughout the project:
-      1. IngestionService calls add_chunks() after embedding
-      2. IngestionService calls register_document() to record document-level info
-      3. Retriever (Phase 2) calls query() to find relevant chunks
-      4. API endpoints call list_documents() / delete_document()
+      1. IngestionService calls add_chunks() after embedding.
+      2. IngestionService calls register_document() to record document-level info.
+      3. Retriever calls query() to find relevant chunks.
+      4. API endpoints call list_documents() / delete_document().
 
-    All ChromaDB interaction is encapsulated here. No other module imports chromadb.
+    All PostgreSQL interaction is encapsulated here. No other module imports psycopg2.
     """
-
-    COLLECTION_NAME = "sip_chunks"
-    REGISTRY_FILE = "document_registry.json"
-    BUNDLE_REGISTRY_FILE = "bundle_registry.json"
 
     def __init__(
         self,
-        persist_dir: str = settings.chroma_persist_dir,
-        client: chromadb.ClientAPI | None = None,
-        collection_name: str | None = None,
+        dsn: str | None = None,
+        conn: "psycopg2.extensions.connection | None" = None,
     ) -> None:
         """
         Initialize the vector store.
 
         Args:
-            persist_dir:     Directory for ChromaDB data and the document registry JSON.
-                             Created automatically if it doesn't exist.
-            client:          Optional pre-built ChromaDB client (used in tests to inject
-                             an EphemeralClient so no filesystem I/O happens during tests).
-                             When None (production), a PersistentClient is created.
-            collection_name: Override the ChromaDB collection name. Tests pass a unique
-                             name per fixture instance to ensure isolation when multiple
-                             tests share the same EphemeralClient process.
+            dsn:  PostgreSQL DSN string (e.g. "postgresql://user:pass@host/db").
+                  Defaults to settings.database_url. Ignored when conn is provided.
+            conn: Optional pre-built psycopg2 connection. Pass this in tests to avoid
+                  opening a new connection per test — the caller manages the connection
+                  lifecycle. Schema creation still runs on __init__.
         """
-        self._persist_dir = Path(persist_dir)
-        self._persist_dir.mkdir(parents=True, exist_ok=True)
-
-        if client is not None:
-            # Test mode: caller supplies an in-memory client
-            self._client = client
-            self._persist_registry = False  # don't write JSON during tests
-        elif settings.chroma_host:
-            # Docker / cloud: ChromaDB running as a standalone networked server.
-            # CHROMA_HOST points to the container/host name; CHROMA_PORT defaults to 8001.
-            self._client = chromadb.HttpClient(
-                host=settings.chroma_host,
-                port=settings.chroma_port,
-            )
-            self._persist_registry = True
+        if conn is not None:
+            self._db = conn
+            self._owns_conn = False
         else:
-            # Local dev (no Docker): file-based persistence, no separate process needed.
-            self._client = chromadb.PersistentClient(path=str(self._persist_dir))
-            self._persist_registry = True
+            effective_dsn = dsn or settings.database_url
+            self._db = psycopg2.connect(effective_dsn)
+            self._db.autocommit = False
+            self._owns_conn = True
 
-        _collection_name = collection_name or self.COLLECTION_NAME
+        self._ensure_schema()
+        logger.info("PGVectorStore initialized")
 
-        # Collection uses cosine distance, which is correct for L2-normalized embeddings.
-        # Our LocalEmbedder sets normalize_embeddings=True, so dot product == cosine.
-        self._collection = self._client.get_or_create_collection(
-            name=_collection_name,
-            metadata={"hnsw:space": "cosine"},
-        )
+    def _ensure_schema(self) -> None:
+        """Create all tables and indexes idempotently (IF NOT EXISTS)."""
+        with self._db.cursor() as cur:
+            cur.execute(_SCHEMA_SQL)
+        self._db.commit()
 
-        self._registry: dict[str, dict] = self._load_registry()
-        self._bundle_registry: dict[str, dict] = self._load_bundle_registry()
-        logger.info(
-            "ChromaVectorStore initialized (collection=%s, %d chunks, %d documents, %d bundles)",
-            self.COLLECTION_NAME,
-            self._collection.count(),
-            len(self._registry),
-            len(self._bundle_registry),
-        )
+    def _cur(self) -> "psycopg2.extras.RealDictCursor":
+        """Return a RealDictCursor so column names are accessible by name."""
+        return self._db.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-    # ── Registry (document-level metadata) ────────────────────────────────────
-
-    def _registry_path(self) -> Path:
-        return self._persist_dir / self.REGISTRY_FILE
-
-    def _load_registry(self) -> dict[str, dict]:
-        """Load the document registry from disk (returns empty dict if missing)."""
-        path = self._registry_path()
-        if path.exists():
-            try:
-                with open(path) as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, OSError) as exc:
-                logger.warning("Could not load document registry: %s", exc)
-        return {}
-
-    def _save_registry(self) -> None:
-        """Persist the document registry to disk atomically."""
-        if not self._persist_registry:
-            return
-        path = self._registry_path()
-        tmp_path = path.with_suffix(".json.tmp")
-        with open(tmp_path, "w") as f:
-            json.dump(self._registry, f, indent=2)
-        os.replace(tmp_path, path)
-
-    # ── Bundle Registry ────────────────────────────────────────────────────────
-
-    def _bundle_registry_path(self) -> Path:
-        return self._persist_dir / self.BUNDLE_REGISTRY_FILE
-
-    def _load_bundle_registry(self) -> dict[str, dict]:
-        """Load the bundle registry from disk (returns empty dict if missing)."""
-        path = self._bundle_registry_path()
-        if path.exists():
-            try:
-                with open(path) as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, OSError) as exc:
-                logger.warning("Could not load bundle registry: %s", exc)
-        return {}
-
-    def _save_bundle_registry(self) -> None:
-        """Persist the bundle registry to disk atomically."""
-        if not self._persist_registry:
-            return
-        path = self._bundle_registry_path()
-        tmp_path = path.with_suffix(".json.tmp")
-        with open(tmp_path, "w") as f:
-            json.dump(self._bundle_registry, f, indent=2)
-        os.replace(tmp_path, path)
-
-    def _build_bundle_record(self, bundle_id: str) -> BundleRecord:
-        """
-        Build a BundleRecord by joining the bundle registry with the document registry.
-
-        Called internally whenever we need to return a hydrated BundleRecord.
-        """
-        bundle_data = self._bundle_registry[bundle_id]
-        docs: list[BundleDocumentEntry] = []
-        master_doc_id: str | None = None
-
-        for rec in self._registry.values():
-            if rec.get("bundle_id") == bundle_id:
-                role = rec.get("bundle_role")
-                if role == "master":
-                    master_doc_id = rec["document_id"]
-                docs.append(BundleDocumentEntry(
-                    document_id=rec["document_id"],
-                    filename=rec["filename"],
-                    bundle_role=rec["bundle_role"],
-                    role=rec.get("role"),
-                    description=rec.get("description"),
-                ))
-
-        return BundleRecord(
-            bundle_id=bundle_id,
-            title=bundle_data["title"],
-            created_at=bundle_data["created_at"],
-            master_document_id=master_doc_id,
-            documents=docs,
-        )
+    def close(self) -> None:
+        """Close the database connection if we own it."""
+        if self._owns_conn:
+            self._db.close()
 
     # ── Write Operations ───────────────────────────────────────────────────────
 
-    def add_chunks(self, embedded_chunks: list[EmbeddedChunk], bundle_id: str = "") -> None:
+    def add_chunks(self, embedded_chunks: list[EmbeddedChunk], bundle_id: str | None = None) -> None:
         """
-        Store a batch of embedded chunks in ChromaDB.
+        Store a batch of embedded chunks in PostgreSQL.
 
-        Each chunk is stored with:
-          - its embedding vector (for similarity search)
-          - its text (returned with search results so Claude gets the passage)
-          - its serialized metadata (for filtering and citation reconstruction)
+        Uses ON CONFLICT DO UPDATE so re-ingesting the same document is safe —
+        existing chunks are overwritten with fresh embeddings rather than duplicated.
 
         Args:
             embedded_chunks: Output of the Embedder — chunks paired with their vectors.
-            bundle_id:       The bundle this document belongs to (injected into every
-                             chunk's metadata). Pass "" for standalone documents; pass
-                             the bundle UUID when ingesting directly into a bundle.
-                             Can be updated later via assign_document_to_bundle().
+            bundle_id:       The bundle this document belongs to (None for standalone docs).
         """
         if not embedded_chunks:
             return
 
-        ids = [ec.chunk.metadata.chunk_id for ec in embedded_chunks]
-        embeddings = [ec.embedding for ec in embedded_chunks]
-        documents = [ec.chunk.text for ec in embedded_chunks]
-        metadatas = [_metadata_to_chroma(ec.chunk.metadata, bundle_id) for ec in embedded_chunks]
-
-        self._collection.add(
-            ids=ids,
-            embeddings=embeddings,
-            documents=documents,
-            metadatas=metadatas,
-        )
-        logger.debug("Stored %d chunks in ChromaDB", len(embedded_chunks))
+        with self._cur() as cur:
+            psycopg2.extras.execute_values(
+                cur,
+                """
+                INSERT INTO chunks (
+                    chunk_id, document_id, document_name, text, embedding,
+                    page_numbers, doc_page_numbers, section_title,
+                    chunk_type, token_count, page_bboxes,
+                    has_figure, figure_caption, entity_mentions, bundle_id
+                ) VALUES %s
+                ON CONFLICT (chunk_id) DO UPDATE SET
+                    text            = EXCLUDED.text,
+                    embedding       = EXCLUDED.embedding,
+                    page_numbers    = EXCLUDED.page_numbers,
+                    doc_page_numbers= EXCLUDED.doc_page_numbers,
+                    section_title   = EXCLUDED.section_title,
+                    chunk_type      = EXCLUDED.chunk_type,
+                    token_count     = EXCLUDED.token_count,
+                    page_bboxes     = EXCLUDED.page_bboxes,
+                    has_figure      = EXCLUDED.has_figure,
+                    figure_caption  = EXCLUDED.figure_caption,
+                    entity_mentions = EXCLUDED.entity_mentions,
+                    bundle_id       = EXCLUDED.bundle_id
+                """,
+                [
+                    (
+                        ec.chunk.metadata.chunk_id,
+                        ec.chunk.metadata.document_id,
+                        ec.chunk.metadata.document_name,
+                        ec.chunk.text,
+                        _vec_str(ec.embedding),
+                        ec.chunk.metadata.page_numbers or [],
+                        ec.chunk.metadata.doc_page_numbers,
+                        ec.chunk.metadata.section_title,
+                        ec.chunk.metadata.chunk_type.value,
+                        ec.chunk.metadata.token_count,
+                        psycopg2.extras.Json(ec.chunk.metadata.page_bboxes)
+                        if ec.chunk.metadata.page_bboxes else None,
+                        ec.chunk.metadata.has_figure,
+                        ec.chunk.metadata.figure_caption,
+                        psycopg2.extras.Json(ec.chunk.metadata.entity_mentions)
+                        if ec.chunk.metadata.entity_mentions is not None else None,
+                        bundle_id,
+                    )
+                    for ec in embedded_chunks
+                ],
+                # %s::vector casts the string literal '[1.0,2.0,...]' to pgvector type
+                template="(%s, %s, %s, %s, %s::vector, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            )
+        self._db.commit()
+        logger.debug("Stored %d chunks in PostgreSQL", len(embedded_chunks))
 
     def register_document(
         self,
@@ -371,67 +236,61 @@ class ChromaVectorStore:
         description: str | None = None,
     ) -> None:
         """
-        Record document-level metadata in the registry for listing purposes.
+        Record document-level metadata in the documents table.
 
         Called by IngestionService after add_chunks() completes.
-        This is a separate step because the document record (page count, chunk count)
-        is only known after the full ingestion pipeline has run.
-
-        Args:
-            document_id:   UUID assigned to this document.
-            filename:      Original filename (e.g. "hawaii_sip.pdf").
-            document_name: Human-readable citation name (e.g. "Hawaii SIP").
-            document_type: DocumentType enum value string.
-            page_count:    Total pages in the PDF.
-            chunk_count:   Number of chunks stored for this document.
-            abbreviations: Document-specific abbreviations extracted from
-                           front-matter (e.g. {"HRS": "Hawaii Revised Statutes"}).
-                           Stored for injection into query prompts. Defaults to {}.
-            bundle_id:     Optional bundle this document belongs to.
-            bundle_role:   Structural role within the bundle ("master"/"appendix"/"supporting").
-            role:          Free-text label (e.g. "Appendix A — Emissions Inventory").
-            description:   Longer description for supporting documents.
+        Uses ON CONFLICT DO UPDATE so re-ingesting is safe.
         """
-        self._registry[document_id] = {
-            "document_id":   document_id,
-            "filename":      filename,
-            "document_name": document_name,
-            "document_type": document_type,
-            "page_count":    page_count,
-            "chunk_count":   chunk_count,
-            "abbreviations": abbreviations or {},
-            "bundle_id":     bundle_id,
-            "bundle_role":   bundle_role,
-            "role":          role,
-            "description":   description,
-        }
-        self._save_registry()
+        with self._cur() as cur:
+            cur.execute(
+                """
+                INSERT INTO documents (
+                    document_id, filename, document_name, document_type,
+                    page_count, chunk_count, abbreviations,
+                    bundle_id, bundle_role, role, description
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (document_id) DO UPDATE SET
+                    filename      = EXCLUDED.filename,
+                    document_name = EXCLUDED.document_name,
+                    document_type = EXCLUDED.document_type,
+                    page_count    = EXCLUDED.page_count,
+                    chunk_count   = EXCLUDED.chunk_count,
+                    abbreviations = EXCLUDED.abbreviations,
+                    bundle_id     = EXCLUDED.bundle_id,
+                    bundle_role   = EXCLUDED.bundle_role,
+                    role          = EXCLUDED.role,
+                    description   = EXCLUDED.description
+                """,
+                (
+                    document_id, filename, document_name, document_type,
+                    page_count, chunk_count,
+                    psycopg2.extras.Json(abbreviations or {}),
+                    bundle_id, bundle_role, role, description,
+                ),
+            )
+        self._db.commit()
         logger.info(
             "Registered document %s (%s, %d pages, %d chunks, %d abbreviations)",
-            document_id, filename, page_count, chunk_count,
-            len(abbreviations or {}),
+            document_id, filename, page_count, chunk_count, len(abbreviations or {}),
         )
 
     # ── Bundle Write Operations ────────────────────────────────────────────────
 
     def create_bundle(self, bundle_id: str, title: str) -> BundleRecord:
         """
-        Create a new empty bundle.
+        Create a new empty bundle row.
 
         Args:
             bundle_id: UUID for the new bundle (caller generates it).
             title:     Human-readable name for the bundle.
-
-        Returns:
-            The newly created BundleRecord (no documents yet).
         """
         now = datetime.now(timezone.utc).isoformat()
-        self._bundle_registry[bundle_id] = {
-            "bundle_id":  bundle_id,
-            "title":      title,
-            "created_at": now,
-        }
-        self._save_bundle_registry()
+        with self._cur() as cur:
+            cur.execute(
+                "INSERT INTO bundles (bundle_id, title, created_at) VALUES (%s, %s, %s)",
+                (bundle_id, title, now),
+            )
+        self._db.commit()
         logger.info("Created bundle %s (%r)", bundle_id, title)
         return BundleRecord(
             bundle_id=bundle_id,
@@ -443,20 +302,15 @@ class ChromaVectorStore:
 
     def delete_bundle(self, bundle_id: str) -> None:
         """
-        Remove a bundle from the registry.
+        Remove a bundle row. Does NOT touch member documents or their chunks.
 
-        This does NOT touch member documents — they remain in the document
-        registry (and ChromaDB) with their bundle_id field still set.
-        The caller (IngestionService) is responsible for either:
-          - Removing documents from the bundle first (standalone path), or
-          - Deleting the documents entirely (delete-all path).
-
-        Args:
-            bundle_id: The bundle to remove.
+        The caller (IngestionService) is responsible for removing documents
+        from the bundle first or deleting them entirely.
         """
-        self._bundle_registry.pop(bundle_id, None)
-        self._save_bundle_registry()
-        logger.info("Deleted bundle %s from registry", bundle_id)
+        with self._cur() as cur:
+            cur.execute("DELETE FROM bundles WHERE bundle_id = %s", (bundle_id,))
+        self._db.commit()
+        logger.info("Deleted bundle %s from bundles table", bundle_id)
 
     def assign_document_to_bundle(
         self,
@@ -467,30 +321,21 @@ class ChromaVectorStore:
         description: str | None,
     ) -> None:
         """
-        Assign a document to a bundle and update all its ChromaDB chunk metadata.
+        Assign a document to a bundle and update all its chunk rows.
 
-        Updates both the document registry (fast) and every chunk's ChromaDB metadata
-        (slower, but no re-embedding needed — just a metadata field update).
-
-        Enforces the one-master-per-bundle rule: raises ValueError if the bundle
-        already has a different master document.
-
-        Args:
-            document_id:  The document to assign.
-            bundle_id:    The target bundle.
-            bundle_role:  Structural role ("master"/"appendix"/"supporting").
-            role:         Free-text label for the document's place in the filing.
-            description:  Longer description (for supporting docs, injected into prompts).
+        Enforces the one-master-per-bundle rule.
 
         Raises:
-            KeyError:   If document_id is not registered.
-            ValueError: If bundle_role is "master" and a different master already exists.
+            KeyError:   document_id not registered.
+            ValueError: bundle_role is "master" and a different master already exists.
         """
-        rec = self._registry.get(document_id)
-        if rec is None:
-            raise KeyError(f"Document {document_id!r} not registered")
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT document_id FROM documents WHERE document_id = %s", (document_id,)
+            )
+            if cur.fetchone() is None:
+                raise KeyError(f"Document {document_id!r} not registered")
 
-        # Enforce one-master constraint
         if bundle_role == "master":
             existing_master = self.get_bundle_master_document_id(bundle_id)
             if existing_master is not None and existing_master != document_id:
@@ -499,71 +344,51 @@ class ChromaVectorStore:
                     "Remove or reassign it before designating a new master."
                 )
 
-        # Update document registry
-        rec["bundle_id"]   = bundle_id
-        rec["bundle_role"] = bundle_role
-        rec["role"]        = role
-        rec["description"] = description
-        self._save_registry()
-
-        # Update all chunk metadata in ChromaDB.
-        # Fetch existing metadata to preserve all other fields — ChromaDB's update()
-        # replaces the entire metadata dict for each item, not just specified keys.
-        results = self._collection.get(
-            where={"document_id": document_id},
-            include=["metadatas"],
-        )
-        chunk_ids = results["ids"]
-        if chunk_ids:
-            new_metadatas = [
-                {**meta, "bundle_id": bundle_id}
-                for meta in results["metadatas"]
-            ]
-            self._collection.update(ids=chunk_ids, metadatas=new_metadatas)
-            logger.info(
-                "Updated bundle_id=%r on %d chunks for document %s",
-                bundle_id, len(chunk_ids), document_id,
+        with self._cur() as cur:
+            cur.execute(
+                """
+                UPDATE documents
+                SET bundle_id = %s, bundle_role = %s, role = %s, description = %s
+                WHERE document_id = %s
+                """,
+                (bundle_id, bundle_role, role, description, document_id),
             )
+            cur.execute(
+                "UPDATE chunks SET bundle_id = %s WHERE document_id = %s",
+                (bundle_id, document_id),
+            )
+        self._db.commit()
+        logger.info(
+            "Assigned document %s to bundle %s (%s)", document_id, bundle_id, bundle_role
+        )
 
     def remove_document_from_bundle(self, document_id: str) -> None:
         """
         Remove a document from its bundle, making it standalone.
 
-        Clears all bundle fields in the document registry and sets bundle_id
-        to "" in every chunk's ChromaDB metadata (the "not in a bundle" sentinel).
-
-        Args:
-            document_id: The document to make standalone.
-
-        Raises:
-            KeyError: If document_id is not registered.
+        Sets bundle_id to NULL in both documents and chunks.
         """
-        rec = self._registry.get(document_id)
-        if rec is None:
-            raise KeyError(f"Document {document_id!r} not registered")
-
-        rec["bundle_id"]   = None
-        rec["bundle_role"] = None
-        rec["role"]        = None
-        rec["description"] = None
-        self._save_registry()
-
-        # Update ChromaDB chunks — set bundle_id to "" (the unassigned sentinel)
-        results = self._collection.get(
-            where={"document_id": document_id},
-            include=["metadatas"],
-        )
-        chunk_ids = results["ids"]
-        if chunk_ids:
-            new_metadatas = [
-                {**meta, "bundle_id": ""}
-                for meta in results["metadatas"]
-            ]
-            self._collection.update(ids=chunk_ids, metadatas=new_metadatas)
-            logger.info(
-                "Cleared bundle_id on %d chunks for document %s (now standalone)",
-                len(chunk_ids), document_id,
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT document_id FROM documents WHERE document_id = %s", (document_id,)
             )
+            if cur.fetchone() is None:
+                raise KeyError(f"Document {document_id!r} not registered")
+
+            cur.execute(
+                """
+                UPDATE documents
+                SET bundle_id = NULL, bundle_role = NULL, role = NULL, description = NULL
+                WHERE document_id = %s
+                """,
+                (document_id,),
+            )
+            cur.execute(
+                "UPDATE chunks SET bundle_id = NULL WHERE document_id = %s",
+                (document_id,),
+            )
+        self._db.commit()
+        logger.info("Removed document %s from bundle (now standalone)", document_id)
 
     # ── Read Operations ────────────────────────────────────────────────────────
 
@@ -577,149 +402,175 @@ class ChromaVectorStore:
         """
         Find the most semantically similar chunks for a query embedding.
 
-        Used by the retriever (Phase 2) as the vector half of hybrid search.
+        Uses pgvector's <=> cosine-distance operator (lower = more similar).
 
         Args:
             query_embedding: Dense embedding vector for the user's query.
             n_results:       Maximum number of chunks to return.
-            document_id:     If provided, restrict search to this single document.
-                             Mutually exclusive with document_ids.
-            document_ids:    If provided, restrict search to this set of documents
-                             (used for bundle-scoped queries). Mutually exclusive
-                             with document_id.
+            document_id:     Restrict search to this single document.
+            document_ids:    Restrict search to this set of documents (bundle scope).
+                             Mutually exclusive with document_id.
 
         Returns:
-            List of DocumentChunk objects sorted by cosine similarity (most similar first).
+            Chunks ordered by cosine similarity (most similar first).
         """
-        # Guard: ChromaDB raises if n_results > total chunks in the collection.
-        # This is most likely to happen in tests or when a collection is nearly empty.
-        total = self._collection.count()
-        if total == 0:
-            return []
-        actual_n = min(n_results, total)
+        vec = _vec_str(query_embedding)
+        conditions: list[str] = []
+        params: list = []
 
         if document_id is not None:
-            where = {"document_id": document_id}
+            conditions.append("document_id = %s")
+            params.append(document_id)
         elif document_ids is not None:
             if not document_ids:
-                return []  # empty bundle → no results
-            where = {"document_id": {"$in": document_ids}}
-        else:
-            where = None
+                return []
+            conditions.append("document_id = ANY(%s)")
+            params.append(document_ids)
 
-        results = self._collection.query(
-            query_embeddings=[query_embedding],
-            n_results=actual_n,
-            where=where,
-            include=["documents", "metadatas"],
-        )
+        where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+        # Append vec + limit after the WHERE params
+        params.extend([vec, n_results])
 
-        chunks: list[DocumentChunk] = []
-        for text, meta in zip(results["documents"][0], results["metadatas"][0]):
-            chunk_meta = _chroma_to_metadata(meta)
-            chunks.append(DocumentChunk(text=text, metadata=chunk_meta))
+        sql = f"""
+            SELECT chunk_id, document_id, document_name, text,
+                   page_numbers, doc_page_numbers, section_title,
+                   chunk_type, token_count, page_bboxes,
+                   has_figure, figure_caption, entity_mentions
+            FROM chunks
+            {where}
+            ORDER BY embedding <=> %s::vector
+            LIMIT %s
+        """
+        with self._cur() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
 
-        return chunks
+        return [_row_to_chunk(dict(row)) for row in rows]
 
     def get_document_chunks(self, document_id: str) -> list[DocumentChunk]:
         """
         Retrieve all chunks for a document (no similarity ranking).
 
-        Used to reconstruct a document for evaluation or debugging.
-
-        Args:
-            document_id: The document to retrieve chunks for.
-
-        Returns:
-            All chunks for the document, in unspecified order.
+        Used to reconstruct a document for evaluation, BM25 rebuilds, or debugging.
         """
-        results = self._collection.get(
-            where={"document_id": document_id},
-            include=["documents", "metadatas"],
-        )
-
-        chunks: list[DocumentChunk] = []
-        for text, meta in zip(results["documents"], results["metadatas"]):
-            chunk_meta = _chroma_to_metadata(meta)
-            chunks.append(DocumentChunk(text=text, metadata=chunk_meta))
-
-        return chunks
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT chunk_id, document_id, document_name, text,
+                       page_numbers, doc_page_numbers, section_title,
+                       chunk_type, token_count, page_bboxes,
+                       has_figure, figure_caption, entity_mentions
+                FROM chunks
+                WHERE document_id = %s
+                """,
+                (document_id,),
+            )
+            rows = cur.fetchall()
+        return [_row_to_chunk(dict(row)) for row in rows]
 
     def get_all_chunks(self) -> list[DocumentChunk]:
         """
-        Retrieve every chunk in the collection (all documents, all chunk types).
+        Retrieve every chunk in the database (all documents, all chunk types).
 
-        Used by BM25Index.rebuild_from_vector_store() to reconstruct the keyword
-        index from ChromaDB at query-service startup. Embeddings are excluded —
-        only text and metadata are needed for BM25 tokenisation.
-
-        Returns:
-            All DocumentChunks in the collection, in unspecified order.
-            Returns an empty list if the collection is empty.
+        Used by BM25Index.rebuild_from_vector_store() at query-service startup.
+        Embeddings are excluded — only text and metadata are needed for tokenisation.
         """
-        results = self._collection.get(include=["documents", "metadatas"])
-        chunks: list[DocumentChunk] = []
-        for text, meta in zip(results["documents"], results["metadatas"]):
-            chunks.append(DocumentChunk(text=text, metadata=_chroma_to_metadata(meta)))
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT chunk_id, document_id, document_name, text,
+                       page_numbers, doc_page_numbers, section_title,
+                       chunk_type, token_count, page_bboxes,
+                       has_figure, figure_caption, entity_mentions
+                FROM chunks
+                """
+            )
+            rows = cur.fetchall()
+        chunks = [_row_to_chunk(dict(row)) for row in rows]
         logger.debug("get_all_chunks: returned %d chunks", len(chunks))
         return chunks
+
+    def get_chunks_by_ids(self, chunk_ids: list[str]) -> list[DocumentChunk]:
+        """
+        Retrieve specific chunks by their IDs.
+
+        Used by the retriever to hydrate BM25 results into full DocumentChunk objects.
+        BM25 returns (chunk_id, score) tuples; this method fetches text + metadata.
+        """
+        if not chunk_ids:
+            return []
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT chunk_id, document_id, document_name, text,
+                       page_numbers, doc_page_numbers, section_title,
+                       chunk_type, token_count, page_bboxes,
+                       has_figure, figure_caption, entity_mentions
+                FROM chunks
+                WHERE chunk_id = ANY(%s)
+                """,
+                (chunk_ids,),
+            )
+            rows = cur.fetchall()
+
+        # Return in the same order as chunk_ids (BM25 order matters for RRF)
+        row_map = {row["chunk_id"]: row for row in rows}
+        return [
+            _row_to_chunk(dict(row_map[cid]))
+            for cid in chunk_ids
+            if cid in row_map
+        ]
 
     def list_documents(self) -> list[DocumentRecord]:
         """
         Return a summary record for every indexed document.
 
-        Re-reads the registry from disk on every call so the query service always
-        reflects documents written by the Celery ingestion worker after startup.
-        The file is small (one JSON object per document), so the I/O cost is negligible.
-
-        In test mode (_persist_registry=False) the registry is in-memory only, so
-        re-reading from disk would return an empty dict — skip the reload in that case.
-
-        Returns:
-            One DocumentRecord per document, in insertion order.
+        Reads directly from the documents table so the query service always
+        reflects documents written by the Celery ingestion worker after startup
+        (no in-memory cache that could be stale across processes).
         """
-        if self._persist_registry:
-            self._registry = self._load_registry()
-        records = []
-        for rec in self._registry.values():
-            bundle_role = rec.get("bundle_role")
-            records.append(DocumentRecord(
-                document_id=rec["document_id"],
-                filename=rec["filename"],
-                document_type=DocumentType(rec["document_type"]),
-                page_count=rec["page_count"],
-                chunk_count=rec["chunk_count"],
-                bundle_id=rec.get("bundle_id"),
-                bundle_role=bundle_role,
-                role=rec.get("role"),
-                description=rec.get("description"),
-            ))
-        return records
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT document_id, filename, document_type, page_count,
+                       chunk_count, bundle_id, bundle_role, role, description
+                FROM documents
+                ORDER BY document_id
+                """
+            )
+            rows = cur.fetchall()
+        return [
+            DocumentRecord(
+                document_id=row["document_id"],
+                filename=row["filename"],
+                document_type=DocumentType(row["document_type"]),
+                page_count=row["page_count"],
+                chunk_count=row["chunk_count"],
+                bundle_id=row["bundle_id"],
+                bundle_role=row["bundle_role"],
+                role=row["role"],
+                description=row["description"],
+            )
+            for row in rows
+        ]
 
     def list_bundles(self) -> list[BundleRecord]:
         """
         Return all bundles, each hydrated with their member documents.
-
-        Joins the bundle registry with the document registry so callers
-        get a complete view without separate round-trips.
-
-        Returns:
-            One BundleRecord per bundle, in insertion order.
         """
-        return [
-            self._build_bundle_record(bundle_id)
-            for bundle_id in self._bundle_registry
-        ]
+        with self._cur() as cur:
+            cur.execute("SELECT bundle_id FROM bundles ORDER BY bundle_id")
+            bundle_ids = [row["bundle_id"] for row in cur.fetchall()]
+        return [self._build_bundle_record(bid) for bid in bundle_ids]
 
     def get_bundle(self, bundle_id: str) -> BundleRecord | None:
-        """
-        Return a single bundle by ID, or None if not found.
-
-        Args:
-            bundle_id: The bundle to look up.
-        """
-        if bundle_id not in self._bundle_registry:
-            return None
+        """Return a single bundle by ID, or None if not found."""
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT bundle_id FROM bundles WHERE bundle_id = %s", (bundle_id,)
+            )
+            if cur.fetchone() is None:
+                return None
         return self._build_bundle_record(bundle_id)
 
     def get_bundle_document_ids(self, bundle_id: str) -> list[str]:
@@ -727,102 +578,55 @@ class ChromaVectorStore:
         Return all document IDs that belong to a bundle.
 
         Used by the retriever to translate a bundle_id into a list of document IDs
-        for filtering both ChromaDB and BM25.
-
-        Args:
-            bundle_id: The bundle to look up.
-
-        Returns:
-            List of document_id strings. Empty if the bundle has no members.
+        for filtering both the vector search and BM25.
         """
-        return [
-            rec["document_id"]
-            for rec in self._registry.values()
-            if rec.get("bundle_id") == bundle_id
-        ]
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT document_id FROM documents WHERE bundle_id = %s",
+                (bundle_id,),
+            )
+            return [row["document_id"] for row in cur.fetchall()]
 
     def get_bundle_master_document_id(self, bundle_id: str) -> str | None:
         """
-        Return the document_id of the master document for a bundle.
+        Return the document_id of the master document for a bundle, or None.
 
         The master document is the authoritative source of abbreviations for
-        the whole bundle. There is exactly one master per bundle (or None if
-        no master has been designated yet).
-
-        Args:
-            bundle_id: The bundle to look up.
-
-        Returns:
-            document_id of the master, or None if no master is designated.
+        the whole bundle. There is exactly one master per bundle.
         """
-        for rec in self._registry.values():
-            if rec.get("bundle_id") == bundle_id and rec.get("bundle_role") == "master":
-                return rec["document_id"]
-        return None
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT document_id FROM documents
+                WHERE bundle_id = %s AND bundle_role = 'master'
+                """,
+                (bundle_id,),
+            )
+            row = cur.fetchone()
+        return row["document_id"] if row else None
 
     def get_document_bundle_id(self, document_id: str) -> str | None:
         """
-        Return the bundle_id that a document belongs to, or None if standalone.
+        Return the bundle_id a document belongs to, or None if standalone.
 
-        Used by the query service when a single-document query needs to inherit
-        abbreviations from the bundle's master document.
-
-        Args:
-            document_id: The document to look up.
-
-        Returns:
-            bundle_id string, or None if the document is not in a bundle.
+        Used by the query service to inherit abbreviations from the bundle master.
         """
-        rec = self._registry.get(document_id)
-        if rec is None:
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT bundle_id FROM documents WHERE document_id = %s",
+                (document_id,),
+            )
+            row = cur.fetchone()
+        if row is None:
             return None
-        return rec.get("bundle_id")
-
-    def get_chunks_by_ids(self, chunk_ids: list[str]) -> list[DocumentChunk]:
-        """
-        Retrieve specific chunks by their IDs.
-
-        Used by the retriever to hydrate BM25 results into full DocumentChunk
-        objects. BM25 returns (chunk_id, score) tuples; this method fetches
-        the text and metadata so both retrieval paths return the same type.
-
-        Args:
-            chunk_ids: List of chunk IDs to fetch.
-
-        Returns:
-            DocumentChunk objects in the same order as chunk_ids.
-            IDs that don't exist in the collection are silently skipped.
-        """
-        if not chunk_ids:
-            return []
-        results = self._collection.get(
-            ids=chunk_ids,
-            include=["documents", "metadatas"],
-        )
-        chunks: list[DocumentChunk] = []
-        for text, meta in zip(results["documents"], results["metadatas"]):
-            chunks.append(DocumentChunk(text=text, metadata=_chroma_to_metadata(meta)))
-        return chunks
+        return row["bundle_id"]
 
     def get_document_sections(self, document_id: str) -> list[dict]:
         """
         Return the section outline for a document.
 
-        Fetches all chunks for the document, deduplicates by section_title, and
-        computes the PDF page range (min/max of page_numbers) and document page
-        range (first/last of doc_page_numbers) per section. Chunks with no
-        section_title are grouped under "Unnumbered / Preamble".
-
-        Used by the AgentService's get_document_sections tool so Claude can
-        understand document structure before running targeted sub-queries.
-
-        Args:
-            document_id: The document to retrieve sections for.
-
-        Returns:
-            List of section dicts sorted by start_page:
-                {section_title, start_page, end_page, start_doc_page, end_doc_page}
-            Empty list if the document has no indexed chunks.
+        Fetches all chunks, deduplicates by section_title, and computes the PDF
+        page range per section. Used by the agent's get_document_sections tool.
         """
         chunks = self.get_document_chunks(document_id)
         if not chunks:
@@ -848,7 +652,6 @@ class ChromaVectorStore:
                     sec["start_page"] = min(sec["start_page"], min(page_nums))
                     sec["end_page"] = max(sec["end_page"], max(page_nums))
                 if doc_pages:
-                    # Update doc page range — keep the outermost printed pages seen
                     if sec["start_doc_page"] is None or doc_pages[0] < sec["start_doc_page"]:
                         sec["start_doc_page"] = doc_pages[0]
                     if sec["end_doc_page"] is None or doc_pages[-1] > sec["end_doc_page"]:
@@ -860,40 +663,25 @@ class ChromaVectorStore:
         """
         Return the document-specific abbreviations stored at ingestion time.
 
-        Used by the query pipeline (Phase 2 Task 3+) to inject document-scoped
-        abbreviation definitions into prompts alongside the global glossary.
-
-        Args:
-            document_id: The document to look up.
-
-        Returns:
-            Dict of abbreviation → definition, or an empty dict if the document
-            is not registered or has no abbreviations.
+        Used by the query pipeline to inject document-scoped abbreviation definitions
+        into prompts alongside the global glossary.
         """
-        rec = self._registry.get(document_id)
-        if rec is None:
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT abbreviations FROM documents WHERE document_id = %s",
+                (document_id,),
+            )
+            row = cur.fetchone()
+        if row is None:
             return {}
-        return rec.get("abbreviations", {})
+        return row["abbreviations"] or {}
 
     def get_documents_abbreviations(self, document_ids: list[str]) -> dict[str, str]:
         """
         Merge abbreviations from multiple documents into a single dict.
 
-        Used by the query pipeline when a query spans more than one document —
-        most commonly a bundle query (main SIP + appendices + EPA actions).
-        Each document's abbreviations are fetched from the registry and merged.
-
-        Conflict handling: if the same abbreviation is defined differently across
-        documents, the last definition in document_ids wins and a warning is logged.
-        This is intentional — the caller controls priority by ordering document_ids.
-
-        Args:
-            document_ids: Ordered list of document IDs to aggregate. Pass a
-                          single-element list for single-document queries.
-
-        Returns:
-            Merged dict of abbreviation → definition. Empty if none of the
-            documents have registered abbreviations.
+        Used for bundle-scoped queries. Conflict handling: last definition wins;
+        a warning is logged when the same abbreviation is defined differently.
         """
         merged: dict[str, str] = {}
         for doc_id in document_ids:
@@ -901,69 +689,51 @@ class ChromaVectorStore:
             for abbrev, definition in doc_abbrevs.items():
                 if abbrev in merged and merged[abbrev] != definition:
                     logger.warning(
-                        "Abbreviation conflict for %r in document %s: "
-                        "%r → %r (overriding with new value)",
+                        "Abbreviation conflict for %r in document %s: %r → %r (overriding)",
                         abbrev, doc_id, merged[abbrev], definition,
                     )
                 merged[abbrev] = definition
         return merged
 
     def get_chunk_count(self, document_id: str) -> int:
-        """
-        Return the number of chunks stored for a specific document.
-
-        Used by IngestionService to verify storage after ingestion.
-
-        Args:
-            document_id: The document to count chunks for.
-
-        Returns:
-            Number of chunks stored, or 0 if document not found.
-        """
-        results = self._collection.get(
-            where={"document_id": document_id},
-            include=[],
-        )
-        return len(results["ids"])
+        """Return the number of chunks stored for a specific document."""
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM chunks WHERE document_id = %s",
+                (document_id,),
+            )
+            row = cur.fetchone()
+        return int(row["n"]) if row else 0
 
     # ── Delete Operations ──────────────────────────────────────────────────────
 
     def delete_document(self, document_id: str) -> None:
         """
-        Remove all chunks and registry entry for a document.
+        Remove all chunks and the documents row for a document.
 
         Called by IngestionService.delete_document(), which also removes
         the document from the BM25 index.
-
-        Args:
-            document_id: The document to remove.
         """
-        self._collection.delete(where={"document_id": document_id})
-        self._registry.pop(document_id, None)
-        self._save_registry()
+        with self._cur() as cur:
+            cur.execute("DELETE FROM chunks WHERE document_id = %s", (document_id,))
+            cur.execute("DELETE FROM documents WHERE document_id = %s", (document_id,))
+        self._db.commit()
         logger.info("Deleted document %s from vector store", document_id)
 
     # ── Entity Index ───────────────────────────────────────────────────────────
 
     def store_entity_index(self, index: DocumentEntityIndex) -> None:
         """
-        Persist the entity index for a document in the document registry JSON.
+        Persist the entity index for a document in the documents table.
 
-        Stored in the document registry (not ChromaDB) so that entity indexes
+        Stored in the documents table (not a separate table) so entity indexes
         can be built or rebuilt independently — no re-embedding required.
         Subsequent calls overwrite the previous index for the same document.
-
-        Args:
-            index: The entity index produced by EntityExtractor.
 
         Raises:
             KeyError: If the document is not registered.
         """
-        rec = self._registry.get(index.document_id)
-        if rec is None:
-            raise KeyError(f"Document {index.document_id!r} not registered")
-
-        rec["entity_index"] = {
+        entity_data = {
             "document_id": index.document_id,
             "entities": [
                 {
@@ -976,7 +746,16 @@ class ChromaVectorStore:
             ],
             "extracted_at": index.extracted_at,
         }
-        self._save_registry()
+        with self._cur() as cur:
+            cur.execute(
+                """
+                UPDATE documents SET entity_index = %s WHERE document_id = %s
+                """,
+                (psycopg2.extras.Json(entity_data), index.document_id),
+            )
+            if cur.rowcount == 0:
+                raise KeyError(f"Document {index.document_id!r} not registered")
+        self._db.commit()
         logger.info(
             "Stored entity index for document %s (%d entries)",
             index.document_id, len(index.entities),
@@ -986,21 +765,20 @@ class ChromaVectorStore:
         """
         Return the entity index for a document, or None if not yet extracted.
 
-        None is the correct return for documents ingested before entity extraction
-        was enabled — callers use this to distinguish "never run" from "ran, found
-        nothing" (which would be a DocumentEntityIndex with an empty entities list).
-
-        Args:
-            document_id: The document to look up.
-
-        Returns:
-            DocumentEntityIndex, or None if not registered / not yet extracted.
+        None means "never run"; a DocumentEntityIndex with an empty entities list
+        means "ran, found nothing".
         """
-        rec = self._registry.get(document_id)
-        if rec is None or "entity_index" not in rec:
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT entity_index FROM documents WHERE document_id = %s",
+                (document_id,),
+            )
+            row = cur.fetchone()
+
+        if row is None or row["entity_index"] is None:
             return None
 
-        data = rec["entity_index"]
+        data = row["entity_index"]
         return DocumentEntityIndex(
             document_id=data["document_id"],
             entities=[
@@ -1024,7 +802,7 @@ class ChromaVectorStore:
         """
         List entities across one document, one bundle, or all documents.
 
-        Reads entity indexes from the document registry, merges across documents,
+        Reads entity indexes from the documents table, merges across documents,
         and optionally filters by entity_type. Results are deduplicated by
         (entity_type, name) with mention counts and pages unioned across documents.
 
@@ -1032,24 +810,15 @@ class ChromaVectorStore:
           - document_id: restrict to this document
           - bundle_id:   restrict to all documents in this bundle
           - (neither):   all registered documents
-
-        Args:
-            document_id: If provided, restrict to this document.
-            bundle_id:   If provided, restrict to documents in this bundle.
-            entity_type: If provided, filter to this entity type only.
-
-        Returns:
-            EntityIndexEntry list sorted by entity_type asc, mention_count desc.
-            Empty if no entity indexes have been extracted for the matching documents.
         """
-        from collections import defaultdict
-
         if document_id is not None:
             doc_ids = [document_id]
         elif bundle_id is not None:
             doc_ids = self.get_bundle_document_ids(bundle_id)
         else:
-            doc_ids = list(self._registry.keys())
+            with self._cur() as cur:
+                cur.execute("SELECT document_id FROM documents")
+                doc_ids = [row["document_id"] for row in cur.fetchall()]
 
         # (entity_type, name) → [mention_count, set[page_str]]
         groups: dict[tuple[str, str], list] = defaultdict(lambda: [0, set()])
@@ -1074,6 +843,57 @@ class ChromaVectorStore:
             )
             for (etype, name), (count, page_set) in groups.items()
         ]
-
         entries.sort(key=lambda e: (e.entity_type, -e.mention_count))
         return entries
+
+    # ── Internal Helpers ───────────────────────────────────────────────────────
+
+    def _build_bundle_record(self, bundle_id: str) -> BundleRecord:
+        """
+        Build a BundleRecord by joining bundles + documents tables.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT title, created_at FROM bundles WHERE bundle_id = %s",
+                (bundle_id,),
+            )
+            bundle_row = cur.fetchone()
+            if bundle_row is None:
+                raise KeyError(f"Bundle {bundle_id!r} not found")
+
+            cur.execute(
+                """
+                SELECT document_id, filename, bundle_role, role, description
+                FROM documents
+                WHERE bundle_id = %s
+                """,
+                (bundle_id,),
+            )
+            doc_rows = cur.fetchall()
+
+        docs: list[BundleDocumentEntry] = []
+        master_doc_id: str | None = None
+
+        for row in doc_rows:
+            if row["bundle_role"] == "master":
+                master_doc_id = row["document_id"]
+            docs.append(BundleDocumentEntry(
+                document_id=row["document_id"],
+                filename=row["filename"],
+                bundle_role=row["bundle_role"],
+                role=row["role"],
+                description=row["description"],
+            ))
+
+        return BundleRecord(
+            bundle_id=bundle_id,
+            title=bundle_row["title"],
+            created_at=bundle_row["created_at"],
+            master_document_id=master_doc_id,
+            documents=docs,
+        )
+
+
+# Backwards-compatibility alias — callers that import ChromaVectorStore continue
+# to work without changes. New code should use PGVectorStore directly.
+ChromaVectorStore = PGVectorStore

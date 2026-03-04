@@ -61,7 +61,7 @@ class BM25Index:
 
     def __init__(
         self,
-        persist_dir: str = settings.chroma_persist_dir,
+        persist_dir: str = settings.data_dir,
         k1: float = settings.bm25_k1,
         b: float = settings.bm25_b,
         skip_load: bool = False,
@@ -70,8 +70,8 @@ class BM25Index:
         Initialize the BM25 index and optionally load previously persisted data.
 
         Args:
-            persist_dir: Directory for the pickle file. Same as the ChromaDB
-                         persist_dir so all retrieval data lives in one place.
+            persist_dir: Directory for the pickle file. Defaults to settings.data_dir
+                         so the BM25 index lives alongside other retrieval data.
             k1: Term frequency saturation parameter. Higher values give more weight
                 to repeated terms. BM25Okapi default is 1.5. Try 1.2–2.0.
             b:  Document length normalization. 0 = no normalization, 1 = full.

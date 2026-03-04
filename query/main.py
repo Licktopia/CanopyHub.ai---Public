@@ -35,7 +35,6 @@ if not _app_logger.handlers:
     _app_logger.propagate = False  # don't double-log if root ever gets a handler
 
 # Silence noisy third-party libraries
-logging.getLogger("chromadb").setLevel(logging.WARNING)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
 # ──────────────────────────────────────────────────────────────────────────────
