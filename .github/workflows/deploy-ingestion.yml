@@ -1,0 +1,114 @@
+# =============================================================================
+# deploy-ingestion.yml — Build and deploy the Celery ingestion worker.
+#
+# Triggers when code under services/ingestion/ or packages/shared/ changes on main.
+# Changes to services/query/ alone do NOT trigger this workflow.
+#
+# Required GitHub repository secrets:
+#   AWS_ROLE_ARN  — arn:aws:iam::<account-id>:role/sip-github-actions-role
+#   AWS_REGION    — us-east-1
+#   ECR_REGISTRY  — <account-id>.dkr.ecr.us-east-1.amazonaws.com
+# =============================================================================
+
+name: Deploy — Ingestion Worker
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'services/ingestion/**'
+      - 'packages/shared/**'
+      - 'data/domain/**'
+      - 'Dockerfile.ingestion'
+      - 'pyproject.toml'
+      - 'uv.lock'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  IMAGE_NAME: sip-ingestion            # ECR repository name for the ingestion image
+  ECS_CLUSTER:        "sip-cluster"           # TODO: set in Session 2
+  ECS_SERVICE_WORKER: "sip-worker-service"    # TODO: set in Session 2
+  TASK_DEF_WORKER:    "sip-worker"            # TODO: set in Session 2
+
+jobs:
+  build-and-push:
+    name: Build & Push Ingestion Image
+    runs-on: ubuntu-latest
+
+    outputs:
+      image-uri: ${{ steps.push.outputs.image-uri }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: github-actions-deploy-ingestion
+
+      - name: Authenticate Docker to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push ingestion image
+        id: push
+        env:
+          REGISTRY: ${{ secrets.ECR_REGISTRY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          FULL_IMAGE="${REGISTRY}/${IMAGE_NAME}"
+          docker build \
+            --platform linux/amd64 \
+            --file Dockerfile.ingestion \
+            --tag "${FULL_IMAGE}:${IMAGE_TAG}" \
+            --tag "${FULL_IMAGE}:latest" \
+            .
+          docker push "${FULL_IMAGE}:${IMAGE_TAG}"
+          docker push "${FULL_IMAGE}:latest"
+          echo "image-uri=${FULL_IMAGE}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy Ingestion Worker to ECS
+    runs-on: ubuntu-latest
+    needs: build-and-push
+
+    # NOTE: This job will fail until Session 2 provisions the ECS cluster.
+    # build-and-push above runs fine today and confirms the ECR pipeline works.
+
+    steps:
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: github-actions-deploy-ingestion
+
+      - name: Fetch current worker task definition
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition ${{ env.TASK_DEF_WORKER }} \
+            --query taskDefinition \
+            > task-def.json
+
+      - name: Render updated task definition
+        id: render
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: task-def.json
+          container-name: worker
+          image: ${{ needs.build-and-push.outputs.image-uri }}
+
+      - name: Deploy worker service
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render.outputs.task-definition }}
+          service: ${{ env.ECS_SERVICE_WORKER }}
+          cluster: ${{ env.ECS_CLUSTER }}
+          wait-for-service-stability: true

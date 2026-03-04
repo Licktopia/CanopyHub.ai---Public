@@ -33,10 +33,12 @@ services:
       start_period: 10s
 
 
-  # ── FastAPI application (monolith) ───────────────────────────────────────────
+  # ── FastAPI query API ────────────────────────────────────────────────────────
   app:
     platform: linux/amd64  # Force AMD64 on Mac ARM (Rosetta); native on Linux servers
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.query
     ports:
       - "8000:8000"
     volumes:
@@ -93,8 +95,9 @@ services:
   # --concurrency=2 processes two PDF uploads in parallel; tune based on server RAM.
   celery_worker:
     platform: linux/amd64
-    build: .
-    command: celery -A services.ingestion.celery_app worker --loglevel=info --concurrency=2
+    build:
+      context: .
+      dockerfile: Dockerfile.ingestion
     env_file:
       - .env
     environment:

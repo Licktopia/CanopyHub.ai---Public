@@ -198,9 +198,10 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 - [x] Add required secrets to GitHub Actions: `AWS_ROLE_ARN`, `AWS_REGION`, `ECR_REGISTRY`
 
 **Compute**
-- [ ] Provision ECS cluster (Fargate) or GCP Cloud Run project for the query service — stateless, scales to zero
-- [ ] Configure ingestion as an ECS task or Cloud Run Job — GPU instance type, triggered on job queue messages
-- [ ] Embeddings: `voyage-law-2` API via `VoyageEmbedder` (already implemented in Step 3 — no GPU instance or TEI container needed)
+- [ ] Provision ECS cluster (Fargate) with two services: `sip-query-service` and `sip-worker-service`
+- [ ] `sip-query-service` — runs `uvicorn services.query.main:app`; stateless, scales with concurrent users
+- [ ] `sip-worker-service` — runs `celery -A services.ingestion.celery_app worker`; bursty, scales with queue depth
+- [ ] No GPU instances needed — embeddings use `voyage-law-2` API via `VoyageEmbedder` (HTTP client, no model to load)
 
 **Storage**
 - [ ] Provision managed Postgres instance: AWS RDS or GCP Cloud SQL (enable `pgvector` extension on creation)
@@ -209,7 +210,7 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 - [ ] Add `pgvector/pgvector` container to `docker-compose.yml` for local development — local dev mirrors production after this point; ChromaDB container is removed. Tests that previously used ChromaDB's `EphemeralClient` will need a test Postgres container (`pytest-docker` or a dedicated test DB).
 - [ ] Implement pgvector backend in `packages/shared/db/vector_store.py` — replaces ChromaDB client with SQL + `<=>` cosine similarity operator. All service logic above this layer is unchanged.
 - [ ] Create S3 bucket or GCS bucket for document storage; set bucket policy (private, accessible only by the app service account)
-- [ ] Update `app/config.py` with `DATABASE_URL`, `DOCUMENT_BUCKET`, and related settings
+- [ ] Update `packages/shared/config.py` with `DATABASE_URL`, `DOCUMENT_BUCKET`, and related settings
 - [ ] BM25 at scale (if needed): provision AWS OpenSearch Service — replaces the pickle file with a managed BM25 + vector search service
 
 **Authentication**
@@ -220,8 +221,23 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 **CI/CD**
 - [ ] Write `.github/workflows/test.yml`: on push → `uv run pytest`
 - [x] Write `.github/workflows/deploy.yml`: on push to `main` → build Docker image → push to ECR → deploy to ECS (deploy job is a no-op until ECS is provisioned in Session 2)
-- [ ] Add separate workflow jobs per service once the Phase 5B monorepo split is done
 - [x] Verify ECR push pipeline end-to-end: Docker build + push to ECR confirmed working
+
+**Image Split — Query vs. Ingestion (do before Session 2)**
+
+Rationale: query and ingestion have different release rhythms. Splitting into two images
+allows independent deploys — a query change doesn't rebuild the ingestion image and vice versa.
+Changes to `packages/shared/` trigger both builds (unavoidable — both services depend on it).
+
+- [ ] Create `Dockerfile.query` — entry point: `uvicorn services.query.main:app`
+- [ ] Create `Dockerfile.ingestion` — entry point: `celery -A services.ingestion.celery_app worker`
+- [ ] Delete the original `Dockerfile` (superseded by the two above)
+- [ ] Create second ECR repository `sip-ingestion` (one CLI command via `setup_foundation.sh` or direct)
+- [ ] Split `deploy.yml` into two build jobs:
+  - `build-query`: triggered when `services/query/**` or `packages/shared/**` changes; pushes to `sip-analyzer` ECR repo
+  - `build-ingestion`: triggered when `services/ingestion/**` or `packages/shared/**` changes; pushes to `sip-ingestion` ECR repo
+  - `deploy`: runs after both build jobs; deploys each ECS service with its respective image
+- [ ] Update `docker-compose.yml` to reference `Dockerfile.query` and `Dockerfile.ingestion` for local dev
 
 **Monitoring**
 - [ ] Add JSON log formatter to the Python `logging` config for cloud log aggregation (AWS CloudWatch Logs / GCP Cloud Logging)
