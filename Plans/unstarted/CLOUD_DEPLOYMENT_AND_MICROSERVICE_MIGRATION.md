@@ -186,15 +186,16 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 #### Phase 5C: Cloud Infrastructure
 
 **Account & CLI Setup**
-- [ ] Choose cloud provider (AWS or GCP) and create an account if needed
-- [ ] Install and configure the CLI: `aws configure` (AWS) or `gcloud auth login` + `gcloud config set project` (GCP)
-- [ ] Create a container registry for Docker images: AWS ECR or GCP Artifact Registry
-- [ ] Create IAM roles / service accounts with least-privilege permissions:
-  - ECS task role (or Cloud Run service account): read/write S3 or GCS, read Secrets Manager or Secret Manager
-  - CI/CD role: push to ECR/Artifact Registry, deploy to ECS/Cloud Run
-- [ ] Store all secrets (Anthropic API key, Voyage API key, DB credentials) in AWS Secrets Manager or GCP Secret Manager — never in environment files or Docker images
-- [ ] Create a Sentry account (free tier) and note the project DSN
-- [ ] Add required secrets to GitHub Actions repository settings: cloud credentials, Sentry DSN, API keys
+- [x] Choose cloud provider (AWS) and create an account — us-east-1, MFA on root, $50/month billing alert
+- [x] Create IAM user `sip-admin` with AdministratorAccess; install and configure AWS CLI (`aws configure`)
+- [x] Create ECR repository `sip-analyzer` (image scanning enabled) — `214908667746.dkr.ecr.us-east-1.amazonaws.com/sip-analyzer`
+- [x] Create IAM roles with least-privilege permissions:
+  - `sip-ecs-execution-role` — ECR pull, CloudWatch logs, Secrets Manager read (`sip/*`)
+  - `sip-ecs-task-role` — minimal; S3 and other app permissions added in Session 2
+  - `sip-github-actions-role` — OIDC (no access keys), ECR push, ECS deploy
+- [x] Store secrets in AWS Secrets Manager: `sip/anthropic-api-key`, `sip/voyage-api-key`
+- [x] Create a Sentry account and note the project DSN (project: sip-analyzer)
+- [x] Add required secrets to GitHub Actions: `AWS_ROLE_ARN`, `AWS_REGION`, `ECR_REGISTRY`
 
 **Compute**
 - [ ] Provision ECS cluster (Fargate) or GCP Cloud Run project for the query service — stateless, scales to zero
@@ -218,9 +219,9 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 
 **CI/CD**
 - [ ] Write `.github/workflows/test.yml`: on push → `uv run pytest`
-- [ ] Write `.github/workflows/deploy.yml`: on push to `main` → build Docker image → push to ECR/Artifact Registry → deploy to ECS/Cloud Run
+- [x] Write `.github/workflows/deploy.yml`: on push to `main` → build Docker image → push to ECR → deploy to ECS (deploy job is a no-op until ECS is provisioned in Session 2)
 - [ ] Add separate workflow jobs per service once the Phase 5B monorepo split is done
-- [ ] Verify the deploy pipeline end-to-end with a test push
+- [x] Verify ECR push pipeline end-to-end: Docker build + push to ECR confirmed working
 
 **Monitoring**
 - [ ] Add JSON log formatter to the Python `logging` config for cloud log aggregation (AWS CloudWatch Logs / GCP Cloud Logging)
