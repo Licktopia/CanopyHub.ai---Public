@@ -65,10 +65,11 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m'
 
-info()    { echo -e "${GREEN}[INFO]${NC}  $*"; }
-warn()    { echo -e "${YELLOW}[WARN]${NC}  $*"; }
+# All helpers write to stderr so they don't pollute $(...) subshell captures.
+info()    { echo -e "${GREEN}[INFO]${NC}  $*" >&2; }
+warn()    { echo -e "${YELLOW}[WARN]${NC}  $*" >&2; }
 error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
-section() { echo -e "\n${GREEN}━━━ $* ━━━${NC}"; }
+section() { echo -e "\n${GREEN}--- $* ---${NC}" >&2; }
 
 # ── Resolve account ID and default VPC ────────────────────────────────────────
 section "Resolving AWS account identity and network"
@@ -133,11 +134,11 @@ create_sg() {
   fi
 }
 
-SG_ALB=$(create_sg    "sip-alb-sg"    "SIP: ALB — inbound HTTP from internet")
-SG_QUERY=$(create_sg  "sip-query-sg"  "SIP: query service containers")
-SG_WORKER=$(create_sg "sip-worker-sg" "SIP: ingestion Celery worker containers")
-SG_RDS=$(create_sg    "sip-rds-sg"    "SIP: RDS PostgreSQL — port 5432 from ECS tasks")
-SG_EFS=$(create_sg    "sip-efs-sg"    "SIP: EFS mount targets — NFS from ECS tasks")
+SG_ALB=$(create_sg    "sip-alb-sg"    "SIP ALB inbound HTTP from internet")
+SG_QUERY=$(create_sg  "sip-query-sg"  "SIP query service containers")
+SG_WORKER=$(create_sg "sip-worker-sg" "SIP ingestion Celery worker containers")
+SG_RDS=$(create_sg    "sip-rds-sg"    "SIP RDS PostgreSQL port 5432 from ECS tasks")
+SG_EFS=$(create_sg    "sip-efs-sg"    "SIP EFS mount targets NFS from ECS tasks")
 
 # Helper: add an inbound SG-to-SG rule only if it doesn't already exist
 allow_ingress() {
@@ -205,7 +206,13 @@ if [[ "$EFS_ID" == "None" || -z "$EFS_ID" ]]; then
   info "Created EFS filesystem: $EFS_ID"
 
   info "Waiting for EFS to become available..."
-  aws efs wait file-system-available --file-system-id "$EFS_ID" --region "$REGION"
+  while true; do
+    state=$(aws efs describe-file-systems \
+      --file-system-id "$EFS_ID" \
+      --query "FileSystems[0].LifeCycleState" --output text --region "$REGION" 2>/dev/null)
+    [[ "$state" == "available" ]] && break
+    sleep 5
+  done
   info "EFS is available"
 else
   warn "EFS filesystem '$EFS_NAME' already exists: $EFS_ID"
@@ -279,7 +286,7 @@ existing_redis=$(aws elasticache describe-cache-clusters \
 if [[ "$existing_redis" == "$REDIS_CLUSTER_ID" ]]; then
   warn "Redis cluster '$REDIS_CLUSTER_ID' already exists — skipping"
 else
-  SG_REDIS=$(create_sg "sip-redis-sg" "SIP: ElastiCache Redis — inbound from ECS tasks")
+  SG_REDIS=$(create_sg "sip-redis-sg" "SIP ElastiCache Redis inbound from ECS tasks")
   allow_ingress "$SG_REDIS" tcp 6379 "$SG_QUERY"
   allow_ingress "$SG_REDIS" tcp 6379 "$SG_WORKER"
 
@@ -386,7 +393,7 @@ else
     --no-publicly-accessible \
     --vpc-security-group-ids "$SG_RDS" \
     --db-subnet-group-name "$RDS_SUBNET_GROUP" \
-    --backup-retention-period 7 \
+    --backup-retention-period 0 \
     --no-deletion-protection \
     --region "$REGION" > /dev/null
   info "Created RDS instance: $RDS_INSTANCE_ID (provisioning, takes ~10 min)"
@@ -528,6 +535,11 @@ fi
 # Step 7 — ECS Cluster
 # =============================================================================
 section "Step 7 — ECS Cluster"
+
+# Ensure the ECS service-linked role exists (needed on first ECS use in an account)
+aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com 2>/dev/null \
+  && info "Created ECS service-linked role" \
+  || info "ECS service-linked role already exists"
 
 existing_cluster=$(aws ecs describe-clusters \
   --clusters "$CLUSTER_NAME" \
