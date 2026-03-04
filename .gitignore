@@ -35,7 +35,6 @@ tests/test_documents/*
 Thumbs.db
 
 # uv
-uv.lock
 
 # Logs
 *.log
