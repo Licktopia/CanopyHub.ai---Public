@@ -19,6 +19,7 @@ export default function App() {
     bundles,
     isLoading,
     isUploading,
+    isFileSending,
     ingestionJob,
     uploadError,
     fetchDocuments,
@@ -77,7 +78,7 @@ export default function App() {
         {/* Upload section */}
         <section>
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">Upload</h2>
-          <DocumentUpload onUpload={upload} ingestionJob={ingestionJob} />
+          <DocumentUpload onUpload={upload} ingestionJob={ingestionJob} isFileSending={isFileSending} />
 
           {/* Upload error */}
           {uploadError && (

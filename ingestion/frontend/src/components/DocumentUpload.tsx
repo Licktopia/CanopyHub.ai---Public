@@ -11,6 +11,7 @@ import type { IngestionJob } from '@/types/api'
 interface DocumentUploadProps {
   onUpload: (file: File) => void
   ingestionJob: IngestionJob | null
+  isFileSending: boolean
 }
 
 function formatTime(seconds: number): string {
@@ -48,14 +49,15 @@ const TEXT_COLORS: Record<string, string> = {
   error:     'text-red-700',
 }
 
-export function DocumentUpload({ onUpload, ingestionJob }: DocumentUploadProps) {
+export function DocumentUpload({ onUpload, ingestionJob, isFileSending }: DocumentUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [isDragging, setIsDragging] = useState(false)
 
   const isActive =
-    ingestionJob !== null &&
-    ingestionJob.status !== 'complete' &&
-    ingestionJob.status !== 'error'
+    isFileSending ||
+    (ingestionJob !== null &&
+      ingestionJob.status !== 'complete' &&
+      ingestionJob.status !== 'error')
 
   function handleFiles(files: FileList | null) {
     const file = files?.[0]
@@ -67,8 +69,24 @@ export function DocumentUpload({ onUpload, ingestionJob }: DocumentUploadProps) 
     onUpload(file)
   }
 
+  if (isFileSending) {
+    return (
+      <div className={cn('rounded-xl border p-4', STATUS_COLORS.queued)}>
+        <div className="mb-1 flex items-center gap-2">
+          <div className={cn('h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-t-transparent', BAR_COLORS.queued)} />
+          <p className={cn('text-sm font-medium', TEXT_COLORS.queued)}>Sending file to server…</p>
+        </div>
+        <div className="my-2 h-1.5 w-full overflow-hidden rounded-full bg-white/60">
+          <div className={cn('h-full w-1/3 animate-[indeterminate_1.5s_ease-in-out_infinite] rounded-full', BAR_COLORS.queued)} />
+        </div>
+      </div>
+    )
+  }
+
   if (isActive && ingestionJob) {
     const { status, stage_label, progress, total, elapsed_seconds, filename } = ingestionJob
+    const displayLabel =
+      stage_label === 'Starting' ? 'Worker initializing…' : stage_label
     const pct = total > 0 ? Math.round((progress / total) * 100) : null
     const eta =
       total > 0 && progress > 0 && elapsed_seconds > 10
@@ -83,7 +101,7 @@ export function DocumentUpload({ onUpload, ingestionJob }: DocumentUploadProps) 
       <div className={cn('rounded-xl border p-4', containerCls)}>
         <div className="mb-1 flex items-center gap-2">
           <div className={cn('h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-t-transparent', barCls)} />
-          <p className={cn('text-sm font-medium', textCls)}>{stage_label}</p>
+          <p className={cn('text-sm font-medium', textCls)}>{displayLabel}</p>
           <p className="ml-auto truncate text-xs text-slate-400 max-w-[200px]" title={filename}>{filename}</p>
         </div>
 
