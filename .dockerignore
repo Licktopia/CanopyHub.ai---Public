@@ -11,7 +11,7 @@ __pycache__
 .gitignore
 
 # Data directories that are mounted as volumes at runtime — not baked into the image.
-# data/domain/ and data/prompts/ are intentionally NOT excluded (they are COPYed in).
+# Prompts and domain YAMLs now live inside ingestion/ and query/ — copied with their service.
 data/chroma
 data/documents
 data/logs
@@ -28,9 +28,9 @@ tests
 scripts
 plans
 
-# Frontend has its own build pipeline and is not served by the FastAPI container
-frontend
-frontend-ingestion
+# Frontends have their own build pipeline and are not served by the FastAPI containers
+query/frontend
+ingestion/frontend
 
 # Documentation
 *.md

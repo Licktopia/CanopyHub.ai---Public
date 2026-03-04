@@ -15,15 +15,16 @@ Run integration:     uv run pytest tests/test_ingestion_service.py -m slow -v
 """
 
 import math
+import os
 import pickle
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from packages.shared.db.bm25_index import BM25Index
-from services.ingestion.ingestion_service import IngestionService
-from packages.shared.models.schemas import (
+from shared.db.bm25_index import BM25Index
+from ingestion.ingestion_service import IngestionService
+from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
@@ -546,17 +547,16 @@ class TestIngestionIntegration:
         if not HAWAII_SIP.exists():
             pytest.skip(f"Test PDF not found: {HAWAII_SIP}")
 
-        import chromadb
+        db_url = os.environ.get("DATABASE_TEST_URL")
+        if not db_url:
+            pytest.skip("DATABASE_TEST_URL not set — skipping integration test")
 
-        from packages.shared.db.bm25_index import BM25Index
-        from packages.shared.db.vector_store import ChromaVectorStore
-        from packages.shared.embedder.embedder import LocalEmbedder
+        from shared.db.bm25_index import BM25Index
+        from shared.db.vector_store import ChromaVectorStore
+        from shared.embedder.embedder import LocalEmbedder
 
         tmp = tmp_path_factory.mktemp("integration")
-        vector_store = ChromaVectorStore(
-            persist_dir=str(tmp),
-            client=chromadb.EphemeralClient(),
-        )
+        vector_store = ChromaVectorStore(dsn=db_url)
         bm25_index = BM25Index(persist_dir=str(tmp))
         embedder = LocalEmbedder()
 
@@ -607,7 +607,7 @@ class TestIngestionIntegration:
         vs = ingested["vector_store"]
         doc_id = ingested["result"].document_id
 
-        from packages.shared.embedder.embedder import LocalEmbedder
+        from shared.embedder.embedder import LocalEmbedder
         embedder = LocalEmbedder()
         query_vec = embedder.embed_query("BART determination Best Available Retrofit Technology")
 

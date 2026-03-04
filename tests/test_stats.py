@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from packages.shared.cost.stats import _aggregate, _load_records, _print_report, main
+from shared.cost.stats import _aggregate, _load_records, _print_report, main
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────────

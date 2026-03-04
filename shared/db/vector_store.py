@@ -1,0 +1,899 @@
+"""
+PostgreSQL + pgvector vector store repository.
+
+This module is the *only* place in the codebase that touches PostgreSQL directly.
+Services and API handlers go through this class — never call psycopg2 from anywhere else.
+
+Design:
+  - One `chunks` table holds all chunks for all documents.
+    Per-document filtering is done via SQL WHERE on document_id.
+  - A `documents` table stores document-level metadata (replacing document_registry.json).
+  - A `bundles` table stores bundle-level metadata (replacing bundle_registry.json).
+  - pgvector's <=> cosine-distance operator handles similarity search.
+
+Bundle design:
+  - bundle_id is stored in every chunk row (empty string when unassigned).
+    This allows assign/remove to update in-place without re-embedding.
+  - Bundle-scoped queries filter chunks by document_id list derived from
+    the documents table — keeps BM25 consistent.
+
+Connection modes:
+  - Production: pass a DSN (or rely on DATABASE_URL env var); a persistent
+    psycopg2 connection is created and reused.
+  - Tests: pass a pre-built `conn` object (psycopg2 connection opened against
+    a test database). The store does not close injected connections.
+"""
+
+import json
+import logging
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+import psycopg2
+import psycopg2.extras
+
+from shared.config import settings
+from shared.models.schemas import (
+    BundleDocumentEntry,
+    BundleRecord,
+    BundleRole,
+    ChunkMetadata,
+    ChunkType,
+    DocumentChunk,
+    DocumentEntityIndex,
+    DocumentRecord,
+    DocumentType,
+    EmbeddedChunk,
+    EntityIndexEntry,
+)
+
+logger = logging.getLogger(__name__)
+
+
+# ── Schema DDL ────────────────────────────────────────────────────────────────
+# Keep the DDL here (not only in schema.sql) so the store is self-bootstrapping.
+# All statements use IF NOT EXISTS — safe to run repeatedly.
+
+_SCHEMA_SQL = (Path(__file__).parent / "schema.sql").read_text()
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _vec_str(v: list[float]) -> str:
+    """Format a float list as a pgvector literal: '[1.0,2.0,...]'.
+
+    pgvector accepts this format in a SQL cast: %s::vector
+    """
+    return "[" + ",".join(str(x) for x in v) + "]"
+
+
+def _row_to_chunk(row: dict) -> DocumentChunk:
+    """Deserialize a psycopg2 RealDictRow into a DocumentChunk.
+
+    psycopg2 returns JSONB columns as Python dicts/lists and array columns as
+    Python lists, so no manual JSON parsing is needed here.
+    """
+    # page_bboxes: JSONB → dict[str, tuple[float,...]] | None
+    page_bboxes = None
+    if row.get("page_bboxes"):
+        page_bboxes = {k: tuple(v) for k, v in row["page_bboxes"].items()}
+
+    meta = ChunkMetadata(
+        document_id=row["document_id"],
+        document_name=row["document_name"],
+        chunk_id=row["chunk_id"],
+        page_numbers=list(row["page_numbers"]) if row["page_numbers"] else [],
+        doc_page_numbers=list(row["doc_page_numbers"]) if row["doc_page_numbers"] else None,
+        section_title=row["section_title"],
+        chunk_type=ChunkType(row["chunk_type"]),
+        token_count=int(row["token_count"]),
+        page_bboxes=page_bboxes,
+        has_figure=bool(row["has_figure"]),
+        figure_caption=row["figure_caption"],
+        entity_mentions=row.get("entity_mentions"),
+    )
+    return DocumentChunk(text=row["text"], metadata=meta)
+
+
+# ── PGVectorStore ─────────────────────────────────────────────────────────────
+
+class PGVectorStore:
+    """
+    Repository layer for storing and retrieving document chunks via PostgreSQL + pgvector.
+
+    The calling pattern throughout the project:
+      1. IngestionService calls add_chunks() after embedding.
+      2. IngestionService calls register_document() to record document-level info.
+      3. Retriever calls query() to find relevant chunks.
+      4. API endpoints call list_documents() / delete_document().
+
+    All PostgreSQL interaction is encapsulated here. No other module imports psycopg2.
+    """
+
+    def __init__(
+        self,
+        dsn: str | None = None,
+        conn: "psycopg2.extensions.connection | None" = None,
+    ) -> None:
+        """
+        Initialize the vector store.
+
+        Args:
+            dsn:  PostgreSQL DSN string (e.g. "postgresql://user:pass@host/db").
+                  Defaults to settings.database_url. Ignored when conn is provided.
+            conn: Optional pre-built psycopg2 connection. Pass this in tests to avoid
+                  opening a new connection per test — the caller manages the connection
+                  lifecycle. Schema creation still runs on __init__.
+        """
+        if conn is not None:
+            self._db = conn
+            self._owns_conn = False
+        else:
+            effective_dsn = dsn or settings.database_url
+            self._db = psycopg2.connect(effective_dsn)
+            self._db.autocommit = False
+            self._owns_conn = True
+
+        self._ensure_schema()
+        logger.info("PGVectorStore initialized")
+
+    def _ensure_schema(self) -> None:
+        """Create all tables and indexes idempotently (IF NOT EXISTS)."""
+        with self._db.cursor() as cur:
+            cur.execute(_SCHEMA_SQL)
+        self._db.commit()
+
+    def _cur(self) -> "psycopg2.extras.RealDictCursor":
+        """Return a RealDictCursor so column names are accessible by name."""
+        return self._db.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+
+    def close(self) -> None:
+        """Close the database connection if we own it."""
+        if self._owns_conn:
+            self._db.close()
+
+    # ── Write Operations ───────────────────────────────────────────────────────
+
+    def add_chunks(self, embedded_chunks: list[EmbeddedChunk], bundle_id: str | None = None) -> None:
+        """
+        Store a batch of embedded chunks in PostgreSQL.
+
+        Uses ON CONFLICT DO UPDATE so re-ingesting the same document is safe —
+        existing chunks are overwritten with fresh embeddings rather than duplicated.
+
+        Args:
+            embedded_chunks: Output of the Embedder — chunks paired with their vectors.
+            bundle_id:       The bundle this document belongs to (None for standalone docs).
+        """
+        if not embedded_chunks:
+            return
+
+        with self._cur() as cur:
+            psycopg2.extras.execute_values(
+                cur,
+                """
+                INSERT INTO chunks (
+                    chunk_id, document_id, document_name, text, embedding,
+                    page_numbers, doc_page_numbers, section_title,
+                    chunk_type, token_count, page_bboxes,
+                    has_figure, figure_caption, entity_mentions, bundle_id
+                ) VALUES %s
+                ON CONFLICT (chunk_id) DO UPDATE SET
+                    text            = EXCLUDED.text,
+                    embedding       = EXCLUDED.embedding,
+                    page_numbers    = EXCLUDED.page_numbers,
+                    doc_page_numbers= EXCLUDED.doc_page_numbers,
+                    section_title   = EXCLUDED.section_title,
+                    chunk_type      = EXCLUDED.chunk_type,
+                    token_count     = EXCLUDED.token_count,
+                    page_bboxes     = EXCLUDED.page_bboxes,
+                    has_figure      = EXCLUDED.has_figure,
+                    figure_caption  = EXCLUDED.figure_caption,
+                    entity_mentions = EXCLUDED.entity_mentions,
+                    bundle_id       = EXCLUDED.bundle_id
+                """,
+                [
+                    (
+                        ec.chunk.metadata.chunk_id,
+                        ec.chunk.metadata.document_id,
+                        ec.chunk.metadata.document_name,
+                        ec.chunk.text,
+                        _vec_str(ec.embedding),
+                        ec.chunk.metadata.page_numbers or [],
+                        ec.chunk.metadata.doc_page_numbers,
+                        ec.chunk.metadata.section_title,
+                        ec.chunk.metadata.chunk_type.value,
+                        ec.chunk.metadata.token_count,
+                        psycopg2.extras.Json(ec.chunk.metadata.page_bboxes)
+                        if ec.chunk.metadata.page_bboxes else None,
+                        ec.chunk.metadata.has_figure,
+                        ec.chunk.metadata.figure_caption,
+                        psycopg2.extras.Json(ec.chunk.metadata.entity_mentions)
+                        if ec.chunk.metadata.entity_mentions is not None else None,
+                        bundle_id,
+                    )
+                    for ec in embedded_chunks
+                ],
+                # %s::vector casts the string literal '[1.0,2.0,...]' to pgvector type
+                template="(%s, %s, %s, %s, %s::vector, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            )
+        self._db.commit()
+        logger.debug("Stored %d chunks in PostgreSQL", len(embedded_chunks))
+
+    def register_document(
+        self,
+        document_id: str,
+        filename: str,
+        document_name: str,
+        document_type: str,
+        page_count: int,
+        chunk_count: int,
+        abbreviations: dict[str, str] | None = None,
+        bundle_id: str | None = None,
+        bundle_role: BundleRole | None = None,
+        role: str | None = None,
+        description: str | None = None,
+    ) -> None:
+        """
+        Record document-level metadata in the documents table.
+
+        Called by IngestionService after add_chunks() completes.
+        Uses ON CONFLICT DO UPDATE so re-ingesting is safe.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                INSERT INTO documents (
+                    document_id, filename, document_name, document_type,
+                    page_count, chunk_count, abbreviations,
+                    bundle_id, bundle_role, role, description
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (document_id) DO UPDATE SET
+                    filename      = EXCLUDED.filename,
+                    document_name = EXCLUDED.document_name,
+                    document_type = EXCLUDED.document_type,
+                    page_count    = EXCLUDED.page_count,
+                    chunk_count   = EXCLUDED.chunk_count,
+                    abbreviations = EXCLUDED.abbreviations,
+                    bundle_id     = EXCLUDED.bundle_id,
+                    bundle_role   = EXCLUDED.bundle_role,
+                    role          = EXCLUDED.role,
+                    description   = EXCLUDED.description
+                """,
+                (
+                    document_id, filename, document_name, document_type,
+                    page_count, chunk_count,
+                    psycopg2.extras.Json(abbreviations or {}),
+                    bundle_id, bundle_role, role, description,
+                ),
+            )
+        self._db.commit()
+        logger.info(
+            "Registered document %s (%s, %d pages, %d chunks, %d abbreviations)",
+            document_id, filename, page_count, chunk_count, len(abbreviations or {}),
+        )
+
+    # ── Bundle Write Operations ────────────────────────────────────────────────
+
+    def create_bundle(self, bundle_id: str, title: str) -> BundleRecord:
+        """
+        Create a new empty bundle row.
+
+        Args:
+            bundle_id: UUID for the new bundle (caller generates it).
+            title:     Human-readable name for the bundle.
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        with self._cur() as cur:
+            cur.execute(
+                "INSERT INTO bundles (bundle_id, title, created_at) VALUES (%s, %s, %s)",
+                (bundle_id, title, now),
+            )
+        self._db.commit()
+        logger.info("Created bundle %s (%r)", bundle_id, title)
+        return BundleRecord(
+            bundle_id=bundle_id,
+            title=title,
+            created_at=now,
+            master_document_id=None,
+            documents=[],
+        )
+
+    def delete_bundle(self, bundle_id: str) -> None:
+        """
+        Remove a bundle row. Does NOT touch member documents or their chunks.
+
+        The caller (IngestionService) is responsible for removing documents
+        from the bundle first or deleting them entirely.
+        """
+        with self._cur() as cur:
+            cur.execute("DELETE FROM bundles WHERE bundle_id = %s", (bundle_id,))
+        self._db.commit()
+        logger.info("Deleted bundle %s from bundles table", bundle_id)
+
+    def assign_document_to_bundle(
+        self,
+        document_id: str,
+        bundle_id: str,
+        bundle_role: BundleRole,
+        role: str | None,
+        description: str | None,
+    ) -> None:
+        """
+        Assign a document to a bundle and update all its chunk rows.
+
+        Enforces the one-master-per-bundle rule.
+
+        Raises:
+            KeyError:   document_id not registered.
+            ValueError: bundle_role is "master" and a different master already exists.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT document_id FROM documents WHERE document_id = %s", (document_id,)
+            )
+            if cur.fetchone() is None:
+                raise KeyError(f"Document {document_id!r} not registered")
+
+        if bundle_role == "master":
+            existing_master = self.get_bundle_master_document_id(bundle_id)
+            if existing_master is not None and existing_master != document_id:
+                raise ValueError(
+                    f"Bundle {bundle_id!r} already has a master document: {existing_master!r}. "
+                    "Remove or reassign it before designating a new master."
+                )
+
+        with self._cur() as cur:
+            cur.execute(
+                """
+                UPDATE documents
+                SET bundle_id = %s, bundle_role = %s, role = %s, description = %s
+                WHERE document_id = %s
+                """,
+                (bundle_id, bundle_role, role, description, document_id),
+            )
+            cur.execute(
+                "UPDATE chunks SET bundle_id = %s WHERE document_id = %s",
+                (bundle_id, document_id),
+            )
+        self._db.commit()
+        logger.info(
+            "Assigned document %s to bundle %s (%s)", document_id, bundle_id, bundle_role
+        )
+
+    def remove_document_from_bundle(self, document_id: str) -> None:
+        """
+        Remove a document from its bundle, making it standalone.
+
+        Sets bundle_id to NULL in both documents and chunks.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT document_id FROM documents WHERE document_id = %s", (document_id,)
+            )
+            if cur.fetchone() is None:
+                raise KeyError(f"Document {document_id!r} not registered")
+
+            cur.execute(
+                """
+                UPDATE documents
+                SET bundle_id = NULL, bundle_role = NULL, role = NULL, description = NULL
+                WHERE document_id = %s
+                """,
+                (document_id,),
+            )
+            cur.execute(
+                "UPDATE chunks SET bundle_id = NULL WHERE document_id = %s",
+                (document_id,),
+            )
+        self._db.commit()
+        logger.info("Removed document %s from bundle (now standalone)", document_id)
+
+    # ── Read Operations ────────────────────────────────────────────────────────
+
+    def query(
+        self,
+        query_embedding: list[float],
+        n_results: int = 10,
+        document_id: str | None = None,
+        document_ids: list[str] | None = None,
+    ) -> list[DocumentChunk]:
+        """
+        Find the most semantically similar chunks for a query embedding.
+
+        Uses pgvector's <=> cosine-distance operator (lower = more similar).
+
+        Args:
+            query_embedding: Dense embedding vector for the user's query.
+            n_results:       Maximum number of chunks to return.
+            document_id:     Restrict search to this single document.
+            document_ids:    Restrict search to this set of documents (bundle scope).
+                             Mutually exclusive with document_id.
+
+        Returns:
+            Chunks ordered by cosine similarity (most similar first).
+        """
+        vec = _vec_str(query_embedding)
+        conditions: list[str] = []
+        params: list = []
+
+        if document_id is not None:
+            conditions.append("document_id = %s")
+            params.append(document_id)
+        elif document_ids is not None:
+            if not document_ids:
+                return []
+            conditions.append("document_id = ANY(%s)")
+            params.append(document_ids)
+
+        where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+        # Append vec + limit after the WHERE params
+        params.extend([vec, n_results])
+
+        sql = f"""
+            SELECT chunk_id, document_id, document_name, text,
+                   page_numbers, doc_page_numbers, section_title,
+                   chunk_type, token_count, page_bboxes,
+                   has_figure, figure_caption, entity_mentions
+            FROM chunks
+            {where}
+            ORDER BY embedding <=> %s::vector
+            LIMIT %s
+        """
+        with self._cur() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+
+        return [_row_to_chunk(dict(row)) for row in rows]
+
+    def get_document_chunks(self, document_id: str) -> list[DocumentChunk]:
+        """
+        Retrieve all chunks for a document (no similarity ranking).
+
+        Used to reconstruct a document for evaluation, BM25 rebuilds, or debugging.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT chunk_id, document_id, document_name, text,
+                       page_numbers, doc_page_numbers, section_title,
+                       chunk_type, token_count, page_bboxes,
+                       has_figure, figure_caption, entity_mentions
+                FROM chunks
+                WHERE document_id = %s
+                """,
+                (document_id,),
+            )
+            rows = cur.fetchall()
+        return [_row_to_chunk(dict(row)) for row in rows]
+
+    def get_all_chunks(self) -> list[DocumentChunk]:
+        """
+        Retrieve every chunk in the database (all documents, all chunk types).
+
+        Used by BM25Index.rebuild_from_vector_store() at query-service startup.
+        Embeddings are excluded — only text and metadata are needed for tokenisation.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT chunk_id, document_id, document_name, text,
+                       page_numbers, doc_page_numbers, section_title,
+                       chunk_type, token_count, page_bboxes,
+                       has_figure, figure_caption, entity_mentions
+                FROM chunks
+                """
+            )
+            rows = cur.fetchall()
+        chunks = [_row_to_chunk(dict(row)) for row in rows]
+        logger.debug("get_all_chunks: returned %d chunks", len(chunks))
+        return chunks
+
+    def get_chunks_by_ids(self, chunk_ids: list[str]) -> list[DocumentChunk]:
+        """
+        Retrieve specific chunks by their IDs.
+
+        Used by the retriever to hydrate BM25 results into full DocumentChunk objects.
+        BM25 returns (chunk_id, score) tuples; this method fetches text + metadata.
+        """
+        if not chunk_ids:
+            return []
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT chunk_id, document_id, document_name, text,
+                       page_numbers, doc_page_numbers, section_title,
+                       chunk_type, token_count, page_bboxes,
+                       has_figure, figure_caption, entity_mentions
+                FROM chunks
+                WHERE chunk_id = ANY(%s)
+                """,
+                (chunk_ids,),
+            )
+            rows = cur.fetchall()
+
+        # Return in the same order as chunk_ids (BM25 order matters for RRF)
+        row_map = {row["chunk_id"]: row for row in rows}
+        return [
+            _row_to_chunk(dict(row_map[cid]))
+            for cid in chunk_ids
+            if cid in row_map
+        ]
+
+    def list_documents(self) -> list[DocumentRecord]:
+        """
+        Return a summary record for every indexed document.
+
+        Reads directly from the documents table so the query service always
+        reflects documents written by the Celery ingestion worker after startup
+        (no in-memory cache that could be stale across processes).
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT document_id, filename, document_type, page_count,
+                       chunk_count, bundle_id, bundle_role, role, description
+                FROM documents
+                ORDER BY document_id
+                """
+            )
+            rows = cur.fetchall()
+        return [
+            DocumentRecord(
+                document_id=row["document_id"],
+                filename=row["filename"],
+                document_type=DocumentType(row["document_type"]),
+                page_count=row["page_count"],
+                chunk_count=row["chunk_count"],
+                bundle_id=row["bundle_id"],
+                bundle_role=row["bundle_role"],
+                role=row["role"],
+                description=row["description"],
+            )
+            for row in rows
+        ]
+
+    def list_bundles(self) -> list[BundleRecord]:
+        """
+        Return all bundles, each hydrated with their member documents.
+        """
+        with self._cur() as cur:
+            cur.execute("SELECT bundle_id FROM bundles ORDER BY bundle_id")
+            bundle_ids = [row["bundle_id"] for row in cur.fetchall()]
+        return [self._build_bundle_record(bid) for bid in bundle_ids]
+
+    def get_bundle(self, bundle_id: str) -> BundleRecord | None:
+        """Return a single bundle by ID, or None if not found."""
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT bundle_id FROM bundles WHERE bundle_id = %s", (bundle_id,)
+            )
+            if cur.fetchone() is None:
+                return None
+        return self._build_bundle_record(bundle_id)
+
+    def get_bundle_document_ids(self, bundle_id: str) -> list[str]:
+        """
+        Return all document IDs that belong to a bundle.
+
+        Used by the retriever to translate a bundle_id into a list of document IDs
+        for filtering both the vector search and BM25.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT document_id FROM documents WHERE bundle_id = %s",
+                (bundle_id,),
+            )
+            return [row["document_id"] for row in cur.fetchall()]
+
+    def get_bundle_master_document_id(self, bundle_id: str) -> str | None:
+        """
+        Return the document_id of the master document for a bundle, or None.
+
+        The master document is the authoritative source of abbreviations for
+        the whole bundle. There is exactly one master per bundle.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT document_id FROM documents
+                WHERE bundle_id = %s AND bundle_role = 'master'
+                """,
+                (bundle_id,),
+            )
+            row = cur.fetchone()
+        return row["document_id"] if row else None
+
+    def get_document_bundle_id(self, document_id: str) -> str | None:
+        """
+        Return the bundle_id a document belongs to, or None if standalone.
+
+        Used by the query service to inherit abbreviations from the bundle master.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT bundle_id FROM documents WHERE document_id = %s",
+                (document_id,),
+            )
+            row = cur.fetchone()
+        if row is None:
+            return None
+        return row["bundle_id"]
+
+    def get_document_sections(self, document_id: str) -> list[dict]:
+        """
+        Return the section outline for a document.
+
+        Fetches all chunks, deduplicates by section_title, and computes the PDF
+        page range per section. Used by the agent's get_document_sections tool.
+        """
+        chunks = self.get_document_chunks(document_id)
+        if not chunks:
+            return []
+
+        sections: dict[str, dict] = {}
+        for chunk in chunks:
+            title = chunk.metadata.section_title or "Unnumbered / Preamble"
+            page_nums = chunk.metadata.page_numbers
+            doc_pages = chunk.metadata.doc_page_numbers or []
+
+            if title not in sections:
+                sections[title] = {
+                    "section_title": title,
+                    "start_page": min(page_nums) if page_nums else 0,
+                    "end_page": max(page_nums) if page_nums else 0,
+                    "start_doc_page": doc_pages[0] if doc_pages else None,
+                    "end_doc_page": doc_pages[-1] if doc_pages else None,
+                }
+            else:
+                sec = sections[title]
+                if page_nums:
+                    sec["start_page"] = min(sec["start_page"], min(page_nums))
+                    sec["end_page"] = max(sec["end_page"], max(page_nums))
+                if doc_pages:
+                    if sec["start_doc_page"] is None or doc_pages[0] < sec["start_doc_page"]:
+                        sec["start_doc_page"] = doc_pages[0]
+                    if sec["end_doc_page"] is None or doc_pages[-1] > sec["end_doc_page"]:
+                        sec["end_doc_page"] = doc_pages[-1]
+
+        return sorted(sections.values(), key=lambda s: s["start_page"])
+
+    def get_document_abbreviations(self, document_id: str) -> dict[str, str]:
+        """
+        Return the document-specific abbreviations stored at ingestion time.
+
+        Used by the query pipeline to inject document-scoped abbreviation definitions
+        into prompts alongside the global glossary.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT abbreviations FROM documents WHERE document_id = %s",
+                (document_id,),
+            )
+            row = cur.fetchone()
+        if row is None:
+            return {}
+        return row["abbreviations"] or {}
+
+    def get_documents_abbreviations(self, document_ids: list[str]) -> dict[str, str]:
+        """
+        Merge abbreviations from multiple documents into a single dict.
+
+        Used for bundle-scoped queries. Conflict handling: last definition wins;
+        a warning is logged when the same abbreviation is defined differently.
+        """
+        merged: dict[str, str] = {}
+        for doc_id in document_ids:
+            doc_abbrevs = self.get_document_abbreviations(doc_id)
+            for abbrev, definition in doc_abbrevs.items():
+                if abbrev in merged and merged[abbrev] != definition:
+                    logger.warning(
+                        "Abbreviation conflict for %r in document %s: %r → %r (overriding)",
+                        abbrev, doc_id, merged[abbrev], definition,
+                    )
+                merged[abbrev] = definition
+        return merged
+
+    def get_chunk_count(self, document_id: str) -> int:
+        """Return the number of chunks stored for a specific document."""
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM chunks WHERE document_id = %s",
+                (document_id,),
+            )
+            row = cur.fetchone()
+        return int(row["n"]) if row else 0
+
+    # ── Delete Operations ──────────────────────────────────────────────────────
+
+    def delete_document(self, document_id: str) -> None:
+        """
+        Remove all chunks and the documents row for a document.
+
+        Called by IngestionService.delete_document(), which also removes
+        the document from the BM25 index.
+        """
+        with self._cur() as cur:
+            cur.execute("DELETE FROM chunks WHERE document_id = %s", (document_id,))
+            cur.execute("DELETE FROM documents WHERE document_id = %s", (document_id,))
+        self._db.commit()
+        logger.info("Deleted document %s from vector store", document_id)
+
+    # ── Entity Index ───────────────────────────────────────────────────────────
+
+    def store_entity_index(self, index: DocumentEntityIndex) -> None:
+        """
+        Persist the entity index for a document in the documents table.
+
+        Stored in the documents table (not a separate table) so entity indexes
+        can be built or rebuilt independently — no re-embedding required.
+        Subsequent calls overwrite the previous index for the same document.
+
+        Raises:
+            KeyError: If the document is not registered.
+        """
+        entity_data = {
+            "document_id": index.document_id,
+            "entities": [
+                {
+                    "name": e.name,
+                    "entity_type": e.entity_type,
+                    "mention_count": e.mention_count,
+                    "pages": e.pages,
+                }
+                for e in index.entities
+            ],
+            "extracted_at": index.extracted_at,
+        }
+        with self._cur() as cur:
+            cur.execute(
+                """
+                UPDATE documents SET entity_index = %s WHERE document_id = %s
+                """,
+                (psycopg2.extras.Json(entity_data), index.document_id),
+            )
+            if cur.rowcount == 0:
+                raise KeyError(f"Document {index.document_id!r} not registered")
+        self._db.commit()
+        logger.info(
+            "Stored entity index for document %s (%d entries)",
+            index.document_id, len(index.entities),
+        )
+
+    def get_entity_index(self, document_id: str) -> DocumentEntityIndex | None:
+        """
+        Return the entity index for a document, or None if not yet extracted.
+
+        None means "never run"; a DocumentEntityIndex with an empty entities list
+        means "ran, found nothing".
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT entity_index FROM documents WHERE document_id = %s",
+                (document_id,),
+            )
+            row = cur.fetchone()
+
+        if row is None or row["entity_index"] is None:
+            return None
+
+        data = row["entity_index"]
+        return DocumentEntityIndex(
+            document_id=data["document_id"],
+            entities=[
+                EntityIndexEntry(
+                    name=e["name"],
+                    entity_type=e["entity_type"],
+                    mention_count=e["mention_count"],
+                    pages=e["pages"],
+                )
+                for e in data["entities"]
+            ],
+            extracted_at=data["extracted_at"],
+        )
+
+    def list_entities(
+        self,
+        document_id: str | None = None,
+        bundle_id: str | None = None,
+        entity_type: str | None = None,
+    ) -> list[EntityIndexEntry]:
+        """
+        List entities across one document, one bundle, or all documents.
+
+        Reads entity indexes from the documents table, merges across documents,
+        and optionally filters by entity_type. Results are deduplicated by
+        (entity_type, name) with mention counts and pages unioned across documents.
+
+        Scoping (mutually exclusive, evaluated in order):
+          - document_id: restrict to this document
+          - bundle_id:   restrict to all documents in this bundle
+          - (neither):   all registered documents
+        """
+        if document_id is not None:
+            doc_ids = [document_id]
+        elif bundle_id is not None:
+            doc_ids = self.get_bundle_document_ids(bundle_id)
+        else:
+            with self._cur() as cur:
+                cur.execute("SELECT document_id FROM documents")
+                doc_ids = [row["document_id"] for row in cur.fetchall()]
+
+        # (entity_type, name) → [mention_count, set[page_str]]
+        groups: dict[tuple[str, str], list] = defaultdict(lambda: [0, set()])
+
+        for did in doc_ids:
+            index = self.get_entity_index(did)
+            if index is None:
+                continue
+            for entry in index.entities:
+                if entity_type is not None and entry.entity_type != entity_type:
+                    continue
+                key = (entry.entity_type, entry.name)
+                groups[key][0] += entry.mention_count
+                groups[key][1].update(entry.pages)
+
+        entries = [
+            EntityIndexEntry(
+                name=name,
+                entity_type=etype,
+                mention_count=count,
+                pages=sorted(page_set),
+            )
+            for (etype, name), (count, page_set) in groups.items()
+        ]
+        entries.sort(key=lambda e: (e.entity_type, -e.mention_count))
+        return entries
+
+    # ── Internal Helpers ───────────────────────────────────────────────────────
+
+    def _build_bundle_record(self, bundle_id: str) -> BundleRecord:
+        """
+        Build a BundleRecord by joining bundles + documents tables.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT title, created_at FROM bundles WHERE bundle_id = %s",
+                (bundle_id,),
+            )
+            bundle_row = cur.fetchone()
+            if bundle_row is None:
+                raise KeyError(f"Bundle {bundle_id!r} not found")
+
+            cur.execute(
+                """
+                SELECT document_id, filename, bundle_role, role, description
+                FROM documents
+                WHERE bundle_id = %s
+                """,
+                (bundle_id,),
+            )
+            doc_rows = cur.fetchall()
+
+        docs: list[BundleDocumentEntry] = []
+        master_doc_id: str | None = None
+
+        for row in doc_rows:
+            if row["bundle_role"] == "master":
+                master_doc_id = row["document_id"]
+            docs.append(BundleDocumentEntry(
+                document_id=row["document_id"],
+                filename=row["filename"],
+                bundle_role=row["bundle_role"],
+                role=row["role"],
+                description=row["description"],
+            ))
+
+        return BundleRecord(
+            bundle_id=bundle_id,
+            title=bundle_row["title"],
+            created_at=bundle_row["created_at"],
+            master_document_id=master_doc_id,
+            documents=docs,
+        )
+
+
+# Backwards-compatibility alias — callers that import ChromaVectorStore continue
+# to work without changes. New code should use PGVectorStore directly.
+ChromaVectorStore = PGVectorStore

@@ -1,0 +1,38 @@
+# ── Stage 1: dependency builder ───────────────────────────────────────────────
+# Installs all Python packages into an isolated .venv. This layer is cached by
+# Docker and skipped on rebuilds unless pyproject.toml or uv.lock changes.
+FROM --platform=linux/amd64 python:3.11-slim AS builder
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+WORKDIR /app
+
+COPY pyproject.toml uv.lock ./
+
+RUN uv sync --frozen --no-dev
+
+
+# ── Stage 2: runtime ──────────────────────────────────────────────────────────
+FROM --platform=linux/amd64 python:3.11-slim AS runtime
+
+# libgomp1: OpenMP — used by numpy/scipy and other numeric packages
+# libgl1 is NOT included — the query service never parses PDFs (no PyMuPDF calls)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=builder /app/.venv /app/.venv
+
+# Shared library code and query service source.
+# query/frontend/ is excluded via .dockerignore — not served by this container.
+COPY shared/ ./shared/
+COPY query/ ./query/
+
+ENV PATH="/app/.venv/bin:$PATH"
+ENV VIRTUAL_ENV="/app/.venv"
+
+EXPOSE 8000
+
+CMD ["uvicorn", "query.main:app", "--host", "0.0.0.0", "--port", "8000"]

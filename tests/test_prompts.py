@@ -10,8 +10,8 @@ Covers:
 
 import pytest
 
-from packages.shared.models.schemas import ChunkType, SourceChunk
-from services.query.prompts import (
+from shared.models.schemas import ChunkType, SourceChunk
+from query.prompts import (
     _format_page_info,
     build_system_prompt,
     build_user_message,

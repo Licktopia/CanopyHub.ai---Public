@@ -17,8 +17,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from packages.shared.models.schemas import ChunkMetadata, ChunkType, SourceChunk
-from services.query.reranker import BaseReranker, LocalReranker, VoyageReranker, get_reranker
+from shared.models.schemas import ChunkMetadata, ChunkType, SourceChunk
+from query.reranker import BaseReranker, LocalReranker, VoyageReranker, get_reranker
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -131,7 +131,7 @@ class TestRerankerIntegrationWithRetriever:
 
     def _make_retriever_with_mock_reranker(self, mock_reranker: MagicMock):
         """Build a HybridRetriever with all stores mocked, plus the mock reranker."""
-        from services.query.retriever import HybridRetriever
+        from query.retriever import HybridRetriever
 
         # Stub SourceChunks that the mock stores will return
         rrf_chunks = [
@@ -148,7 +148,7 @@ class TestRerankerIntegrationWithRetriever:
         vector_store = MagicMock()
         vector_store.get_bundle_document_ids.return_value = []
         # vector search returns DocumentChunk-like objects with metadata
-        from packages.shared.models.schemas import ChunkMetadata, DocumentChunk
+        from shared.models.schemas import ChunkMetadata, DocumentChunk
         dc_chunks = []
         for i, sc in enumerate(rrf_chunks):
             dc = MagicMock()
@@ -213,7 +213,7 @@ class TestRerankerIntegrationWithRetriever:
         is called with top_k=top_k_rerank. When n_results < top_k_rerank, the
         reranker respects n_results so the caller gets exactly what they asked for.
         """
-        from packages.shared.config import settings
+        from shared.config import settings
 
         mock_reranker = MagicMock(spec=BaseReranker)
         mock_reranker.rerank.return_value = []
@@ -228,8 +228,8 @@ class TestRerankerIntegrationWithRetriever:
 
     def test_no_reranker_skips_reranking(self):
         """When reranker=None, HybridRetriever uses RRF-only path (no rerank call)."""
-        from services.query.retriever import HybridRetriever
-        from packages.shared.models.schemas import ChunkMetadata, DocumentChunk
+        from query.retriever import HybridRetriever
+        from shared.models.schemas import ChunkMetadata, DocumentChunk
 
         # Minimal mocks for the no-reranker path
         embedder = MagicMock()
@@ -302,7 +302,7 @@ class TestVoyageRerankerUnit:
 
     def test_init_raises_if_no_api_key(self):
         """VoyageReranker.__init__ must raise RuntimeError when VOYAGE_API_KEY is unset."""
-        with patch("services.query.reranker.settings") as mock_settings:
+        with patch("query.reranker.settings") as mock_settings:
             mock_settings.voyage_api_key = ""
             import sys
             import types
@@ -323,7 +323,7 @@ class TestVoyageRerankerUnit:
         fake_voyageai.Client = MagicMock(return_value=mock_client)
 
         with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
-            with patch("services.query.reranker.settings") as mock_settings:
+            with patch("query.reranker.settings") as mock_settings:
                 mock_settings.voyage_api_key = "test-key"
                 mock_settings.voyage_rerank_model = "rerank-2.5"
                 reranker = VoyageReranker()
@@ -348,7 +348,7 @@ class TestVoyageRerankerUnit:
         fake_voyageai.Client = MagicMock(return_value=mock_client)
 
         with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
-            with patch("services.query.reranker.settings") as mock_settings:
+            with patch("query.reranker.settings") as mock_settings:
                 mock_settings.voyage_api_key = "test-key"
                 mock_settings.voyage_rerank_model = "rerank-2.5"
                 reranker = VoyageReranker()
@@ -373,7 +373,7 @@ class TestVoyageRerankerUnit:
         mock_client.rerank.return_value.results = mock_client.rerank.return_value.results[:2]
 
         with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
-            with patch("services.query.reranker.settings") as mock_settings:
+            with patch("query.reranker.settings") as mock_settings:
                 mock_settings.voyage_api_key = "test-key"
                 mock_settings.voyage_rerank_model = "rerank-2.5"
                 reranker = VoyageReranker()
@@ -394,7 +394,7 @@ class TestVoyageRerankerUnit:
         fake_voyageai.Client = MagicMock(return_value=mock_client)
 
         with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
-            with patch("services.query.reranker.settings") as mock_settings:
+            with patch("query.reranker.settings") as mock_settings:
                 mock_settings.voyage_api_key = "test-key"
                 mock_settings.voyage_rerank_model = "rerank-2.5"
                 reranker = VoyageReranker()
@@ -410,7 +410,7 @@ class TestVoyageRerankerUnit:
 class TestGetReranker:
     def test_returns_local_reranker_for_local_provider(self):
         """get_reranker() with RERANKER_PROVIDER=local must return a LocalReranker."""
-        with patch("services.query.reranker.settings") as mock_settings:
+        with patch("query.reranker.settings") as mock_settings:
             mock_settings.reranker_provider = "local"
             mock_settings.local_rerank_model = "BAAI/bge-reranker-v2-m3"
             # Patch LocalReranker.__init__ to avoid loading the real model
@@ -420,7 +420,7 @@ class TestGetReranker:
 
     def test_raises_value_error_for_unknown_provider(self):
         """get_reranker() must raise ValueError for an unrecognised provider string."""
-        with patch("services.query.reranker.settings") as mock_settings:
+        with patch("query.reranker.settings") as mock_settings:
             mock_settings.reranker_provider = "unknown_provider_xyz"
             with pytest.raises(ValueError, match="Unknown reranker provider"):
                 get_reranker()
@@ -432,7 +432,7 @@ class TestGetReranker:
         fake_voyageai.Client = MagicMock()
 
         with patch.dict(sys.modules, {"voyageai": fake_voyageai}):
-            with patch("services.query.reranker.settings") as mock_settings:
+            with patch("query.reranker.settings") as mock_settings:
                 mock_settings.reranker_provider = "voyage"
                 mock_settings.voyage_api_key = "test-key"
                 mock_settings.voyage_rerank_model = "rerank-2.5"
@@ -441,7 +441,7 @@ class TestGetReranker:
 
     def test_provider_comparison_is_case_insensitive(self):
         """Provider string must be lowercased before comparison."""
-        with patch("services.query.reranker.settings") as mock_settings:
+        with patch("query.reranker.settings") as mock_settings:
             mock_settings.reranker_provider = "LOCAL"  # uppercase
             mock_settings.local_rerank_model = "BAAI/bge-reranker-v2-m3"
             with patch.object(LocalReranker, "__init__", return_value=None):

@@ -41,5 +41,7 @@ uv.lock
 *.log
 
 # Frontend
-frontend/node_modules/
-frontend/dist/
+query/frontend/node_modules/
+query/frontend/dist/
+ingestion/frontend/node_modules/
+ingestion/frontend/.vite/

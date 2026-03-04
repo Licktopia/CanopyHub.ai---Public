@@ -1,32 +1,30 @@
 """
-Tests for the Document Bundle feature.
+Tests for the Document Bundle feature (pgvector backend).
 
 Coverage:
   - Bundle CRUD (create, list, get, delete)
-  - assign_document_to_bundle: registry update, ChromaDB metadata update, one-master rule
+  - assign_document_to_bundle: DB update, chunk metadata update, one-master rule
   - remove_document_from_bundle: clears all bundle fields
   - delete_bundle: standalone mode (keep docs) vs delete-all mode
   - get_bundle_document_ids, get_bundle_master_document_id, get_document_bundle_id
-  - Abbreviation resolution in QueryService: bundle master, single doc in bundle, fallback
+  - Abbreviation resolution: bundle master, single doc, fallback
   - Retriever bundle filtering
 
-All tests use EphemeralClient (in-memory ChromaDB) and temporary directories so
-no GPU or filesystem side-effects occur. Embedding vectors are hand-crafted floats.
+Tests require a running PostgreSQL + pgvector instance.
+Set DATABASE_TEST_URL before running (see test_vector_store.py for setup instructions).
 
 Run: uv run pytest tests/test_bundle_service.py -v
 """
 
 import math
+import os
 import uuid
-from unittest.mock import MagicMock
 
-import chromadb
+import psycopg2
 import pytest
 
-from packages.shared.db.vector_store import ChromaVectorStore
-from packages.shared.models.schemas import (
-    BundleDocumentEntry,
-    BundleRecord,
+from shared.db.vector_store import PGVectorStore
+from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
@@ -34,23 +32,43 @@ from packages.shared.models.schemas import (
     EmbeddedChunk,
 )
 
+# ── Test database connection ───────────────────────────────────────────────────
 
-# ── Fixtures ───────────────────────────────────────────────────────────────────
+_TEST_DB_URL = os.environ.get("DATABASE_TEST_URL", "")
+
+
+@pytest.fixture(scope="session")
+def db_url() -> str:
+    if not _TEST_DB_URL:
+        pytest.skip(
+            "DATABASE_TEST_URL not set — skipping pgvector tests. "
+            "Set it to a PostgreSQL + pgvector DSN to enable."
+        )
+    return _TEST_DB_URL
+
+
+@pytest.fixture
+def store(db_url: str) -> PGVectorStore:
+    """Fresh PGVectorStore per test; tables truncated after each test."""
+    s = PGVectorStore(dsn=db_url)
+    yield s
+    with s._db.cursor() as cur:
+        cur.execute("TRUNCATE TABLE chunks, documents, bundles CASCADE")
+    s._db.commit()
+    s.close()
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
 
 EMBED_DIM = 4
 
 
 def _unit_vec(*components: float) -> list[float]:
-    """Return an L2-normalized vector from the given components."""
     mag = math.sqrt(sum(c * c for c in components))
     return [c / mag for c in components]
 
 
-def _make_chunk(
-    document_id: str = "doc1",
-    text: str = "Some legal text",
-    chunk_index: int = 0,
-) -> DocumentChunk:
+def _make_chunk(document_id: str = "doc1", text: str = "Some legal text", chunk_index: int = 0) -> DocumentChunk:
     return DocumentChunk(
         text=text,
         metadata=ChunkMetadata(
@@ -72,30 +90,19 @@ def _make_embedded(
     chunk_index: int = 0,
     vec: list[float] | None = None,
 ) -> EmbeddedChunk:
-    chunk = _make_chunk(document_id, text, chunk_index)
-    embedding = vec or _unit_vec(1.0, 0.0, 0.0, 0.0)
-    return EmbeddedChunk(chunk=chunk, embedding=embedding)
-
-
-@pytest.fixture()
-def store(tmp_path) -> ChromaVectorStore:
-    """Fresh in-memory vector store for each test."""
-    client = chromadb.EphemeralClient()
-    collection_name = f"test_{uuid.uuid4().hex[:8]}"
-    return ChromaVectorStore(
-        persist_dir=str(tmp_path),
-        client=client,
-        collection_name=collection_name,
+    return EmbeddedChunk(
+        chunk=_make_chunk(document_id, text, chunk_index),
+        embedding=vec or _unit_vec(1.0, 0.0, 0.0, 0.0),
     )
 
 
 def _register(
-    store: ChromaVectorStore,
+    store: PGVectorStore,
     document_id: str,
     filename: str = "test.pdf",
     abbreviations: dict | None = None,
 ) -> None:
-    """Helper: register a document with minimal metadata."""
+    """Register a document with minimal metadata (satisfies FK for add_chunks)."""
     store.register_document(
         document_id=document_id,
         filename=filename,
@@ -105,6 +112,14 @@ def _register(
         chunk_count=1,
         abbreviations=abbreviations or {},
     )
+
+
+def _get_chunk_bundle_id(store: PGVectorStore, document_id: str) -> str | None:
+    """Direct DB query to read the bundle_id stored on a chunk row."""
+    with store._db.cursor() as cur:
+        cur.execute("SELECT bundle_id FROM chunks WHERE document_id = %s LIMIT 1", (document_id,))
+        row = cur.fetchone()
+    return row[0] if row else None
 
 
 # ── Bundle CRUD ────────────────────────────────────────────────────────────────
@@ -131,13 +146,11 @@ class TestBundleCRUD:
 
         bundles = store.list_bundles()
         assert len(bundles) == 2
-        titles = {b.title for b in bundles}
-        assert titles == {"Bundle A", "Bundle B"}
+        assert {b.title for b in bundles} == {"Bundle A", "Bundle B"}
 
     def test_get_bundle_returns_record(self, store):
         bid = str(uuid.uuid4())
         store.create_bundle(bid, "Test Bundle")
-
         record = store.get_bundle(bid)
         assert record is not None
         assert record.bundle_id == bid
@@ -145,7 +158,7 @@ class TestBundleCRUD:
     def test_get_bundle_returns_none_for_missing(self, store):
         assert store.get_bundle("nonexistent") is None
 
-    def test_delete_bundle_removes_from_registry(self, store):
+    def test_delete_bundle_removes_from_table(self, store):
         bid = str(uuid.uuid4())
         store.create_bundle(bid, "To Delete")
         store.delete_bundle(bid)
@@ -157,50 +170,31 @@ class TestBundleCRUD:
 # ── assign_document_to_bundle ──────────────────────────────────────────────────
 
 class TestAssignDocument:
-    def test_assign_updates_registry(self, store):
+    def test_assign_updates_documents_table(self, store):
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
         store.create_bundle(bid, "My Bundle")
         _register(store, doc_id)
 
-        store.assign_document_to_bundle(
-            document_id=doc_id,
-            bundle_id=bid,
-            bundle_role="master",
-            role="Main SIP",
-            description=None,
-        )
+        store.assign_document_to_bundle(doc_id, bid, "master", "Main SIP", None)
 
-        docs = store.list_documents()
-        doc = next(d for d in docs if d.document_id == doc_id)
+        doc = next(d for d in store.list_documents() if d.document_id == doc_id)
         assert doc.bundle_id == bid
         assert doc.bundle_role == "master"
         assert doc.role == "Main SIP"
         assert doc.description is None
 
-    def test_assign_updates_chromadb_metadata(self, store):
+    def test_assign_updates_chunk_bundle_id(self, store):
+        """bundle_id on chunk rows must be updated when a document is assigned."""
         bid = str(uuid.uuid4())
         doc_id = "doc_assign_test"
         store.create_bundle(bid, "My Bundle")
         _register(store, doc_id)
-        embedded = _make_embedded(doc_id, "Legal text about BART")
-        store.add_chunks([embedded])
+        store.add_chunks([_make_embedded(doc_id, "Legal text about BART")])
 
-        store.assign_document_to_bundle(
-            document_id=doc_id,
-            bundle_id=bid,
-            bundle_role="appendix",
-            role="Appendix A",
-            description=None,
-        )
+        store.assign_document_to_bundle(doc_id, bid, "appendix", "Appendix A", None)
 
-        # Verify the chunk metadata was updated in ChromaDB
-        results = store._collection.get(
-            where={"document_id": doc_id},
-            include=["metadatas"],
-        )
-        assert len(results["ids"]) == 1
-        assert results["metadatas"][0]["bundle_id"] == bid
+        assert _get_chunk_bundle_id(store, doc_id) == bid
 
     def test_assign_enforces_one_master(self, store):
         bid = str(uuid.uuid4())
@@ -223,7 +217,6 @@ class TestAssignDocument:
         _register(store, doc_id)
 
         store.assign_document_to_bundle(doc_id, bid, "master", None, None)
-        # Should not raise — reassigning same doc as master is fine
         store.assign_document_to_bundle(doc_id, bid, "master", "Updated label", None)
 
         doc = next(d for d in store.list_documents() if d.document_id == doc_id)
@@ -243,11 +236,8 @@ class TestAssignDocument:
         _register(store, doc_id)
 
         store.assign_document_to_bundle(
-            document_id=doc_id,
-            bundle_id=bid,
-            bundle_role="supporting",
-            role="EPA Proposal",
-            description="EPA's 2023 proposal to partially approve the Hawaii SIP.",
+            doc_id, bid, "supporting", "EPA Proposal",
+            "EPA's 2023 proposal to partially approve the Hawaii SIP.",
         )
 
         doc = next(d for d in store.list_documents() if d.document_id == doc_id)
@@ -259,7 +249,7 @@ class TestAssignDocument:
 # ── remove_document_from_bundle ────────────────────────────────────────────────
 
 class TestRemoveDocument:
-    def test_remove_clears_registry_fields(self, store):
+    def test_remove_clears_documents_fields(self, store):
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
         store.create_bundle(bid, "Bundle")
@@ -273,22 +263,19 @@ class TestRemoveDocument:
         assert doc.bundle_role is None
         assert doc.role is None
 
-    def test_remove_clears_chromadb_bundle_id(self, store):
+    def test_remove_clears_chunk_bundle_id(self, store):
+        """After removal, chunk bundle_id must be NULL (not the bundle value)."""
         bid = str(uuid.uuid4())
         doc_id = "doc_remove_test"
         store.create_bundle(bid, "Bundle")
         _register(store, doc_id)
-        embedded = _make_embedded(doc_id, "Some text")
-        store.add_chunks([embedded])
+        store.add_chunks([_make_embedded(doc_id, "Some text")])
 
         store.assign_document_to_bundle(doc_id, bid, "appendix", None, None)
-        store.remove_document_from_bundle(doc_id)
+        assert _get_chunk_bundle_id(store, doc_id) == bid
 
-        results = store._collection.get(
-            where={"document_id": doc_id},
-            include=["metadatas"],
-        )
-        assert results["metadatas"][0]["bundle_id"] == ""
+        store.remove_document_from_bundle(doc_id)
+        assert _get_chunk_bundle_id(store, doc_id) is None
 
     def test_remove_unregistered_raises(self, store):
         with pytest.raises(KeyError):
@@ -300,10 +287,10 @@ class TestRemoveDocument:
 class TestLookupHelpers:
     def test_get_bundle_document_ids(self, store):
         bid = str(uuid.uuid4())
+        bid2 = str(uuid.uuid4())
         doc1 = str(uuid.uuid4())
         doc2 = str(uuid.uuid4())
-        doc3 = str(uuid.uuid4())  # different bundle
-        bid2 = str(uuid.uuid4())
+        doc3 = str(uuid.uuid4())
 
         store.create_bundle(bid, "Bundle 1")
         store.create_bundle(bid2, "Bundle 2")
@@ -315,8 +302,7 @@ class TestLookupHelpers:
         store.assign_document_to_bundle(doc2, bid, "appendix", None, None)
         store.assign_document_to_bundle(doc3, bid2, "master", None, None)
 
-        ids = store.get_bundle_document_ids(bid)
-        assert set(ids) == {doc1, doc2}
+        assert set(store.get_bundle_document_ids(bid)) == {doc1, doc2}
 
     def test_get_bundle_document_ids_empty_bundle(self, store):
         bid = str(uuid.uuid4())
@@ -357,7 +343,6 @@ class TestLookupHelpers:
     def test_get_document_bundle_id_standalone(self, store):
         doc_id = str(uuid.uuid4())
         _register(store, doc_id)
-
         assert store.get_document_bundle_id(doc_id) is None
 
 
@@ -378,7 +363,6 @@ class TestBundleHydration:
         bundles = store.list_bundles()
         assert len(bundles) == 1
         bundle = bundles[0]
-
         assert bundle.master_document_id == master_id
         assert len(bundle.documents) == 2
 
@@ -391,8 +375,7 @@ class TestBundleHydration:
         doc_id = str(uuid.uuid4())
         store.create_bundle(bid, "Test Bundle")
         _register(store, doc_id)
-        store.assign_document_to_bundle(doc_id, bid, "supporting", "EPA Proposal",
-                                        "EPA's 2023 proposal.")
+        store.assign_document_to_bundle(doc_id, bid, "supporting", "EPA Proposal", "EPA's 2023 proposal.")
 
         bundle = store.get_bundle(bid)
         assert bundle is not None
@@ -413,20 +396,16 @@ class TestDeleteBundle:
         _register(store, doc_id)
         store.assign_document_to_bundle(doc_id, bid, "master", None, None)
 
-        # Simulate delete_bundle with keep-docs behavior (remove_document_from_bundle first)
         store.remove_document_from_bundle(doc_id)
         store.delete_bundle(bid)
 
-        # Document still exists but is standalone
         docs = store.list_documents()
         assert any(d.document_id == doc_id for d in docs)
         doc = next(d for d in docs if d.document_id == doc_id)
         assert doc.bundle_id is None
-
-        # Bundle is gone
         assert store.get_bundle(bid) is None
 
-    def test_delete_bundle_removes_bundle_entry(self, store):
+    def test_delete_bundle_removes_entry(self, store):
         bid = str(uuid.uuid4())
         store.create_bundle(bid, "Temp Bundle")
         store.delete_bundle(bid)
@@ -438,10 +417,8 @@ class TestDeleteBundle:
 # ── Abbreviation resolution ────────────────────────────────────────────────────
 
 class TestAbbreviationResolution:
-    """Test that abbreviations are fetched from the correct document."""
-
     def test_bundle_uses_master_abbreviations(self, store):
-        """When querying a bundle, abbreviations come from the master doc only."""
+        """Abbreviations come from the master doc, not from appendices."""
         bid = str(uuid.uuid4())
         master_id = str(uuid.uuid4())
         appendix_id = str(uuid.uuid4())
@@ -454,82 +431,63 @@ class TestAbbreviationResolution:
 
         master_doc_id = store.get_bundle_master_document_id(bid)
         abbrevs = store.get_document_abbreviations(master_doc_id)
-
-        # Only master's abbreviations, not appendix's
         assert "BART" in abbrevs
         assert "RPG" not in abbrevs
 
     def test_standalone_doc_uses_own_abbreviations(self, store):
         doc_id = str(uuid.uuid4())
         _register(store, doc_id, abbreviations={"FLM": "Federal Land Manager"})
+        assert store.get_document_abbreviations(doc_id) == {"FLM": "Federal Land Manager"}
 
-        abbrevs = store.get_document_abbreviations(doc_id)
-        assert abbrevs == {"FLM": "Federal Land Manager"}
-
-    def test_no_master_returns_empty(self, store):
+    def test_no_master_returns_none(self, store):
         bid = str(uuid.uuid4())
         store.create_bundle(bid, "Bundle without master")
-
-        master_id = store.get_bundle_master_document_id(bid)
-        assert master_id is None
+        assert store.get_bundle_master_document_id(bid) is None
 
 
 # ── query() with document_ids filter ──────────────────────────────────────────
 
 class TestQueryWithDocumentIds:
     def test_query_with_document_ids_filters_results(self, store):
-        doc_a = "doc_a"
-        doc_b = "doc_b"
-        doc_c = "doc_c"
-
-        _register(store, doc_a)
-        _register(store, doc_b)
-        _register(store, doc_c)
+        doc_a, doc_b, doc_c = "doc_a", "doc_b", "doc_c"
+        for d in (doc_a, doc_b, doc_c):
+            _register(store, d)
 
         store.add_chunks([_make_embedded(doc_a, "BART analysis text", 0, _unit_vec(1, 0, 0, 0))])
         store.add_chunks([_make_embedded(doc_b, "Four-Factor analysis", 0, _unit_vec(0.9, 0.1, 0, 0))])
         store.add_chunks([_make_embedded(doc_c, "Unrelated document", 0, _unit_vec(0, 1, 0, 0))])
 
-        query_vec = _unit_vec(1, 0, 0, 0)
-        results = store.query(query_vec, n_results=5, document_ids=[doc_a, doc_b])
-
-        returned_doc_ids = {c.metadata.document_id for c in results}
-        assert returned_doc_ids.issubset({doc_a, doc_b})
-        assert doc_c not in returned_doc_ids
+        results = store.query(_unit_vec(1, 0, 0, 0), n_results=5, document_ids=[doc_a, doc_b])
+        returned = {c.metadata.document_id for c in results}
+        assert returned.issubset({doc_a, doc_b})
+        assert doc_c not in returned
 
     def test_query_with_empty_document_ids_returns_empty(self, store):
         doc_id = "doc_x"
         _register(store, doc_id)
         store.add_chunks([_make_embedded(doc_id)])
 
-        results = store.query(_unit_vec(1, 0, 0, 0), n_results=5, document_ids=[])
-        assert results == []
+        assert store.query(_unit_vec(1, 0, 0, 0), n_results=5, document_ids=[]) == []
 
 
-# ── Ingestion with bundle_id ───────────────────────────────────────────────────
+# ── add_chunks bundle_id handling ─────────────────────────────────────────────
 
-class TestAddChunksWithBundleId:
-    def test_add_chunks_stores_bundle_id_in_metadata(self, store):
+class TestAddChunksBundleId:
+    def test_add_chunks_stores_bundle_id(self, store):
+        """bundle_id passed to add_chunks should be stored on the chunk row."""
         bid = "bundle-xyz"
         doc_id = "doc_bundle"
-        embedded = _make_embedded(doc_id, "Legal text")
+        # Must create the bundle and register the doc first (FK constraints)
+        store.create_bundle(bid, "Test Bundle")
+        _register(store, doc_id, "doc_bundle.pdf")
+        store.add_chunks([_make_embedded(doc_id, "Legal text")], bundle_id=bid)
 
-        store.add_chunks([embedded], bundle_id=bid)
+        assert _get_chunk_bundle_id(store, doc_id) == bid
 
-        results = store._collection.get(
-            where={"document_id": doc_id},
-            include=["metadatas"],
-        )
-        assert results["metadatas"][0]["bundle_id"] == bid
-
-    def test_add_chunks_without_bundle_id_defaults_empty(self, store):
+    def test_add_chunks_without_bundle_id_stores_null(self, store):
+        """When bundle_id is omitted, chunk.bundle_id should be NULL."""
         doc_id = "doc_no_bundle"
-        embedded = _make_embedded(doc_id, "Text")
+        _register(store, doc_id)
+        store.add_chunks([_make_embedded(doc_id, "Text")])  # no bundle_id
 
-        store.add_chunks([embedded])  # no bundle_id
-
-        results = store._collection.get(
-            where={"document_id": doc_id},
-            include=["metadatas"],
-        )
-        assert results["metadatas"][0]["bundle_id"] == ""
+        assert _get_chunk_bundle_id(store, doc_id) is None

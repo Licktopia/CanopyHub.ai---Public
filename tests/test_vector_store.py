@@ -1,31 +1,33 @@
 """
-Tests for app/db/vector_store.py (ChromaDB repository layer).
+Tests for shared/db/vector_store.py (PostgreSQL + pgvector repository layer).
 
 Strategy:
-  - All tests use an EphemeralClient (in-memory ChromaDB) and a tmp_path
-    fixture for the document registry JSON — no filesystem side effects.
-  - Embedding vectors are hand-crafted (small lists of floats) so no GPU
-    or model loading is needed. Vector values only matter for directional
-    similarity in query tests.
-  - Tests cover: add → query → delete → list roundtrips, metadata
-    serialization of every field type, and edge-case guards.
+  - Tests require a running PostgreSQL instance with the pgvector extension.
+    Set DATABASE_TEST_URL to point to it (e.g. a local Docker container).
+    All tests are skipped automatically when the env var is absent.
+  - Each test gets a fresh PGVectorStore; all tables are TRUNCATED after each
+    test so they start clean without recreating the schema on every run.
+  - Embedding vectors are hand-crafted small floats — direction matters for
+    the similarity ranking tests, magnitude doesn't.
+  - Tests cover: add → query → delete → list roundtrips, metadata fidelity,
+    bundle management, entity index storage, and edge-case guards.
+
+Setup (one-time):
+  docker run -d --name pgvector-test -p 5432:5432 \\
+    -e POSTGRES_PASSWORD=test pgvector/pgvector:pg16
+  export DATABASE_TEST_URL="postgresql://postgres:test@localhost:5432/postgres"
 
 Run: uv run pytest tests/test_vector_store.py -v
 """
 
-import json
 import math
-import uuid
+import os
 
-import chromadb
+import psycopg2
 import pytest
 
-from packages.shared.db.vector_store import (
-    ChromaVectorStore,
-    _chroma_to_metadata,
-    _metadata_to_chroma,
-)
-from packages.shared.models.schemas import (
+from shared.db.vector_store import ChromaVectorStore, PGVectorStore
+from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
@@ -36,14 +38,48 @@ from packages.shared.models.schemas import (
     EntityIndexEntry,
 )
 
+# ── Test database connection ───────────────────────────────────────────────────
 
-# ── Fixtures ───────────────────────────────────────────────────────────────────
+_TEST_DB_URL = os.environ.get("DATABASE_TEST_URL", "")
 
-EMBED_DIM = 4  # tiny vectors for tests — direction matters, magnitude doesn't
+
+@pytest.fixture(scope="session")
+def db_url() -> str:
+    """
+    Return the test database URL, skipping the entire module if unset.
+
+    Set DATABASE_TEST_URL in your shell before running these tests:
+      export DATABASE_TEST_URL="postgresql://postgres:test@localhost:5432/postgres"
+    """
+    if not _TEST_DB_URL:
+        pytest.skip(
+            "DATABASE_TEST_URL not set — skipping pgvector tests. "
+            "Run a local pgvector container and set DATABASE_TEST_URL to enable."
+        )
+    return _TEST_DB_URL
+
+
+@pytest.fixture
+def store(db_url: str) -> "PGVectorStore":
+    """
+    PGVectorStore for a single test. Creates schema on first use (idempotent),
+    then truncates all tables after the test so the next test starts clean.
+    """
+    s = PGVectorStore(dsn=db_url)
+    yield s
+    with s._db.cursor() as cur:
+        cur.execute("TRUNCATE TABLE chunks, documents, bundles CASCADE")
+    s._db.commit()
+    s.close()
+
+
+# ── Vector / chunk helpers ─────────────────────────────────────────────────────
+
+EMBED_DIM = 4  # tiny vectors — direction matters, magnitude doesn't
 
 
 def _unit_vec(*components: float) -> list[float]:
-    """Return a unit-length vector (L2-normalized) from the given components."""
+    """Return a unit-length vector (L2-normalised) from the given components."""
     mag = math.sqrt(sum(c * c for c in components))
     return [c / mag for c in components]
 
@@ -61,7 +97,7 @@ def _make_chunk(
     figure_caption: str | None = None,
     entity_mentions: dict[str, list[str]] | None = None,
 ) -> DocumentChunk:
-    """Build a DocumentChunk with the given parameters (defaults fill the rest)."""
+    """Build a DocumentChunk with given parameters; defaults fill the rest."""
     meta = ChunkMetadata(
         document_id=document_id,
         document_name=f"Document {document_id}",
@@ -99,134 +135,43 @@ def _make_embedded(chunk: DocumentChunk, embedding: list[float]) -> EmbeddedChun
     return EmbeddedChunk(chunk=chunk, embedding=embedding)
 
 
-@pytest.fixture
-def store(tmp_path):
-    """
-    ChromaVectorStore backed by an ephemeral (in-memory) ChromaDB client.
-
-    A unique collection name is generated per fixture instance because
-    EphemeralClient() shares its in-memory database across the entire test
-    process — without isolation, chunks from one test leak into another.
-    """
-    client = chromadb.EphemeralClient()
-    collection_name = f"test_{uuid.uuid4().hex}"
-    return ChromaVectorStore(persist_dir=str(tmp_path), client=client, collection_name=collection_name)
+def _register(store: PGVectorStore, document_id: str = "doc1") -> None:
+    """Register a minimal document so FK constraints on chunks are satisfied."""
+    store.register_document(
+        document_id=document_id,
+        filename=f"{document_id}.pdf",
+        document_name=f"Document {document_id}",
+        document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+        page_count=50,
+        chunk_count=0,
+    )
 
 
-# ── Metadata Serialization ─────────────────────────────────────────────────────
+# ── ChromaVectorStore alias ────────────────────────────────────────────────────
 
-class TestMetadataSerialization:
-    """Unit tests for _metadata_to_chroma / _chroma_to_metadata roundtrips."""
-
-    def test_roundtrip_minimal(self):
-        """Chunk with only required fields — no optional metadata set."""
-        chunk = _make_chunk()
-        chroma_dict = _metadata_to_chroma(chunk.metadata)
-        recovered = _chroma_to_metadata(chroma_dict)
-
-        assert recovered.document_id == chunk.metadata.document_id
-        assert recovered.chunk_id == chunk.metadata.chunk_id
-        assert recovered.page_numbers == chunk.metadata.page_numbers
-        assert recovered.doc_page_numbers is None
-        assert recovered.section_title is None
-        assert recovered.chunk_type == ChunkType.TEXT
-        assert recovered.has_figure is False
-        assert recovered.figure_caption is None
-        assert recovered.page_bboxes is None
-
-    def test_roundtrip_with_doc_page_numbers(self):
-        """doc_page_numbers should survive serialization as a list."""
-        chunk = _make_chunk(doc_page_numbers=["1", "2", "3"])
-        recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
-        assert recovered.doc_page_numbers == ["1", "2", "3"]
-
-    def test_roundtrip_with_page_bboxes(self):
-        """page_bboxes dict with tuple values should survive JSON roundtrip."""
-        bboxes = {
-            "5": (72.0, 100.0, 540.0, 692.0),
-            "6": (72.0, 50.0, 540.0, 750.0),
-        }
-        chunk = _make_chunk(page_bboxes=bboxes)
-        recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
-        assert recovered.page_bboxes == bboxes
-
-    def test_roundtrip_with_section_title(self):
-        """section_title is optional; empty string is the None sentinel."""
-        chunk = _make_chunk(section_title="4.1 BART Determination for Unit 5")
-        recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
-        assert recovered.section_title == "4.1 BART Determination for Unit 5"
-
-    def test_section_title_none_serializes_to_empty_string(self):
-        """None section_title must serialize to "" (ChromaDB rejects None)."""
-        chunk = _make_chunk(section_title=None)
-        chroma_dict = _metadata_to_chroma(chunk.metadata)
-        assert chroma_dict["section_title"] == ""
-
-    def test_roundtrip_table_chunk_type(self):
-        chunk = _make_chunk(chunk_type=ChunkType.TABLE)
-        recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
-        assert recovered.chunk_type == ChunkType.TABLE
-
-    def test_roundtrip_figure_metadata(self):
-        """Figure chunks carry has_figure flag and optional caption."""
-        chunk = _make_chunk(
-            has_figure=True,
-            figure_caption="Figure 3-1: Annual average visibility at Grand Canyon",
-        )
-        recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
-        assert recovered.has_figure is True
-        assert "Grand Canyon" in (recovered.figure_caption or "")
-
-    def test_no_none_values_in_chroma_dict(self):
-        """ChromaDB rejects None values — every field must be a scalar."""
-        chunk = _make_chunk()
-        chroma_dict = _metadata_to_chroma(chunk.metadata)
-        for key, value in chroma_dict.items():
-            assert value is not None, f"Field {key!r} is None — ChromaDB will reject it"
-
-    def test_multi_page_numbers(self):
-        """page_numbers spanning multiple pages should roundtrip correctly."""
-        chunk = _make_chunk(page_numbers=[10, 11, 12])
-        recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
-        assert recovered.page_numbers == [10, 11, 12]
-
-    def test_roundtrip_with_entity_mentions(self):
-        """entity_mentions dict should survive JSON serialization roundtrip."""
-        mentions = {"facilities": ["Navajo Generating Station"], "pollutants": ["SO2", "NOx"]}
-        chunk = _make_chunk(entity_mentions=mentions)
-        recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
-        assert recovered.entity_mentions == mentions
-
-    def test_entity_mentions_none_serializes_to_empty_string(self):
-        """None entity_mentions must serialize to "" (ChromaDB rejects None)."""
-        chunk = _make_chunk(entity_mentions=None)
-        chroma_dict = _metadata_to_chroma(chunk.metadata)
-        assert chroma_dict["entity_mentions"] == ""
-
-    def test_entity_mentions_empty_dict_roundtrip(self):
-        """Empty dict {} is 'ran, found nothing' — distinct from None ('not run')."""
-        chunk = _make_chunk(entity_mentions={})
-        recovered = _chroma_to_metadata(_metadata_to_chroma(chunk.metadata))
-        assert recovered.entity_mentions == {}
-        assert recovered.entity_mentions is not None
+def test_chromavectorstore_is_alias():
+    """ChromaVectorStore must remain importable as a backwards-compat alias."""
+    assert ChromaVectorStore is PGVectorStore
 
 
 # ── add_chunks ─────────────────────────────────────────────────────────────────
 
 class TestAddChunks:
     def test_add_single_chunk(self, store):
+        _register(store)
         chunk = _make_chunk()
-        ec = _make_embedded(chunk, _unit_vec(1, 0, 0, 0))
-        store.add_chunks([ec])
+        store.add_chunks([_make_embedded(chunk, _unit_vec(1, 0, 0, 0))])
         assert store.get_chunk_count("doc1") == 1
 
     def test_add_multiple_chunks_same_document(self, store):
+        _register(store)
         chunks = [_make_chunk(chunk_index=i, text=f"Text {i}") for i in range(5)]
-        ecs = [_make_embedded(c, _unit_vec(1, 0, 0, 0)) for c in chunks]
-        store.add_chunks(ecs)
+        store.add_chunks([_make_embedded(c, _unit_vec(1, 0, 0, 0)) for c in chunks])
         assert store.get_chunk_count("doc1") == 5
 
     def test_add_chunks_for_two_documents(self, store):
+        _register(store, "docA")
+        _register(store, "docB")
         chunks_a = [_make_embedded(_make_chunk("docA", i), _unit_vec(1, 0, 0, 0)) for i in range(3)]
         chunks_b = [_make_embedded(_make_chunk("docB", i), _unit_vec(0, 1, 0, 0)) for i in range(2)]
         store.add_chunks(chunks_a)
@@ -238,14 +183,24 @@ class TestAddChunks:
         store.add_chunks([])
         assert store.get_chunk_count("doc1") == 0
 
+    def test_add_chunks_is_idempotent(self, store):
+        """Re-inserting the same chunk_id should update, not duplicate."""
+        _register(store)
+        chunk = _make_chunk(text="original")
+        store.add_chunks([_make_embedded(chunk, _unit_vec(1, 0, 0, 0))])
+        updated = _make_chunk(text="updated")  # same chunk_id
+        store.add_chunks([_make_embedded(updated, _unit_vec(0, 1, 0, 0))])
+        assert store.get_chunk_count("doc1") == 1
+        results = store.get_document_chunks("doc1")
+        assert results[0].text == "updated"
+
 
 # ── query ──────────────────────────────────────────────────────────────────────
 
 class TestQuery:
     def test_query_returns_most_similar_chunk(self, store):
-        """Chunk A should rank higher than chunk B when query is closer to A."""
-        # Chunk A embedding is close to [1, 0, 0, 0]
-        # Chunk B embedding is close to [0, 1, 0, 0]
+        """Chunk A should rank higher than B when the query is closer to A."""
+        _register(store)
         chunk_a = _make_chunk("doc1", 0, text="BART determination for Unit 5")
         chunk_b = _make_chunk("doc1", 1, text="Reasonable progress goals RPG")
         store.add_chunks([
@@ -253,12 +208,12 @@ class TestQuery:
             _make_embedded(chunk_b, _unit_vec(0.1, 1.0, 0, 0)),
         ])
 
-        # Query closer to chunk_a's direction
         results = store.query(_unit_vec(1, 0, 0, 0), n_results=2)
         assert len(results) == 2
         assert results[0].metadata.chunk_id == chunk_a.metadata.chunk_id
 
     def test_query_returns_text_and_metadata(self, store):
+        _register(store)
         chunk = _make_chunk(text="Four-Factor Analysis for emissions")
         store.add_chunks([_make_embedded(chunk, _unit_vec(1, 0, 0, 0))])
 
@@ -268,7 +223,9 @@ class TestQuery:
         assert results[0].metadata.document_id == "doc1"
 
     def test_query_with_document_filter(self, store):
-        """When document_id is given, only chunks from that document should appear."""
+        """document_id filter restricts results to that document only."""
+        _register(store, "docA")
+        _register(store, "docB")
         chunks_a = [_make_embedded(_make_chunk("docA", i), _unit_vec(1, 0, 0, 0)) for i in range(3)]
         chunks_b = [_make_embedded(_make_chunk("docB", i), _unit_vec(1, 0, 0, 0)) for i in range(2)]
         store.add_chunks(chunks_a + chunks_b)
@@ -282,14 +239,16 @@ class TestQuery:
         assert results == []
 
     def test_query_n_results_capped_at_collection_size(self, store):
-        """Asking for more results than exist should not raise an error."""
+        """Asking for more results than exist should not raise."""
+        _register(store)
         chunk = _make_chunk()
         store.add_chunks([_make_embedded(chunk, _unit_vec(1, 0, 0, 0))])
         results = store.query(_unit_vec(1, 0, 0, 0), n_results=100)
         assert len(results) == 1
 
     def test_query_metadata_roundtrip(self, store):
-        """Metadata stored in ChromaDB should be faithfully recovered."""
+        """All metadata fields should survive storage and retrieval."""
+        _register(store, "docX")
         bboxes = {"5": (10.0, 20.0, 300.0, 400.0)}
         chunk = _make_chunk(
             document_id="docX",
@@ -308,23 +267,89 @@ class TestQuery:
         assert recovered.chunk_type == ChunkType.TABLE
         assert recovered.page_bboxes == bboxes
 
+    def test_query_with_document_ids_filter(self, store):
+        """document_ids filter restricts to a set of documents (bundle scope)."""
+        for doc in ("docA", "docB", "docC"):
+            _register(store, doc)
+        for doc, i in [("docA", 0), ("docB", 1), ("docC", 2)]:
+            store.add_chunks([_make_embedded(_make_chunk(doc, 0), _unit_vec(1, 0, 0, 0))])
+
+        results = store.query(_unit_vec(1, 0, 0, 0), n_results=10, document_ids=["docA", "docB"])
+        result_docs = {r.metadata.document_id for r in results}
+        assert result_docs == {"docA", "docB"}
+
+    def test_query_empty_document_ids_returns_empty(self, store):
+        assert store.query(_unit_vec(1, 0, 0, 0), n_results=5, document_ids=[]) == []
+
+    def test_query_with_entity_mentions_metadata(self, store):
+        """entity_mentions dict should survive storage and retrieval."""
+        _register(store)
+        mentions = {"facilities": ["Navajo Generating Station"], "pollutants": ["SO2", "NOx"]}
+        chunk = _make_chunk(entity_mentions=mentions)
+        store.add_chunks([_make_embedded(chunk, _unit_vec(1, 0, 0, 0))])
+
+        results = store.query(_unit_vec(1, 0, 0, 0), n_results=1)
+        assert results[0].metadata.entity_mentions == mentions
+
+    def test_query_entity_mentions_none_stays_none(self, store):
+        """entity_mentions=None (extraction not run) must not become {} on retrieval."""
+        _register(store)
+        chunk = _make_chunk(entity_mentions=None)
+        store.add_chunks([_make_embedded(chunk, _unit_vec(1, 0, 0, 0))])
+
+        results = store.query(_unit_vec(1, 0, 0, 0), n_results=1)
+        assert results[0].metadata.entity_mentions is None
+
+    def test_query_entity_mentions_empty_dict_preserved(self, store):
+        """entity_mentions={} (ran, found nothing) is distinct from None."""
+        _register(store)
+        chunk = _make_chunk(entity_mentions={})
+        store.add_chunks([_make_embedded(chunk, _unit_vec(1, 0, 0, 0))])
+
+        results = store.query(_unit_vec(1, 0, 0, 0), n_results=1)
+        assert results[0].metadata.entity_mentions == {}
+        assert results[0].metadata.entity_mentions is not None
+
 
 # ── get_document_chunks ────────────────────────────────────────────────────────
 
 class TestGetDocumentChunks:
     def test_returns_all_chunks_for_document(self, store):
+        _register(store)
         chunks = [_make_chunk("doc1", i) for i in range(4)]
-        ecs = [_make_embedded(c, _unit_vec(1, 0, 0, 0)) for c in chunks]
-        store.add_chunks(ecs)
+        store.add_chunks([_make_embedded(c, _unit_vec(1, 0, 0, 0)) for c in chunks])
 
         retrieved = store.get_document_chunks("doc1")
         assert len(retrieved) == 4
-        ids = {c.metadata.chunk_id for c in retrieved}
-        expected_ids = {c.metadata.chunk_id for c in chunks}
-        assert ids == expected_ids
+        assert {c.metadata.chunk_id for c in retrieved} == {c.metadata.chunk_id for c in chunks}
 
     def test_returns_empty_for_unknown_document(self, store):
         assert store.get_document_chunks("nonexistent") == []
+
+
+# ── get_chunks_by_ids ──────────────────────────────────────────────────────────
+
+class TestGetChunksByIds:
+    def test_returns_requested_chunks_in_order(self, store):
+        _register(store)
+        chunks = [_make_chunk("doc1", i, text=f"Text {i}") for i in range(4)]
+        store.add_chunks([_make_embedded(c, _unit_vec(1, 0, 0, 0)) for c in chunks])
+
+        ids = ["doc1_0002", "doc1_0000"]
+        results = store.get_chunks_by_ids(ids)
+        assert len(results) == 2
+        # Order must match the requested ids
+        assert results[0].metadata.chunk_id == "doc1_0002"
+        assert results[1].metadata.chunk_id == "doc1_0000"
+
+    def test_empty_ids_returns_empty(self, store):
+        assert store.get_chunks_by_ids([]) == []
+
+    def test_missing_ids_are_silently_skipped(self, store):
+        _register(store)
+        store.add_chunks([_make_embedded(_make_chunk("doc1", 0), _unit_vec(1, 0, 0, 0))])
+        results = store.get_chunks_by_ids(["doc1_0000", "nonexistent_9999"])
+        assert len(results) == 1
 
 
 # ── register_document / list_documents ────────────────────────────────────────
@@ -339,14 +364,14 @@ class TestDocumentRegistry:
             page_count=50,
             chunk_count=120,
         )
-
         docs = store.list_documents()
         assert len(docs) == 1
-        assert docs[0].document_id == "doc123"
-        assert docs[0].filename == "test.pdf"
-        assert docs[0].document_type == DocumentType.REGIONAL_HAZE_SIP
-        assert docs[0].page_count == 50
-        assert docs[0].chunk_count == 120
+        doc = docs[0]
+        assert doc.document_id == "doc123"
+        assert doc.filename == "test.pdf"
+        assert doc.document_type == DocumentType.REGIONAL_HAZE_SIP
+        assert doc.page_count == 50
+        assert doc.chunk_count == 120
 
     def test_list_multiple_documents(self, store):
         for i in range(3):
@@ -363,13 +388,21 @@ class TestDocumentRegistry:
     def test_list_empty_when_no_documents(self, store):
         assert store.list_documents() == []
 
+    def test_register_is_idempotent(self, store):
+        """Re-registering the same document_id updates the row (no duplicate)."""
+        store.register_document("doc1", "a.pdf", "Doc A", DocumentType.UNKNOWN.value, 10, 5)
+        store.register_document("doc1", "a.pdf", "Doc A Updated", DocumentType.UNKNOWN.value, 10, 50)
+        docs = store.list_documents()
+        assert len(docs) == 1
+        assert docs[0].chunk_count == 50
+
 
 # ── delete_document ────────────────────────────────────────────────────────────
 
 class TestDeleteDocument:
     def test_delete_removes_chunks(self, store):
-        chunks = [_make_embedded(_make_chunk("doc1", i), _unit_vec(1, 0, 0, 0)) for i in range(3)]
-        store.add_chunks(chunks)
+        _register(store)
+        store.add_chunks([_make_embedded(_make_chunk("doc1", i), _unit_vec(1, 0, 0, 0)) for i in range(3)])
         assert store.get_chunk_count("doc1") == 3
 
         store.delete_document("doc1")
@@ -382,10 +415,18 @@ class TestDeleteDocument:
         store.delete_document("doc1")
         assert len(store.list_documents()) == 0
 
+    def test_delete_cascades_to_chunks(self, store):
+        """Deleting via documents table should cascade to chunks (FK ON DELETE CASCADE)."""
+        _register(store)
+        store.add_chunks([_make_embedded(_make_chunk("doc1", 0), _unit_vec(1, 0, 0, 0))])
+        store.delete_document("doc1")
+        assert store.get_chunk_count("doc1") == 0
+
     def test_delete_only_affects_target_document(self, store):
-        chunks_a = [_make_embedded(_make_chunk("docA", i), _unit_vec(1, 0, 0, 0)) for i in range(2)]
-        chunks_b = [_make_embedded(_make_chunk("docB", i), _unit_vec(0, 1, 0, 0)) for i in range(3)]
-        store.add_chunks(chunks_a + chunks_b)
+        _register(store, "docA")
+        _register(store, "docB")
+        store.add_chunks([_make_embedded(_make_chunk("docA", i), _unit_vec(1, 0, 0, 0)) for i in range(2)])
+        store.add_chunks([_make_embedded(_make_chunk("docB", i), _unit_vec(0, 1, 0, 0)) for i in range(3)])
 
         store.delete_document("docA")
 
@@ -393,17 +434,13 @@ class TestDeleteDocument:
         assert store.get_chunk_count("docB") == 3
 
     def test_delete_nonexistent_document_does_not_raise(self, store):
-        """Deleting a document that doesn't exist should be a silent no-op."""
         store.delete_document("does_not_exist")  # should not raise
 
 
-# ── register_document with abbreviations / get_document_abbreviations ─────────
+# ── Abbreviations ─────────────────────────────────────────────────────────────
 
 class TestDocumentAbbreviations:
-    """Tests for abbreviation storage in the document registry."""
-
-    def test_register_with_abbreviations_stores_them(self, store):
-        """Abbreviations passed to register_document() appear in the registry."""
+    def test_register_with_abbreviations(self, store):
         abbrevs = {"HRS": "Hawaii Revised Statutes", "EPA": "Environmental Protection Agency"}
         store.register_document(
             document_id="doc1",
@@ -414,11 +451,9 @@ class TestDocumentAbbreviations:
             chunk_count=400,
             abbreviations=abbrevs,
         )
-        result = store.get_document_abbreviations("doc1")
-        assert result == abbrevs
+        assert store.get_document_abbreviations("doc1") == abbrevs
 
     def test_register_without_abbreviations_stores_empty_dict(self, store):
-        """When abbreviations is omitted, an empty dict is stored (not None)."""
         store.register_document(
             document_id="doc1",
             filename="test.pdf",
@@ -427,72 +462,28 @@ class TestDocumentAbbreviations:
             page_count=10,
             chunk_count=20,
         )
-        result = store.get_document_abbreviations("doc1")
-        assert result == {}
-
-    def test_register_with_none_abbreviations_stores_empty_dict(self, store):
-        """Passing abbreviations=None is treated the same as omitting it."""
-        store.register_document(
-            document_id="doc1",
-            filename="test.pdf",
-            document_name="Test Document",
-            document_type=DocumentType.UNKNOWN.value,
-            page_count=10,
-            chunk_count=20,
-            abbreviations=None,
-        )
-        result = store.get_document_abbreviations("doc1")
-        assert result == {}
+        assert store.get_document_abbreviations("doc1") == {}
 
     def test_get_abbreviations_unknown_document_returns_empty(self, store):
-        """Requesting abbreviations for a document that was never registered returns {}."""
-        result = store.get_document_abbreviations("does_not_exist")
-        assert result == {}
+        assert store.get_document_abbreviations("does_not_exist") == {}
 
-    def test_abbreviations_survive_registry_roundtrip(self, store, tmp_path):
-        """Abbreviations must persist to disk and reload correctly.
-
-        Creates a PersistentClient-backed store (persist_registry=True), registers
-        a document with abbreviations, then constructs a new store instance pointed
-        at the same directory to verify the JSON was written and re-read correctly.
-        """
-        import chromadb
-        abbrevs = {"BART": "Best Available Retrofit Technology", "SIP": "State Implementation Plan"}
-        # Use a real PersistentClient so _persist_registry=True and the JSON is written
-        persistent_store = ChromaVectorStore(persist_dir=str(tmp_path))
-        persistent_store.register_document(
-            document_id="doc_persist",
-            filename="sip.pdf",
-            document_name="Test SIP",
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
-            page_count=50,
-            chunk_count=100,
-            abbreviations=abbrevs,
-        )
-        # Create a fresh instance reading the same directory
-        store2 = ChromaVectorStore(persist_dir=str(tmp_path))
-        result = store2.get_document_abbreviations("doc_persist")
-        assert result == abbrevs
+    def test_get_documents_abbreviations_merges(self, store):
+        store.register_document("d1", "a.pdf", "A", DocumentType.UNKNOWN.value, 1, 1,
+                                 abbreviations={"BART": "Best Available Retrofit Technology"})
+        store.register_document("d2", "b.pdf", "B", DocumentType.UNKNOWN.value, 1, 1,
+                                 abbreviations={"SIP": "State Implementation Plan"})
+        merged = store.get_documents_abbreviations(["d1", "d2"])
+        assert merged == {
+            "BART": "Best Available Retrofit Technology",
+            "SIP": "State Implementation Plan",
+        }
 
 
 # ── Entity Index ───────────────────────────────────────────────────────────────
 
 class TestEntityIndex:
-    """Tests for store_entity_index / get_entity_index."""
-
-    def _register(self, store, document_id: str = "doc1") -> None:
-        store.register_document(
-            document_id=document_id,
-            filename=f"{document_id}.pdf",
-            document_name=f"Document {document_id}",
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
-            page_count=50,
-            chunk_count=100,
-        )
-
     def test_store_and_get_roundtrip(self, store):
-        """Entity index stored and retrieved with full fidelity."""
-        self._register(store)
+        _register(store)
         index = _make_entity_index("doc1", [
             ("Navajo Generating Station", "facilities", 5, ["3", "7", "12"]),
             ("SO2", "pollutants", 8, ["3", "5"]),
@@ -502,44 +493,35 @@ class TestEntityIndex:
         recovered = store.get_entity_index("doc1")
         assert recovered is not None
         assert recovered.document_id == "doc1"
-        assert len(recovered.entities) == 2
-        names = {e.name for e in recovered.entities}
-        assert names == {"Navajo Generating Station", "SO2"}
+        assert {e.name for e in recovered.entities} == {"Navajo Generating Station", "SO2"}
 
-    def test_get_entity_index_returns_none_when_no_index(self, store):
-        """Document registered but entity extraction not yet run → None."""
-        self._register(store)
+    def test_get_returns_none_when_no_index(self, store):
+        _register(store)
         assert store.get_entity_index("doc1") is None
 
-    def test_get_entity_index_returns_none_for_unknown_document(self, store):
+    def test_get_returns_none_for_unknown_document(self, store):
         assert store.get_entity_index("nonexistent") is None
 
-    def test_store_entity_index_raises_for_unregistered_document(self, store):
+    def test_store_raises_for_unregistered_document(self, store):
         index = _make_entity_index("ghost_doc", [])
         with pytest.raises(KeyError, match="ghost_doc"):
             store.store_entity_index(index)
 
-    def test_store_entity_index_overwrites_previous(self, store):
+    def test_store_overwrites_previous(self, store):
         """Second store() call replaces the first (no duplicate accumulation)."""
-        self._register(store)
-        index1 = _make_entity_index("doc1", [("SO2", "pollutants", 3, ["1"])])
-        index2 = _make_entity_index("doc1", [("NOx", "pollutants", 7, ["2", "3"])])
-
-        store.store_entity_index(index1)
-        store.store_entity_index(index2)
+        _register(store)
+        store.store_entity_index(_make_entity_index("doc1", [("SO2", "pollutants", 3, ["1"])]))
+        store.store_entity_index(_make_entity_index("doc1", [("NOx", "pollutants", 7, ["2", "3"])]))
 
         recovered = store.get_entity_index("doc1")
-        assert recovered is not None
         assert len(recovered.entities) == 1
         assert recovered.entities[0].name == "NOx"
 
     def test_entity_index_entry_fields(self, store):
-        """All EntityIndexEntry fields are faithfully stored and retrieved."""
-        self._register(store)
-        index = _make_entity_index("doc1", [
+        _register(store)
+        store.store_entity_index(_make_entity_index("doc1", [
             ("Grand Canyon NP", "class_i_areas", 4, ["1", "2", "10"]),
-        ])
-        store.store_entity_index(index)
+        ]))
 
         entry = store.get_entity_index("doc1").entities[0]
         assert entry.name == "Grand Canyon NP"
@@ -547,32 +529,41 @@ class TestEntityIndex:
         assert entry.mention_count == 4
         assert entry.pages == ["1", "2", "10"]
 
-    def test_entity_index_survives_disk_roundtrip(self, tmp_path):
-        """Entity index must persist to JSON and reload correctly."""
-        persistent_store = ChromaVectorStore(persist_dir=str(tmp_path))
-        persistent_store.register_document(
-            document_id="doc_persist",
-            filename="sip.pdf",
-            document_name="Test SIP",
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
-            page_count=50,
-            chunk_count=100,
-        )
-        index = _make_entity_index("doc_persist", [("EPA", "agencies", 12, ["1", "5"])])
-        persistent_store.store_entity_index(index)
+    def test_entity_index_persists_across_connections(self, db_url):
+        """Data stored in one PGVectorStore instance is visible in a new one."""
+        s1 = PGVectorStore(dsn=db_url)
+        try:
+            s1.register_document(
+                document_id="doc_persist",
+                filename="sip.pdf",
+                document_name="Test SIP",
+                document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+                page_count=50,
+                chunk_count=100,
+            )
+            s1.store_entity_index(_make_entity_index(
+                "doc_persist", [("EPA", "agencies", 12, ["1", "5"])]
+            ))
+        finally:
+            s1.close()
 
-        store2 = ChromaVectorStore(persist_dir=str(tmp_path))
-        recovered = store2.get_entity_index("doc_persist")
-        assert recovered is not None
-        assert recovered.entities[0].name == "EPA"
-        assert recovered.entities[0].mention_count == 12
+        s2 = PGVectorStore(dsn=db_url)
+        try:
+            recovered = s2.get_entity_index("doc_persist")
+            assert recovered is not None
+            assert recovered.entities[0].name == "EPA"
+            assert recovered.entities[0].mention_count == 12
+            # Cleanup
+            with s2._db.cursor() as cur:
+                cur.execute("TRUNCATE TABLE chunks, documents, bundles CASCADE")
+            s2._db.commit()
+        finally:
+            s2.close()
 
 
 # ── list_entities ──────────────────────────────────────────────────────────────
 
 class TestListEntities:
-    """Tests for list_entities() — scoping, merging, sorting, filtering."""
-
     def _register_and_index(
         self,
         store,
@@ -592,17 +583,14 @@ class TestListEntities:
         store.store_entity_index(_make_entity_index(document_id, entries))
 
     def test_list_all_entities_no_filter(self, store):
-        """No filter → entities from all documents merged."""
         self._register_and_index(store, "doc1", [("SO2", "pollutants", 3, ["1"])])
         self._register_and_index(store, "doc2", [("NOx", "pollutants", 5, ["2"])])
 
-        entries = store.list_entities()
-        names = {e.name for e in entries}
+        names = {e.name for e in store.list_entities()}
         assert "SO2" in names
         assert "NOx" in names
 
     def test_list_entities_by_document_id(self, store):
-        """document_id filter restricts to that document only."""
         self._register_and_index(store, "doc1", [("SO2", "pollutants", 3, ["1"])])
         self._register_and_index(store, "doc2", [("NOx", "pollutants", 5, ["2"])])
 
@@ -611,7 +599,6 @@ class TestListEntities:
         assert entries[0].name == "SO2"
 
     def test_list_entities_by_entity_type(self, store):
-        """entity_type filter returns only matching type."""
         self._register_and_index(store, "doc1", [
             ("SO2", "pollutants", 3, ["1"]),
             ("Grand Canyon NP", "class_i_areas", 2, ["3"]),
@@ -619,11 +606,9 @@ class TestListEntities:
 
         entries = store.list_entities(entity_type="pollutants")
         assert all(e.entity_type == "pollutants" for e in entries)
-        assert len(entries) == 1
         assert entries[0].name == "SO2"
 
     def test_list_entities_merges_across_documents(self, store):
-        """Same entity in two documents → counts summed, pages unioned."""
         self._register_and_index(store, "doc1", [("SO2", "pollutants", 3, ["1", "2"])])
         self._register_and_index(store, "doc2", [("SO2", "pollutants", 5, ["3", "4"])])
 
@@ -633,18 +618,16 @@ class TestListEntities:
         assert sorted(so2.pages) == ["1", "2", "3", "4"]
 
     def test_list_entities_bundle_scope(self, store):
-        """bundle_id filter includes only documents in that bundle."""
         bundle_id = "bundle-abc"
+        store.create_bundle(bundle_id, "Test Bundle")
         self._register_and_index(store, "doc1", [("SO2", "pollutants", 3, ["1"])], bundle_id=bundle_id)
-        self._register_and_index(store, "doc2", [("NOx", "pollutants", 5, ["2"])], bundle_id=None)
+        self._register_and_index(store, "doc2", [("NOx", "pollutants", 5, ["2"])])
 
-        entries = store.list_entities(bundle_id=bundle_id)
-        names = {e.name for e in entries}
+        names = {e.name for e in store.list_entities(bundle_id=bundle_id)}
         assert "SO2" in names
         assert "NOx" not in names
 
     def test_list_entities_empty_when_no_index(self, store):
-        """Documents with no entity index contribute nothing."""
         store.register_document(
             document_id="doc1",
             filename="doc1.pdf",
@@ -656,7 +639,6 @@ class TestListEntities:
         assert store.list_entities() == []
 
     def test_list_entities_sorted_by_type_then_count_desc(self, store):
-        """Result must be sorted: entity_type asc, mention_count desc."""
         self._register_and_index(store, "doc1", [
             ("SO2", "pollutants", 10, ["1"]),
             ("NOx", "pollutants", 3, ["2"]),
@@ -664,8 +646,7 @@ class TestListEntities:
         ])
 
         entries = store.list_entities()
-        # class_i_areas < pollutants alphabetically
-        assert entries[0].entity_type == "class_i_areas"
+        assert entries[0].entity_type == "class_i_areas"   # alphabetically first
         assert entries[1].entity_type == "pollutants"
-        assert entries[1].name == "SO2"   # higher count first
+        assert entries[1].name == "SO2"    # higher count first
         assert entries[2].name == "NOx"

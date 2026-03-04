@@ -25,7 +25,8 @@
 set -uo pipefail
 
 REGION="us-east-1"
-REPO_NAME="sip-analyzer"
+REPO_NAME_QUERY="sip-analyzer"      # query API image
+REPO_NAME_INGESTION="sip-ingestion" # Celery worker image
 GITHUB_ORG="Licktopia"
 GITHUB_REPO="Legal-Document-Analyzer"
 
@@ -55,24 +56,28 @@ ECR_REGISTRY="${ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com"
 
 
 # =============================================================================
-# Step 3 — ECR Repository
+# Step 3 — ECR Repositories (query + ingestion)
 # =============================================================================
-section "Step 3 — ECR Repository"
+section "Step 3 — ECR Repositories"
 
-if aws ecr describe-repositories --repository-names "$REPO_NAME" --region "$REGION" \
-     --query "repositories[0].repositoryArn" --output text &>/dev/null; then
-  warn "Repository '$REPO_NAME' already exists — skipping creation"
-else
-  REPO_URI=$(aws ecr create-repository \
-    --repository-name "$REPO_NAME" \
-    --region "$REGION" \
-    --image-scanning-configuration scanOnPush=true \
-    --query "repository.repositoryUri" --output text)
-  info "Created ECR repository: $REPO_URI"
-fi
+create_ecr_repo() {
+  local name="$1"
+  if aws ecr describe-repositories --repository-names "$name" --region "$REGION" \
+       --query "repositories[0].repositoryArn" --output text &>/dev/null; then
+    warn "Repository '$name' already exists — skipping creation"
+  else
+    aws ecr create-repository \
+      --repository-name "$name" \
+      --region "$REGION" \
+      --image-scanning-configuration scanOnPush=true \
+      > /dev/null
+    info "Created ECR repository: ${ECR_REGISTRY}/${name}"
+  fi
+  info "Repository URI: ${ECR_REGISTRY}/${name}"
+}
 
-REPO_URI="${ECR_REGISTRY}/${REPO_NAME}"
-info "Repository URI: $REPO_URI"
+create_ecr_repo "$REPO_NAME_QUERY"
+create_ecr_repo "$REPO_NAME_INGESTION"
 
 
 # =============================================================================
@@ -311,15 +316,20 @@ info "Account identity:"
 aws sts get-caller-identity
 
 echo ""
-info "ECR repository:"
-aws ecr describe-repositories --repository-names "$REPO_NAME" \
-  --query "repositories[0].{URI:repositoryUri,Scanning:imageScanningConfiguration.scanOnPush}" \
-  --output table
+info "ECR repositories:"
+for repo in "$REPO_NAME_QUERY" "$REPO_NAME_INGESTION"; do
+  aws ecr describe-repositories --repository-names "$repo" \
+    --query "repositories[0].{URI:repositoryUri,Scanning:imageScanningConfiguration.scanOnPush}" \
+    --output table
+done
 
 echo ""
 info "Images in ECR (expect empty at this stage):"
-aws ecr list-images --repository-name "$REPO_NAME" \
-  --query "imageIds[*].imageTag" --output table 2>/dev/null || echo "  (none yet)"
+for repo in "$REPO_NAME_QUERY" "$REPO_NAME_INGESTION"; do
+  echo "  $repo:"
+  aws ecr list-images --repository-name "$repo" \
+    --query "imageIds[*].imageTag" --output table 2>/dev/null || echo "  (none yet)"
+done
 
 echo ""
 info "IAM roles:"
@@ -355,12 +365,13 @@ cat <<NEXT
 
 2. Test the Docker push pipeline (optional — confirms ECR auth works):
 
-     aws ecr get-login-password --region ${REGION} \\
-       | docker login --username AWS --password-stdin ${ECR_REGISTRY}
+     aws ecr get-login-password --region ${REGION} | docker login --username AWS --password-stdin ${ECR_REGISTRY}
 
-     docker build --platform linux/amd64 -t sip-analyzer .
-     docker tag sip-analyzer:latest ${REPO_URI}:latest
-     docker push ${REPO_URI}:latest
+     docker build --platform linux/amd64 -f Dockerfile.query -t sip-analyzer .
+     docker push ${ECR_REGISTRY}/${REPO_NAME_QUERY}:latest
+
+     docker build --platform linux/amd64 -f Dockerfile.ingestion -t sip-ingestion .
+     docker push ${ECR_REGISTRY}/${REPO_NAME_INGESTION}:latest
 
 3. When ready, run Session 2 scripts to provision:
      - ECS cluster + Fargate services

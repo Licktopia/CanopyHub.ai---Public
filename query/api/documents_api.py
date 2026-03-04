@@ -1,0 +1,438 @@
+"""
+Document management API endpoints.
+
+Provides REST endpoints for the document ingestion lifecycle:
+  POST   /api/documents/upload              — Upload a PDF; returns 202 immediately
+  GET    /api/documents/jobs/{job_id}       — Poll ingestion progress
+  GET    /api/documents                     — List all indexed documents
+  GET    /api/documents/{id}/file           — Serve the raw PDF
+  DELETE /api/documents/{id}               — Remove a document from all stores
+  PUT    /api/documents/{id}/bundle        — Assign document to a bundle
+  DELETE /api/documents/{id}/bundle        — Remove document from its bundle
+
+Architecture note:
+  Ingestion is long-running (minutes for large SIPs), so POST /upload returns
+  immediately with a job_id and dispatches a Celery task that runs in the worker
+  process. The frontend polls GET /jobs/{job_id} every 2 s to show stage + progress.
+  Job status is polled via Celery AsyncResult (Redis backend). Job metadata
+  (filename, document_id, started_at) is stored in Redis at key job_meta:{job_id}
+  at dispatch time, since AsyncResult does not retain task kwargs.
+
+Dependency injection:
+  _get_service() reads the IngestionService from app.state, which is populated
+  during the FastAPI lifespan in main.py.
+"""
+
+import json
+import logging
+import time
+import uuid
+from pathlib import Path
+
+import redis as redis_module
+from celery.result import AsyncResult
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import FileResponse
+
+from shared.config import settings
+from ingestion.celery_app import celery_app
+from ingestion.ingestion_service import IngestionService
+from ingestion.tasks import ingest_document_task
+from shared.models.schemas import (
+    AssignDocumentRequest,
+    BundleRole,
+    DocumentRecord,
+    DocumentType,
+    ErrorResponse,
+    IngestionJobResponse,
+    IngestionJobStatus,
+    UploadAcceptedResponse,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/documents", tags=["documents"])
+
+# Redis TTL for job metadata entries (24 hours — matches Celery result_expires).
+_JOB_META_TTL_SECONDS = 86400
+
+
+# ── Dependency ─────────────────────────────────────────────────────────────────
+
+def _get_service(request: Request) -> IngestionService:
+    return request.app.state.ingestion_service
+
+
+# ── Redis job metadata helpers ─────────────────────────────────────────────────
+
+_redis_client: redis_module.Redis | None = None
+
+
+def _get_redis() -> redis_module.Redis:
+    """
+    Return a lazily-initialised Redis client.
+
+    Uses the REDIS_URL from settings so the same config works for both local dev
+    (redis://localhost:6379/0) and Docker Compose (redis://redis:6379/0).
+    """
+    global _redis_client
+    if _redis_client is None:
+        _redis_client = redis_module.Redis.from_url(settings.redis_url)
+    return _redis_client
+
+
+def _store_job_meta(job_id: str, document_id: str, filename: str) -> None:
+    """Persist filename and document_id so get_job can return them for any Celery state."""
+    payload = json.dumps({
+        "document_id": document_id,
+        "filename": filename,
+        "started_at": time.time(),
+    })
+    _get_redis().setex(f"job_meta:{job_id}", _JOB_META_TTL_SECONDS, payload)
+
+
+def _load_job_meta(job_id: str) -> dict | None:
+    """Retrieve stored job metadata, or None if the key has expired / never existed."""
+    raw = _get_redis().get(f"job_meta:{job_id}")
+    if raw is None:
+        return None
+    return json.loads(raw)
+
+
+# ── Celery state → IngestionJobResponse ───────────────────────────────────────
+
+def _celery_result_to_response(
+    job_id: str,
+    result: AsyncResult,
+    meta: dict | None,
+) -> IngestionJobResponse:
+    """
+    Map a Celery AsyncResult + stored metadata to an IngestionJobResponse.
+
+    Celery state transitions:
+      PENDING  → queued (not yet picked up by a worker)
+      STARTED  → parsing (worker started but no PROGRESS update yet)
+      PROGRESS → active pipeline stage (info dict from on_progress callback)
+      SUCCESS  → complete
+      FAILURE  → error
+
+    Args:
+        job_id:  The Celery task ID (== our job_id).
+        result:  AsyncResult object for this task.
+        meta:    Stored job metadata dict from Redis (may be None for very old jobs).
+    """
+    document_id = (meta or {}).get("document_id", "")
+    filename = (meta or {}).get("filename", "")
+    started_at = (meta or {}).get("started_at", time.time())
+    elapsed = time.time() - started_at
+
+    state = result.state
+    info = result.info or {}
+
+    if state == "PENDING":
+        return IngestionJobResponse(
+            job_id=job_id,
+            document_id=document_id,
+            filename=filename,
+            status=IngestionJobStatus.QUEUED,
+            stage_label="Queued",
+            progress=0,
+            total=0,
+            elapsed_seconds=elapsed,
+            error=None,
+        )
+
+    if state == "STARTED":
+        return IngestionJobResponse(
+            job_id=job_id,
+            document_id=document_id,
+            filename=filename,
+            status=IngestionJobStatus.PARSING,
+            stage_label="Starting",
+            progress=0,
+            total=0,
+            elapsed_seconds=elapsed,
+            error=None,
+        )
+
+    if state == "PROGRESS":
+        # info is the meta dict from self.update_state(..., meta={...})
+        return IngestionJobResponse(
+            job_id=job_id,
+            document_id=document_id,
+            filename=filename,
+            status=info.get("status", IngestionJobStatus.PARSING),
+            stage_label=info.get("stage_label", ""),
+            progress=info.get("progress", 0),
+            total=info.get("total", 0),
+            elapsed_seconds=elapsed,
+            error=None,
+        )
+
+    if state == "SUCCESS":
+        result_data = result.result or {}
+        return IngestionJobResponse(
+            job_id=job_id,
+            document_id=result_data.get("document_id", document_id),
+            filename=filename,
+            status=IngestionJobStatus.COMPLETE,
+            stage_label="Ingestion complete",
+            progress=0,
+            total=0,
+            elapsed_seconds=elapsed,
+            error=None,
+        )
+
+    # FAILURE (or any unrecognised state)
+    error_msg = str(info) if info else "Unknown error"
+    return IngestionJobResponse(
+        job_id=job_id,
+        document_id=document_id,
+        filename=filename,
+        status=IngestionJobStatus.ERROR,
+        stage_label="Error",
+        progress=0,
+        total=0,
+        elapsed_seconds=elapsed,
+        error=error_msg,
+    )
+
+
+# ── Endpoints ──────────────────────────────────────────────────────────────────
+
+@router.post(
+    "/upload",
+    response_model=UploadAcceptedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Upload and ingest a PDF document",
+    description=(
+        "Save the PDF and dispatch the ingestion pipeline as a Celery task. "
+        "Returns immediately with a job_id — poll GET /documents/jobs/{job_id} "
+        "for progress updates. Optionally assign to a bundle at upload time."
+    ),
+    responses={
+        422: {"model": ErrorResponse, "description": "Invalid file or parameters"},
+    },
+)
+async def upload_document(
+    request: Request,
+    file: UploadFile = File(..., description="PDF document to ingest"),
+    document_name: str | None = Form(None),
+    document_type: DocumentType = Form(DocumentType.UNKNOWN),
+    # Optional bundle assignment — when provided, bundle_role is required.
+    bundle_id: str | None = Form(None),
+    bundle_role: BundleRole | None = Form(None),
+    role: str | None = Form(None),
+    description: str | None = Form(None),
+    service: IngestionService = Depends(_get_service),
+) -> UploadAcceptedResponse:
+    """Save the PDF and dispatch a Celery ingestion task, optionally into a bundle."""
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only PDF files are accepted.",
+        )
+
+    if bundle_id and not bundle_role:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="bundle_role is required when bundle_id is provided.",
+        )
+
+    # Save to disk
+    upload_dir = Path(settings.upload_dir)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    file_path = upload_dir / file.filename
+    content = await file.read()
+    try:
+        with open(file_path, "wb") as f:
+            f.write(content)
+        logger.info("Saved uploaded file: %s (%d bytes)", file_path, len(content))
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to save uploaded file: {exc}",
+        )
+
+    # Dispatch Celery task — returns immediately; ingestion runs in worker process
+    document_id = str(uuid.uuid4())
+    celery_result = ingest_document_task.delay(
+        file_path=str(file_path),
+        document_name=document_name,
+        document_type=document_type.value,
+        document_id=document_id,
+        bundle_id=bundle_id,
+        bundle_role=bundle_role.value if bundle_role else None,
+        role=role,
+        description=description,
+    )
+    job_id = celery_result.id  # Celery task ID is the canonical job_id
+
+    # Persist filename + document_id so get_job can return them for all Celery states.
+    _store_job_meta(job_id, document_id, file.filename)
+
+    logger.info("Ingestion task dispatched: job_id=%s document_id=%s file=%s",
+                job_id, document_id, file.filename)
+
+    return UploadAcceptedResponse(
+        job_id=job_id,
+        document_id=document_id,
+        filename=file.filename,
+    )
+
+
+@router.get(
+    "/jobs/{job_id}",
+    response_model=IngestionJobResponse,
+    summary="Poll ingestion job progress",
+    description="Returns the current stage, progress, and elapsed time for an ingestion job.",
+    responses={
+        404: {"model": ErrorResponse, "description": "Job not found"},
+    },
+)
+async def get_job(job_id: str) -> IngestionJobResponse:
+    """Return current progress for a Celery ingestion task."""
+    result = AsyncResult(job_id, app=celery_app)
+    meta = _load_job_meta(job_id)
+
+    # PENDING can mean "never existed" or "genuinely queued" — distinguish via Redis metadata.
+    # If there's no metadata entry, the job_id was never registered by this API.
+    if result.state == "PENDING" and meta is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Job {job_id!r} not found.",
+        )
+
+    return _celery_result_to_response(job_id, result, meta)
+
+
+@router.get(
+    "",
+    response_model=list[DocumentRecord],
+    summary="List all indexed documents",
+)
+async def list_documents(
+    service: IngestionService = Depends(_get_service),
+) -> list[DocumentRecord]:
+    return service.list_documents()
+
+
+@router.get(
+    "/{document_id}/file",
+    summary="Serve the raw PDF file for in-browser viewing",
+    description=(
+        "Returns the original PDF binary so the frontend can embed it in an iframe. "
+        "The caller can append a #page=N URL fragment to open at a specific page."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Document or file not found"},
+    },
+)
+async def get_document_file(
+    document_id: str,
+    service: IngestionService = Depends(_get_service),
+) -> FileResponse:
+    """Serve the raw PDF for the given document_id."""
+    docs = service.list_documents()
+    record = next((d for d in docs if d.document_id == document_id), None)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    file_path = Path(settings.upload_dir) / record.filename
+    if not file_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"PDF file for document {document_id!r} not found on disk.",
+        )
+    return FileResponse(path=str(file_path), media_type="application/pdf")
+
+
+@router.delete(
+    "/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a document",
+    responses={
+        404: {"model": ErrorResponse, "description": "Document not found"},
+    },
+)
+async def delete_document(
+    document_id: str,
+    service: IngestionService = Depends(_get_service),
+) -> None:
+    documents = service.list_documents()
+    if not any(doc.document_id == document_id for doc in documents):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    service.delete_document(document_id)
+
+
+@router.put(
+    "/{document_id}/bundle",
+    response_model=DocumentRecord,
+    summary="Assign a document to a bundle",
+    description=(
+        "Assign or reassign a document to a bundle with a specified structural role. "
+        "Updates the document registry and all ChromaDB chunk metadata in-place — "
+        "no re-embedding required. Enforces the one-master-per-bundle rule."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Document not found"},
+        409: {"model": ErrorResponse, "description": "Bundle already has a master document"},
+    },
+)
+async def assign_to_bundle(
+    document_id: str,
+    body: AssignDocumentRequest,
+    service: IngestionService = Depends(_get_service),
+) -> DocumentRecord:
+    """Assign a document to a bundle."""
+    documents = service.list_documents()
+    if not any(doc.document_id == document_id for doc in documents):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    try:
+        return service.assign_document_to_bundle(
+            document_id=document_id,
+            bundle_id=body.bundle_id,
+            bundle_role=body.bundle_role,
+            role=body.role,
+            description=body.description,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        )
+
+
+@router.delete(
+    "/{document_id}/bundle",
+    response_model=DocumentRecord,
+    summary="Remove a document from its bundle",
+    description=(
+        "Make a document standalone by clearing its bundle assignment. "
+        "The document data (chunks, embeddings) is preserved — only the bundle "
+        "association is removed."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Document not found"},
+    },
+)
+async def remove_from_bundle(
+    document_id: str,
+    service: IngestionService = Depends(_get_service),
+) -> DocumentRecord:
+    """Remove a document from its bundle."""
+    documents = service.list_documents()
+    if not any(doc.document_id == document_id for doc in documents):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    return service.remove_document_from_bundle(document_id)

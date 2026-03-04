@@ -33,10 +33,12 @@ services:
       start_period: 10s
 
 
-  # ── FastAPI application (monolith) ───────────────────────────────────────────
+  # ── FastAPI query API ────────────────────────────────────────────────────────
   app:
     platform: linux/amd64  # Force AMD64 on Mac ARM (Rosetta); native on Linux servers
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.query
     ports:
       - "8000:8000"
     volumes:
@@ -64,7 +66,7 @@ services:
       # internal DNS resolves "chromadb" to the container's IP automatically.
       CHROMA_HOST: chromadb
       # Port 8000 is ChromaDB's internal container port. This overrides the
-      # default of 8001 in packages/shared/config.py (which is for running chroma manually).
+      # default of 8001 in shared/config.py (which is for running chroma manually).
       CHROMA_PORT: "8000"
       # Connect to Redis for Celery job status polling via AsyncResult.
       REDIS_URL: redis://redis:6379/0
@@ -93,8 +95,9 @@ services:
   # --concurrency=2 processes two PDF uploads in parallel; tune based on server RAM.
   celery_worker:
     platform: linux/amd64
-    build: .
-    command: celery -A services.ingestion.celery_app worker --loglevel=info --concurrency=2
+    build:
+      context: .
+      dockerfile: Dockerfile.ingestion
     env_file:
       - .env
     environment:

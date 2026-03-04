@@ -14,8 +14,8 @@ import re
 import pytest
 from pathlib import Path
 
-from services.ingestion.pdf_parser import PDFParser
-from packages.shared.models.schemas import DocumentType, ParsedDocument, ParsedBlock
+from ingestion.pdf_parser import PDFParser
+from shared.models.schemas import DocumentType, ParsedDocument, ParsedBlock
 
 # Path to the test fixture — the real Hawaii SIP
 HAWAII_SIP = Path("tests/test_documents/Hawaii-2024-SIP-Revision.pdf")

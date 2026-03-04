@@ -20,13 +20,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from packages.shared.cost.tracker import (
+from shared.cost.tracker import (
     CALL_TYPE_AGENT_SYNTHESIS,
     CALL_TYPE_AGENT_TURN,
     CALL_TYPE_QUERY,
     CALL_TYPE_STREAM_QUERY,
 )
-from services.query.llm import (
+from query.llm import (
     BaseLLM,
     LiteLLMClient,
     _CACHE_CONTROL_1H,
@@ -86,7 +86,7 @@ class TestGetLlmClient:
 
 class TestLiteLLMClientConstruction:
     def test_default_model_tiers_come_from_settings(self):
-        from packages.shared.config import settings
+        from shared.config import settings
         client = LiteLLMClient()
         assert client._models["heavy"] == settings.model_heavy
         assert client._models["light"] == settings.model_light
@@ -106,7 +106,7 @@ class TestLiteLLMClientConstruction:
 
     def test_api_key_set_in_os_environ(self):
         """LiteLLM reads ANTHROPIC_API_KEY from os.environ; constructor sets it."""
-        with patch("services.query.llm.settings") as mock_settings:
+        with patch("query.llm.settings") as mock_settings:
             mock_settings.anthropic_api_key = "sk-test-key"
             mock_settings.model_heavy = "anthropic/claude-sonnet-4-6"
             mock_settings.model_light = "anthropic/claude-haiku-4-5"
@@ -118,7 +118,7 @@ class TestLiteLLMClientConstruction:
         original = os.environ.get("ANTHROPIC_API_KEY", "")
         try:
             os.environ["ANTHROPIC_API_KEY"] = "real-key"
-            with patch("services.query.llm.settings") as mock_settings:
+            with patch("query.llm.settings") as mock_settings:
                 mock_settings.anthropic_api_key = ""  # not configured
                 mock_settings.model_heavy = "anthropic/claude-sonnet-4-6"
                 mock_settings.model_light = "anthropic/claude-haiku-4-5"
@@ -161,14 +161,14 @@ class TestGetModelName:
 # ── query() ────────────────────────────────────────────────────────────────────
 
 class TestQuery:
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_returns_response_content(self, mock_completion):
         mock_completion.return_value = _mock_response("The BART limit is 0.1 lb/MMBtu.")
         client = LiteLLMClient()
         result = client.query("system text", "user text")
         assert result == "The BART limit is 0.1 lb/MMBtu."
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_passes_system_and_user_messages(self, mock_completion):
         mock_completion.return_value = _mock_response("answer")
         client = LiteLLMClient()
@@ -183,7 +183,7 @@ class TestQuery:
         }
         assert messages[1] == {"role": "user", "content": "USR"}
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_default_tier_uses_heavy_model(self, mock_completion):
         mock_completion.return_value = _mock_response("answer")
         client = LiteLLMClient(heavy_model="anthropic/claude-sonnet-4-6")
@@ -193,7 +193,7 @@ class TestQuery:
         model = call_kwargs[1]["model"] if call_kwargs[1] else call_kwargs[0][0]
         assert model == "anthropic/claude-sonnet-4-6"
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_light_tier_uses_light_model(self, mock_completion):
         mock_completion.return_value = _mock_response("answer")
         client = LiteLLMClient(
@@ -206,7 +206,7 @@ class TestQuery:
         model = call_kwargs[1]["model"] if call_kwargs[1] else call_kwargs[0][0]
         assert model == "anthropic/claude-haiku-4-5"
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_none_content_returns_empty_string(self, mock_completion):
         """Provider returning None content (shouldn't happen, but guard exists)."""
         resp = MagicMock()
@@ -223,7 +223,7 @@ class TestQuery:
         with pytest.raises(ValueError, match="Unknown model tier"):
             client.query("sys", "usr", model_tier="turbo")
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_two_messages_sent(self, mock_completion):
         """Exactly two messages should be in the list (system + user)."""
         mock_completion.return_value = _mock_response("ok")
@@ -238,7 +238,7 @@ class TestQuery:
 # ── stream_query() ─────────────────────────────────────────────────────────────
 
 class TestStreamQuery:
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_yields_tokens_in_order(self, mock_completion):
         chunks = [
             _mock_chunk("The "),
@@ -251,7 +251,7 @@ class TestStreamQuery:
         result = list(client.stream_query("sys", "usr"))
         assert result == ["The ", "BART ", "limit"]
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_skips_none_delta_content(self, mock_completion):
         """The final [DONE] chunk has delta.content = None — must be skipped."""
         chunks = [
@@ -265,14 +265,14 @@ class TestStreamQuery:
         result = list(client.stream_query("sys", "usr"))
         assert result == ["Hello", " world"]
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_all_none_chunks_yields_nothing(self, mock_completion):
         mock_completion.return_value = iter([_mock_chunk(None), _mock_chunk(None)])
         client = LiteLLMClient()
         result = list(client.stream_query("sys", "usr"))
         assert result == []
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_returns_iterator(self, mock_completion):
         mock_completion.return_value = iter([_mock_chunk("x")])
         client = LiteLLMClient()
@@ -280,7 +280,7 @@ class TestStreamQuery:
         assert hasattr(gen, "__iter__")
         assert hasattr(gen, "__next__")
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_default_tier_uses_heavy_model(self, mock_completion):
         mock_completion.return_value = iter([_mock_chunk("x")])
         client = LiteLLMClient(heavy_model="anthropic/claude-sonnet-4-6")
@@ -290,7 +290,7 @@ class TestStreamQuery:
         model = call_kwargs[1]["model"] if call_kwargs[1] else call_kwargs[0][0]
         assert model == "anthropic/claude-sonnet-4-6"
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_light_tier_uses_light_model(self, mock_completion):
         mock_completion.return_value = iter([_mock_chunk("x")])
         client = LiteLLMClient(
@@ -303,7 +303,7 @@ class TestStreamQuery:
         model = call_kwargs[1]["model"] if call_kwargs[1] else call_kwargs[0][0]
         assert model == "anthropic/claude-haiku-4-5"
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_stream_true_passed_to_completion(self, mock_completion):
         mock_completion.return_value = iter([])
         client = LiteLLMClient()
@@ -318,7 +318,7 @@ class TestStreamQuery:
         with pytest.raises(ValueError, match="Unknown model tier"):
             list(client.stream_query("sys", "usr", model_tier="ultra"))
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_passes_system_and_user_messages(self, mock_completion):
         mock_completion.return_value = iter([_mock_chunk("x")])
         client = LiteLLMClient()
@@ -333,7 +333,7 @@ class TestStreamQuery:
         }
         assert messages[1] == {"role": "user", "content": "USR"}
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_stream_options_include_usage_passed(self, mock_completion):
         """stream_options={"include_usage": True} must be sent so the final
         chunk carries usage stats for cost tracking."""
@@ -357,8 +357,8 @@ class TestCostTracking:
     no records are written to the real log file.
     """
 
-    @patch("services.query.llm.cost_tracker")
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.cost_tracker")
+    @patch("query.llm.litellm.completion")
     def test_query_records_usage(self, mock_completion, mock_tracker):
         usage = _mock_usage(prompt=1000, completion=200)
         resp = _mock_response("answer")
@@ -373,8 +373,8 @@ class TestCostTracking:
         assert call_kwargs[1]["model"] == "anthropic/claude-sonnet-4-6"
         assert call_kwargs[1]["call_type"] == CALL_TYPE_QUERY
 
-    @patch("services.query.llm.cost_tracker")
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.cost_tracker")
+    @patch("query.llm.litellm.completion")
     def test_query_skips_record_when_usage_none(self, mock_completion, mock_tracker):
         """When provider returns no usage, record() must not be called."""
         resp = _mock_response("answer")
@@ -386,8 +386,8 @@ class TestCostTracking:
 
         mock_tracker.record.assert_not_called()
 
-    @patch("services.query.llm.cost_tracker")
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.cost_tracker")
+    @patch("query.llm.litellm.completion")
     def test_stream_query_records_usage_from_final_chunk(self, mock_completion, mock_tracker):
         """Usage from the final streaming chunk must be recorded."""
         usage = _mock_usage(prompt=800, completion=150)
@@ -403,8 +403,8 @@ class TestCostTracking:
         call_kwargs = mock_tracker.record.call_args
         assert call_kwargs[1]["call_type"] == CALL_TYPE_STREAM_QUERY
 
-    @patch("services.query.llm.cost_tracker")
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.cost_tracker")
+    @patch("query.llm.litellm.completion")
     def test_stream_query_skips_record_when_no_usage_chunk(self, mock_completion, mock_tracker):
         """When no chunk carries usage (provider doesn't support it), no record."""
         mock_completion.return_value = iter([_mock_chunk("x"), _mock_chunk(None)])
@@ -414,8 +414,8 @@ class TestCostTracking:
 
         mock_tracker.record.assert_not_called()
 
-    @patch("services.query.llm.cost_tracker")
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.cost_tracker")
+    @patch("query.llm.litellm.completion")
     def test_chat_light_tier_records_agent_turn(self, mock_completion, mock_tracker):
         """chat() with model_tier='light' records CALL_TYPE_AGENT_TURN."""
         resp = MagicMock()
@@ -436,8 +436,8 @@ class TestCostTracking:
         assert call_kwargs[1]["call_type"] == CALL_TYPE_AGENT_TURN
         assert call_kwargs[1]["model"] == "anthropic/claude-haiku-4-5"
 
-    @patch("services.query.llm.cost_tracker")
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.cost_tracker")
+    @patch("query.llm.litellm.completion")
     def test_chat_heavy_tier_records_agent_synthesis(self, mock_completion, mock_tracker):
         """chat() with model_tier='heavy' records CALL_TYPE_AGENT_SYNTHESIS."""
         resp = MagicMock()
@@ -457,8 +457,8 @@ class TestCostTracking:
         call_kwargs = mock_tracker.record.call_args
         assert call_kwargs[1]["call_type"] == CALL_TYPE_AGENT_SYNTHESIS
 
-    @patch("services.query.llm.cost_tracker")
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.cost_tracker")
+    @patch("query.llm.litellm.completion")
     def test_stream_chat_records_agent_synthesis(self, mock_completion, mock_tracker):
         """stream_chat() always records CALL_TYPE_AGENT_SYNTHESIS."""
         usage = _mock_usage(prompt=2000, completion=400)
@@ -569,7 +569,7 @@ class TestPromptCaching:
     def test_cache_control_constant_has_correct_ttl(self):
         assert _CACHE_CONTROL_1H == {"type": "ephemeral", "ttl": "1h"}
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_query_sends_cached_system_message_for_anthropic(self, mock_completion):
         """query() must send the system message as a cached content block."""
         mock_completion.return_value = _mock_response("ok")
@@ -582,7 +582,7 @@ class TestPromptCaching:
         assert isinstance(messages[0]["content"], list)
         assert messages[0]["content"][0]["cache_control"] == _CACHE_CONTROL_1H
 
-    @patch("services.query.llm.litellm.completion")
+    @patch("query.llm.litellm.completion")
     def test_query_no_cache_for_non_anthropic_model(self, mock_completion):
         """query() must NOT inject cache_control when using a non-Anthropic model."""
         mock_completion.return_value = _mock_response("ok")
