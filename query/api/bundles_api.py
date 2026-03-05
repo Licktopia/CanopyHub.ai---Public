@@ -122,7 +122,7 @@ async def delete_bundle(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Bundle {bundle_id!r} not found.",
         )
-    if bundle_id in settings.protected_bundle_ids:
+    if bundle_id in settings.protected_bundle_id_list:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This bundle is used for the tutorial and cannot be removed.",
