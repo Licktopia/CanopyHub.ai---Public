@@ -11,6 +11,12 @@
  */
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import type { AgentRequest, QueryRequest, SourceChunk, SseEvent, UsageInfo } from '@/types/api'
+import { TOKEN_KEY } from '@/api/client'
+
+function authHeaders(): Record<string, string> {
+  const token = localStorage.getItem(TOKEN_KEY)
+  return token ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } : { 'Content-Type': 'application/json' }
+}
 
 export interface StreamCallbacks {
   onSources: (sources: SourceChunk[]) => void
@@ -73,7 +79,7 @@ export async function streamQuery(
 
   await fetchEventSource('/api/query?stream=true', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders(),
     body: JSON.stringify(request),
     signal: internalAbort.signal,
     openWhenHidden: true,  // prevent tab-switch from aborting and re-POSTing the request
@@ -111,7 +117,7 @@ export async function streamAgentQuery(
 
   await fetchEventSource('/api/agent?stream=true', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders(),
     body: JSON.stringify(request),
     signal: internalAbort.signal,
     openWhenHidden: true,  // prevent tab-switch from aborting and re-POSTing the request

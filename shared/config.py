@@ -115,6 +115,15 @@ class Settings(BaseSettings):
     # Docker Compose:        redis://redis:6379/0
     redis_url: str = "redis://localhost:6379/0"
 
+    # ── Auth ─────────────────────────────────────────────────────────────────
+    # Shared password that gates access to the app. Set a strong value in prod.
+    app_password: str = ""
+    # Secret key used to sign JWTs. Generate with:
+    #   python -c "import secrets; print(secrets.token_hex(32))"
+    secret_key: str = "dev-secret-key-change-in-production"
+    # JWT lifetime in minutes (default 24 hours).
+    access_token_expire_minutes: int = 1440
+
     # ── Cost tracking ─────────────────────────────────────────────────────────
     # SHOW_COST=true prints a one-line cost summary to the server log after
     # every LLM call (model, token breakdown, cache hit/write counts, USD cost).
