@@ -1,50 +1,98 @@
-# SIP Document Analyzer
+# SIP Squirrel
 
 A RAG-powered document analysis tool for environmental lawyers working with State Implementation Plans (SIPs) and related EPA documents. Upload SIP documents, EPA proposals, final rules, and response-to-comments documents, then query them with natural language to get precise answers with exact page-number citations.
 
 ## Prerequisites
 
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) — Python package manager
-- [Node.js](https://nodejs.org/) (v18+) — for the React frontend
+- [Node.js](https://nodejs.org/) (v18+) — for the React frontends
+- [Docker](https://www.docker.com/) — for local Redis and PostgreSQL
 - An [Anthropic API key](https://console.anthropic.com/)
+- A [Voyage AI API key](https://www.voyageai.com/) — for embeddings and reranking
 
-## Setup
+## Local development setup
 
-### 1. Clone and configure environment
+### 1. Configure environment
 
 ```bash
-git clone <repo-url>
-cd Legal-Document-Analyzer
 cp .env.example .env
 ```
 
-Edit `.env` and add your `ANTHROPIC_API_KEY`. All other defaults work out of the box.
+Edit `.env` and fill in at minimum:
 
-### 2. Install backend dependencies
+```
+ANTHROPIC_API_KEY=sk-ant-...
+VOYAGE_API_KEY=pa-...
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/sip
+```
+
+### 2. Install Python dependencies
 
 ```bash
 uv sync
 ```
 
-This installs PyTorch from the CUDA 12.4 index (configured in `pyproject.toml`). CUDA torch runs fine on machines without a dedicated GPU — CUDA ops are simply unavailable and PyTorch falls back to CPU automatically.
-
 ### 3. Install frontend dependencies
 
 ```bash
-cd frontend && npm install
+cd query/frontend && npm install && cd ../..
+cd ingestion/frontend && npm install && cd ../..
 ```
 
-## Running the app
-
-Start both servers (in separate terminals):
+### 4. Start infrastructure (Redis + PostgreSQL)
 
 ```bash
-# Backend — http://localhost:8000
-uv run uvicorn app.main:app --reload --port 8000
+# Redis — Celery broker and job result backend
+docker run -d --name sip-redis -p 6379:6379 redis:7-alpine
 
-# Frontend — http://localhost:5173
-cd frontend && npm run dev
+# PostgreSQL with pgvector — vector store and document registry
+docker run -d --name sip-postgres \
+  -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=sip \
+  -p 5432:5432 \
+  pgvector/pgvector:pg16
 ```
+
+The database schema is created automatically on first startup — no manual migration needed.
+
+To stop and remove these containers when you're done:
+```bash
+docker rm -f sip-redis sip-postgres
+```
+
+### 5. Start the backend (terminal 1)
+
+```bash
+uv run uvicorn query.main:app --reload --port 8000
+```
+
+API available at http://localhost:8000. Interactive API docs at http://localhost:8000/docs.
+
+### 6. Start the Celery worker (terminal 2)
+
+The worker handles PDF ingestion in the background. Required for document uploads.
+
+```bash
+uv run celery -A ingestion.celery_app worker --loglevel=info
+```
+
+### 7. Start the query frontend (terminal 3)
+
+```bash
+cd query/frontend && npm run dev
+```
+
+Research assistant UI at http://localhost:5173.
+
+### 8. Start the ingestion frontend (terminal 4)
+
+```bash
+cd ingestion/frontend && npm run dev
+```
+
+Document manager UI at http://localhost:5174.
+
+---
 
 ## Running tests
 
@@ -52,23 +100,81 @@ cd frontend && npm run dev
 uv run pytest
 ```
 
+Tests that require a database connection (vector store, retrieval, ingestion) read `DATABASE_TEST_URL` from the environment and skip gracefully when it is not set.
+
+To run the full suite including database tests:
+
+```bash
+DATABASE_TEST_URL=postgresql://postgres:postgres@localhost:5432/sip_test uv run pytest
+```
+
+---
+
 ## Project structure
 
 ```
-app/
-├── main.py              # FastAPI app entry point
-├── config.py            # All configuration (env vars)
-├── ingestion/           # PDF parsing, chunking, embedding, storage
-├── query/               # Retrieval, Claude integration, prompts
-├── api/                 # REST API route handlers
-└── models/              # Pydantic schemas
-frontend/                # React + TypeScript UI (Vite)
+query/               # FastAPI backend — retrieval, LLM, agent, REST API
+├── main.py
+├── api/             # Route handlers
+├── query_service.py
+├── agent_service.py
+├── retriever.py
+├── reranker.py
+├── prompts/         # System prompt + agent prompt text files
+├── domain/          # Environmental law glossary and query templates
+└── frontend/        # Query app React UI (port 5173)
+
+ingestion/           # Celery worker — PDF parsing, chunking, embedding
+├── celery_app.py
+├── tasks.py
+├── ingestion_service.py
+├── pdf_parser.py
+├── chunker.py
+├── entity_extractor.py
+├── domain/          # Entity taxonomy and SIP structure hints
+└── frontend/        # Document manager React UI (port 5174)
+
+shared/              # Code used by both query and ingestion
+├── config.py        # All configuration settings (env vars)
+├── models/          # Pydantic schemas
+├── db/              # PostgreSQL + pgvector store, document and bundle registry
+├── embedder/        # VoyageEmbedder (voyage-law-2 API)
+└── cost/            # LLM cost tracking
+
+scripts/
+└── aws/
+    ├── set_env.sh       # Update ECS environment variables without a new build
+    ├── setup_compute.sh # Provision ECS, RDS, Redis, EFS, ALB (run once)
+    └── setup_foundation.sh # Provision ECR, IAM, Secrets Manager (run once)
+
+tests/               # pytest test suite
 data/
-├── documents/           # Uploaded PDFs (gitignored)
-├── chroma/              # Vector DB persistence (gitignored)
-└── domain/              # Environmental law glossary and SIP structure hints
-tests/                   # pytest test suite
+├── documents/       # Uploaded PDFs (gitignored)
+└── domain/          # Shared domain YAML files (glossary, entity taxonomy)
 ```
+
+---
+
+## Deployed infrastructure
+
+| Component | URL / identifier |
+|-----------|-----------------|
+| Query app | https://legal-document-analyzer-olive.vercel.app |
+| Ingestion app | https://sip-squirrel-ingester.vercel.app |
+| API (ALB) | http://sip-alb-43162014.us-east-1.elb.amazonaws.com |
+| ECS cluster | sip-cluster (us-east-1) |
+| RDS | sip-postgres.colsi2g2m4z0.us-east-1.rds.amazonaws.com |
+| Redis | sip-redis.prexfs.0001.use1.cache.amazonaws.com |
+
+To update an environment variable on a deployed service without a full redeploy:
+
+```bash
+./scripts/aws/set_env.sh query SHOW_COST=true SHOW_COST_IN_UI=true
+./scripts/aws/set_env.sh worker ENTITY_EXTRACTION_ENABLED=false
+./scripts/aws/set_env.sh both LOG_LEVEL=DEBUG --wait
+```
+
+---
 
 ## Key documents
 

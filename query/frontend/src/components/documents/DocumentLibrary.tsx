@@ -98,15 +98,19 @@ function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectio
               const roleBadge = doc.bundle_role ? BUNDLE_ROLE_BADGES[doc.bundle_role] : null
               const roleColor = doc.bundle_role ? BUNDLE_ROLE_COLORS[doc.bundle_role] : ''
               const isDocSelected = scope?.type === 'document' && scope.document_id === doc.document_id
+              // When the parent bundle is selected, highlight all member docs in amber
+              const isBundleHighlighted = isBundleSelected && !isDocSelected
               return (
-                <div key={doc.document_id}>
+                <div key={doc.document_id} className={isBundleHighlighted ? 'rounded-md bg-amber-50/60 ring-1 ring-inset ring-amber-100' : ''}>
                   {roleBadge && (
-                    <span className={`ml-2 inline-block rounded px-1 py-0.5 text-[9px] font-bold tracking-wide ${roleColor}`}>
+                    <span className={`ml-2 inline-block rounded px-1 py-0.5 text-[9px] font-bold tracking-wide ${
+                      isDocSelected ? 'bg-blue-100 text-blue-700' : roleColor
+                    }`}>
                       {roleBadge}
                     </span>
                   )}
                   {doc.role && (
-                    <p className="ml-2 text-[10px] text-slate-500 italic truncate" title={doc.role}>
+                    <p className={`ml-2 text-[10px] italic truncate ${isDocSelected ? 'text-blue-600' : 'text-slate-500'}`} title={doc.role}>
                       {doc.role}
                     </p>
                   )}
@@ -145,7 +149,7 @@ export function DocumentLibrary({
   return (
     <div className="flex-1 overflow-y-auto px-1">
       <p className="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-        Documents ({documents.length})
+        Search Scope
       </p>
 
       {isLoading && documents.length === 0 && (

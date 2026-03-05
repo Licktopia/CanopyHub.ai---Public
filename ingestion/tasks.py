@@ -72,7 +72,7 @@ def ingest_document_task(
     # (sentence-transformers, torch) in the query API process.
     from shared.config import settings
     from shared.db.bm25_index import BM25Index
-    from shared.db.vector_store import ChromaVectorStore
+    from shared.db.vector_store import PGVectorStore
     from shared.embedder.embedder import get_embedder
     from shared.models.schemas import BundleRole as BundleRoleEnum, DocumentType
     from ingestion.entity_extractor import EntityExtractor
@@ -82,7 +82,7 @@ def ingest_document_task(
         "ingest_document_task started: document_id=%s file=%s", document_id, file_path
     )
 
-    vector_store = ChromaVectorStore()
+    vector_store = PGVectorStore()
     bm25_index = BM25Index()
     embedder = get_embedder()
     entity_extractor = EntityExtractor() if settings.entity_extraction_enabled else None

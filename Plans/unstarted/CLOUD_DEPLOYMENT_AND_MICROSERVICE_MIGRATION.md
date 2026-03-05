@@ -198,10 +198,13 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 - [x] Add required secrets to GitHub Actions: `AWS_ROLE_ARN`, `AWS_REGION`, `ECR_REGISTRY`
 
 **Compute**
-- [ ] Provision ECS cluster (Fargate) with two services: `sip-query-service` and `sip-worker-service`
-- [ ] `sip-query-service` — runs `uvicorn services.query.main:app`; stateless, scales with concurrent users
-- [ ] `sip-worker-service` — runs `celery -A services.ingestion.celery_app worker`; bursty, scales with queue depth
-- [ ] No GPU instances needed — embeddings use `voyage-law-2` API via `VoyageEmbedder` (HTTP client, no model to load)
+- [x] Provision ECS cluster (Fargate) with two services: `sip-query-service` and `sip-worker-service`
+- [x] `sip-query-service` — runs `uvicorn query.main:app`; stateless, scales with concurrent users
+- [x] `sip-worker-service` — runs `celery -A ingestion.celery_app worker`; bursty, scales with queue depth
+- [x] No GPU instances needed — embeddings use `voyage-law-2` API via `VoyageEmbedder` (HTTP client, no model to load)
+- [x] ALB provisioned (`sip-alb-43162014.us-east-1.elb.amazonaws.com`); routes traffic to query service
+- [x] ElastiCache Redis provisioned for Celery broker + result backend
+- [x] EFS provisioned for uploaded PDFs (`/app/data/documents` mount in both containers)
 
 **Storage**
 - [x] Implement pgvector backend in `shared/db/vector_store.py` — `PGVectorStore` replaces `ChromaVectorStore`; alias kept for backwards compatibility. SQL + `<=>` cosine similarity; HNSW index; FK constraints; ON CONFLICT idempotent upserts.
@@ -210,10 +213,15 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 - [x] `shared/config.py` — `DATABASE_URL` setting added; `CHROMA_*` settings removed.
 - [x] No data migration needed — only 1 test document in ChromaDB; will re-ingest via the deployed app.
 - [x] Tests updated: `test_vector_store.py`, `test_bundle_service.py`, `test_retriever.py`, `test_ingestion_service.py` all use `DATABASE_TEST_URL`; skip gracefully when env var is unset.
-- [ ] Provision RDS PostgreSQL 16 on AWS (`scripts/aws/setup_compute.sh` — Step 4)
-- [ ] EFS for uploaded PDFs only (documents access point); no EFS volume for vector data
+- [x] Provision RDS PostgreSQL 16 on AWS (`scripts/aws/setup_compute.sh` — Step 4); pgvector extension auto-enabled on first connection via `_ensure_schema()`
+- [x] EFS for uploaded PDFs only (documents access point); no EFS volume for vector data
 - [ ] Create S3 bucket for document storage (future: replace EFS upload volume with S3)
 - [ ] BM25 at scale (if needed): provision AWS OpenSearch Service — replaces the pickle file
+
+**Frontend Deployment**
+- [x] Deploy query frontend to Vercel (`legal-document-analyzer-olive.vercel.app`); `vercel.json` rewrites `/api/*` to ALB server-side
+- [x] Deploy ingestion frontend to Vercel (`sip-squirrel-ingester.vercel.app`); same ALB rewrite
+- [x] End-to-end verified: upload PDF via ingestion app → ingested by Celery worker → queried via query app → citations returned correctly
 
 **Authentication**
 - [ ] Implement JWT-based auth in FastAPI (`python-jose`): login endpoint, token validation middleware

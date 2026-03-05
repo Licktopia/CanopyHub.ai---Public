@@ -390,6 +390,17 @@ class AssignDocumentRequest(BaseModel):
     description: str | None = None
 
 
+class UpdateDocumentRequest(BaseModel):
+    """Request body for PATCH /api/documents/{document_id}."""
+    document_name: str | None = None
+    role: str | None = None
+
+
+class UpdateBundleRequest(BaseModel):
+    """Request body for PATCH /api/bundles/{bundle_id}."""
+    title: str
+
+
 # ── Entity Extraction Schemas ─────────────────────────────────────────────────
 
 class EntityMention(BaseModel):

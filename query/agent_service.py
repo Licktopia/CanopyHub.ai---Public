@@ -47,7 +47,7 @@ from query.tools.implementations import (
 )
 
 if TYPE_CHECKING:
-    from shared.db.vector_store import ChromaVectorStore
+    from shared.db.vector_store import PGVectorStore
     from query.llm import BaseLLM, ChatResult
     from query.retriever import HybridRetriever
 
@@ -70,7 +70,7 @@ class AgentService:
         self,
         retriever: "HybridRetriever",
         llm_client: "BaseLLM",
-        vector_store: "ChromaVectorStore",
+        vector_store: "PGVectorStore",
         max_turns: int | None = None,
     ) -> None:
         """

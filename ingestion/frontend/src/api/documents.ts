@@ -53,6 +53,14 @@ export async function deleteDocument(documentId: string): Promise<void> {
   await client.delete(`/documents/${documentId}`)
 }
 
+export async function updateDocument(
+  documentId: string,
+  fields: { document_name?: string; role?: string },
+): Promise<DocumentRecord> {
+  const res = await client.patch<DocumentRecord>(`/documents/${documentId}`, fields)
+  return res.data
+}
+
 export async function assignDocumentToBundle(
   documentId: string,
   req: AssignDocumentRequest,
@@ -83,4 +91,9 @@ export async function deleteBundle(bundleId: string, deleteDocuments = false): P
   await client.delete(`/bundles/${bundleId}`, {
     params: { delete_documents: deleteDocuments },
   })
+}
+
+export async function updateBundle(bundleId: string, title: string): Promise<BundleRecord> {
+  const res = await client.patch<BundleRecord>(`/bundles/${bundleId}`, { title })
+  return res.data
 }

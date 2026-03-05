@@ -84,7 +84,7 @@ def main() -> None:
     args = _parse_args()
 
     from shared.config import settings
-    from shared.db.vector_store import ChromaVectorStore
+    from shared.db.vector_store import PGVectorStore
     from ingestion.entity_extractor import EntityExtractor
 
     if not settings.entity_extraction_enabled and not args.force:
@@ -98,7 +98,7 @@ def main() -> None:
     print("  Entity Extraction Migration Script")
     print(_hr())
 
-    vector_store = ChromaVectorStore()
+    vector_store = PGVectorStore()
     all_docs = vector_store.list_documents()
 
     if not all_docs:

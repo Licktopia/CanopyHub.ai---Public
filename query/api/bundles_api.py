@@ -20,7 +20,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from ingestion.ingestion_service import IngestionService
-from shared.models.schemas import BundleRecord, CreateBundleRequest, ErrorResponse
+from shared.models.schemas import BundleRecord, CreateBundleRequest, ErrorResponse, UpdateBundleRequest
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +69,29 @@ async def list_bundles(
 ) -> list[BundleRecord]:
     """Return all bundles with member documents."""
     return service.list_bundles()
+
+
+@router.patch(
+    "/{bundle_id}",
+    response_model=BundleRecord,
+    summary="Rename a bundle",
+    responses={
+        404: {"model": ErrorResponse, "description": "Bundle not found"},
+    },
+)
+async def update_bundle(
+    bundle_id: str,
+    body: UpdateBundleRequest,
+    service: IngestionService = Depends(_get_service),
+) -> BundleRecord:
+    """Rename a bundle."""
+    bundles = service.list_bundles()
+    if not any(b.bundle_id == bundle_id for b in bundles):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Bundle {bundle_id!r} not found.",
+        )
+    return service.update_bundle_title(bundle_id=bundle_id, title=body.title)
 
 
 @router.delete(

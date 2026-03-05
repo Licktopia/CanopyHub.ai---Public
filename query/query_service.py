@@ -45,7 +45,7 @@ from query.prompts import build_system_prompt, build_user_message
 from query.templates import render_template
 
 if TYPE_CHECKING:
-    from shared.db.vector_store import ChromaVectorStore
+    from shared.db.vector_store import PGVectorStore
     from query.llm import BaseLLM
     from query.retriever import HybridRetriever
 
@@ -104,7 +104,7 @@ def _parse_cited_excerpts(
 
 def _build_bundle_context(
     bundle_id: str,
-    vector_store: "ChromaVectorStore",
+    vector_store: "PGVectorStore",
 ) -> str | None:
     """
     Build the 'BUNDLE SUPPORTING DOCUMENTS' block for the system prompt.
@@ -150,7 +150,7 @@ class QueryService:
         self,
         retriever: "HybridRetriever",
         llm_client: "BaseLLM",
-        vector_store: "ChromaVectorStore",
+        vector_store: "PGVectorStore",
     ) -> None:
         self._retriever = retriever
         self._llm_client = llm_client

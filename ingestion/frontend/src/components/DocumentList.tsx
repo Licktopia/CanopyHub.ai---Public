@@ -2,10 +2,11 @@
  * Full document list with management actions.
  *
  * Shows bundles (collapsible) and ungrouped documents.
- * Each document has a delete button with confirmation.
+ * Each document has inline edit for name + role label, and a delete button.
+ * Bundle headers have inline edit for the bundle title.
  * Bundle members also have an "Ungroup" button to remove them from the bundle.
  */
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import type { BundleRecord, DocumentRecord } from '@/types/api'
 
 const DOC_TYPE_LABELS: Record<string, string> = {
@@ -32,33 +33,98 @@ const BUNDLE_ROLE_COLORS: Record<string, string> = {
 interface DocumentRowProps {
   doc: DocumentRecord
   onDelete: (id: string) => void
+  onUpdate?: (id: string, fields: { document_name?: string; role?: string }) => Promise<void>
   onRemoveFromBundle?: (id: string) => void
   showBundleActions?: boolean
 }
 
-function DocumentRow({ doc, onDelete, onRemoveFromBundle, showBundleActions }: DocumentRowProps) {
+function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, showBundleActions }: DocumentRowProps) {
   const [confirming, setConfirming] = useState(false)
+  const [editingName, setEditingName] = useState(false)
+  const [editingRole, setEditingRole] = useState(false)
+  const [nameValue, setNameValue] = useState(doc.document_name || doc.filename)
+  const [roleValue, setRoleValue] = useState(doc.role ?? '')
+  const [saving, setSaving] = useState(false)
+  const nameInputRef = useRef<HTMLInputElement>(null)
+  const roleInputRef = useRef<HTMLInputElement>(null)
   const label = DOC_TYPE_LABELS[doc.document_type] ?? ''
 
+  // Keep local values in sync if the doc prop changes (e.g. after a save refresh)
+  useEffect(() => { setNameValue(doc.document_name || doc.filename) }, [doc.document_name, doc.filename])
+  useEffect(() => { setRoleValue(doc.role ?? '') }, [doc.role])
+
+  useEffect(() => { if (editingName) nameInputRef.current?.focus() }, [editingName])
+  useEffect(() => { if (editingRole) roleInputRef.current?.focus() }, [editingRole])
+
+  async function saveName() {
+    const trimmed = nameValue.trim()
+    if (!trimmed || !onUpdate) { setEditingName(false); return }
+    setSaving(true)
+    try { await onUpdate(doc.document_id, { document_name: trimmed }) }
+    finally { setSaving(false); setEditingName(false) }
+  }
+
+  async function saveRole() {
+    if (!onUpdate) { setEditingRole(false); return }
+    setSaving(true)
+    try { await onUpdate(doc.document_id, { role: roleValue.trim() || '' }) }
+    finally { setSaving(false); setEditingRole(false) }
+  }
+
   return (
-    <div className="group flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 hover:border-slate-300">
-      <svg className="h-4 w-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+    <div className="group flex items-start gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 hover:border-slate-300">
+      <svg className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
       </svg>
 
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-slate-700" title={doc.filename}>
-          {doc.filename}
-        </p>
+        {/* Document name — click to edit */}
+        {editingName ? (
+          <input
+            ref={nameInputRef}
+            value={nameValue}
+            onChange={(e) => setNameValue(e.target.value)}
+            onBlur={() => void saveName()}
+            onKeyDown={(e) => { if (e.key === 'Enter') void saveName(); if (e.key === 'Escape') setEditingName(false) }}
+            disabled={saving}
+            className="w-full rounded border border-blue-300 px-1 py-0.5 text-sm font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400"
+          />
+        ) : (
+          <p
+            className="truncate text-sm font-medium text-slate-700 cursor-pointer hover:text-blue-600 transition-colors"
+            title={`${doc.document_name || doc.filename} — click to rename`}
+            onClick={() => setEditingName(true)}
+          >
+            {doc.document_name || doc.filename}
+          </p>
+        )}
         <p className="text-xs text-slate-400">
           {doc.page_count}p · {doc.chunk_count} chunks{label ? ` · ${label}` : ''}
         </p>
-        {doc.role && (
-          <p className="truncate text-xs text-slate-500 italic" title={doc.role}>{doc.role}</p>
+        {/* Role label — click to edit */}
+        {editingRole ? (
+          <input
+            ref={roleInputRef}
+            value={roleValue}
+            onChange={(e) => setRoleValue(e.target.value)}
+            onBlur={() => void saveRole()}
+            onKeyDown={(e) => { if (e.key === 'Enter') void saveRole(); if (e.key === 'Escape') setEditingRole(false) }}
+            disabled={saving}
+            placeholder="Role label (e.g. Appendix A — Emissions Inventory)"
+            className="mt-0.5 w-full rounded border border-blue-300 px-1 py-0.5 text-xs text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-400"
+          />
+        ) : (
+          <p
+            className="mt-0.5 truncate text-xs text-slate-500 italic cursor-pointer hover:text-blue-500 transition-colors"
+            title="Click to edit role label"
+            onClick={() => setEditingRole(true)}
+          >
+            {doc.role || <span className="text-slate-300">+ add role label</span>}
+          </p>
         )}
       </div>
 
-      <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-1">
+      <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-1 mt-0.5">
         {!confirming ? (
           <>
             {showBundleActions && onRemoveFromBundle && (
@@ -108,16 +174,33 @@ interface BundleSectionProps {
   documents: DocumentRecord[]
   onDeleteBundle: (bundleId: string) => void
   onDelete: (id: string) => void
+  onUpdate?: (id: string, fields: { document_name?: string; role?: string }) => Promise<void>
+  onUpdateBundleTitle?: (bundleId: string, title: string) => Promise<void>
   onRemoveFromBundle: (id: string) => void
 }
 
 type DeleteMode = 'keep' | 'delete-all'
 
-function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onRemoveFromBundle }: BundleSectionProps) {
+function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, onUpdateBundleTitle, onRemoveFromBundle }: BundleSectionProps) {
   const [expanded, setExpanded] = useState(true)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [deleteMode, setDeleteMode] = useState<DeleteMode>('keep')
+  const [editingTitle, setEditingTitle] = useState(false)
+  const [titleValue, setTitleValue] = useState(bundle.title)
+  const [savingTitle, setSavingTitle] = useState(false)
+  const titleInputRef = useRef<HTMLInputElement>(null)
   const memberDocs = documents.filter((d) => d.bundle_id === bundle.bundle_id)
+
+  useEffect(() => { setTitleValue(bundle.title) }, [bundle.title])
+  useEffect(() => { if (editingTitle) titleInputRef.current?.focus() }, [editingTitle])
+
+  async function saveTitle() {
+    const trimmed = titleValue.trim()
+    if (!trimmed || !onUpdateBundleTitle) { setEditingTitle(false); return }
+    setSavingTitle(true)
+    try { await onUpdateBundleTitle(bundle.bundle_id, trimmed) }
+    finally { setSavingTitle(false); setEditingTitle(false) }
+  }
 
   return (
     <div className="rounded-xl border border-amber-200 bg-amber-50/40">
@@ -139,9 +222,26 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onRemoveFr
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
         </svg>
 
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-700" title={bundle.title}>
-          {bundle.title}
-        </span>
+        {/* Bundle title — click to rename */}
+        {editingTitle ? (
+          <input
+            ref={titleInputRef}
+            value={titleValue}
+            onChange={(e) => setTitleValue(e.target.value)}
+            onBlur={() => void saveTitle()}
+            onKeyDown={(e) => { if (e.key === 'Enter') void saveTitle(); if (e.key === 'Escape') setEditingTitle(false) }}
+            disabled={savingTitle}
+            className="min-w-0 flex-1 rounded border border-blue-300 px-1 py-0.5 text-sm font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400"
+          />
+        ) : (
+          <span
+            className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-700 cursor-pointer hover:text-blue-600 transition-colors"
+            title={`${bundle.title} — click to rename`}
+            onClick={() => setEditingTitle(true)}
+          >
+            {bundle.title}
+          </span>
+        )}
         <span className="shrink-0 text-xs text-slate-400">{memberDocs.length} doc{memberDocs.length !== 1 ? 's' : ''}</span>
 
         <button
@@ -171,6 +271,7 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onRemoveFr
                   <DocumentRow
                     doc={doc}
                     onDelete={onDelete}
+                    onUpdate={onUpdate}
                     onRemoveFromBundle={onRemoveFromBundle}
                     showBundleActions
                   />
@@ -230,6 +331,8 @@ interface DocumentListProps {
   isLoading: boolean
   onDelete: (id: string) => void
   onDeleteBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
+  onUpdateDocument?: (id: string, fields: { document_name?: string; role?: string }) => Promise<void>
+  onUpdateBundleTitle?: (bundleId: string, title: string) => Promise<void>
   onRemoveFromBundle: (id: string) => void
 }
 
@@ -239,6 +342,8 @@ export function DocumentList({
   isLoading,
   onDelete,
   onDeleteBundle,
+  onUpdateDocument,
+  onUpdateBundleTitle,
   onRemoveFromBundle,
 }: DocumentListProps) {
   const ungrouped = documents.filter((d) => !d.bundle_id)
@@ -277,6 +382,8 @@ export function DocumentList({
           documents={documents}
           onDeleteBundle={handleBundleDelete}
           onDelete={onDelete}
+          onUpdate={onUpdateDocument}
+          onUpdateBundleTitle={onUpdateBundleTitle}
           onRemoveFromBundle={onRemoveFromBundle}
         />
       ))}
@@ -291,7 +398,7 @@ export function DocumentList({
           )}
           <div className="space-y-1.5">
             {ungrouped.map((doc) => (
-              <DocumentRow key={doc.document_id} doc={doc} onDelete={onDelete} />
+              <DocumentRow key={doc.document_id} doc={doc} onDelete={onDelete} onUpdate={onUpdateDocument} />
             ))}
           </div>
         </div>

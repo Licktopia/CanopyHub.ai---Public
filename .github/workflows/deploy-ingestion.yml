@@ -1,16 +1,21 @@
 # =============================================================================
-# deploy-ingestion.yml — Build and deploy the Celery ingestion worker.
+# deploy-ingestion.yml -- Build and deploy the Celery ingestion worker + frontend.
 #
-# Triggers when code under ingestion/ or shared/ changes on main.
-# Changes to query/ alone do NOT trigger this workflow.
+# On push to main, detects which paths changed and runs only what is needed:
+#   backend change  -> build Docker image, push to ECR, deploy ECS (wait stable)
+#   frontend change -> deploy to Vercel via CLI (after ECS stabilizes if both)
+#   both changed    -> ECS first, Vercel only after ECS is stable
 #
 # Required GitHub repository secrets:
-#   AWS_ROLE_ARN  — arn:aws:iam::<account-id>:role/sip-github-actions-role
-#   AWS_REGION    — us-east-1
-#   ECR_REGISTRY  — <account-id>.dkr.ecr.us-east-1.amazonaws.com
+#   AWS_ROLE_ARN                 -- arn:aws:iam::<account-id>:role/sip-github-actions-role
+#   AWS_REGION                   -- us-east-1
+#   ECR_REGISTRY                 -- <account-id>.dkr.ecr.us-east-1.amazonaws.com
+#   VERCEL_TOKEN                 -- Vercel personal access token (shared with query workflow)
+#   VERCEL_ORG_ID                -- Vercel team/org ID (shared with query workflow)
+#   VERCEL_INGESTION_PROJECT_ID  -- Vercel project ID for the ingestion frontend
 # =============================================================================
 
-name: Deploy — Ingestion Worker
+name: Deploy -- Ingestion Worker
 
 on:
   push:
@@ -29,15 +34,49 @@ permissions:
   contents: read
 
 env:
-  IMAGE_NAME: sip-ingestion            # ECR repository name for the ingestion image
-  ECS_CLUSTER:        "sip-cluster"           # TODO: set in Session 2
-  ECS_SERVICE_WORKER: "sip-worker-service"    # TODO: set in Session 2
-  TASK_DEF_WORKER:    "sip-worker"            # TODO: set in Session 2
+  IMAGE_NAME:         sip-ingestion
+  ECS_CLUSTER:        "sip-cluster"
+  ECS_SERVICE_WORKER: "sip-worker-service"
+  TASK_DEF_WORKER:    "sip-worker"
 
 jobs:
+
+  # ---------------------------------------------------------------------------
+  # 1. Detect which parts of the repo changed.
+  # ---------------------------------------------------------------------------
+  detect-changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      backend:  ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            backend:
+              - 'ingestion/**'
+              - '!ingestion/frontend/**'
+              - 'shared/**'
+              - 'Dockerfile.ingestion'
+              - 'pyproject.toml'
+              - 'uv.lock'
+            frontend:
+              - 'ingestion/frontend/**'
+
+  # ---------------------------------------------------------------------------
+  # 2. Build and push the Docker image (backend changes only).
+  # ---------------------------------------------------------------------------
   build-and-push:
     name: Build & Push Ingestion Image
     runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
 
     outputs:
       image-uri: ${{ steps.push.outputs.image-uri }}
@@ -73,7 +112,10 @@ jobs:
           docker push "${FULL_IMAGE}:latest"
           echo "image-uri=${FULL_IMAGE}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
 
-  deploy:
+  # ---------------------------------------------------------------------------
+  # 3. Deploy the new image to ECS and wait for stability.
+  # ---------------------------------------------------------------------------
+  deploy-backend:
     name: Deploy Ingestion Worker to ECS
     runs-on: ubuntu-latest
     needs: build-and-push
@@ -108,3 +150,34 @@ jobs:
           service: ${{ env.ECS_SERVICE_WORKER }}
           cluster: ${{ env.ECS_CLUSTER }}
           wait-for-service-stability: true
+
+  # ---------------------------------------------------------------------------
+  # 4. Deploy the frontend to Vercel -- only after ECS is stable (if backend
+  #    also changed). Skipped if neither frontend changed nor workflow_dispatch.
+  # ---------------------------------------------------------------------------
+  deploy-frontend:
+    name: Deploy Ingestion Frontend to Vercel
+    runs-on: ubuntu-latest
+    needs: [detect-changes, build-and-push, deploy-backend]
+    if: |
+      always() &&
+      needs.detect-changes.result == 'success' &&
+      (needs.detect-changes.outputs.frontend == 'true' || github.event_name == 'workflow_dispatch') &&
+      (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped') &&
+      (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy to Vercel
+        working-directory: ingestion/frontend
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_INGESTION_PROJECT_ID }}
+        run: |
+          npm install -g vercel
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          vercel build --prod --token="$VERCEL_TOKEN"
+          vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"

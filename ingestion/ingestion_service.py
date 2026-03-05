@@ -35,7 +35,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from shared.db.bm25_index import BM25Index
-from shared.db.vector_store import ChromaVectorStore
+from shared.db.vector_store import PGVectorStore
 from ingestion.chunker import Chunker
 from shared.embedder.embedder import BaseEmbedder
 from ingestion.entity_extractor import EntityExtractor
@@ -68,7 +68,7 @@ class IngestionService:
 
     def __init__(
         self,
-        vector_store: ChromaVectorStore,
+        vector_store: PGVectorStore,
         bm25_index: BM25Index,
         embedder: BaseEmbedder,
         entity_extractor: EntityExtractor | None = None,
@@ -354,6 +354,46 @@ class IngestionService:
         return self._vector_store.list_documents()
 
     # ── Bundle management ──────────────────────────────────────────────────────
+
+    def update_document_name(
+        self,
+        document_id: str,
+        document_name: str | None = None,
+        role: str | None = None,
+    ) -> DocumentRecord:
+        """
+        Update a document's human-readable name and/or role label.
+
+        Args:
+            document_id:   The document to update.
+            document_name: New display name (used in citations). If None, unchanged.
+            role:          New role label within its bundle. If None, unchanged.
+
+        Returns:
+            Updated DocumentRecord.
+        """
+        self._vector_store.update_document_metadata(
+            document_id=document_id,
+            document_name=document_name,
+            role=role,
+        )
+        docs = self._vector_store.list_documents()
+        return next(d for d in docs if d.document_id == document_id)
+
+    def update_bundle_title(self, bundle_id: str, title: str) -> BundleRecord:
+        """
+        Rename a bundle.
+
+        Args:
+            bundle_id: The bundle to rename.
+            title:     New display title.
+
+        Returns:
+            Updated BundleRecord.
+        """
+        self._vector_store.update_bundle_title(bundle_id=bundle_id, title=title)
+        bundles = self._vector_store.list_bundles()
+        return next(b for b in bundles if b.bundle_id == bundle_id)
 
     def create_bundle(self, title: str) -> BundleRecord:
         """

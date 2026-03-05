@@ -1,16 +1,21 @@
 # =============================================================================
-# deploy-query.yml — Build and deploy the query API service.
+# deploy-query.yml -- Build and deploy the query API service + query frontend.
 #
-# Triggers when code under query/ or shared/ changes on main.
-# Changes to ingestion/ alone do NOT trigger this workflow.
+# On push to main, detects which paths changed and runs only what is needed:
+#   backend change  -> build Docker image, push to ECR, deploy ECS (wait stable)
+#   frontend change -> deploy to Vercel via CLI (after ECS stabilizes if both)
+#   both changed    -> ECS first, Vercel only after ECS is stable
 #
 # Required GitHub repository secrets:
-#   AWS_ROLE_ARN  — arn:aws:iam::<account-id>:role/sip-github-actions-role
-#   AWS_REGION    — us-east-1
-#   ECR_REGISTRY  — <account-id>.dkr.ecr.us-east-1.amazonaws.com
+#   AWS_ROLE_ARN             -- arn:aws:iam::<account-id>:role/sip-github-actions-role
+#   AWS_REGION               -- us-east-1
+#   ECR_REGISTRY             -- <account-id>.dkr.ecr.us-east-1.amazonaws.com
+#   VERCEL_TOKEN             -- Vercel personal access token
+#   VERCEL_ORG_ID            -- Vercel team/org ID (from .vercel/project.json)
+#   VERCEL_QUERY_PROJECT_ID  -- Vercel project ID for the query frontend
 # =============================================================================
 
-name: Deploy — Query API
+name: Deploy -- Query API
 
 on:
   push:
@@ -29,15 +34,49 @@ permissions:
   contents: read
 
 env:
-  IMAGE_NAME: sip-analyzer          # ECR repository name for the query image
-  ECS_CLUSTER:       "sip-cluster"          # TODO: set in Session 2
-  ECS_SERVICE_QUERY: "sip-query-service"    # TODO: set in Session 2
-  TASK_DEF_QUERY:    "sip-query"            # TODO: set in Session 2
+  IMAGE_NAME:        sip-analyzer
+  ECS_CLUSTER:       "sip-cluster"
+  ECS_SERVICE_QUERY: "sip-query-service"
+  TASK_DEF_QUERY:    "sip-query"
 
 jobs:
+
+  # ---------------------------------------------------------------------------
+  # 1. Detect which parts of the repo changed.
+  # ---------------------------------------------------------------------------
+  detect-changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      backend:  ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            backend:
+              - 'query/**'
+              - '!query/frontend/**'
+              - 'shared/**'
+              - 'Dockerfile.query'
+              - 'pyproject.toml'
+              - 'uv.lock'
+            frontend:
+              - 'query/frontend/**'
+
+  # ---------------------------------------------------------------------------
+  # 2. Build and push the Docker image (backend changes only).
+  # ---------------------------------------------------------------------------
   build-and-push:
     name: Build & Push Query Image
     runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
 
     outputs:
       image-uri: ${{ steps.push.outputs.image-uri }}
@@ -73,7 +112,10 @@ jobs:
           docker push "${FULL_IMAGE}:latest"
           echo "image-uri=${FULL_IMAGE}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
 
-  deploy:
+  # ---------------------------------------------------------------------------
+  # 3. Deploy the new image to ECS and wait for stability.
+  # ---------------------------------------------------------------------------
+  deploy-backend:
     name: Deploy Query Service to ECS
     runs-on: ubuntu-latest
     needs: build-and-push
@@ -108,3 +150,34 @@ jobs:
           service: ${{ env.ECS_SERVICE_QUERY }}
           cluster: ${{ env.ECS_CLUSTER }}
           wait-for-service-stability: true
+
+  # ---------------------------------------------------------------------------
+  # 4. Deploy the frontend to Vercel -- only after ECS is stable (if backend
+  #    also changed). Skipped if neither frontend changed nor workflow_dispatch.
+  # ---------------------------------------------------------------------------
+  deploy-frontend:
+    name: Deploy Query Frontend to Vercel
+    runs-on: ubuntu-latest
+    needs: [detect-changes, build-and-push, deploy-backend]
+    if: |
+      always() &&
+      needs.detect-changes.result == 'success' &&
+      (needs.detect-changes.outputs.frontend == 'true' || github.event_name == 'workflow_dispatch') &&
+      (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped') &&
+      (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy to Vercel
+        working-directory: query/frontend
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_QUERY_PROJECT_ID }}
+        run: |
+          npm install -g vercel
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          vercel build --prod --token="$VERCEL_TOKEN"
+          vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
