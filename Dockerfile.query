@@ -16,9 +16,11 @@ RUN uv sync --frozen --no-dev
 FROM --platform=linux/amd64 python:3.11-slim AS runtime
 
 # libgomp1: OpenMP — used by numpy/scipy and other numeric packages
+# curl:     used by the ECS container health check (CMD-SHELL curl -f http://localhost:8000/health)
 # libgl1 is NOT included — the query service never parses PDFs (no PyMuPDF calls)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgomp1 \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
