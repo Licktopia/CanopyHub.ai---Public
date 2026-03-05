@@ -1,0 +1,53 @@
+# =============================================================================
+# test.yml -- Run the pytest suite on every push and pull request.
+#
+# Only fast (non-slow) tests run here — the slow tests require a live database,
+# real API keys, and actual PDF fixtures and are not suited for CI. They are
+# marked with @pytest.mark.slow and excluded via -m "not slow".
+#
+# No AWS credentials or external services are needed: all fast tests mock
+# the vector store, embedder, LLM, and reranker at the boundary.
+# =============================================================================
+
+name: Tests
+
+on:
+  push:
+    branches-ignore:
+      - main        # merges to main go through a PR; the PR run is sufficient
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  test:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Run tests (excluding slow integration tests)
+        env:
+          # Minimal env so settings validation passes without real secrets.
+          # Tests that need real keys are marked @pytest.mark.slow and excluded.
+          ANTHROPIC_API_KEY: "sk-test-placeholder"
+          VOYAGE_API_KEY: "test-placeholder"
+        run: uv run pytest -m "not slow" --tb=short -q
