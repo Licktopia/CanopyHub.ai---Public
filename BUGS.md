@@ -4,6 +4,24 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-022 — PDF viewer shows "Failed to load PDF." in production
+**Status:** Fixed
+**Discovered:** Production — clicking a citation opened the PDF viewer panel but showed "Failed to load PDF." instead of rendering the document.
+**Symptom:** PDF viewer always fails in production; works fine locally without `APP_PASSWORD` set.
+**Root cause:** `react-pdf`'s `Document` component fetches the PDF URL directly using its own internal `fetch`, bypassing the axios client interceptor that attaches the `Authorization: Bearer` header. The `GET /api/documents/{id}/file` endpoint is protected by JWT auth. In production (where `APP_PASSWORD` is set), the unauthenticated fetch returns 401 and react-pdf renders the error slot.
+**Fix:** Pass `file` as an object `{ url, httpHeaders }` instead of a plain string to `Document` in `PdfViewer.tsx`, injecting the token from localStorage into the request headers directly.
+
+---
+
+## BUG-021 — Login button does nothing; app only loads after page refresh
+**Status:** Fixed
+**Discovered:** Local testing — entering the correct password and clicking Sign In appeared to do nothing; the app only became accessible after a manual page refresh.
+**Symptom:** No navigation after successful login. No error shown. Refreshing immediately loaded the app correctly.
+**Root cause:** `App` and `LoginPage` each called `useAuth()` independently, creating two separate React state instances. When `LoginPage`'s `login()` set the token in its own state and wrote it to localStorage, `App`'s `isAuthenticated` remained `false` — `App` never re-rendered because it had no knowledge of the state change. The refresh worked because on reload, `App` read the token from localStorage and started as authenticated.
+**Fix:** `App` now owns the single `useAuth()` call and passes `login`, `error`, and `isLoading` as props to `LoginPage`. `LoginPage` no longer calls `useAuth()` directly. Fixed in both `query/frontend/src/` and `ingestion/frontend/src/`.
+
+---
+
 ## BUG-020 — Entire pages silently dropped when body text contains inline footnote superscripts
 **Status:** Fixed
 **Discovered:** EPA-R10-OAR-2023-0348-0091 RTC document — agent reported it could not find Responses G.5 and G.6 despite the content being present in the PDF.
