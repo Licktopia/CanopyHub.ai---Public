@@ -4,6 +4,22 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-018 — Celery worker OOM-killed (SIGKILL) on large document ingestion
+**Status:** Fixed
+**Discovered:** Production — lawyer reported "Upload failed: Worker exited prematurely: signal 9 (SIGKILL) Job: 0" when ingesting a large SIP document.
+
+**Symptom:** Ingestion job failed with SIGKILL. ECS Fargate sent signal 9 to the worker container mid-ingestion.
+
+**Root cause:** Two issues combined:
+1. ECS worker task definition had only 2 GB memory allocated — too low for large documents.
+2. `FigureExtractor.extract_figures()` and `extract_complex_tables()` rendered **all** image pages as 2x-resolution PNGs into a `rendered` list before making any Vision API calls. For a large SIP with many image pages, all PNG buffers were alive simultaneously. At ~2–5 MB per page this could easily exceed 500 MB just for figures, stacked on top of chunking, embedding, and entity extraction memory.
+
+**Fix:**
+- ECS `sip-worker` task definition updated from 2048 MB → 4096 MB (revision :11 → :12).
+- `ingestion/figure_extractor.py`: replaced the two-phase render-all/process-all loop in both `extract_figures` and `extract_complex_tables` with a batched approach (`RENDER_BATCH_SIZE = 10`). Each batch of pages is rendered, Vision calls are drained, and PNG buffers are released before the next batch is rendered. Peak PNG memory is now bounded to ~10 pages × ~5 MB ≈ 50 MB regardless of document size.
+
+---
+
 ## BUG-017 — Document list stale after ingestion by Celery worker
 **Status:** Fixed
 **Discovered:** Phase 5B Step 4 smoke test — document ingested via Celery appeared in the registry file but not in the frontend document list.

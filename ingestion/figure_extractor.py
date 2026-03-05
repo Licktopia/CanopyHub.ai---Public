@@ -233,6 +233,13 @@ PAGE_RENDER_SCALE = 2.0
 # 2 concurrent calls still gives meaningful speedup while staying within limits.
 MAX_CONCURRENT_VISION_CALLS = 2
 
+# Number of pages rendered into memory at once before Vision calls are drained.
+# Rendering all image pages up-front before any Vision calls complete keeps every
+# PNG buffer alive simultaneously — for a 300-page SIP with 60 image pages that
+# can easily exceed 1 GB of peak heap. Processing in batches of this size caps
+# peak PNG memory to RENDER_BATCH_SIZE * ~5 MB ≈ 50 MB before buffers are freed.
+RENDER_BATCH_SIZE = 10
+
 # Retry settings for rate limit errors.
 # Exponential backoff with jitter: ~5s, ~10s, ~20s, ~40s, ~80s.
 # Jitter prevents concurrent retries from thundering-herding back to the API
@@ -353,22 +360,10 @@ class FigureExtractor:
             return []
 
         logger.info(
-            "Figure extraction: %d pages with images in '%s' (max %d concurrent)",
-            len(image_pages), pdf_path.name, MAX_CONCURRENT_VISION_CALLS,
+            "Figure extraction: %d pages with images in '%s' (max %d concurrent, batch %d)",
+            len(image_pages), pdf_path.name, MAX_CONCURRENT_VISION_CALLS, RENDER_BATCH_SIZE,
         )
 
-        # ── Phase 1: Render pages (sequential — fitz doc object is not thread-safe) ──
-        rendered: list[tuple[int, bytes]] = []  # (page_num, png_bytes)
-        with fitz.open(str(pdf_path)) as fitz_doc:
-            for page_num in image_pages:
-                page_idx = page_num - 1
-                if page_idx >= fitz_doc.page_count:
-                    continue
-                mat = fitz.Matrix(PAGE_RENDER_SCALE, PAGE_RENDER_SCALE)
-                png_bytes = fitz_doc[page_idx].get_pixmap(matrix=mat).tobytes("png")
-                rendered.append((page_num, png_bytes))
-
-        # ── Phase 2: Call Vision API concurrently ──────────────────────────────────
         # results maps page_num → figures so we can sort into deterministic order.
         results: dict[int, list[dict]] = {}
         completed = 0
@@ -380,17 +375,35 @@ class FigureExtractor:
                 logger.warning("Figure extraction failed on page %d: %s", page_num, exc)
                 return page_num, []
 
-        with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_VISION_CALLS) as pool:
-            futures = {
-                pool.submit(_call_vision, page_num, img_bytes): page_num
-                for page_num, img_bytes in rendered
-            }
-            for future in as_completed(futures):
-                page_num, figures = future.result()
-                results[page_num] = figures
-                completed += 1
-                if on_progress:
-                    on_progress(completed, len(rendered))
+        # Process in batches: render RENDER_BATCH_SIZE pages → drain Vision calls → repeat.
+        # This caps peak PNG memory to one batch rather than the entire document, avoiding
+        # OOM kills on large SIPs where rendering all image pages up-front can exceed 1 GB.
+        for batch_start in range(0, len(image_pages), RENDER_BATCH_SIZE):
+            batch = image_pages[batch_start:batch_start + RENDER_BATCH_SIZE]
+
+            # ── Render batch (sequential — fitz doc object is not thread-safe) ──
+            rendered: list[tuple[int, bytes]] = []
+            with fitz.open(str(pdf_path)) as fitz_doc:
+                for page_num in batch:
+                    page_idx = page_num - 1
+                    if page_idx >= fitz_doc.page_count:
+                        continue
+                    mat = fitz.Matrix(PAGE_RENDER_SCALE, PAGE_RENDER_SCALE)
+                    png_bytes = fitz_doc[page_idx].get_pixmap(matrix=mat).tobytes("png")
+                    rendered.append((page_num, png_bytes))
+
+            # ── Call Vision API concurrently for this batch ──
+            with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_VISION_CALLS) as pool:
+                futures = {
+                    pool.submit(_call_vision, page_num, img_bytes): page_num
+                    for page_num, img_bytes in rendered
+                }
+                for future in as_completed(futures):
+                    page_num, figures = future.result()
+                    results[page_num] = figures
+                    completed += 1
+                    if on_progress:
+                        on_progress(completed, len(image_pages))
 
         # ── Phase 3: Build chunks in page order ────────────────────────────────────
         all_figure_chunks: list[DocumentChunk] = []
@@ -619,22 +632,10 @@ class FigureExtractor:
             return []
 
         logger.info(
-            "Table vision extraction: %d pages with complex tables in '%s' (max %d concurrent)",
-            len(complex_table_pages), pdf_path.name, MAX_CONCURRENT_VISION_CALLS,
+            "Table vision extraction: %d pages with complex tables in '%s' (max %d concurrent, batch %d)",
+            len(complex_table_pages), pdf_path.name, MAX_CONCURRENT_VISION_CALLS, RENDER_BATCH_SIZE,
         )
 
-        # ── Phase 1: Render pages (sequential — fitz doc is not thread-safe) ──
-        rendered: list[tuple[int, bytes]] = []
-        with fitz.open(str(pdf_path)) as fitz_doc:
-            for page_num in complex_table_pages:
-                page_idx = page_num - 1
-                if page_idx >= fitz_doc.page_count:
-                    continue
-                mat = fitz.Matrix(PAGE_RENDER_SCALE, PAGE_RENDER_SCALE)
-                png_bytes = fitz_doc[page_idx].get_pixmap(matrix=mat).tobytes("png")
-                rendered.append((page_num, png_bytes))
-
-        # ── Phase 2: Call Vision API concurrently ─────────────────────────────
         results: dict[int, list[dict]] = {}
         completed = 0
 
@@ -645,17 +646,33 @@ class FigureExtractor:
                 logger.warning("Table vision extraction failed on page %d: %s", page_num, exc)
                 return page_num, []
 
-        with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_VISION_CALLS) as pool:
-            futures = {
-                pool.submit(_call_vision, page_num, img_bytes): page_num
-                for page_num, img_bytes in rendered
-            }
-            for future in as_completed(futures):
-                page_num, tables = future.result()
-                results[page_num] = tables
-                completed += 1
-                if on_progress:
-                    on_progress(completed, len(rendered))
+        # Process in batches to cap peak PNG memory (same pattern as extract_figures).
+        for batch_start in range(0, len(complex_table_pages), RENDER_BATCH_SIZE):
+            batch = complex_table_pages[batch_start:batch_start + RENDER_BATCH_SIZE]
+
+            # ── Render batch (sequential — fitz doc is not thread-safe) ──
+            rendered: list[tuple[int, bytes]] = []
+            with fitz.open(str(pdf_path)) as fitz_doc:
+                for page_num in batch:
+                    page_idx = page_num - 1
+                    if page_idx >= fitz_doc.page_count:
+                        continue
+                    mat = fitz.Matrix(PAGE_RENDER_SCALE, PAGE_RENDER_SCALE)
+                    png_bytes = fitz_doc[page_idx].get_pixmap(matrix=mat).tobytes("png")
+                    rendered.append((page_num, png_bytes))
+
+            # ── Call Vision API concurrently for this batch ──
+            with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_VISION_CALLS) as pool:
+                futures = {
+                    pool.submit(_call_vision, page_num, img_bytes): page_num
+                    for page_num, img_bytes in rendered
+                }
+                for future in as_completed(futures):
+                    page_num, tables = future.result()
+                    results[page_num] = tables
+                    completed += 1
+                    if on_progress:
+                        on_progress(completed, len(complex_table_pages))
 
         # ── Phase 3: Build chunks in page order ───────────────────────────────
         all_table_chunks: list[DocumentChunk] = []
