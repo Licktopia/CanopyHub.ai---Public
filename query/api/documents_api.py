@@ -363,10 +363,16 @@ async def delete_document(
     service: IngestionService = Depends(_get_service),
 ) -> None:
     documents = service.list_documents()
-    if not any(doc.document_id == document_id for doc in documents):
+    doc = next((d for d in documents if d.document_id == document_id), None)
+    if doc is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Document {document_id!r} not found.",
+        )
+    if doc.bundle_id and doc.bundle_id in settings.protected_bundle_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This document is part of the tutorial bundle and cannot be removed.",
         )
     service.delete_document(document_id)
 

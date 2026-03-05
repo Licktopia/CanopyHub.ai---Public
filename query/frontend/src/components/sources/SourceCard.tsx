@@ -200,6 +200,7 @@ export function SourceCard({ source, index }: SourceCardProps) {
             </span>
           )}
           <button
+            data-tutorial-id="citation-view-btn"
             onClick={() => openViewer(source)}
             title="Open citation in PDF viewer"
             className="rounded px-1.5 py-0.5 text-xs font-medium text-blue-600 hover:bg-blue-50"

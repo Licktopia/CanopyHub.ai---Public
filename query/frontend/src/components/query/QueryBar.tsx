@@ -14,6 +14,7 @@ import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
 import type { TemplateDefinition } from '@/hooks/useTemplates'
 import { TemplateSelector } from './TemplateSelector'
 import { TemplateParamForm } from './TemplateParamForm'
+import { useTutorial } from '@/context/TutorialContext'
 
 interface QueryBarProps {
   documents: DocumentRecord[]
@@ -73,6 +74,23 @@ export function QueryBar({
   const [templateId, setTemplateId] = useState('')
   const [templateParams, setTemplateParams] = useState<Record<string, string>>({})
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const { pendingInject, clearPendingInject } = useTutorial()
+
+  // Typewriter animation for tutorial step 4.
+  useEffect(() => {
+    if (!pendingInject) return
+    setQuery('')
+    let i = 0
+    const interval = setInterval(() => {
+      i++
+      setQuery(pendingInject.slice(0, i))
+      if (i >= pendingInject.length) {
+        clearInterval(interval)
+        clearPendingInject()
+      }
+    }, 18)
+    return () => clearInterval(interval)
+  }, [pendingInject, clearPendingInject])
 
   const selectedTemplate = templates.find((t) => t.template_id === templateId)
 
@@ -245,6 +263,7 @@ export function QueryBar({
           <div className="flex min-h-0 flex-1 items-end gap-2">
             <textarea
               ref={textareaRef}
+              data-tutorial-id="query-input"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}

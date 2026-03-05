@@ -240,7 +240,7 @@ export function PdfViewer() {
   const totalScrollH = numPages > 0 ? numPages * slotH + CONTAINER_PAD * 2 : 0
 
   return (
-    <div className="flex h-full flex-col bg-white">
+    <div data-tutorial-id="pdf-viewer" className="flex h-full flex-col bg-white">
 
       {/* ── Header ── */}
       <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2">

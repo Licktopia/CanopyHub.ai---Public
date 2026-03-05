@@ -20,6 +20,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from ingestion.ingestion_service import IngestionService
+from shared.config import settings
 from shared.models.schemas import BundleRecord, CreateBundleRequest, ErrorResponse, UpdateBundleRequest
 
 logger = logging.getLogger(__name__)
@@ -120,5 +121,10 @@ async def delete_bundle(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Bundle {bundle_id!r} not found.",
+        )
+    if bundle_id in settings.protected_bundle_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This bundle is used for the tutorial and cannot be removed.",
         )
     service.delete_bundle(bundle_id=bundle_id, delete_documents=delete_documents)

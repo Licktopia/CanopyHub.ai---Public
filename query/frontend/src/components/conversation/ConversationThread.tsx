@@ -30,7 +30,7 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
   }, [messages])
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div data-tutorial-id="conversation-area" className="flex h-full flex-col overflow-hidden">
       {/* Toolbar — always visible */}
       <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-white px-4 py-2">
         <span className="text-xs font-medium text-slate-400">

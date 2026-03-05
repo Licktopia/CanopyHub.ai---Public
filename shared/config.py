@@ -128,6 +128,12 @@ class Settings(BaseSettings):
     # Leave empty to disable CloudWatch cost logging (local dev default).
     cloudwatch_cost_log_group: str = ""
 
+    # ── Tutorial ──────────────────────────────────────────────────────────────
+    # Comma-separated bundle UUIDs protected from deletion — used to lock the
+    # tutorial demo bundle (Hawaii Regional Haze SIP) so it can't be accidentally
+    # removed. Set after first ingestion: PROTECTED_BUNDLE_IDS=<bundle-uuid>
+    protected_bundle_ids: list[str] = []
+
     # ── Auth ─────────────────────────────────────────────────────────────────
     # Shared password that gates access to the app. Set a strong value in prod.
     app_password: str = ""
