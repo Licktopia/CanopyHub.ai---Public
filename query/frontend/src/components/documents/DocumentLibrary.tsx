@@ -13,6 +13,7 @@
 import { useState } from 'react'
 import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
 import { DocumentItem } from './DocumentItem'
+import { useTutorial } from '@/context/TutorialContext'
 
 const BUNDLE_ROLE_BADGES: Record<string, string> = {
   master:     'MASTER',
@@ -35,11 +36,19 @@ interface BundleSectionProps {
 
 function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectionProps) {
   const [expanded, setExpanded] = useState(true)
-  const memberDocs = documents.filter((d) => d.bundle_id === bundle.bundle_id)
+  // Master document always first, rest in original order.
+  const memberDocs = documents
+    .filter((d) => d.bundle_id === bundle.bundle_id)
+    .sort((a, b) => {
+      if (a.bundle_role === 'master' && b.bundle_role !== 'master') return -1
+      if (b.bundle_role === 'master' && a.bundle_role !== 'master') return 1
+      return 0
+    })
   const isBundleSelected = scope?.type === 'bundle' && scope.bundle_id === bundle.bundle_id
+  const isHawaiiBundle = bundle.title.toLowerCase().includes('hawaii')
 
   return (
-    <div className="mb-1">
+    <div className="mb-1" data-tutorial-id={isHawaiiBundle ? 'hawaii-bundle-header' : undefined}>
       {/* Bundle header — chevron toggles expand, rest of row scopes to bundle */}
       <div
         className={`flex items-center rounded-md ${
@@ -139,10 +148,17 @@ export function DocumentLibrary({
   scope,
   onScopeChange,
 }: DocumentLibraryProps) {
-  const ungrouped = documents.filter((d) => !d.bundle_id)
+  const { step } = useTutorial()
+  const isTutorialActive = step !== null
+
+  // During the tutorial, only show the Hawaii bundle so it's easy to find.
+  const visibleBundles = isTutorialActive
+    ? bundles.filter((b) => b.title.toLowerCase().includes('hawaii'))
+    : bundles
+  const ungrouped = isTutorialActive ? [] : documents.filter((d) => !d.bundle_id)
 
   return (
-    <div className="flex-1 overflow-y-auto px-1">
+    <div data-tutorial-id="document-sidebar" className="flex-1 overflow-y-auto px-1">
       <p className="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
         Search Scope
       </p>
@@ -161,7 +177,7 @@ export function DocumentLibrary({
       )}
 
       {/* Bundle sections */}
-      {bundles.map((bundle) => (
+      {visibleBundles.map((bundle) => (
         <BundleSection
           key={bundle.bundle_id}
           bundle={bundle}

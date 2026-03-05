@@ -4,31 +4,42 @@
  * Uses react-resizable-panels v4 (exports: Group, Panel, Separator, usePanelRef).
  * The sidebar Panel is collapsible; the resize handle shows a collapse toggle on hover.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { QueryScope } from '@/types/api'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import { useDocuments } from '@/hooks/useDocuments'
 import { useConversation } from '@/hooks/useConversation'
-import { useTemplates } from '@/hooks/useTemplates'
 import { useAuth } from '@/hooks/useAuth'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { MainArea } from '@/components/layout/MainArea'
 import { PdfViewer } from '@/components/pdf/PdfViewer'
 import { LoginPage } from '@/components/LoginPage'
 import { usePdfViewer } from '@/context/PdfViewerContext'
+import { useTutorial } from '@/context/TutorialContext'
+import { TutorialOverlay } from '@/components/tutorial/TutorialOverlay'
+import { TutorialWelcomeModal } from '@/components/tutorial/TutorialWelcomeModal'
 
 export default function App() {
   const { isAuthenticated, login, error: authError, isLoading: authLoading } = useAuth()
   if (!isAuthenticated) return <LoginPage login={login} error={authError} isLoading={authLoading} />
   const { viewerState } = usePdfViewer()
+  const tutorial = useTutorial()
 
   const { documents, bundles, isLoading: isLoadingDocuments, fetchDocuments, fetchBundles } = useDocuments()
   const { messages, isQuerying, sendMessage, stopQuery, clearConversation } = useConversation()
-  const { templates } = useTemplates()
 
   const sidebarRef = usePanelRef()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [scope, setScope] = useState<QueryScope | null>(null)
+
+  // Track isQuerying transitions to fire notifyAnswerComplete when streaming ends.
+  const prevIsQueryingRef = useRef(isQuerying)
+  useEffect(() => {
+    if (prevIsQueryingRef.current && !isQuerying) {
+      tutorial.notifyAnswerComplete()
+    }
+    prevIsQueryingRef.current = isQuerying
+  }, [isQuerying]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     void Promise.all([fetchDocuments(), fetchBundles()])
@@ -44,6 +55,28 @@ export default function App() {
       panel.collapse()
       setSidebarCollapsed(true)
     }
+  }
+
+  function handleScopeChange(newScope: QueryScope) {
+    setScope(newScope)
+    // Step 3 gate: only advance if the user selected the bundle itself or its master document.
+    const isValidTutorialScope =
+      newScope.type === 'bundle' ||
+      (newScope.type === 'document' &&
+        documents.find((d) => d.document_id === newScope.document_id)?.bundle_role === 'master')
+    tutorial.notifyScopeSelected(newScope, !!isValidTutorialScope)
+  }
+
+  function handleSend(
+    query: string,
+    templateKey?: string,
+    templateParams?: Record<string, string>,
+    documentId?: string | null,
+    bundleId?: string | null,
+    agentMode?: boolean,
+  ) {
+    tutorial.notifyQuerySubmitted()
+    sendMessage(query, templateKey, templateParams, documentId, bundleId, agentMode)
   }
 
   return (
@@ -64,7 +97,8 @@ export default function App() {
             bundles={bundles}
             isLoadingDocuments={isLoadingDocuments}
             scope={scope}
-            onScopeChange={setScope}
+            onScopeChange={handleScopeChange}
+            onStartTutorial={tutorial.start}
           />
         </Panel>
 
@@ -92,11 +126,10 @@ export default function App() {
             messages={messages}
             documents={documents}
             bundles={bundles}
-            templates={templates}
             isQuerying={isQuerying}
             scope={scope}
             onScopeChange={setScope}
-            onSend={sendMessage}
+            onSend={handleSend}
             onStop={stopQuery}
             onClear={clearConversation}
           />
@@ -113,6 +146,10 @@ export default function App() {
         )}
 
       </Group>
+
+      {/* Tutorial UI — rendered above everything else */}
+      <TutorialOverlay />
+      {tutorial.showWelcomeModal && <TutorialWelcomeModal />}
     </div>
   )
 }

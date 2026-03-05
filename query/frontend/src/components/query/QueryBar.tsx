@@ -8,17 +8,16 @@
  *
  * Scope state lives in App.tsx and is passed in — this component does not
  * own it so that the sidebar and query bar share the same scope.
+ *
+ * Always runs in agent mode — the Query/Template UI is hidden for now.
  */
 import { useState, useRef, useEffect } from 'react'
 import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
-import type { TemplateDefinition } from '@/hooks/useTemplates'
-import { TemplateSelector } from './TemplateSelector'
-import { TemplateParamForm } from './TemplateParamForm'
+import { useTutorial } from '@/context/TutorialContext'
 
 interface QueryBarProps {
   documents: DocumentRecord[]
   bundles: BundleRecord[]
-  templates: TemplateDefinition[]
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope | null) => void
   onSend: (
@@ -31,15 +30,6 @@ interface QueryBarProps {
   ) => void
   onStop: () => void
   isQuerying: boolean
-  agentMode: boolean
-  onAgentModeChange: (v: boolean) => void
-}
-
-function renderTemplate(template: TemplateDefinition, params: Record<string, string>): string {
-  return template.params.reduce(
-    (text, param) => text.replaceAll(`{${param}}`, params[param]?.trim() || `{${param}}`),
-    template.text,
-  )
 }
 
 /** Human-readable label for the active scope badge. */
@@ -60,37 +50,31 @@ function scopeLabel(
 export function QueryBar({
   documents,
   bundles,
-  templates,
   scope,
   onScopeChange,
   onSend,
   onStop,
   isQuerying,
-  agentMode,
-  onAgentModeChange,
 }: QueryBarProps) {
   const [query, setQuery] = useState('')
-  const [templateId, setTemplateId] = useState('')
-  const [templateParams, setTemplateParams] = useState<Record<string, string>>({})
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const { pendingInject, clearPendingInject } = useTutorial()
 
-  const selectedTemplate = templates.find((t) => t.template_id === templateId)
-
+  // Typewriter animation for tutorial step 4.
   useEffect(() => {
-    if (selectedTemplate) {
-      setQuery(renderTemplate(selectedTemplate, templateParams))
-    }
-  }, [templateId, templateParams]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  function handleTemplateChange(id: string) {
-    setTemplateId(id)
-    setTemplateParams({})
-    if (!id) setQuery('')
-  }
-
-  function handleParamChange(param: string, value: string) {
-    setTemplateParams((prev) => ({ ...prev, [param]: value }))
-  }
+    if (!pendingInject) return
+    setQuery('')
+    let i = 0
+    const interval = setInterval(() => {
+      i++
+      setQuery(pendingInject.slice(0, i))
+      if (i >= pendingInject.length) {
+        clearInterval(interval)
+        clearPendingInject()
+      }
+    }, 18)
+    return () => clearInterval(interval)
+  }, [pendingInject, clearPendingInject])
 
   function handleSend() {
     const trimmed = query.trim()
@@ -99,17 +83,8 @@ export function QueryBar({
     const documentId = scope.type === 'document' ? scope.document_id : null
     const bundleId = scope.type === 'bundle' ? scope.bundle_id : null
 
-    onSend(
-      trimmed,
-      agentMode ? undefined : (templateId || undefined),
-      agentMode ? undefined : (templateId ? templateParams : undefined),
-      documentId,
-      bundleId,
-      agentMode,
-    )
+    onSend(trimmed, undefined, undefined, documentId, bundleId, true)
     setQuery('')
-    setTemplateId('')
-    setTemplateParams({})
     textareaRef.current?.focus()
   }
 
@@ -123,66 +98,11 @@ export function QueryBar({
     }
   }
 
-  const hasRequiredParams = agentMode || (selectedTemplate
-    ? selectedTemplate.params.every((p) => templateParams[p]?.trim())
-    : true)
-
-  const canSend = !!query.trim() && !isQuerying && hasRequiredParams && scope !== null
-
+  const canSend = !!query.trim() && !isQuerying && scope !== null
   const isBundleScope = scope?.type === 'bundle'
 
   return (
     <div className="flex h-full flex-col border-t border-slate-200 bg-white px-4 pt-3 pb-2 shadow-sm">
-
-      {/* Query / Agent mode toggle */}
-      <div className="mb-2 flex gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 w-fit">
-        <button
-          onClick={() => onAgentModeChange(false)}
-          disabled={isQuerying}
-          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
-            !agentMode
-              ? 'bg-white text-slate-800 shadow-sm'
-              : 'text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          Query
-        </button>
-        <button
-          onClick={() => onAgentModeChange(true)}
-          disabled={isQuerying}
-          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
-            agentMode
-              ? 'bg-white text-slate-800 shadow-sm'
-              : 'text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          Agent
-        </button>
-      </div>
-
-      {/* Template selector row (hidden in agent mode — agent chooses its own tools) */}
-      {!agentMode && (
-      <div className="mb-2">
-        <TemplateSelector
-          templates={templates}
-          selectedId={templateId}
-          onChange={handleTemplateChange}
-          disabled={isQuerying || !scope}
-        />
-      </div>
-      )}
-
-      {/* Template params */}
-      {!agentMode && selectedTemplate && selectedTemplate.params.length > 0 && (
-        <div className="mb-2">
-          <TemplateParamForm
-            params={selectedTemplate.params}
-            values={templateParams}
-            onChange={handleParamChange}
-            disabled={isQuerying}
-          />
-        </div>
-      )}
 
       {scope === null ? (
         /* ── No scope selected: show prompt ── */
@@ -245,15 +165,12 @@ export function QueryBar({
           <div className="flex min-h-0 flex-1 items-end gap-2">
             <textarea
               ref={textareaRef}
+              data-tutorial-id="query-input"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
               disabled={isQuerying}
-              placeholder={
-                selectedTemplate
-                  ? 'Template text will appear here — edit freely before sending…'
-                  : 'Ask a question about the selected scope…'
-              }
+              placeholder="Ask a question about the selected scope…"
               className="h-full flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:opacity-50"
             />
             <div className="flex flex-col items-end justify-end gap-1 self-end">
@@ -269,6 +186,7 @@ export function QueryBar({
                 </button>
               ) : (
                 <button
+                  data-tutorial-id="send-button"
                   onClick={handleSend}
                   disabled={!canSend}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400"

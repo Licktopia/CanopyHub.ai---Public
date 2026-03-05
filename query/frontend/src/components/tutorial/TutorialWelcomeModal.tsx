@@ -1,0 +1,38 @@
+/**
+ * TutorialWelcomeModal — shown on first login when tutorial_completed is unset.
+ * Offers "Start Tutorial" or "Skip for now".
+ */
+import { useTutorial } from '@/context/TutorialContext'
+
+export function TutorialWelcomeModal() {
+  const { start, dismissWelcomeModal } = useTutorial()
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+      <div className="mx-4 w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl">
+        <div className="mb-6 text-center">
+          <img src="/logo.png" alt="SIP Squirrel" className="mx-auto mb-4 h-24 w-24 object-contain" />
+          <h2 className="text-2xl font-bold text-slate-800">Welcome to SIP Squirrel</h2>
+          <p className="mt-3 text-sm text-slate-500 leading-relaxed">
+            A research assistant for environmental lawyers working with State
+            Implementation Plans. Want a quick walkthrough?
+          </p>
+        </div>
+        <div className="flex flex-col gap-3">
+          <button
+            onClick={start}
+            className="w-full rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-700"
+          >
+            Start Tutorial
+          </button>
+          <button
+            onClick={dismissWelcomeModal}
+            className="w-full rounded-xl border border-slate-200 px-6 py-3 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50"
+          >
+            Skip for now
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

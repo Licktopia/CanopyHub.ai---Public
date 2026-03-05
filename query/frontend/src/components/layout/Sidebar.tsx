@@ -13,6 +13,7 @@ interface SidebarProps {
   isLoadingDocuments: boolean
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope) => void
+  onStartTutorial: () => void
 }
 
 export function Sidebar({
@@ -21,13 +22,14 @@ export function Sidebar({
   isLoadingDocuments,
   scope,
   onScopeChange,
+  onStartTutorial,
 }: SidebarProps) {
   return (
     <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-white overflow-hidden">
       {/* App header */}
       <div className="border-b border-slate-200 px-4 py-4 flex items-center gap-3">
         <img src="/logo.png" alt="SIP Squirrel logo" className="h-20 w-20 object-contain flex-shrink-0" />
-        <div>
+        <div className="flex-1 min-w-0">
           <h1 className="text-xl font-extrabold leading-tight tracking-tight">
             <span className="text-[#6B7A2A]">SIP</span>
             <span className="text-[#3D1C02]"> Squirrel</span>
@@ -36,6 +38,13 @@ export function Sidebar({
             Environmental Law Research Assistant
           </p>
         </div>
+        <button
+          onClick={onStartTutorial}
+          title="Start tutorial"
+          className="shrink-0 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-xs font-bold text-slate-400 hover:border-blue-400 hover:text-blue-500 transition-colors"
+        >
+          ?
+        </button>
       </div>
 
       {/* Document library (scrollable, read-only scope selector) */}

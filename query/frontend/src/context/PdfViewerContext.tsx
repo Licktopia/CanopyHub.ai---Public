@@ -8,6 +8,7 @@
 import { createContext, useContext, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { SourceChunk } from '@/types/api'
+import { useTutorial } from '@/context/TutorialContext'
 
 interface ViewerState {
   isOpen: boolean
@@ -45,10 +46,12 @@ export function PdfViewerProvider({ children }: { children: ReactNode }) {
     instanceKey: 0,
     highlightText: null,
   })
+  const { notifyCitationClicked } = useTutorial()
 
   function openViewer(
     source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type'>,
   ) {
+    notifyCitationClicked()
     // Only highlight for plain text chunks. Table text is markdown pipe syntax
     // and figure text is AI-generated — neither will match the PDF text layer.
     // Pass the full chunk text so the viewer can highlight the entire passage.

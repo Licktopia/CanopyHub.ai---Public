@@ -128,6 +128,19 @@ class Settings(BaseSettings):
     # Leave empty to disable CloudWatch cost logging (local dev default).
     cloudwatch_cost_log_group: str = ""
 
+    # ── Tutorial ──────────────────────────────────────────────────────────────
+    # Comma-separated bundle UUIDs protected from deletion — used to lock the
+    # tutorial demo bundle (Hawaii Regional Haze SIP) so it can't be accidentally
+    # removed. Set after first ingestion: PROTECTED_BUNDLE_IDS=<bundle-uuid>
+    # Stored as a raw string so pydantic-settings doesn't try to JSON-decode it;
+    # use the `protected_bundle_id_list` property to get a parsed list.
+    protected_bundle_ids: str = ""
+
+    @property
+    def protected_bundle_id_list(self) -> list[str]:
+        """Return protected_bundle_ids parsed as a list (comma-separated)."""
+        return [item.strip() for item in self.protected_bundle_ids.split(",") if item.strip()]
+
     # ── Auth ─────────────────────────────────────────────────────────────────
     # Shared password that gates access to the app. Set a strong value in prod.
     app_password: str = ""
