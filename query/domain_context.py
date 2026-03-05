@@ -10,7 +10,7 @@ Provides two types of context injected into every query prompt:
   2. Document-specific abbreviations — acronyms defined in each document's
      front-matter (e.g. "HRS = Hawaii Revised Statutes"). These are retrieved
      from the document registry at query time via
-     ChromaVectorStore.get_documents_abbreviations() and formatted here for
+     PGVectorStore.get_documents_abbreviations() and formatted here for
      prompt injection.
 
 Why keep these separate?
@@ -103,7 +103,7 @@ def format_document_abbreviations(abbreviations: dict[str, str]) -> str:
 
     Args:
         abbreviations: Merged abbreviation → definition dict. Typically obtained
-                       via ChromaVectorStore.get_documents_abbreviations(). May
+                       via PGVectorStore.get_documents_abbreviations(). May
                        combine abbreviations from multiple documents in a bundle.
 
     Returns:

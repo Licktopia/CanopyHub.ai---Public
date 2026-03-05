@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from shared.db.bm25_index import BM25Index
-from shared.db.vector_store import ChromaVectorStore
+from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
 from shared.models.schemas import QueryRequest
 from query.llm import get_llm_client
@@ -75,7 +75,7 @@ def main() -> None:
 
     # ── Boot the stack ────────────────────────────────────────────────────────
     print("\nLoading stores...")
-    vector_store = ChromaVectorStore()
+    vector_store = PGVectorStore()
     bm25_index = BM25Index()
 
     docs = vector_store.list_documents()

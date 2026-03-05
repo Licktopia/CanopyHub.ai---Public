@@ -21,7 +21,7 @@ import psycopg2
 import pytest
 
 from shared.db.bm25_index import BM25Index
-from shared.db.vector_store import ChromaVectorStore
+from shared.db.vector_store import PGVectorStore
 from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
@@ -93,13 +93,13 @@ def _make_embedded(chunk: DocumentChunk, vector: list[float]) -> EmbeddedChunk:
 def _make_store(
     chunks_and_vectors: list[tuple[DocumentChunk, list[float]]],
     dsn: str,
-) -> ChromaVectorStore:
+) -> PGVectorStore:
     """Create a PGVectorStore seeded with the given chunks.
 
     Registers all unique documents before inserting chunks so the FK constraint
     on chunks.document_id is satisfied.
     """
-    store = ChromaVectorStore(dsn=dsn)
+    store = PGVectorStore(dsn=dsn)
     if chunks_and_vectors:
         # Register all unique documents first (FK requires this)
         seen: set[str] = set()
@@ -324,7 +324,7 @@ class TestRRF:
 # ── Document filtering tests ───────────────────────────────────────────────────
 
 class TestDocumentFiltering:
-    def _seed(self, dsn: str) -> tuple[ChromaVectorStore, BM25Index, list[DocumentChunk]]:
+    def _seed(self, dsn: str) -> tuple[PGVectorStore, BM25Index, list[DocumentChunk]]:
         """Seed store + BM25 with chunks from two different documents."""
         chunks_doc1 = [
             _make_chunk("doc1", i, text=f"BART analysis for facility {i} in doc1")

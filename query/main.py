@@ -43,7 +43,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from query.api import agent_api, bundles_api, documents_api, queries_api
 from shared.config import settings
 from shared.db.bm25_index import BM25Index
-from shared.db.vector_store import ChromaVectorStore
+from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
 from ingestion.entity_extractor import EntityExtractor
 from ingestion.ingestion_service import IngestionService
@@ -74,7 +74,7 @@ async def lifespan(app: FastAPI):
     """
     logger.info("SIP Document Analyzer starting up")
 
-    vector_store = ChromaVectorStore()
+    vector_store = PGVectorStore()
     # skip_load=True: the query service never uses the pickle — it always
     # rebuilds BM25 from ChromaDB immediately below. Skipping the pickle load
     # avoids deserializing a potentially large file only to discard it.

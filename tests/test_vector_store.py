@@ -26,7 +26,7 @@ import os
 import psycopg2
 import pytest
 
-from shared.db.vector_store import ChromaVectorStore, PGVectorStore
+from shared.db.vector_store import PGVectorStore
 from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
@@ -153,12 +153,6 @@ def _register(store: PGVectorStore, document_id: str = "doc1") -> None:
         chunk_count=0,
     )
 
-
-# ── ChromaVectorStore alias ────────────────────────────────────────────────────
-
-def test_chromavectorstore_is_alias():
-    """ChromaVectorStore must remain importable as a backwards-compat alias."""
-    assert ChromaVectorStore is PGVectorStore
 
 
 # ── add_chunks ─────────────────────────────────────────────────────────────────

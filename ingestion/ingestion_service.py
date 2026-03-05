@@ -35,7 +35,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from shared.db.bm25_index import BM25Index
-from shared.db.vector_store import ChromaVectorStore
+from shared.db.vector_store import PGVectorStore
 from ingestion.chunker import Chunker
 from shared.embedder.embedder import BaseEmbedder
 from ingestion.entity_extractor import EntityExtractor
@@ -68,7 +68,7 @@ class IngestionService:
 
     def __init__(
         self,
-        vector_store: ChromaVectorStore,
+        vector_store: PGVectorStore,
         bm25_index: BM25Index,
         embedder: BaseEmbedder,
         entity_extractor: EntityExtractor | None = None,

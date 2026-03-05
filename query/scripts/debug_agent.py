@@ -56,7 +56,7 @@ for name in ("httpx", "httpcore", "chromadb", "sentence_transformers",
 # ── App imports (after logging is configured) ──────────────────────────────────
 from shared.config import settings
 from shared.db.bm25_index import BM25Index
-from shared.db.vector_store import ChromaVectorStore
+from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
 from shared.models.schemas import AgentRequest
 from query.agent_service import AgentService
@@ -91,7 +91,7 @@ def _separator(label: str, width: int = 70) -> str:
     return f"\n{'=' * pad} {label} {'=' * pad}"
 
 
-def _resolve_document_id(vector_store: ChromaVectorStore) -> str | None:
+def _resolve_document_id(vector_store: PGVectorStore) -> str | None:
     """
     Return DOCUMENT_ID if set directly, otherwise search by DOCUMENT_NAME_HINT.
     Prints available documents so the user can adjust the hint if needed.
@@ -130,7 +130,7 @@ def main() -> None:
 
     # ── Build the real pipeline ────────────────────────────────────────────────
     print(_separator("PIPELINE INIT"))
-    vector_store = ChromaVectorStore()
+    vector_store = PGVectorStore()
     bm25_index = BM25Index()
     embedder = get_embedder()
     reranker = get_reranker() if settings.reranker_enabled else None

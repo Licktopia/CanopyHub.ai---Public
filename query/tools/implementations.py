@@ -13,7 +13,7 @@ mutated in-place to keep the calling code in AgentService._execute_tool clean.
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from shared.db.vector_store import ChromaVectorStore
+    from shared.db.vector_store import PGVectorStore
     from shared.models.schemas import SourceChunk
     from query.retriever import HybridRetriever
 
@@ -168,7 +168,7 @@ def tool_query_documents(
 def tool_list_documents(
     document_id: str | None,
     bundle_id: str | None,
-    vector_store: "ChromaVectorStore",
+    vector_store: "PGVectorStore",
 ) -> str:
     """
     Return a formatted list of documents visible in the current scope.
@@ -218,7 +218,7 @@ def tool_list_documents(
 
 def tool_get_document_sections(
     document_id: str,
-    vector_store: "ChromaVectorStore",
+    vector_store: "PGVectorStore",
     sections_retrieved: set[str],
 ) -> str:
     """
@@ -284,7 +284,7 @@ def tool_list_entities(
     entity_type: str | None,
     document_id: str | None,
     bundle_id: str | None,
-    vector_store: "ChromaVectorStore",
+    vector_store: "PGVectorStore",
 ) -> str:
     """
     Return a formatted list of named entities from the pre-built entity index.

@@ -900,6 +900,3 @@ class PGVectorStore:
         )
 
 
-# Backwards-compatibility alias — callers that import ChromaVectorStore continue
-# to work without changes. New code should use PGVectorStore directly.
-ChromaVectorStore = PGVectorStore

@@ -243,7 +243,7 @@ class TestIngestionService:
       - PDFParser.parse → returns a hand-crafted ParsedDocument (no file I/O)
       - Chunker.chunk → returns a fixed list of DocumentChunks (no tokenization)
       - BaseEmbedder.embed_chunks → returns fake EmbeddedChunks (no GPU)
-      - ChromaVectorStore → MagicMock (records calls)
+      - PGVectorStore → MagicMock (records calls)
       - BM25Index → MagicMock (records calls)
     """
 
@@ -554,11 +554,11 @@ class TestIngestionIntegration:
             pytest.skip("DATABASE_TEST_URL not set — skipping integration test")
 
         from shared.db.bm25_index import BM25Index
-        from shared.db.vector_store import ChromaVectorStore
+        from shared.db.vector_store import PGVectorStore
         from shared.embedder.embedder import LocalEmbedder
 
         tmp = tmp_path_factory.mktemp("integration")
-        vector_store = ChromaVectorStore(dsn=db_url)
+        vector_store = PGVectorStore(dsn=db_url)
         bm25_index = BM25Index(persist_dir=str(tmp))
         embedder = LocalEmbedder()
 

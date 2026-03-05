@@ -31,7 +31,7 @@ from shared.models.schemas import ChunkType, SourceChunk
 
 if TYPE_CHECKING:
     from shared.db.bm25_index import BM25Index
-    from shared.db.vector_store import ChromaVectorStore
+    from shared.db.vector_store import PGVectorStore
     from shared.embedder.embedder import BaseEmbedder
     from query.reranker import BaseReranker
 
@@ -52,7 +52,7 @@ class HybridRetriever:
 
     def __init__(
         self,
-        vector_store: "ChromaVectorStore",
+        vector_store: "PGVectorStore",
         bm25_index: "BM25Index",
         embedder: "BaseEmbedder",
         reranker: "BaseReranker | None" = None,

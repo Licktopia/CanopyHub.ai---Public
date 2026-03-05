@@ -326,7 +326,7 @@ class BM25Index:
             logger.warning("Failed to load BM25 index from %s: %s", path, exc)
             return False
 
-    def rebuild_from_vector_store(self, vector_store: "ChromaVectorStore") -> None:
+    def rebuild_from_vector_store(self, vector_store: "PGVectorStore") -> None:
         """
         Replace the in-memory corpus by fetching all chunks from ChromaDB.
 
@@ -346,9 +346,9 @@ class BM25Index:
           query service.
 
         Args:
-            vector_store: An initialised ChromaVectorStore to fetch chunks from.
+            vector_store: An initialised PGVectorStore to fetch chunks from.
         """
-        from shared.db.vector_store import ChromaVectorStore  # local import avoids circular dep
+        from shared.db.vector_store import PGVectorStore  # local import avoids circular dep
 
         chunks = vector_store.get_all_chunks()
 
