@@ -78,30 +78,7 @@ function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, showBundleAc
       </svg>
 
       <div className="min-w-0 flex-1">
-        {/* Document name — click to edit */}
-        {editingName ? (
-          <input
-            ref={nameInputRef}
-            value={nameValue}
-            onChange={(e) => setNameValue(e.target.value)}
-            onBlur={() => void saveName()}
-            onKeyDown={(e) => { if (e.key === 'Enter') void saveName(); if (e.key === 'Escape') setEditingName(false) }}
-            disabled={saving}
-            className="w-full rounded border border-blue-300 px-1 py-0.5 text-sm font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400"
-          />
-        ) : (
-          <p
-            className="truncate text-sm font-medium text-slate-700 cursor-pointer hover:text-blue-600 transition-colors"
-            title={`${doc.document_name || doc.filename} — click to rename`}
-            onClick={() => setEditingName(true)}
-          >
-            {doc.document_name || doc.filename}
-          </p>
-        )}
-        <p className="text-xs text-slate-400">
-          {doc.page_count}p · {doc.chunk_count} chunks{label ? ` · ${label}` : ''}
-        </p>
-        {/* Role label — click to edit */}
+        {/* Role label — click to edit; shown first as the primary descriptor */}
         {editingRole ? (
           <input
             ref={roleInputRef}
@@ -111,15 +88,43 @@ function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, showBundleAc
             onKeyDown={(e) => { if (e.key === 'Enter') void saveRole(); if (e.key === 'Escape') setEditingRole(false) }}
             disabled={saving}
             placeholder="Role label (e.g. Appendix A — Emissions Inventory)"
-            className="mt-0.5 w-full rounded border border-blue-300 px-1 py-0.5 text-xs text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-400"
+            className="w-full rounded border border-blue-300 px-1 py-0.5 text-sm text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-400"
           />
         ) : (
           <p
-            className="mt-0.5 truncate text-xs text-slate-500 italic cursor-pointer hover:text-blue-500 transition-colors"
+            className="truncate text-base font-medium text-slate-700 italic cursor-pointer hover:text-blue-500 transition-colors"
             title="Click to edit role label"
             onClick={() => setEditingRole(true)}
           >
-            {doc.role || <span className="text-slate-300">+ add role label</span>}
+            {doc.role
+              ? <>{doc.role}<span className="ml-1 not-italic font-normal text-slate-400">({doc.page_count}p{label ? ` · ${label}` : ''})</span></>
+              : <span className="text-slate-300 not-italic">+ add role label</span>
+            }
+          </p>
+        )}
+        {!doc.role && (
+          <p className="text-xs text-slate-400">
+            {doc.page_count}p · {doc.chunk_count} chunks{label ? ` · ${label}` : ''}
+          </p>
+        )}
+        {/* Document name — click to edit; shown below as secondary info */}
+        {editingName ? (
+          <input
+            ref={nameInputRef}
+            value={nameValue}
+            onChange={(e) => setNameValue(e.target.value)}
+            onBlur={() => void saveName()}
+            onKeyDown={(e) => { if (e.key === 'Enter') void saveName(); if (e.key === 'Escape') setEditingName(false) }}
+            disabled={saving}
+            className="mt-0.5 w-full rounded border border-blue-300 px-1 py-0.5 text-xs text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-400"
+          />
+        ) : (
+          <p
+            className="mt-0.5 truncate text-[10px] text-slate-300 cursor-pointer hover:text-blue-500 transition-colors"
+            title={`${doc.document_name || doc.filename} — click to rename`}
+            onClick={() => setEditingName(true)}
+          >
+            {doc.document_name || doc.filename}
           </p>
         )}
       </div>

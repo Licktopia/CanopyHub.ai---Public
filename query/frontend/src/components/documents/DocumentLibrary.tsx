@@ -109,11 +109,6 @@ function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectio
                       {roleBadge}
                     </span>
                   )}
-                  {doc.role && (
-                    <p className={`ml-2 text-[10px] italic truncate ${isDocSelected ? 'text-blue-600' : 'text-slate-500'}`} title={doc.role}>
-                      {doc.role}
-                    </p>
-                  )}
                   <DocumentItem
                     doc={doc}
                     isSelected={isDocSelected}
