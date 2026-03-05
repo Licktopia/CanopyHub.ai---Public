@@ -18,8 +18,8 @@ import { LoginPage } from '@/components/LoginPage'
 import { usePdfViewer } from '@/context/PdfViewerContext'
 
 export default function App() {
-  const { isAuthenticated } = useAuth()
-  if (!isAuthenticated) return <LoginPage />
+  const { isAuthenticated, login, error: authError, isLoading: authLoading } = useAuth()
+  if (!isAuthenticated) return <LoginPage login={login} error={authError} isLoading={authLoading} />
   const { viewerState } = usePdfViewer()
 
   const { documents, bundles, isLoading: isLoadingDocuments, fetchDocuments, fetchBundles } = useDocuments()

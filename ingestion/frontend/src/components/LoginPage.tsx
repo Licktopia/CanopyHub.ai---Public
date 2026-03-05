@@ -1,8 +1,12 @@
 import { useState, type FormEvent } from 'react'
-import { useAuth } from '@/hooks/useAuth'
 
-export function LoginPage() {
-  const { login, error, isLoading } = useAuth()
+interface LoginPageProps {
+  login: (password: string) => Promise<void>
+  error: string | null
+  isLoading: boolean
+}
+
+export function LoginPage({ login, error, isLoading }: LoginPageProps) {
   const [password, setPassword] = useState('')
 
   async function handleSubmit(e: FormEvent) {

@@ -115,6 +115,19 @@ class Settings(BaseSettings):
     # Docker Compose:        redis://redis:6379/0
     redis_url: str = "redis://localhost:6379/0"
 
+    # ── Logging & Monitoring ──────────────────────────────────────────────────
+    # "text" — human-readable (local dev default)
+    # "json" — structured JSON lines (set in production for CloudWatch Insights)
+    log_format: str = "text"
+    # Sentry DSN — leave empty to disable Sentry. In production, pulled from
+    # Secrets Manager and injected as SENTRY_DSN into the ECS task definition.
+    sentry_dsn: str = ""
+    # CloudWatch log group for LLM cost records. When set, the cost tracker
+    # writes each usage record to this log group in addition to the JSONL file.
+    # Log stream name: "usage/{date}" (one stream per day).
+    # Leave empty to disable CloudWatch cost logging (local dev default).
+    cloudwatch_cost_log_group: str = ""
+
     # ── Auth ─────────────────────────────────────────────────────────────────
     # Shared password that gates access to the app. Set a strong value in prod.
     app_password: str = ""
