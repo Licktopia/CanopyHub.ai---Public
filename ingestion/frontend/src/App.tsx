@@ -28,6 +28,8 @@ export default function App() {
     remove,
     createBundle,
     removeBundle,
+    updateDocumentName,
+    updateBundleTitle,
     assignToBundle,
     removeFromBundle,
   } = useDocuments()
@@ -123,6 +125,8 @@ export default function App() {
             isLoading={isLoading}
             onDelete={remove}
             onDeleteBundle={removeBundle}
+            onUpdateDocument={updateDocumentName}
+            onUpdateBundleTitle={updateBundleTitle}
             onRemoveFromBundle={removeFromBundle}
           />
         </section>

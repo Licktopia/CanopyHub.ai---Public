@@ -416,8 +416,8 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
         </svg>
 
-        {/* Icon + phrase fade together as one unit */}
-        <span className={`flex items-center gap-1.5 transition-opacity duration-500 ${fading ? 'opacity-0' : 'opacity-100'}`}>
+        {/* Icon + phrase fade together as one unit — flex-1 min-w-0 prevents overflow */}
+        <span className={`flex flex-1 min-w-0 items-center gap-1.5 transition-opacity duration-500 ${fading ? 'opacity-0' : 'opacity-100'}`}>
           {/* Animated icons for status/synthesizing; static icons for all other phrase types */}
           {currentPhraseType === 'status' && isStreaming && (
             <span className="inline-block h-3 w-3 shrink-0 rounded-full border-2 border-slate-200 border-t-emerald-500 animate-spin" aria-hidden />
@@ -446,26 +446,33 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
       </button>
       {open && (
         <div className="border-t border-slate-200 px-3 py-2 space-y-1.5">
-          {steps.slice(-3).map((step, i) => (
-            <div key={i} className="flex items-start gap-2">
-              <ToolIcon toolName={step.toolName} />
-              <div className="min-w-0 flex-1">
-                <span className="font-mono text-slate-600">{step.toolName}</span>
-                {step.toolInput.query != null && (
-                  <span className="ml-1.5 text-slate-400">
-                    "{truncate(String(step.toolInput.query), 60)}"
-                  </span>
-                )}
+          {steps.slice(-3).map((step, i) => {
+            // Absolute step number (1-indexed) within the full sequence
+            const stepNum = steps.length - Math.min(steps.length, 3) + i + 1
+            return (
+              <div key={i} className="flex items-start gap-2">
+                <span className="shrink-0 w-4 text-right text-slate-400 font-mono leading-none mt-0.5">
+                  {stepNum}.
+                </span>
+                <ToolIcon toolName={step.toolName} />
+                <div className="min-w-0 flex-1">
+                  <span className="font-mono text-slate-600">{step.toolName}</span>
+                  {step.toolInput.query != null && (
+                    <span className="ml-1.5 text-slate-400">
+                      "{truncate(String(step.toolInput.query), 60)}"
+                    </span>
+                  )}
+                </div>
+                <div className="shrink-0 text-slate-400">
+                  {step.done ? (
+                    step.resultSummary
+                  ) : (
+                    <span className="italic">running…</span>
+                  )}
+                </div>
               </div>
-              <div className="shrink-0 text-slate-400">
-                {step.done ? (
-                  step.resultSummary
-                ) : (
-                  <span className="italic">running…</span>
-                )}
-              </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>

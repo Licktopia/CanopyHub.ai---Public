@@ -42,7 +42,7 @@ export function MainArea({
   onStop,
   onClear,
 }: MainAreaProps) {
-  const [agentMode, setAgentMode] = useState(false)
+  const [agentMode, setAgentMode] = useState(true)
 
   return (
     <Group orientation="vertical" className="h-full">

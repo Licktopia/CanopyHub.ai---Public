@@ -59,9 +59,6 @@ export default function App() {
             documents={documents}
             bundles={bundles}
             isLoadingDocuments={isLoadingDocuments}
-            templates={templates}
-            onNewConversation={clearConversation}
-            isQuerying={isQuerying}
             scope={scope}
             onScopeChange={setScope}
           />

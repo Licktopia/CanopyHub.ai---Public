@@ -368,6 +368,58 @@ class PGVectorStore:
             "Assigned document %s to bundle %s (%s)", document_id, bundle_id, bundle_role
         )
 
+    def update_document_metadata(
+        self,
+        document_id: str,
+        document_name: str | None = None,
+        role: str | None = None,
+    ) -> None:
+        """
+        Update mutable metadata fields on a document row.
+
+        Only the fields provided (not None) are updated. This lets callers
+        change the display name or role label without touching other fields.
+
+        Args:
+            document_id:   The document to update.
+            document_name: New human-readable name for citations (if changing).
+            role:          New free-text role label within its bundle (if changing).
+        """
+        updates: list[str] = []
+        params: list[object] = []
+        if document_name is not None:
+            updates.append("document_name = %s")
+            params.append(document_name)
+        if role is not None:
+            updates.append("role = %s")
+            params.append(role)
+        if not updates:
+            return
+        params.append(document_id)
+        with self._cur() as cur:
+            cur.execute(
+                f"UPDATE documents SET {', '.join(updates)} WHERE document_id = %s",
+                params,
+            )
+        self._db.commit()
+        logger.info("Updated document %s metadata: %s", document_id, updates)
+
+    def update_bundle_title(self, bundle_id: str, title: str) -> None:
+        """
+        Update the display title of a bundle.
+
+        Args:
+            bundle_id: The bundle to rename.
+            title:     New human-readable title.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "UPDATE bundles SET title = %s WHERE bundle_id = %s",
+                (title, bundle_id),
+            )
+        self._db.commit()
+        logger.info("Renamed bundle %s to %r", bundle_id, title)
+
     def remove_document_from_bundle(self, document_id: str) -> None:
         """
         Remove a document from its bundle, making it standalone.

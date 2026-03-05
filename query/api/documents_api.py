@@ -46,6 +46,7 @@ from shared.models.schemas import (
     ErrorResponse,
     IngestionJobResponse,
     IngestionJobStatus,
+    UpdateDocumentRequest,
     UploadAcceptedResponse,
 )
 
@@ -368,6 +369,33 @@ async def delete_document(
             detail=f"Document {document_id!r} not found.",
         )
     service.delete_document(document_id)
+
+
+@router.patch(
+    "/{document_id}",
+    response_model=DocumentRecord,
+    summary="Update document name or role label",
+    responses={
+        404: {"model": ErrorResponse, "description": "Document not found"},
+    },
+)
+async def update_document(
+    document_id: str,
+    body: UpdateDocumentRequest,
+    service: IngestionService = Depends(_get_service),
+) -> DocumentRecord:
+    """Update a document's display name and/or role label."""
+    documents = service.list_documents()
+    if not any(doc.document_id == document_id for doc in documents):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    return service.update_document_name(
+        document_id=document_id,
+        document_name=body.document_name,
+        role=body.role,
+    )
 
 
 @router.put(

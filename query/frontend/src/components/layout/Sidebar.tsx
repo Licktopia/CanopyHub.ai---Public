@@ -1,22 +1,16 @@
 /**
- * Left sidebar: app title, new conversation button, and the read-only
- * document library (scope selector only — no upload or management UI).
+ * Left sidebar: app title and the read-only document library (scope selector only).
  *
  * Document upload and bundle management live in the ingestion app
  * (frontend-ingestion/, port 5174). A link at the bottom navigates there.
  */
 import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
-import type { TemplateDefinition } from '@/hooks/useTemplates'
-import { NewConversationButton } from '@/components/conversation/NewConversationButton'
 import { DocumentLibrary } from '@/components/documents/DocumentLibrary'
 
 interface SidebarProps {
   documents: DocumentRecord[]
   bundles: BundleRecord[]
   isLoadingDocuments: boolean
-  templates: TemplateDefinition[]
-  onNewConversation: () => void
-  isQuerying: boolean
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope) => void
 }
@@ -25,8 +19,6 @@ export function Sidebar({
   documents,
   bundles,
   isLoadingDocuments,
-  onNewConversation,
-  isQuerying,
   scope,
   onScopeChange,
 }: SidebarProps) {
@@ -44,11 +36,6 @@ export function Sidebar({
             Environmental Law Research Assistant
           </p>
         </div>
-      </div>
-
-      {/* New conversation */}
-      <div className="px-2 py-2">
-        <NewConversationButton onClick={onNewConversation} disabled={isQuerying} />
       </div>
 
       {/* Document library (scrollable, read-only scope selector) */}

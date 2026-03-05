@@ -20,10 +20,12 @@ import {
   listDocuments,
   uploadDocument,
   deleteDocument,
+  updateDocument as apiUpdateDocument,
   getJobStatus,
   listBundles,
   createBundle as apiCreateBundle,
   deleteBundle as apiDeleteBundle,
+  updateBundle as apiUpdateBundle,
   assignDocumentToBundle,
   removeDocumentFromBundle,
 } from '@/api/documents'
@@ -52,6 +54,8 @@ export interface UseDocuments {
   remove: (id: string) => Promise<void>
   createBundle: (title: string) => Promise<BundleRecord>
   removeBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
+  updateDocumentName: (documentId: string, fields: { document_name?: string; role?: string }) => Promise<void>
+  updateBundleTitle: (bundleId: string, title: string) => Promise<void>
   assignToBundle: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   removeFromBundle: (documentId: string) => Promise<void>
 }
@@ -189,6 +193,19 @@ export function useDocuments(): UseDocuments {
     setBundles(buns)
   }, [])
 
+  const updateDocumentName = useCallback(
+    async (documentId: string, fields: { document_name?: string; role?: string }) => {
+      const updatedDoc = await apiUpdateDocument(documentId, fields)
+      setDocuments((prev) => prev.map((d) => d.document_id === documentId ? updatedDoc : d))
+    },
+    [],
+  )
+
+  const updateBundleTitle = useCallback(async (bundleId: string, title: string) => {
+    const updatedBundle = await apiUpdateBundle(bundleId, title)
+    setBundles((prev) => prev.map((b) => b.bundle_id === bundleId ? updatedBundle : b))
+  }, [])
+
   const assignToBundle = useCallback(
     async (documentId: string, req: AssignDocumentRequest) => {
       const updatedDoc = await assignDocumentToBundle(documentId, req)
@@ -230,6 +247,8 @@ export function useDocuments(): UseDocuments {
     remove,
     createBundle,
     removeBundle,
+    updateDocumentName,
+    updateBundleTitle,
     assignToBundle,
     removeFromBundle,
   }
