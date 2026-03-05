@@ -852,6 +852,16 @@ TOP_K_RESULTS=10                                   # Without reranking (Phase 1-
 
 ---
 
+## Phase 7: Infrastructure Scaling (when demand justifies it)
+
+These items were intentionally deferred from Phase 5 — the current EFS + BM25 pickle approach is sufficient at current scale. Revisit when document volume or user load makes them necessary.
+
+- **S3 document storage** — replace the EFS upload volume with an S3 bucket. EFS is more expensive, harder to manage, and doesn't support pre-signed URLs for direct browser downloads. S3 is the natural fit for blob storage at scale.
+- **OpenSearch for BM25** — replace the in-memory BM25 pickle with AWS OpenSearch Service. The pickle requires a full rebuild on every query-service restart and can't be shared across multiple query instances. OpenSearch handles distributed keyword search natively and eliminates the restart cost.
+- **Auth0 or AWS Cognito** — replace the shared-password JWT scheme with a proper identity provider when multi-user or multi-tenant access is needed. The current single-password approach is intentional for the single-lawyer use case; this is the upgrade path when that changes.
+
+---
+
 ## Future Enhancements (Post-MVP)
 
 - **Annotation system**: Lawyer can highlight and annotate passages, saved alongside the document
