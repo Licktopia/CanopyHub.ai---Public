@@ -225,6 +225,15 @@ export function PdfViewer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instanceKey, highlightText])
 
+  // Stable file object — must not be recreated on every render or react-pdf
+  // will see a new reference, cancel the in-progress load, and restart it,
+  // causing an infinite loading loop (visible as a brief flash on hover).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const pdfFile = useMemo(() => ({
+    url: `/api/documents/${documentId}/file`,
+    httpHeaders: { Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY) ?? ''}` },
+  }) as any, [documentId])
+
   const pageInputNum = parseInt(pageInput, 10) || 1
   const pageWidth = Math.max(0, containerWidth - 32)
   // The total scroll height of all page slots plus padding.
@@ -299,13 +308,7 @@ export function PdfViewer() {
         {containerWidth > 0 && (
           <Document
             key={documentId}
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            file={{
-              url: `/api/documents/${documentId}/file`,
-              httpHeaders: {
-                Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY) ?? ''}`,
-              },
-            } as any}
+            file={pdfFile}
             onLoadSuccess={({ numPages }) => setNumPages(numPages)}
             loading={
               <div className="flex justify-center pt-8 text-sm text-slate-500">
