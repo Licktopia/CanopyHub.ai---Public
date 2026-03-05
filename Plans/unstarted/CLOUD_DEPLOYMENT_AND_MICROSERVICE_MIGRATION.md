@@ -227,6 +227,7 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 - [x] Implement JWT-based auth in FastAPI (`python-jose`): login endpoint, token validation middleware
 - [x] Protect all `/api/*` routes behind the auth middleware
 - [ ] Consider Auth0 or AWS Cognito if multi-tenant SaaS becomes a goal (see "Future Productization Notes" in CLAUDE.md)
+- [x] Add login screens to both frontends (query app + ingestion app); SSE streaming updated to send `Authorization: Bearer` header
 
 **CI/CD**
 - [x] Write `.github/workflows/test.yml`: on push → `uv run pytest`
@@ -243,10 +244,10 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 - [x] Update `docker-compose.yml` to reference `Dockerfile.query` and `Dockerfile.ingestion`
 
 **Monitoring**
-- [ ] Add JSON log formatter to the Python `logging` config for cloud log aggregation (AWS CloudWatch Logs / GCP Cloud Logging)
-- [ ] Wire `data/logs/usage.jsonl` cost tracking (built in `app/cost/`) to a cloud log sink or CloudWatch metric
-- [ ] Configure Sentry SDK in the FastAPI app using the DSN from setup above; verify an error appears in the Sentry dashboard
-- [ ] Set up a basic uptime check: AWS CloudWatch alarm or GCP Uptime Check on the `/health` endpoint
+- [x] Add JSON log formatter to the Python `logging` config for cloud log aggregation (`shared/logging_config.py`; set `LOG_FORMAT=json` in ECS for CloudWatch Logs Insights)
+- [x] Wire `data/logs/usage.jsonl` cost tracking to a cloud log sink (`shared/cost/tracker.py` — CloudWatch Logs sink when `CLOUDWATCH_COST_LOG_GROUP` is set; stream `usage/{YYYY-MM-DD}`)
+- [x] Configure Sentry SDK in the FastAPI app (`query/main.py` — init skipped when `SENTRY_DSN` is empty; also wired in Celery worker via `configure_logging`)
+- [x] Set up a basic uptime check: CloudWatch alarm `sip-api-unhealthy-hosts` — fires when `UnHealthyHostCount >= 1` for 2 min on the ALB target group
 
 #### Key Learning Concepts:
 - Incremental decomposition: containerize before splitting, split before distributing
