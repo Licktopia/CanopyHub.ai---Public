@@ -71,7 +71,7 @@ export function PdfViewer() {
   // Recalculate estimated slot height whenever container width is known/changes.
   useEffect(() => {
     if (containerWidth <= 0) return
-    const pageWidth = containerWidth - 32 // 16px padding each side
+    const pageWidth = containerWidth
     setSlotH(pageWidth * (11 / 8.5) + PAGE_GAP)
   }, [containerWidth])
 
@@ -235,7 +235,7 @@ export function PdfViewer() {
   }) as any, [documentId])
 
   const pageInputNum = parseInt(pageInput, 10) || 1
-  const pageWidth = Math.max(0, containerWidth - 32)
+  const pageWidth = Math.max(0, containerWidth)
   // The total scroll height of all page slots plus padding.
   const totalScrollH = numPages > 0 ? numPages * slotH + CONTAINER_PAD * 2 : 0
 
@@ -243,7 +243,7 @@ export function PdfViewer() {
     <div data-tutorial-id="pdf-viewer" className="flex h-full flex-col bg-white">
 
       {/* ── Header ── */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2">
+      <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
         <span
           className="min-w-0 flex-1 truncate text-sm font-medium text-slate-700"
           title={documentName ?? ''}

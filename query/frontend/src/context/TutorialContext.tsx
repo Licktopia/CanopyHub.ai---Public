@@ -11,7 +11,7 @@
  * Usage:
  *   const { step, start, advance, exit, notifyX } = useTutorial()
  */
-import { createContext, useContext, useState, useCallback } from 'react'
+import { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import type { QueryScope } from '@/types/api'
 
@@ -44,7 +44,7 @@ interface TutorialContextValue {
   advance: () => void
   exit: () => void
   /** Gate callbacks — call these from the relevant parts of the app. */
-  notifyScopeSelected: (scope: QueryScope) => void
+  notifyScopeSelected: (scope: QueryScope, valid?: boolean) => void
   notifyQuerySubmitted: () => void
   notifyAnswerComplete: () => void
   notifyCitationClicked: () => void
@@ -57,6 +57,8 @@ const TutorialContext = createContext<TutorialContextValue | null>(null)
 
 export function TutorialProvider({ children }: { children: ReactNode }) {
   const [step, setStep] = useState<TutorialStep>(null)
+  const stepRef = useRef(step)
+  useEffect(() => { stepRef.current = step }, [step])
   const [showWelcomeModal, setShowWelcomeModal] = useState(
     () => !localStorage.getItem(STORAGE_KEY),
   )
@@ -95,8 +97,9 @@ export function TutorialProvider({ children }: { children: ReactNode }) {
 
   // ── Gate callbacks ──────────────────────────────────────────────────────────
 
-  const notifyScopeSelected = useCallback((_scope: QueryScope) => {
-    setStep((prev) => (prev === 3 ? 4 : prev))
+  const notifyScopeSelected = useCallback((_scope: QueryScope, valid = true) => {
+    if (!valid || stepRef.current !== 3) return
+    setStep(4)
     setPendingInject(TUTORIAL_QUERY)
   }, [])
 

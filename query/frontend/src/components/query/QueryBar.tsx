@@ -186,6 +186,7 @@ export function QueryBar({
                 </button>
               ) : (
                 <button
+                  data-tutorial-id="send-button"
                   onClick={handleSend}
                   disabled={!canSend}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400"

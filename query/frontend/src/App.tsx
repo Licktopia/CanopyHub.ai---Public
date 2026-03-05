@@ -59,7 +59,12 @@ export default function App() {
 
   function handleScopeChange(newScope: QueryScope) {
     setScope(newScope)
-    tutorial.notifyScopeSelected(newScope)
+    // Step 3 gate: only advance if the user selected the bundle itself or its master document.
+    const isValidTutorialScope =
+      newScope.type === 'bundle' ||
+      (newScope.type === 'document' &&
+        documents.find((d) => d.document_id === newScope.document_id)?.bundle_role === 'master')
+    tutorial.notifyScopeSelected(newScope, !!isValidTutorialScope)
   }
 
   function handleSend(

@@ -11,11 +11,11 @@ export function TutorialWelcomeModal() {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div className="mx-4 w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl">
         <div className="mb-6 text-center">
-          <div className="mb-4 text-5xl">🐿️</div>
+          <img src="/logo.png" alt="SIP Squirrel" className="mx-auto mb-4 h-24 w-24 object-contain" />
           <h2 className="text-2xl font-bold text-slate-800">Welcome to SIP Squirrel</h2>
           <p className="mt-3 text-sm text-slate-500 leading-relaxed">
             A research assistant for environmental lawyers working with State
-            Implementation Plans. Want a quick 2-minute walkthrough?
+            Implementation Plans. Want a quick walkthrough?
           </p>
         </div>
         <div className="flex flex-col gap-3">

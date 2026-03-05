@@ -48,10 +48,9 @@ function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectio
   const isHawaiiBundle = bundle.title.toLowerCase().includes('hawaii')
 
   return (
-    <div className="mb-1">
+    <div className="mb-1" data-tutorial-id={isHawaiiBundle ? 'hawaii-bundle-header' : undefined}>
       {/* Bundle header — chevron toggles expand, rest of row scopes to bundle */}
       <div
-        data-tutorial-id={isHawaiiBundle ? 'hawaii-bundle-header' : undefined}
         className={`flex items-center rounded-md ${
           isBundleSelected ? 'bg-amber-50 ring-1 ring-inset ring-amber-200' : 'hover:bg-slate-100'
         }`}

@@ -1,35 +1,65 @@
 /**
  * TutorialOverlay — spotlight + tooltip for each tutorial step.
  *
- * Spotlight technique: a positioned div matching the target element's bounding
- * rect, with a large box-shadow covering the rest of the screen. The tooltip
- * is positioned above or below the spotlight based on available space.
+ * Spotlight technique: a single SVG overlay that punches transparent holes for
+ * each target element, so multiple spotlights can be shown cleanly without the
+ * double-darkening that stacked box-shadows produce.
+ *
+ * Tooltip positioning priority (relative to the primary/first target):
+ *   1. Right — when ≥340px available to the right (left-side elements).
+ *   2. Below — default when there's space.
+ *   3. Above — when near the bottom of the screen.
+ *   4. Centred vertically — fallback when the target fills the full height.
  *
  * Gate steps (pointer-events: none on background) let the user interact with
  * the highlighted element directly. Non-gate steps block background interaction
  * until the user clicks the Next button.
  */
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback, type ReactNode } from 'react'
 import { useTutorial, GATE_STEPS, type TutorialStep } from '@/context/TutorialContext'
 
 interface StepConfig {
-  targetId: string | null
+  /** One or more data-tutorial-id values to spotlight. */
+  targetId: string | string[] | null
   title: string
-  body: string
+  body: ReactNode
   nextLabel: string | null  // null = gate step
+}
+
+/** Replica of the inline excerpt badge rendered in answers. */
+function ExampleTag({ type }: { type: 'text' | 'table' }) {
+  const isTable = type === 'table'
+  const colorCls = isTable
+    ? 'bg-amber-50 text-amber-700 border-amber-200'
+    : 'bg-blue-50 text-blue-700 border-blue-200'
+  const label = isTable ? 'Table 1 · p. 42' : 'Excerpt 1 · p. 12'
+  const icon = isTable ? (
+    <svg className="mr-1 h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="currentColor">
+      <path d="M0 2a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H2a2 2 0 01-2-2V2zm2-1a1 1 0 00-1 1v3h4V1H2zm4 0v4h4V1H6zm5 0v4h3V2a1 1 0 00-1-1h-2zM1 6v3h4V6H1zm4 4H1v3a1 1 0 001 1h3v-4zm1 0v4h4v-4H6zm5 4h2a1 1 0 001-1v-3h-3v4zm3-5V6h-3v3h3zm-9 0V6H6v3H6z"/>
+    </svg>
+  ) : (
+    <svg className="mr-1 h-3 w-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+    </svg>
+  )
+  return (
+    <span className={`inline-flex items-center px-1.5 py-0.5 text-xs font-medium border rounded whitespace-nowrap align-middle mx-0.5 ${colorCls}`}>
+      {icon}{label}
+    </span>
+  )
 }
 
 const STEPS: Record<NonNullable<TutorialStep>, StepConfig> = {
   1: {
     targetId: null,
     title: 'Welcome to SIP Squirrel',
-    body: 'This tutorial walks you through querying a real Regional Haze SIP document and finding answers with exact citations. It takes about 2 minutes.',
+    body: 'This tutorial walks you through querying a real Regional Haze SIP document and finding answers with exact citations. It takes a few minutes.',
     nextLabel: "Let's go →",
   },
   2: {
     targetId: 'document-sidebar',
     title: 'Document Library',
-    body: 'This is your document library. Before asking a question, choose your scope — what documents to search.\n\nA document group searches all files in a filing together. A single document narrows your search to just that file.',
+    body: 'This is your document library. Before asking a question, choose your scope — what documents to search.\n\nThe library contains the Hawaii document group. A document group contains a related ecosystem of documents.\n\nSelecting a document group scopes queries to all documents in the group. Selecting a single document narrows your search to just that file.',
     nextLabel: 'Got it →',
   },
   3: {
@@ -39,33 +69,52 @@ const STEPS: Record<NonNullable<TutorialStep>, StepConfig> = {
     nextLabel: null,
   },
   4: {
-    targetId: 'query-input',
+    // Dynamically extended with 'send-button' once typing completes — see component.
+    targetId: ['document-sidebar', 'query-input', 'send-button'],
     title: 'Ask a question',
     body: "I've entered a real query for you — the kind of question a lawyer would ask about a facility in this SIP. Press Enter or click the send button to run it.",
     nextLabel: null,
   },
   5: {
-    targetId: 'conversation-area',
+    targetId: null,
     title: 'Searching the document…',
-    body: 'The analyzer is searching the document and composing an answer with citations. This usually takes 10–30 seconds.',
+    body: 'SIP Squirrel is searching the document and composing an answer with citations. This usually takes 1–2 minutes.',
     nextLabel: null,
   },
   6: {
-    targetId: 'citation-view-btn',
+    targetId: null,
     title: 'Citation tags',
-    body: 'The answer includes citation tags linked to exact passages in the document. Click the View button to open the PDF viewer and see the highlighted source text.',
+    body: (
+      <>
+        <span>The answer includes inline citation tags linked to exact passages in the document. Text citations look like </span>
+        <ExampleTag type="text" />
+        <span> and table citations look like </span>
+        <ExampleTag type="table" />
+        <span>. Click on one of the tags in the answer to open the source passage.</span>
+      </>
+    ),
     nextLabel: null,
   },
   7: {
-    targetId: 'pdf-viewer',
+    targetId: null,
     title: 'PDF Viewer',
-    body: 'The PDF viewer jumps directly to the cited page and highlights the passage the answer was drawn from. You can scroll, navigate pages, and verify every claim against the source document.',
+    body: 'The PDF viewer jumps directly to the cited page. You can scroll, navigate pages, and verify every claim against the source document.',
     nextLabel: 'Got it →',
   },
   8: {
-    targetId: 'query-input',
+    targetId: null,
     title: 'Follow-up questions',
-    body: 'You can continue the conversation. Try:\n"Which of those measures had the highest compliance cost?"\nor\n"Did the state agency agree with the facility\'s analysis?"\n\nThe analyzer remembers context and can answer in depth.',
+    body: (
+      <>
+        <span>You can continue the conversation. Try:</span>
+        <div className="mt-2 space-y-1.5">
+          <p className="text-sm font-medium text-slate-700">"Which of those measures had the highest compliance cost?"</p>
+          <p className="text-xs text-slate-400">or</p>
+          <p className="text-sm font-medium text-slate-700">"Did the state agency agree with the facility's analysis?"</p>
+        </div>
+        <p className="mt-2">SIP Squirrel remembers context and can answer in depth.</p>
+      </>
+    ),
     nextLabel: 'Finish →',
   },
   9: {
@@ -76,102 +125,140 @@ const STEPS: Record<NonNullable<TutorialStep>, StepConfig> = {
   },
 }
 
-const PAD = 10  // px padding around the spotlight cutout
+const PAD = 10  // px padding around each spotlight cutout
+const RADIUS = 10  // border-radius of spotlight cutout
 
 interface Rect { top: number; left: number; width: number; height: number }
 
-function getRect(targetId: string | null): Rect | null {
-  if (!targetId) return null
-  const el = document.querySelector(`[data-tutorial-id="${targetId}"]`)
-  if (!el) return null
-  const r = el.getBoundingClientRect()
-  return { top: r.top, left: r.left, width: r.width, height: r.height }
+function getSpotRects(ids: string[]): Rect[] {
+  return ids.flatMap((id) => {
+    const el = document.querySelector(`[data-tutorial-id="${id}"]`)
+    if (!el) return []
+    const r = el.getBoundingClientRect()
+    return [{ top: r.top - PAD, left: r.left - PAD, width: r.width + PAD * 2, height: r.height + PAD * 2 }]
+  })
 }
 
 export function TutorialOverlay() {
-  const { step, advance, exit } = useTutorial()
-  const [rect, setRect] = useState<Rect | null>(null)
+  const { step, advance, exit, pendingInject } = useTutorial()
+  const [rects, setRects] = useState<Rect[]>([])
   const rafRef = useRef<number | null>(null)
 
   const isGate = GATE_STEPS.has(step)
   const config = step ? STEPS[step] : null
 
-  // Track the target element's bounding rect on every animation frame so the
-  // spotlight follows layout shifts (sidebar collapse, PDF panel opening, etc.)
-  const updateRect = useCallback(() => {
-    if (!config) return
-    const r = getRect(config.targetId)
-    setRect(r)
-    rafRef.current = requestAnimationFrame(updateRect)
-  }, [config])
+  // For step 4: only show the send-button spotlight once typing has completed.
+  const effectiveIds = useCallback((): string[] => {
+    if (!config?.targetId) return []
+    const ids = Array.isArray(config.targetId) ? config.targetId : [config.targetId]
+    if (step === 4 && pendingInject !== null) {
+      // Typing still in progress — don't highlight send button yet.
+      return ids.filter((id) => id !== 'send-button')
+    }
+    return ids
+  }, [config, step, pendingInject])
+
+  // Track bounding rects on every animation frame so spotlights follow layout shifts.
+  const updateRects = useCallback(() => {
+    setRects(getSpotRects(effectiveIds()))
+    rafRef.current = requestAnimationFrame(updateRects)
+  }, [effectiveIds])
 
   useEffect(() => {
-    if (!step) { setRect(null); return }
-    rafRef.current = requestAnimationFrame(updateRect)
+    if (!step) { setRects([]); return }
+    rafRef.current = requestAnimationFrame(updateRects)
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
     }
-  }, [step, updateRect])
+  }, [step, updateRects])
 
   if (!step || !config) return null
 
-  const spotTop  = rect ? rect.top  - PAD : 0
-  const spotLeft = rect ? rect.left - PAD : 0
-  const spotW    = rect ? rect.width  + PAD * 2 : 0
-  const spotH    = rect ? rect.height + PAD * 2 : 0
+  // Steps 5+ show the page normally — no overlay, no shading, just the tooltip.
+  const overlayActive = step < 5
 
-  // Position tooltip below spotlight by default; flip above if near bottom of screen.
-  // If the target fills most of the viewport (e.g. the sidebar), neither above nor
-  // below has room — centre the tooltip vertically in the viewport instead.
-  const spaceBelow = rect ? window.innerHeight - (rect.top + rect.height + PAD) : 999
-  const spaceAbove = rect ? rect.top - PAD : 999
-  const tooltipBelow = !rect || spaceBelow > 180
-  const noRoom = rect !== null && spaceBelow <= 180 && spaceAbove < 200
+  const hasRects = rects.length > 0
 
-  const tooltipTop = rect
-    ? noRoom
-      ? window.innerHeight / 2
-      : (tooltipBelow ? spotTop + spotH + 12 : spotTop - 12)
+  // Use the first rect for tooltip positioning.
+  const primary = rects[0] ?? null
+
+  const spaceRight = primary ? window.innerWidth - (primary.left + primary.width) - 12 : 0
+  const spaceBelow = primary ? window.innerHeight - (primary.top + primary.height) : 999
+  const spaceAbove = primary ? primary.top : 999
+  const positionRight = primary !== null && spaceRight >= 340
+  const tooltipBelow = !primary || spaceBelow > 180
+  const noRoom = primary !== null && !positionRight && spaceBelow <= 180 && spaceAbove < 200
+
+  const tooltipTop = primary
+    ? positionRight
+      ? Math.max(12, Math.min(window.innerHeight - 220, primary.top + primary.height / 2))
+      : noRoom
+        ? window.innerHeight / 2
+        : (tooltipBelow ? primary.top + primary.height + 12 : primary.top - 12)
     : '50%'
-  const tooltipLeft = rect
-    ? Math.max(12, Math.min(window.innerWidth - 340, spotLeft))
+  const tooltipLeft = primary
+    ? positionRight
+      ? primary.left + primary.width + 12
+      : Math.max(12, Math.min(window.innerWidth - 340, primary.left))
     : '50%'
-  const tooltipTransform = rect
-    ? noRoom
+  const tooltipTransform = primary
+    ? positionRight || noRoom
       ? 'translateY(-50%)'
       : (tooltipBelow ? undefined : 'translateY(-100%)')
     : 'translate(-50%, -50%)'
 
+  const W = window.innerWidth
+  const H = window.innerHeight
+
   return (
     <>
-      {/* Dark overlay — pointer-events blocks clicks on non-gate steps */}
-      <div
-        className="fixed inset-0 z-40"
-        style={{ pointerEvents: isGate ? 'none' : 'auto' }}
-        onClick={isGate ? undefined : undefined}
-      />
+      {/* Dark overlay + spotlights — only for steps 1–4 */}
+      {overlayActive && (
+        <>
+          {/* Pointer-events layer: blocks clicks on non-gate steps */}
+          <div
+            className="fixed inset-0 z-40"
+            style={{ pointerEvents: isGate ? 'none' : 'auto' }}
+          />
 
-      {/* Spotlight cutout — box-shadow creates the dark vignette */}
-      {rect && (
-        <div
-          style={{
-            position: 'fixed',
-            top: spotTop,
-            left: spotLeft,
-            width: spotW,
-            height: spotH,
-            boxShadow: '0 0 0 9999px rgba(15, 23, 42, 0.75)',
-            borderRadius: 10,
-            pointerEvents: 'none',
-            zIndex: 41,
-            outline: '2px solid rgba(96, 165, 250, 0.6)',
-          }}
-        />
-      )}
+          {/* SVG overlay: single dark layer with transparent holes for each spotlight */}
+          <svg
+            style={{ position: 'fixed', inset: 0, zIndex: 41, pointerEvents: 'none' }}
+            width={W}
+            height={H}
+          >
+            <defs>
+              <mask id="tutorial-mask">
+                {/* White = show dark overlay; black = transparent cutout */}
+                <rect width={W} height={H} fill="white" />
+                {rects.map((r, i) => (
+                  <rect key={i} x={r.left} y={r.top} width={r.width} height={r.height} rx={RADIUS} fill="black" />
+                ))}
+              </mask>
+            </defs>
 
-      {/* Centered dark overlay when no target (steps 1, 9) */}
-      {!rect && (
-        <div className="fixed inset-0 z-41 bg-slate-900/75" style={{ zIndex: 41 }} />
+            {hasRects ? (
+              <rect width={W} height={H} fill="rgba(15, 23, 42, 0.75)" mask="url(#tutorial-mask)" />
+            ) : (
+              <rect width={W} height={H} fill="rgba(15, 23, 42, 0.75)" />
+            )}
+
+            {/* Blue outline rings around each spotlight */}
+            {rects.map((r, i) => (
+              <rect
+                key={i}
+                x={r.left}
+                y={r.top}
+                width={r.width}
+                height={r.height}
+                rx={RADIUS}
+                fill="none"
+                stroke="rgba(96, 165, 250, 0.6)"
+                strokeWidth={2}
+              />
+            ))}
+          </svg>
+        </>
       )}
 
       {/* Tooltip bubble */}
@@ -198,16 +285,15 @@ export function TutorialOverlay() {
           </svg>
         </button>
 
-        {/* Step counter */}
         <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-blue-500">
           Step {step} of 9
         </p>
 
         <h3 className="mb-2 pr-6 text-sm font-bold text-slate-800">{config.title}</h3>
 
-        <p className="text-xs leading-relaxed text-slate-600 whitespace-pre-line">
+        <div className="text-xs leading-relaxed text-slate-600 whitespace-pre-line">
           {config.body}
-        </p>
+        </div>
 
         {config.nextLabel && (
           <button
@@ -220,7 +306,7 @@ export function TutorialOverlay() {
 
         {isGate && (
           <p className="mt-3 text-center text-xs text-slate-400 italic">
-            Waiting for your action…
+            {step === 5 ? 'Waiting for answer to complete…' : 'Waiting for your action…'}
           </p>
         )}
       </div>
