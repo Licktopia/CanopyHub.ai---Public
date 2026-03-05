@@ -500,13 +500,13 @@ class PDFParser:
             "dict",
             flags=fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_PRESERVE_IMAGES,
         )
-        # Sort by vertical position so images appear before their captions.
-        # In some PDFs the content stream order differs from visual order — captions
-        # authored before their image will otherwise be processed before the image
-        # is encountered, breaking the "next text block = caption" pairing.
-        raw_blocks = sorted(
+        # Sort blocks into reading order. Single-column pages sort by (y0, x0).
+        # Multi-column pages (e.g. Federal Register 3-column layout) sort by
+        # (column_band, y0) so all of column 1 is read before column 2, etc.
+        # This also ensures images appear before their captions on all layouts.
+        raw_blocks = self._sort_blocks_by_reading_order(
             page_dict.get("blocks", []),
-            key=lambda b: (b["bbox"][1], b["bbox"][0]),  # sort by y0 then x0
+            page_width=fitz_page.rect.width,
         )
         page_height = fitz_page.rect.height
 
@@ -742,35 +742,106 @@ class PDFParser:
         Return True if this block is likely a running header/footer or footnote.
 
         Two signals:
-        1. Very small font (footnotes, table sub-captions)
-        2. Position in the top or bottom 7% of the page (running header/footer band)
+        1. Position in the top or bottom 12% of the page (running header/footer band)
+        2. Dominant font size < 9pt AND the block is short (standalone footnote block)
 
-        Running headers in SIPs typically repeat the document title and section name
-        on every page — we don't want these as separate chunks since they'd pollute
-        retrieval with near-duplicate noise.
+        Signal 1 is the primary filter. Running headers in SIPs typically repeat the
+        document title and section name on every page — we don't want these as separate
+        chunks since they'd pollute retrieval with near-duplicate noise.
+
+        Signal 2 catches standalone footnote blocks (all text is small) but deliberately
+        ignores individual small spans within a larger block. Regulatory PDFs embed
+        inline footnote reference numbers (e.g. superscripts ⁵⁸, ⁵⁹) and chemical
+        subscripts (SO₂ → "2" at 8pt) inside body text blocks. Treating any sub-9pt
+        span as marginal discards the entire block — including thousands of characters
+        of legitimate content. We only apply the font-size filter when the block's
+        dominant text is small, which is the signature of a true footnote block.
+
+        12% margin edge cases observed in the Hawaii SIP:
+        - 792pt pages: footer at y=728 (8.1% from bottom) — needs > 8%
+        - 612pt landscape pages: footer at y=548 (10.5% from bottom) — needs > 10%
+        12% safely covers both while not reaching regular content.
         """
-        # Check font size across all spans
-        for line in raw_block.get("lines", []):
-            for span in line.get("spans", []):
-                # No absolute threshold — use a very conservative floor
-                # (footnotes are typically under 9pt in regulatory PDFs)
-                if span.get("size", 99) < 9.0:
-                    return True
-
-        # Check position — 12% margin catches running headers/footers reliably
-        # across different page sizes. Two edge cases observed in the Hawaii SIP:
-        # - 792pt pages: footer at y=728 (8.1% from bottom) — needs > 8%
-        # - 612pt landscape pages: footer at y=548 (10.5% from bottom) — needs > 10%
-        # 12% safely covers both while not reaching regular content (which ends
-        # above y=503 on the 612pt pages and above y=678 on the 792pt pages).
+        # Signal 1: position — top or bottom margin zone
         bbox = raw_block.get("bbox", (0, 0, 0, page_height))
         margin = page_height * 0.12
         if bbox[3] < margin or bbox[1] > (page_height - margin):
             return True
 
+        # Signal 2: block is predominantly small text (standalone footnote block).
+        # Count characters in small spans vs total — only flag if small text
+        # dominates, which means this is a footnote block, not body text with
+        # inline superscripts.
+        small_chars = 0
+        total_chars = 0
+        for line in raw_block.get("lines", []):
+            for span in line.get("spans", []):
+                text = span.get("text", "")
+                size = span.get("size", 99)
+                total_chars += len(text)
+                if size < 9.0:
+                    small_chars += len(text)
+        if total_chars > 0 and small_chars / total_chars > 0.5:
+            return True
+
         return False
 
     # ── Static utilities ──────────────────────────────────────────────────────
+
+    @staticmethod
+    def _sort_blocks_by_reading_order(raw_blocks: list[dict], page_width: float) -> list[dict]:
+        """
+        Sort PyMuPDF blocks into natural reading order, handling multi-column layouts.
+
+        For single-column pages, sorts by (y0, x0) — standard top-to-bottom order.
+        For multi-column pages (e.g. Federal Register 3-column layout), sorts by
+        (column_band, y0) so all blocks in column 1 are read before column 2, etc.
+
+        Column detection: collects x0 values from all text blocks and finds gaps
+        larger than 10% of the page width. Federal Register columns are ~180pt wide
+        with ~15pt gutters on a 612pt page, producing ~195pt gaps between column
+        starts — well above the ~61pt threshold. Single-column documents have no
+        such gaps and fall through to the standard sort.
+
+        The 5pt tolerance in column assignment handles slight indentation variation
+        within a column (e.g. bulleted list items indented a few points).
+        """
+        if not raw_blocks:
+            return raw_blocks
+
+        # Collect x0 values from text blocks only — images don't define columns
+        text_x0s = sorted(
+            b["bbox"][0]
+            for b in raw_blocks
+            if b.get("type") == 0 and b.get("bbox")
+        )
+
+        if not text_x0s:
+            return sorted(raw_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0]))
+
+        # Find column starts: a gap > 10% of page width signals a new column
+        gap_threshold = page_width * 0.10
+        column_starts = [text_x0s[0]]
+        for i in range(1, len(text_x0s)):
+            if text_x0s[i] - text_x0s[i - 1] > gap_threshold:
+                column_starts.append(text_x0s[i])
+
+        if len(column_starts) <= 1:
+            # Single column — standard reading order
+            return sorted(raw_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0]))
+
+        # Multi-column: assign each block to the rightmost column start ≤ its x0
+        def get_column_band(x0: float) -> int:
+            band = 0
+            for i, start in enumerate(column_starts):
+                if x0 >= start - 5:  # 5pt tolerance for indentation variation
+                    band = i
+            return band
+
+        return sorted(
+            raw_blocks,
+            key=lambda b: (get_column_band(b["bbox"][0]), b["bbox"][1], b["bbox"][0]),
+        )
 
     @staticmethod
     def _is_numeric_only(text: str) -> bool:

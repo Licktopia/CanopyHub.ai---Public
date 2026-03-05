@@ -853,3 +853,322 @@ class TestIsComplexTable:
             ["Plant C", "150", None],      # row 3: data row; None in col 2, not col 0
         ]
         assert PDFParser._is_complex_table(rows) is False
+
+
+# ── _is_marginal_text ─────────────────────────────────────────────────────────
+
+def _make_raw_block(
+    y0: float,
+    y1: float,
+    spans: list[tuple[str, float]],  # (text, font_size)
+    x0: float = 72.0,
+    x1: float = 540.0,
+) -> dict:
+    """Build a minimal PyMuPDF-style text block dict for testing _is_marginal_text."""
+    return {
+        "type": 0,
+        "bbox": (x0, y0, x1, y1),
+        "lines": [
+            {
+                "spans": [
+                    {"text": text, "size": size, "flags": 0}
+                    for text, size in spans
+                ]
+            }
+        ],
+    }
+
+
+class TestIsMarginalText:
+    """Unit tests for PDFParser._is_marginal_text().
+
+    Page height used throughout: 792pt (standard letter).
+    12% margin = 95pt from top and bottom.
+    Top zone: y1 < 95. Bottom zone: y0 > 697.
+    """
+
+    PAGE_HEIGHT = 792.0
+
+    @pytest.fixture(autouse=True)
+    def parser(self):
+        self._parser = PDFParser()
+
+    def test_body_text_in_middle_not_marginal(self):
+        """A standard body text block well inside the page is not marginal."""
+        block = _make_raw_block(y0=100, y1=400, spans=[("Response G.5: We disagree.", 12.0)])
+        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+
+    def test_block_in_top_margin_is_marginal(self):
+        """A block whose bottom (y1) is inside the top 12% zone is a running header."""
+        block = _make_raw_block(y0=30, y1=65, spans=[("Alaska Regional Haze Plan", 12.0)])
+        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is True
+
+    def test_block_in_bottom_margin_is_marginal(self):
+        """A block whose top (y0) is inside the bottom 12% zone is a running footer."""
+        block = _make_raw_block(y0=710, y1=780, spans=[("Page 31 of 43", 10.0)])
+        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is True
+
+    def test_block_just_above_bottom_margin_not_marginal(self):
+        """A block that ends just above the 12% threshold is not marginal."""
+        # bottom margin starts at 792 - 792*0.12 = 697
+        block = _make_raw_block(y0=650, y1=695, spans=[("Footnote text", 10.0)])
+        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+
+    def test_inline_superscripts_do_not_mark_block_marginal(self):
+        """BUG-020 regression: body text with inline footnote reference numbers
+        (8pt superscripts) must not be classified as marginal.
+
+        This was the root cause of Responses G.5 and G.6 being silently dropped
+        from EPA-R10-OAR-2023-0348-0091: the block contained 3000+ chars of 12pt
+        body text plus a handful of 8pt superscripts (⁵⁸–⁶³), and the old check
+        returned True on the first sub-9pt span it encountered.
+        """
+        spans = [
+            ("Response G.5: We disagree with the commenters. Alaska appropriately ", 12.0),
+            ("58", 8.0),   # inline footnote reference number
+            (" considered the four factors in assessing Healy Unit 1. The EPA 2019 ", 12.0),
+            ("59", 8.0),   # another footnote reference
+            (" Guidance states that states have flexibility.", 12.0),
+        ]
+        block = _make_raw_block(y0=70, y1=570, spans=spans)
+        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+
+    def test_chemical_subscripts_do_not_mark_block_marginal(self):
+        """Chemical subscripts like SO₂ (the '2' rendered at ~8pt) must not
+        cause the enclosing body text block to be classified as marginal."""
+        spans = [
+            ("The SO", 12.0),
+            ("2", 8.0),    # subscript for SO₂
+            (" emission limit for Healy Unit 1 is 0.30 lb/MMBtu. PM", 12.0),
+            ("2.5", 8.0),  # subscript for PM₂.₅
+            (" concentrations were measured at the facility.", 12.0),
+        ]
+        block = _make_raw_block(y0=100, y1=300, spans=spans)
+        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+
+    def test_standalone_footnote_block_is_marginal(self):
+        """A block where ALL text is small (<9pt) is a true footnote block
+        and should be classified as marginal regardless of position."""
+        spans = [
+            ("58 EPA 2019 Guidance, page 28. ", 8.0),
+            ("59 Alaska 2022 Regional Haze Plan. ", 8.0),
+            ("60 40 CFR § 51.308(f)(2).", 8.0),
+        ]
+        block = _make_raw_block(y0=580, y1=700, spans=spans)
+        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is True
+
+    def test_majority_small_text_is_marginal(self):
+        """A block where >50% of characters are small is treated as a footnote block."""
+        # 10 chars at 12pt, 23 chars at 8pt → 70% small → marginal
+        spans = [
+            ("Large text", 12.0),
+            ("Small footnote content.", 8.0),
+        ]
+        block = _make_raw_block(y0=200, y1=400, spans=spans)
+        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is True
+
+    def test_minority_small_text_not_marginal(self):
+        """A block where <50% of characters are small is body text with superscripts."""
+        # 100 chars at 12pt, 4 chars at 8pt → 4% small → not marginal
+        large_text = "A" * 100
+        spans = [
+            (large_text, 12.0),
+            ("58", 8.0),  # 2 chars
+            ("59", 8.0),  # 2 chars
+        ]
+        block = _make_raw_block(y0=100, y1=500, spans=spans)
+        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+
+    def test_empty_block_not_marginal(self):
+        """A block with no spans does not trigger either check."""
+        block = {"type": 0, "bbox": (72, 100, 540, 200), "lines": []}
+        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+
+
+# ── _sort_blocks_by_reading_order ─────────────────────────────────────────────
+
+def _make_text_block(x0: float, y0: float, text: str = "body") -> dict:
+    """Build a minimal PyMuPDF text block for reading-order sort tests."""
+    return {
+        "type": 0,
+        "bbox": (x0, y0, x0 + 150, y0 + 20),
+        "lines": [{"spans": [{"text": text, "size": 12.0}]}],
+    }
+
+
+def _make_image_block(x0: float, y0: float) -> dict:
+    """Build a minimal PyMuPDF image block for reading-order sort tests."""
+    return {"type": 1, "bbox": (x0, y0, x0 + 100, y0 + 80)}
+
+
+class TestSortBlocksByReadingOrder:
+    """Unit tests for PDFParser._sort_blocks_by_reading_order().
+
+    Page width used throughout: 612pt (standard letter).
+    10% gap threshold = 61.2pt.
+    """
+
+    PAGE_WIDTH = 612.0
+
+    def test_empty_list_returns_empty(self):
+        assert PDFParser._sort_blocks_by_reading_order([], self.PAGE_WIDTH) == []
+
+    def test_single_column_sorted_by_y(self):
+        """Single-column page: blocks sorted top-to-bottom."""
+        blocks = [
+            _make_text_block(x0=72, y0=300),
+            _make_text_block(x0=72, y0=100),
+            _make_text_block(x0=72, y0=200),
+        ]
+        result = PDFParser._sort_blocks_by_reading_order(blocks, self.PAGE_WIDTH)
+        y_values = [b["bbox"][1] for b in result]
+        assert y_values == [100, 200, 300]
+
+    def test_three_column_reads_each_column_before_next(self):
+        """Three-column layout (Federal Register style): all of column 1 before
+        column 2, all of column 2 before column 3, sorted by y within each column.
+
+        Column starts at ~54, ~216, ~378 — gaps of ~162pt, well above 61pt threshold.
+        """
+        # Three rows × three columns, interleaved vertically
+        col1_row1 = _make_text_block(x0=54,  y0=100, text="c1r1")
+        col2_row1 = _make_text_block(x0=216, y0=100, text="c2r1")
+        col3_row1 = _make_text_block(x0=378, y0=100, text="c3r1")
+        col1_row2 = _make_text_block(x0=54,  y0=200, text="c1r2")
+        col2_row2 = _make_text_block(x0=216, y0=200, text="c2r2")
+        col3_row2 = _make_text_block(x0=378, y0=200, text="c3r2")
+
+        # Shuffle order to verify sorting is not just a passthrough
+        blocks = [col3_row1, col1_row2, col2_row1, col3_row2, col1_row1, col2_row2]
+        result = PDFParser._sort_blocks_by_reading_order(blocks, self.PAGE_WIDTH)
+        texts = [b["lines"][0]["spans"][0]["text"] for b in result]
+        assert texts == ["c1r1", "c1r2", "c2r1", "c2r2", "c3r1", "c3r2"]
+
+    def test_two_column_layout(self):
+        """Two-column layout is also detected and sorted correctly."""
+        left_top    = _make_text_block(x0=54,  y0=100, text="L1")
+        left_bottom = _make_text_block(x0=54,  y0=300, text="L2")
+        right_top   = _make_text_block(x0=306, y0=100, text="R1")
+        right_bottom= _make_text_block(x0=306, y0=300, text="R2")
+
+        blocks = [right_top, left_bottom, right_bottom, left_top]
+        result = PDFParser._sort_blocks_by_reading_order(blocks, self.PAGE_WIDTH)
+        texts = [b["lines"][0]["spans"][0]["text"] for b in result]
+        assert texts == ["L1", "L2", "R1", "R2"]
+
+    def test_indentation_within_column_same_band(self):
+        """Blocks indented a few points within the same column stay in that column.
+        A 5pt indentation (x0=54 vs x0=59) must not be treated as a new column."""
+        block_a = _make_text_block(x0=54, y0=100, text="normal")
+        block_b = _make_text_block(x0=59, y0=200, text="indented")  # 5pt indent
+        result = PDFParser._sort_blocks_by_reading_order([block_b, block_a], self.PAGE_WIDTH)
+        texts = [b["lines"][0]["spans"][0]["text"] for b in result]
+        # Both in column 0 → sorted by y
+        assert texts == ["normal", "indented"]
+
+    def test_image_blocks_included_in_output(self):
+        """Image blocks (type=1) are included in the sorted output even though
+        they are not used for column detection."""
+        text_block  = _make_text_block(x0=72, y0=200, text="body")
+        image_block = _make_image_block(x0=72, y0=100)
+        result = PDFParser._sort_blocks_by_reading_order(
+            [text_block, image_block], self.PAGE_WIDTH
+        )
+        assert len(result) == 2
+        # Image (y0=100) should come before text (y0=200)
+        assert result[0]["type"] == 1
+        assert result[1]["type"] == 0
+
+    def test_only_image_blocks_falls_back_to_y_sort(self):
+        """When there are no text blocks, column detection has no x0 data —
+        falls back to standard (y0, x0) sort."""
+        img_a = _make_image_block(x0=72,  y0=300)
+        img_b = _make_image_block(x0=72,  y0=100)
+        result = PDFParser._sort_blocks_by_reading_order([img_a, img_b], self.PAGE_WIDTH)
+        assert result[0]["bbox"][1] == 100
+        assert result[1]["bbox"][1] == 300
+
+    def test_small_gap_does_not_split_column(self):
+        """A gap smaller than 10% of page width (61pt) must not be treated as
+        a column boundary — these are natural left-margin variations."""
+        block_a = _make_text_block(x0=54,  y0=100, text="first")
+        block_b = _make_text_block(x0=104, y0=200, text="second")  # 50pt gap < 61pt threshold
+        result = PDFParser._sort_blocks_by_reading_order([block_b, block_a], self.PAGE_WIDTH)
+        texts = [b["lines"][0]["spans"][0]["text"] for b in result]
+        # Both in single column → y order
+        assert texts == ["first", "second"]
+
+
+# ── EPA R10 RTC integration test (BUG-020 regression) ────────────────────────
+
+EPA_R10 = Path("tests/test_documents/EPA-R10-OAR-2023-0348-0091_content.pdf")
+
+
+@pytest.mark.skipif(
+    not EPA_R10.exists(),
+    reason="EPA R10 RTC PDF not found in data/documents/ — add it to run this test",
+)
+class TestEPAR10RTCParsing:
+    """Regression tests for BUG-020: inline footnote superscripts caused entire
+    pages to be classified as marginal text and silently dropped.
+
+    The EPA-R10 Response to Comments document for the Alaska Regional Haze Plan
+    has Responses G.5 and G.6 on pages 31 and 33 respectively. Before the fix,
+    those pages produced zero content blocks because every block contained at
+    least one 8pt footnote reference span.
+    """
+
+    @pytest.fixture(scope="class")
+    def epa_r10_doc(self):
+        parser = PDFParser()
+        return parser.parse(
+            pdf_path=EPA_R10,
+            document_id="epa-r10-test",
+            document_name="EPA R10 Alaska RH RTC",
+            document_type=DocumentType.UNKNOWN,
+        )
+
+    def test_document_parsed(self, epa_r10_doc):
+        assert epa_r10_doc.page_count == 43
+
+    def test_response_g5_page_has_content(self, epa_r10_doc):
+        """Page 31 (Response G.5) must not be empty — BUG-020 caused it to
+        produce zero blocks because the body text contained 8pt footnote refs."""
+        page_31_blocks = [b for b in epa_r10_doc.blocks if b.page_number == 31]
+        assert len(page_31_blocks) > 0, (
+            "Page 31 (Response G.5) produced no blocks — inline superscript "
+            "filtering bug may have recurred"
+        )
+
+    def test_response_g5_text_in_chunks(self, epa_r10_doc):
+        """'Response G.5' must appear in the extracted text."""
+        all_text = " ".join(b.text for b in epa_r10_doc.blocks if b.block_type == "text")
+        assert "G.5" in all_text, (
+            "'G.5' not found in any text block — Response G.5 content was dropped"
+        )
+
+    def test_response_g6_text_in_chunks(self, epa_r10_doc):
+        """'Response G.6' must appear in the extracted text."""
+        all_text = " ".join(b.text for b in epa_r10_doc.blocks if b.block_type == "text")
+        assert "G.6" in all_text, (
+            "'G.6' not found in any text block — Response G.6 content was dropped"
+        )
+
+    def test_response_g5_content_present(self, epa_r10_doc):
+        """The body of Response G.5 contains a known phrase about Alaska's four-factor
+        analysis — verify the content, not just the section label."""
+        all_text = " ".join(b.text for b in epa_r10_doc.blocks if b.block_type == "text")
+        assert "four" in all_text.lower() and "factor" in all_text.lower(), (
+            "Four-factor analysis language not found — Response G.5 body may be missing"
+        )
+
+    def test_no_content_pages_are_empty(self, epa_r10_doc):
+        """Every page from 2 through 42 must have at least one content block.
+        (Page 1 is cover, page 43 is last — narrow the check to the body.)
+        A page with zero blocks signals the marginal-text over-filtering bug."""
+        pages_with_blocks = {b.page_number for b in epa_r10_doc.blocks}
+        empty_body_pages = [p for p in range(2, 43) if p not in pages_with_blocks]
+        assert empty_body_pages == [], (
+            f"Pages with no content blocks: {empty_body_pages} — "
+            "inline superscript filtering may be discarding entire pages"
+        )
