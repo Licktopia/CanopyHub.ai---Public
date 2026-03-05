@@ -47,12 +47,17 @@ export function DocumentItem({ doc, isSelected, onSelect }: DocumentItemProps) {
       </svg>
 
       <div className="min-w-0 flex-1">
-        <p className={`truncate text-xs font-medium ${isSelected ? 'text-blue-700' : 'text-slate-700'}`} title={doc.filename}>
-          {doc.filename}
+        <p className={`truncate text-sm font-medium italic ${isSelected ? 'text-blue-700' : 'text-slate-700'}`} title={doc.role || doc.document_name || doc.filename}>
+          {doc.role || doc.document_name || doc.filename}
+          <span className={`ml-1 not-italic font-normal ${isSelected ? 'text-blue-500' : 'text-slate-400'}`}>
+            ({doc.page_count}p{label ? ` · ${label}` : ''})
+          </span>
         </p>
-        <p className="text-xs text-slate-400">
-          {doc.page_count}p{label ? ` · ${label}` : ''}
-        </p>
+        {(doc.role || doc.document_name) && (
+          <p className="truncate text-[10px] text-slate-300" title={doc.filename}>
+            {doc.filename}
+          </p>
+        )}
       </div>
     </div>
   )

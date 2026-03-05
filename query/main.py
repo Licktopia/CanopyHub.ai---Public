@@ -17,7 +17,7 @@ import logging
 import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 # ── Logging configuration ──────────────────────────────────────────────────────
 # uvicorn configures only its own loggers; the root logger defaults to WARNING
@@ -40,7 +40,8 @@ logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
 # ──────────────────────────────────────────────────────────────────────────────
 from fastapi.middleware.cors import CORSMiddleware
 
-from query.api import agent_api, bundles_api, documents_api, queries_api
+from query.api import agent_api, auth_api, bundles_api, documents_api, queries_api
+from query.auth import require_auth
 from shared.config import settings
 from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
@@ -135,17 +136,24 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173",  # query app
-        "http://localhost:5174",  # ingestion app
+        "http://localhost:5173",  # query app (local dev)
+        "http://localhost:5174",  # ingestion app (local dev)
+        "https://legal-document-analyzer-olive.vercel.app",  # query app (production)
+        "https://sip-squirrel-ingester.vercel.app",          # ingestion app (production)
     ],
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Content-Type"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
-app.include_router(documents_api.router, prefix="/api")
-app.include_router(queries_api.router, prefix="/api")
-app.include_router(bundles_api.router, prefix="/api")
-app.include_router(agent_api.router, prefix="/api")
+# Auth router is public — no require_auth dependency.
+app.include_router(auth_api.router, prefix="/api")
+
+# All other API routes require a valid JWT Bearer token.
+_auth = [Depends(require_auth)]
+app.include_router(documents_api.router, prefix="/api", dependencies=_auth)
+app.include_router(queries_api.router, prefix="/api", dependencies=_auth)
+app.include_router(bundles_api.router, prefix="/api", dependencies=_auth)
+app.include_router(agent_api.router, prefix="/api", dependencies=_auth)
 
 
 @app.get("/health")

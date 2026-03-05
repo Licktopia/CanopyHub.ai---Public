@@ -9,11 +9,15 @@
  */
 import { useEffect, useState } from 'react'
 import { useDocuments } from '@/hooks/useDocuments'
+import { useAuth } from '@/hooks/useAuth'
 import { DocumentUpload } from '@/components/DocumentUpload'
 import { DocumentList } from '@/components/DocumentList'
 import { BundleManager } from '@/components/BundleManager'
+import { LoginPage } from '@/components/LoginPage'
 
 export default function App() {
+  const { isAuthenticated } = useAuth()
+  if (!isAuthenticated) return <LoginPage />
   const {
     documents,
     bundles,

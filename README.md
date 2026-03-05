@@ -166,6 +166,20 @@ data/
 | RDS | sip-postgres.colsi2g2m4z0.us-east-1.rds.amazonaws.com |
 | Redis | sip-redis.prexfs.0001.use1.cache.amazonaws.com |
 
+To view the current environment variables on a deployed service:
+
+```bash
+# Query service
+aws ecs describe-task-definition --task-definition sip-query \
+  --query 'taskDefinition.containerDefinitions[0].environment' --output table
+
+# Worker service
+aws ecs describe-task-definition --task-definition sip-worker \
+  --query 'taskDefinition.containerDefinitions[0].environment' --output table
+```
+
+Note: secrets (`ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, `DATABASE_URL`) are managed in AWS Secrets Manager and won't appear here.
+
 To update an environment variable on a deployed service without a full redeploy:
 
 ```bash

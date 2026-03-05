@@ -224,12 +224,12 @@ BM25 index handling: the BM25 pickle file cannot be shared across processes clea
 - [x] End-to-end verified: upload PDF via ingestion app → ingested by Celery worker → queried via query app → citations returned correctly
 
 **Authentication**
-- [ ] Implement JWT-based auth in FastAPI (`python-jose`): login endpoint, token validation middleware
-- [ ] Protect all `/api/*` routes behind the auth middleware
+- [x] Implement JWT-based auth in FastAPI (`python-jose`): login endpoint, token validation middleware
+- [x] Protect all `/api/*` routes behind the auth middleware
 - [ ] Consider Auth0 or AWS Cognito if multi-tenant SaaS becomes a goal (see "Future Productization Notes" in CLAUDE.md)
 
 **CI/CD**
-- [ ] Write `.github/workflows/test.yml`: on push → `uv run pytest`
+- [x] Write `.github/workflows/test.yml`: on push → `uv run pytest`
 - [x] Write `deploy-query.yml` and `deploy-ingestion.yml` with path-based triggers — only the affected image rebuilds on each push to main
 - [x] Verify ECR push pipeline end-to-end: Docker build + push to ECR confirmed working
 

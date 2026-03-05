@@ -56,6 +56,7 @@ export interface AssignDocumentRequest {
 export interface DocumentRecord {
   document_id: string
   filename: string
+  document_name?: string | null
   document_type: DocumentType
   page_count: number
   chunk_count: number

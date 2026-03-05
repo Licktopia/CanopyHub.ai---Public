@@ -10,12 +10,16 @@ import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import { useDocuments } from '@/hooks/useDocuments'
 import { useConversation } from '@/hooks/useConversation'
 import { useTemplates } from '@/hooks/useTemplates'
+import { useAuth } from '@/hooks/useAuth'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { MainArea } from '@/components/layout/MainArea'
 import { PdfViewer } from '@/components/pdf/PdfViewer'
+import { LoginPage } from '@/components/LoginPage'
 import { usePdfViewer } from '@/context/PdfViewerContext'
 
 export default function App() {
+  const { isAuthenticated } = useAuth()
+  if (!isAuthenticated) return <LoginPage />
   const { viewerState } = usePdfViewer()
 
   const { documents, bundles, isLoading: isLoadingDocuments, fetchDocuments, fetchBundles } = useDocuments()

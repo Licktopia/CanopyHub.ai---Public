@@ -4,6 +4,40 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-020 — Entire pages silently dropped when body text contains inline footnote superscripts
+**Status:** Fixed
+**Discovered:** EPA-R10-OAR-2023-0348-0091 RTC document — agent reported it could not find Responses G.5 and G.6 despite the content being present in the PDF.
+**Symptom:** The agent returned "the specific pages containing those responses were not surfaced" after five searches. Direct inspection showed the chunks for pages 30–33 were empty.
+**Root cause:** `_is_marginal_text` in `ingestion/pdf_parser.py` returned True if *any* span in a block had font size < 9pt. Regulatory PDFs embed inline footnote reference numbers (superscripts ⁵⁸–⁶³) and chemical subscripts (SO₂ → "2" at 8pt) as small spans inside body text blocks. One such span caused the entire block — including thousands of characters of legitimate response content — to be classified as marginal and discarded.
+**Fix:** Changed the font-size check to only trigger when small text *dominates* the block (>50% of characters are <9pt), which is the signature of a standalone footnote block. Body text blocks with a few inline superscripts pass through. The position-based check (top/bottom 12% of page) remains the primary filter for running headers and footers. Fixed in `ingestion/pdf_parser.py` → `_is_marginal_text`.
+
+---
+
+## BUG-019 — Multi-column PDFs (Federal Register) ingested with garbled, interleaved text
+**Status:** Fixed
+**Discovered:** User reported that EPA final rules (Federal Register format) use a 3-column newspaper layout.
+**Symptom:** Chunks would contain text interleaved from all three columns — e.g. row 1 of column 1, row 1 of column 2, row 1 of column 3 — rather than reading column 1 top-to-bottom before column 2.
+**Root cause:** `_parse_page` sorted PyMuPDF blocks by `(y0, x0)`, which reads left-to-right across all columns at each vertical position. For multi-column layouts this is the wrong order.
+**Fix:** Replaced the hardcoded sort with `_sort_blocks_by_reading_order()` in `ingestion/pdf_parser.py`. The method detects columns by finding gaps > 10% of page width in the distribution of block x0 values, then sorts by `(column_band, y0, x0)`. Single-column pages fall through to the original `(y0, x0)` sort unchanged. Federal Register pages have ~195pt gaps between column starts vs. a ~61pt threshold on a standard letter page, so detection is reliable.
+
+---
+
+## BUG-018 — Celery worker OOM-killed (SIGKILL) on large document ingestion
+**Status:** Fixed
+**Discovered:** Production — lawyer reported "Upload failed: Worker exited prematurely: signal 9 (SIGKILL) Job: 0" when ingesting a large SIP document.
+
+**Symptom:** Ingestion job failed with SIGKILL. ECS Fargate sent signal 9 to the worker container mid-ingestion.
+
+**Root cause:** Two issues combined:
+1. ECS worker task definition had only 2 GB memory allocated — too low for large documents.
+2. `FigureExtractor.extract_figures()` and `extract_complex_tables()` rendered **all** image pages as 2x-resolution PNGs into a `rendered` list before making any Vision API calls. For a large SIP with many image pages, all PNG buffers were alive simultaneously. At ~2–5 MB per page this could easily exceed 500 MB just for figures, stacked on top of chunking, embedding, and entity extraction memory.
+
+**Fix:**
+- ECS `sip-worker` task definition updated from 2048 MB → 4096 MB (revision :11 → :12).
+- `ingestion/figure_extractor.py`: replaced the two-phase render-all/process-all loop in both `extract_figures` and `extract_complex_tables` with a batched approach (`RENDER_BATCH_SIZE = 10`). Each batch of pages is rendered, Vision calls are drained, and PNG buffers are released before the next batch is rendered. Peak PNG memory is now bounded to ~10 pages × ~5 MB ≈ 50 MB regardless of document size.
+
+---
+
 ## BUG-017 — Document list stale after ingestion by Celery worker
 **Status:** Fixed
 **Discovered:** Phase 5B Step 4 smoke test — document ingested via Celery appeared in the registry file but not in the frontend document list.

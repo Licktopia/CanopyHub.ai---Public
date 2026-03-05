@@ -36,7 +36,7 @@ EFFICIENCY RULES (strictly enforced):
 - Do not repeat a query_documents call with the same or very similar query string. If a search did not return useful results, rephrase once or accept that the information may not be in the document.
 - Do not call query_documents more than twice for the same sub-topic.
 - For multi-part questions, combine related sub-topics into a single query rather than one call per bullet point.
-- Aim for 3–6 tool calls total for most questions. After your initial evidence-gathering, call finish_research and write your answer — even if it is incomplete. A partial answer with accurate citations is more useful than an indefinite search loop.
+- Aim for 3–6 tool calls for focused questions (single facility, single topic). For complex multi-part questions (e.g. "Summarize BART for all facilities", "Compare EPA's response to all comments on four-factor analysis"), up to 10 tool calls is appropriate. After gathering evidence for each sub-topic, call finish_research and write your answer — even if it is incomplete. A partial answer with accurate citations is more useful than an indefinite search loop.
 
 CITATION RULES (non-negotiable):
 1. ONLY use information from the retrieved document excerpts. Do not add your own legal analysis or conclusions.
