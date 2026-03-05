@@ -14,35 +14,25 @@ Lifespan:
 """
 
 import logging
-import sys
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
-
-# ── Logging configuration ──────────────────────────────────────────────────────
-# uvicorn configures only its own loggers; the root logger defaults to WARNING
-# with no handlers, so all our logger.info() calls in app.* would be dropped.
-# We add our own handler on the "app" namespace logger so progress is visible.
-_app_logger = logging.getLogger("services")
-if not _app_logger.handlers:
-    _h = logging.StreamHandler(sys.stderr)
-    _h.setFormatter(logging.Formatter(
-        "%(asctime)s  %(levelname)-8s  %(name)s  %(message)s",
-        datefmt="%H:%M:%S",
-    ))
-    _app_logger.addHandler(_h)
-    _app_logger.setLevel(logging.INFO)
-    _app_logger.propagate = False  # don't double-log if root ever gets a handler
-
-# Silence noisy third-party libraries
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
-# ──────────────────────────────────────────────────────────────────────────────
 from fastapi.middleware.cors import CORSMiddleware
+
+import sentry_sdk
+from shared.config import settings
+from shared.logging_config import configure_logging
+
+configure_logging("query")
+
+if settings.sentry_dsn:
+    sentry_sdk.init(
+        dsn=settings.sentry_dsn,
+        traces_sample_rate=0.1,
+    )
 
 from query.api import agent_api, auth_api, bundles_api, documents_api, queries_api
 from query.auth import require_auth
-from shared.config import settings
 from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder

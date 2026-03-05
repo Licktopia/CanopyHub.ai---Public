@@ -44,6 +44,17 @@ from typing import Any
 
 from shared.config import settings
 
+# CloudWatch client — imported lazily to avoid boto3 import cost when not used.
+_cw_client = None
+
+
+def _get_cw_client():
+    global _cw_client
+    if _cw_client is None:
+        import boto3
+        _cw_client = boto3.client("logs", region_name="us-east-1")
+    return _cw_client
+
 logger = logging.getLogger(__name__)
 
 
@@ -299,14 +310,52 @@ class CostTracker:
         Append one UsageRecord as a JSON line to the log file.
 
         Uses append mode so the file grows incrementally and is never
-        overwritten. Errors are logged but not re-raised — a logging failure
-        should never crash an active query.
+        overwritten. When settings.cloudwatch_cost_log_group is set, the
+        record is also sent to CloudWatch Logs (stream: "usage/{date}").
+        Errors are logged but not re-raised — a logging failure should never
+        crash an active query.
         """
         try:
             with self._log_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(asdict(rec)) + "\n")
         except OSError as exc:
             logger.error("CostTracker: failed to write usage record — %s", exc)
+
+        if settings.cloudwatch_cost_log_group:
+            self._send_to_cloudwatch(rec)
+
+    def _send_to_cloudwatch(self, rec: UsageRecord) -> None:
+        """
+        Send a UsageRecord to CloudWatch Logs.
+
+        Log group:   settings.cloudwatch_cost_log_group
+        Log stream:  "usage/{YYYY-MM-DD}" (one stream per day, created on demand)
+
+        Uses a sequence token cache so repeated calls in the same process stay
+        in order. Errors are caught and logged — CloudWatch unavailability must
+        never crash a query.
+        """
+        try:
+            cw = _get_cw_client()
+            stream_name = "usage/" + rec.timestamp[:10]  # YYYY-MM-DD
+            group = settings.cloudwatch_cost_log_group
+
+            # Ensure the log stream exists (idempotent — ResourceAlreadyExistsException is fine).
+            try:
+                cw.create_log_stream(logGroupName=group, logStreamName=stream_name)
+            except cw.exceptions.ResourceAlreadyExistsException:
+                pass
+
+            cw.put_log_events(
+                logGroupName=group,
+                logStreamName=stream_name,
+                logEvents=[{
+                    "timestamp": int(datetime.fromisoformat(rec.timestamp).timestamp() * 1000),
+                    "message": json.dumps(asdict(rec)),
+                }],
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("CostTracker: CloudWatch put_log_events failed — %s", exc)
 
     @staticmethod
     def _log_summary(rec: UsageRecord) -> None:

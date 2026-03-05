@@ -14,6 +14,7 @@ import { useRef, useState, useEffect, useCallback, useMemo } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/TextLayer.css'
 import { usePdfViewer } from '@/context/PdfViewerContext'
+import { TOKEN_KEY } from '@/api/client'
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -298,7 +299,12 @@ export function PdfViewer() {
         {containerWidth > 0 && (
           <Document
             key={documentId}
-            file={`/api/documents/${documentId}/file`}
+            file={{
+              url: `/api/documents/${documentId}/file`,
+              httpHeaders: {
+                Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY) ?? ''}`,
+              },
+            }}
             onLoadSuccess={({ numPages }) => setNumPages(numPages)}
             loading={
               <div className="flex justify-center pt-8 text-sm text-slate-500">

@@ -25,6 +25,9 @@ Usage:
 from celery import Celery
 
 from shared.config import settings
+from shared.logging_config import configure_logging
+
+configure_logging("worker")
 
 
 celery_app = Celery(
