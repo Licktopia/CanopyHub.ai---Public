@@ -121,17 +121,25 @@ export function TutorialOverlay() {
   const spotH    = rect ? rect.height + PAD * 2 : 0
 
   // Position tooltip below spotlight by default; flip above if near bottom of screen.
+  // If the target fills most of the viewport (e.g. the sidebar), neither above nor
+  // below has room — centre the tooltip vertically in the viewport instead.
   const spaceBelow = rect ? window.innerHeight - (rect.top + rect.height + PAD) : 999
+  const spaceAbove = rect ? rect.top - PAD : 999
   const tooltipBelow = !rect || spaceBelow > 180
+  const noRoom = rect !== null && spaceBelow <= 180 && spaceAbove < 200
 
   const tooltipTop = rect
-    ? (tooltipBelow ? spotTop + spotH + 12 : spotTop - 12)
+    ? noRoom
+      ? window.innerHeight / 2
+      : (tooltipBelow ? spotTop + spotH + 12 : spotTop - 12)
     : '50%'
   const tooltipLeft = rect
     ? Math.max(12, Math.min(window.innerWidth - 340, spotLeft))
     : '50%'
   const tooltipTransform = rect
-    ? (tooltipBelow ? undefined : 'translateY(-100%)')
+    ? noRoom
+      ? 'translateY(-50%)'
+      : (tooltipBelow ? undefined : 'translateY(-100%)')
     : 'translate(-50%, -50%)'
 
   return (
