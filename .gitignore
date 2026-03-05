@@ -24,6 +24,7 @@ data/logs/*
 tests/test_documents/*
 !tests/test_documents/.gitkeep
 !tests/test_documents/hawaii*
+!tests/test_documents/EPA-R10*
 
 # IDE
 .idea/

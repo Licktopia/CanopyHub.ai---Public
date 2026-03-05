@@ -6,7 +6,10 @@
       "Bash(uv run:*)",
       "Bash(gh auth status)",
       "Bash(git add .claude/commands/push.md && git commit -m \"$\\(cat <<'EOF'\nchore\\(config\\): remove gh auth step from push skill\n\n`gh auth login` requires interactive input and cannot run in the\nterminal tool. Git HTTPS push works via macOS keychain independently.\n\nCo-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>\nEOF\n\\)\")",
-      "Bash(git push -u origin fix/torch-macos-arm-compat)"
+      "Bash(git push -u origin fix/torch-macos-arm-compat)",
+      "Bash(sleep 90 && aws ecs describe-services --cluster sip-cluster --services sip-query-service \\\\\n  --query 'services[0].{runningCount:runningCount,deployments:deployments[*].{status:status,taskDef:taskDefinition,runningCount:runningCount}}' 2>/dev/null)",
+      "Bash(aws ecs describe-services --cluster sip-cluster --services sip-query-service \\\\\n  --query 'services[0].events[:5]' --output json 2>/dev/null)",
+      "Bash(sleep 45 && aws ecs describe-services --cluster sip-cluster --services sip-query-service \\\\\n  --query 'services[0].{runningCount:runningCount,events:events[:3]}' 2>/dev/null)"
     ]
   }
 }
