@@ -9,7 +9,6 @@ import type { QueryScope } from '@/types/api'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import { useDocuments } from '@/hooks/useDocuments'
 import { useConversation } from '@/hooks/useConversation'
-import { useTemplates } from '@/hooks/useTemplates'
 import { useAuth } from '@/hooks/useAuth'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { MainArea } from '@/components/layout/MainArea'
@@ -28,7 +27,6 @@ export default function App() {
 
   const { documents, bundles, isLoading: isLoadingDocuments, fetchDocuments, fetchBundles } = useDocuments()
   const { messages, isQuerying, sendMessage, stopQuery, clearConversation } = useConversation()
-  const { templates } = useTemplates()
 
   const sidebarRef = usePanelRef()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
@@ -123,7 +121,6 @@ export default function App() {
             messages={messages}
             documents={documents}
             bundles={bundles}
-            templates={templates}
             isQuerying={isQuerying}
             scope={scope}
             onScopeChange={setScope}
