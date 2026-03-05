@@ -103,12 +103,14 @@ function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectio
               return (
                 <div key={doc.document_id} className={isBundleHighlighted ? 'rounded-md bg-amber-50/60 ring-1 ring-inset ring-amber-100' : ''}>
                   {roleBadge && (
-                    <span className={`ml-2 inline-block rounded px-1 py-0.5 text-[9px] font-bold tracking-wide ${roleColor}`}>
+                    <span className={`ml-2 inline-block rounded px-1 py-0.5 text-[9px] font-bold tracking-wide ${
+                      isDocSelected ? 'bg-blue-100 text-blue-700' : roleColor
+                    }`}>
                       {roleBadge}
                     </span>
                   )}
                   {doc.role && (
-                    <p className="ml-2 text-[10px] text-slate-500 italic truncate" title={doc.role}>
+                    <p className={`ml-2 text-[10px] italic truncate ${isDocSelected ? 'text-blue-600' : 'text-slate-500'}`} title={doc.role}>
                       {doc.role}
                     </p>
                   )}

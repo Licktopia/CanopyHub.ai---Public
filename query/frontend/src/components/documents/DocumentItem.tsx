@@ -51,7 +51,7 @@ export function DocumentItem({ doc, isSelected, onSelect }: DocumentItemProps) {
           {doc.filename}
         </p>
         <p className="text-xs text-slate-400">
-          {doc.page_count}p · {doc.chunk_count} chunks{label ? ` · ${label}` : ''}
+          {doc.page_count}p{label ? ` · ${label}` : ''}
         </p>
       </div>
     </div>
