@@ -299,12 +299,13 @@ export function PdfViewer() {
         {containerWidth > 0 && (
           <Document
             key={documentId}
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             file={{
               url: `/api/documents/${documentId}/file`,
               httpHeaders: {
                 Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY) ?? ''}`,
               },
-            }}
+            } as any}
             onLoadSuccess={({ numPages }) => setNumPages(numPages)}
             loading={
               <div className="flex justify-center pt-8 text-sm text-slate-500">
