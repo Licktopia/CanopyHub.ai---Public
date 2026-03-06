@@ -59,7 +59,7 @@ const STEPS: Record<NonNullable<TutorialStep>, StepConfig> = {
   2: {
     targetId: 'document-sidebar',
     title: 'Document Library',
-    body: 'This is your document library. Before asking a question, choose your scope — what documents to search.\n\nThe library contains the Hawaii document group. A document group contains a related ecosystem of documents.\n\nSelecting a document group scopes queries to all documents in the group. Selecting a single document narrows your search to just that file.',
+    body: 'This is the document library. Before asking a question, choose your scope — what documents to search.\n\nThe library contains the Hawaii document group. A document group contains a related ecosystem of documents.\n\nSelecting a document group scopes queries to all documents in the group. Selecting a single document narrows your search to just that file.',
     nextLabel: 'Got it →',
   },
   3: {

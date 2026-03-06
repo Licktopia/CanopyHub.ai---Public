@@ -150,8 +150,36 @@ class PGVectorStore:
             cur.execute(_SCHEMA_SQL)
         self._db.commit()
 
+    def _ensure_connection(self) -> None:
+        """Re-establish the database connection if it has been lost.
+
+        A single persistent psycopg2 connection will be dropped if the RDS
+        instance reboots (e.g. after a minor version upgrade or failover).
+        This method detects a closed or broken connection and reconnects so
+        that the next query succeeds without requiring a container restart.
+        Only called when we own the connection (i.e. not in test mode).
+        """
+        if not self._owns_conn:
+            return
+        try:
+            # closed == 0 means open; anything else means the connection is gone
+            if self._db.closed != 0:
+                raise psycopg2.OperationalError("connection closed")
+            # ping with a cheap query
+            self._db.cursor().execute("SELECT 1")
+        except psycopg2.OperationalError:
+            logger.warning("Database connection lost — reconnecting")
+            try:
+                self._db.close()
+            except Exception:
+                pass
+            self._db = psycopg2.connect(settings.database_url)
+            self._db.autocommit = False
+            logger.info("Database reconnected successfully")
+
     def _cur(self) -> "psycopg2.extras.RealDictCursor":
         """Return a RealDictCursor so column names are accessible by name."""
+        self._ensure_connection()
         return self._db.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
     def close(self) -> None:
