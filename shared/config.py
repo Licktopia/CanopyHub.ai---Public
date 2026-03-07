@@ -97,7 +97,11 @@ class Settings(BaseSettings):
     # ── Agent ─────────────────────────────────────────────────────────────────
     # Maximum tool-call iterations before the agent is forced to produce a final
     # answer. Raise this for complex multi-facility or multi-document queries.
-    agent_max_turns: int = 12
+    agent_max_turns: int = 20
+
+    # ── Document Summary Generation ──────────────────────────────────────────
+    # Set SUMMARY_GENERATION_ENABLED=false to skip auto-summary during ingestion.
+    summary_generation_enabled: bool = True
 
     # ── Entity Extraction ─────────────────────────────────────────────────────
     # Set ENTITY_EXTRACTION_ENABLED=false to skip entity extraction during

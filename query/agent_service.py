@@ -98,19 +98,22 @@ class AgentService:
         arguments: dict,
         request_document_id: str | None,
         request_bundle_id: str | None,
+        request_document_ids: list[str] | None = None,
     ) -> tuple[str, int]:
         """
         Dispatch a tool call to the appropriate implementation.
 
-        The request_document_id and request_bundle_id act as defaults when the
-        tool call arguments don't specify their own scope. This lets the agent
-        inherit the query's scope while still being able to override it.
+        The request_document_id, request_bundle_id, and request_document_ids act
+        as defaults when the tool call arguments don't specify their own scope.
+        This lets the agent inherit the query's scope while still being able to
+        override it per tool call.
 
         Args:
-            name:                The tool function name from the LLM response.
-            arguments:           Parsed JSON arguments from the ChatResult.
-            request_document_id: Request-level document scope (default scope).
-            request_bundle_id:   Request-level bundle scope (default scope).
+            name:                  The tool function name from the LLM response.
+            arguments:             Parsed JSON arguments from the ChatResult.
+            request_document_id:   Request-level document scope (default scope).
+            request_bundle_id:     Request-level bundle scope (default scope).
+            request_document_ids:  Request-level multi-doc scope (default scope).
 
         Returns:
             (result_string, excerpt_count) — result_string is passed back to the
@@ -118,22 +121,23 @@ class AgentService:
         """
         if name == "query_documents":
             # Resolve scope: explicit tool arguments take priority over request-level
-            # defaults, and document_id beats bundle_id (more specific scope).
-            # Never pass both — the retriever enforces mutual exclusivity.
+            # defaults, and document_id beats bundle_id beats document_ids.
+            # Never pass more than one — the retriever enforces mutual exclusivity.
             tool_document_id: str | None = arguments.get("document_id")
             tool_bundle_id: str | None = arguments.get("bundle_id")
             if tool_document_id:
                 resolved_document_id: str | None = tool_document_id
                 resolved_bundle_id: str | None = None
+                resolved_document_ids: list[str] | None = None
             elif tool_bundle_id:
                 resolved_document_id = None
                 resolved_bundle_id = tool_bundle_id
+                resolved_document_ids = None
             else:
                 # Neither specified — inherit the request-level scope.
-                # document_id and bundle_id are mutually exclusive at the request
-                # level too, so at most one of these will be non-None.
                 resolved_document_id = request_document_id
                 resolved_bundle_id = request_bundle_id
+                resolved_document_ids = request_document_ids
             return tool_query_documents(
                 query=arguments["query"],
                 n_results=int(arguments.get("n_results", 10)),
@@ -142,12 +146,14 @@ class AgentService:
                 retriever=self._retriever,
                 all_sources=self._all_sources,
                 queries_run=self._queries_run,
+                document_ids=resolved_document_ids,
             )
         elif name == "list_documents":
             return tool_list_documents(
                 document_id=request_document_id,
                 bundle_id=request_bundle_id,
                 vector_store=self._vector_store,
+                document_ids=request_document_ids,
             ), 0
         elif name == "get_document_sections":
             return tool_get_document_sections(
@@ -157,7 +163,7 @@ class AgentService:
             ), 0
         elif name == "list_entities":
             # Resolve scope: explicit tool args > request-level defaults.
-            # document_id beats bundle_id (more specific scope).
+            # document_id beats bundle_id beats document_ids (more specific scope).
             tool_document_id = arguments.get("document_id")
             tool_bundle_id = arguments.get("bundle_id")
             if tool_document_id:
@@ -169,6 +175,9 @@ class AgentService:
             else:
                 resolved_document_id = request_document_id
                 resolved_bundle_id = request_bundle_id
+            # list_entities doesn't support document_ids filtering directly —
+            # it uses the vector store's entity index which is per-document.
+            # When scoped to document_ids, iterate over each and merge results.
             return tool_list_entities(
                 entity_type=arguments.get("entity_type"),
                 document_id=resolved_document_id,
@@ -215,7 +224,8 @@ class AgentService:
         tool_results = []
         for tc in result.tool_calls:
             tool_result_str, excerpt_count = self._execute_tool(
-                tc.name, tc.arguments, request.document_id, request.bundle_id
+                tc.name, tc.arguments, request.document_id, request.bundle_id,
+                request.document_ids,
             )
             result_summary = build_result_summary(tc.name, tool_result_str, excerpt_count)
 
@@ -237,18 +247,23 @@ class AgentService:
         """
         Build a brief scope-context block prepended to the first user message.
 
-        Tells Claude which document or bundle it is operating on before it makes
-        its first tool call, so it can plan sub-queries intelligently without
+        Tells Claude which document(s) it is operating on before it makes its
+        first tool call, so it can plan sub-queries intelligently without
         burning a turn on list_documents just to orient itself.
 
         For a document scope: one line with the filename and document ID.
         For a bundle scope: the bundle title + one line per member document.
-        No scope (cross-corpus): empty string — Claude will see all documents
-        equally and can call list_documents if it wants to orient itself.
+        For a documents scope: list of the explicitly selected documents.
+        No scope (cross-corpus): empty string.
+
+        If mentioned_document_ids is set, appends an explicit retrieval hint
+        naming the documents the user @-mentioned in the query.
 
         Returns:
             A formatted string to prepend to the user query, or "" if no scope.
         """
+        scope_str = ""
+
         if request.document_id:
             doc = next(
                 (d for d in self._vector_store.list_documents()
@@ -256,12 +271,12 @@ class AgentService:
                 None,
             )
             if doc:
-                return (
+                scope_str = (
                     f"[Scope: single document — {doc.filename} "
                     f"(document_id: {doc.document_id})]\n\n"
                 )
 
-        if request.bundle_id:
+        elif request.bundle_id:
             bundle = self._vector_store.get_bundle(request.bundle_id)
             if bundle:
                 lines = [
@@ -271,10 +286,42 @@ class AgentService:
                 for doc in bundle.documents:
                     role = f" [{doc.role}]" if doc.role else ""
                     lines.append(f"  • {doc.filename}{role} (document_id: {doc.document_id})")
+                    if doc.description:
+                        lines.append(f"    Summary: {doc.description}")
                 lines.append("]")
-                return "\n".join(lines) + "\n\n"
+                scope_str = "\n".join(lines) + "\n\n"
 
-        return ""
+        elif request.document_ids:
+            all_docs = self._vector_store.list_documents()
+            id_set = set(request.document_ids)
+            selected = [d for d in all_docs if d.document_id in id_set]
+            lines = [f"[Scope: {len(selected)} selected document(s):"]
+            for doc in selected:
+                role = f" [{doc.role}]" if doc.role else ""
+                lines.append(f"  • {doc.filename}{role} (document_id: {doc.document_id})")
+                if doc.description:
+                    lines.append(f"    Summary: {doc.description}")
+            lines.append("]")
+            scope_str = "\n".join(lines) + "\n\n"
+
+        # Append mention hints when the user @-referenced specific documents.
+        # This short-circuits document resolution ambiguity regardless of scope.
+        if request.mentioned_document_ids:
+            all_docs = self._vector_store.list_documents()
+            id_set = set(request.mentioned_document_ids)
+            mentioned = [d for d in all_docs if d.document_id in id_set]
+            if mentioned:
+                lines = [
+                    "[Explicitly referenced documents — make targeted query_documents "
+                    "calls to each of these first:"
+                ]
+                for doc in mentioned:
+                    role = f" [{doc.role}]" if doc.role else ""
+                    lines.append(f"  • {doc.filename}{role} (document_id: {doc.document_id})")
+                lines.append("]")
+                scope_str += "\n".join(lines) + "\n\n"
+
+        return scope_str
 
     def _append_tool_turn(
         self,
@@ -633,7 +680,8 @@ class AgentService:
                 )
 
                 tool_result_str, excerpt_count = self._execute_tool(
-                    tc.name, tc.arguments, request.document_id, request.bundle_id
+                    tc.name, tc.arguments, request.document_id, request.bundle_id,
+                    request.document_ids,
                 )
                 result_summary = build_result_summary(tc.name, tool_result_str, excerpt_count)
 

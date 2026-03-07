@@ -222,8 +222,10 @@ export function PdfViewer() {
       return str
     }
     // instanceKey increments on every citation click → fresh closure, fresh state.
+    // containerWidth is included so that when the pane is resized (pageWidth changes),
+    // the closure resets and re-finds the highlight in the new text-item layout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instanceKey, highlightText])
+  }, [instanceKey, highlightText, containerWidth])
 
   // Stable file object — must not be recreated on every render or react-pdf
   // will see a new reference, cancel the in-progress load, and restart it,

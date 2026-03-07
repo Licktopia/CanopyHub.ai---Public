@@ -12,7 +12,7 @@ interface SidebarProps {
   bundles: BundleRecord[]
   isLoadingDocuments: boolean
   scope: QueryScope | null
-  onScopeChange: (scope: QueryScope) => void
+  onScopeChange: (scope: QueryScope | null) => void
   onStartTutorial: () => void
 }
 

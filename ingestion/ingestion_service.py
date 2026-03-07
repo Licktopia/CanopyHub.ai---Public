@@ -30,10 +30,12 @@ Architecture note:
 """
 
 import logging
+import os
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+from shared.config import settings
 from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
 from ingestion.chunker import Chunker
@@ -45,6 +47,7 @@ from shared.models.schemas import (
     BundleRecord,
     BundleRole,
     ChunkType,
+    DocumentChunk,
     DocumentRecord,
     DocumentType,
     DocumentUploadResponse,
@@ -126,7 +129,9 @@ class IngestionService:
                            after ingestion. When provided, bundle_role is required.
             bundle_role:   Structural role within the bundle ("master"/"appendix"/"supporting").
             role:          Free-text label for this document's place in the bundle.
-            description:   Longer description for supporting documents.
+            description:   Overrides auto-generated summary. If None, a summary is
+                           generated automatically from the first text chunks using Haiku
+                           (when SUMMARY_GENERATION_ENABLED=true).
 
         Returns:
             DocumentUploadResponse with the assigned document_id, page count,
@@ -178,6 +183,11 @@ class IngestionService:
         report("chunking", f"Chunking {len(parsed_doc.blocks):,} blocks…")
         chunks = self._chunker.chunk(parsed_doc)
         logger.info("[2/%d] Created %d chunks", _total_steps, len(chunks))
+
+        # Auto-generate a summary from the first text chunks when not overridden.
+        if description is None and settings.summary_generation_enabled:
+            report("summarising", "Generating document summary…")
+            description = self._generate_summary(chunks, document_name)
 
         # ── Step 3: Extract figures ────────────────────────────────────────────
         # The chunker produces placeholder FIGURE_DESCRIPTION chunks with text
@@ -360,14 +370,16 @@ class IngestionService:
         document_id: str,
         document_name: str | None = None,
         role: str | None = None,
+        description: str | None = None,
     ) -> DocumentRecord:
         """
-        Update a document's human-readable name and/or role label.
+        Update a document's human-readable name, role label, and/or description.
 
         Args:
             document_id:   The document to update.
             document_name: New display name (used in citations). If None, unchanged.
             role:          New role label within its bundle. If None, unchanged.
+            description:   New summary text injected into agent context. If None, unchanged.
 
         Returns:
             Updated DocumentRecord.
@@ -376,9 +388,65 @@ class IngestionService:
             document_id=document_id,
             document_name=document_name,
             role=role,
+            description=description,
         )
         docs = self._vector_store.list_documents()
         return next(d for d in docs if d.document_id == document_id)
+
+    def _generate_summary(
+        self,
+        chunks: list[DocumentChunk],
+        document_name: str,
+    ) -> str | None:
+        """
+        Generate a 1-2 sentence summary of the document using the first text chunks.
+
+        Takes the first 3 text/table chunks (skipping figure placeholders), concatenates
+        their text, and calls Haiku to produce a brief description for use in agent
+        scope context. Failures are caught and logged — ingestion is never blocked.
+
+        Args:
+            chunks:        All chunks produced by the Chunker.
+            document_name: Human-readable name used in the prompt for context.
+
+        Returns:
+            A 1-2 sentence summary string, or None if generation fails.
+        """
+        if settings.anthropic_api_key:
+            os.environ["ANTHROPIC_API_KEY"] = settings.anthropic_api_key
+
+        text_chunks = [
+            c for c in chunks
+            if c.metadata.chunk_type not in (ChunkType.FIGURE_DESCRIPTION,)
+        ][:3]
+        # Scanned-only documents (e.g. notification letter appendices) produce no
+        # text chunks — fall back to figure descriptions so they still get a summary.
+        if not text_chunks:
+            text_chunks = [c for c in chunks if c.metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION][:3]
+        if not text_chunks:
+            return None
+
+        import litellm  # noqa: PLC0415 — imported here to keep top-level ingestion_service free of optional LLM deps
+
+        sample_text = "\n\n".join(c.text for c in text_chunks)[:3000]
+        prompt_template = (Path(__file__).parent / "prompts" / "document_summary.txt").read_text()
+        prompt = prompt_template.format(document_name=document_name, sample_text=sample_text)
+        try:
+            response = litellm.completion(
+                model=settings.model_light,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=150,
+            )
+            summary = (response.choices[0].message.content or "").strip()
+            # Strip any markdown preamble the model might add (e.g. "# Description\n")
+            summary = "\n".join(
+                line for line in summary.splitlines() if not line.startswith("#")
+            ).strip()
+            logger.info("Generated summary for %r: %r", document_name, summary[:80])
+            return summary or None
+        except Exception:
+            logger.exception("Summary generation failed for %r — skipping", document_name)
+            return None
 
     def update_bundle_title(self, bundle_id: str, title: str) -> BundleRecord:
         """

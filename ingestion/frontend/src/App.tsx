@@ -18,6 +18,10 @@ import { LoginPage } from '@/components/LoginPage'
 export default function App() {
   const { isAuthenticated, login, error: authError, isLoading: authLoading } = useAuth()
   if (!isAuthenticated) return <LoginPage login={login} error={authError} isLoading={authLoading} />
+  return <AuthenticatedApp />
+}
+
+function AuthenticatedApp() {
   const {
     documents,
     bundles,

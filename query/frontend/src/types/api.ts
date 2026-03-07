@@ -104,6 +104,8 @@ export type QueryScope =
   | { type: 'all' }
   | { type: 'bundle'; bundle_id: string }
   | { type: 'document'; document_id: string }
+  /** Explicit subset of documents within a bundle — multi-doc selection. */
+  | { type: 'documents'; document_ids: string[] }
 
 // ── Query ────────────────────────────────────────────────────────────────────
 
@@ -240,6 +242,10 @@ export interface AgentRequest {
   query: string
   document_id?: string | null
   bundle_id?: string | null
+  /** Explicit list of document IDs — used for multi-doc scope selections. */
+  document_ids?: string[] | null
+  /** Document IDs the user @-mentioned in the query — injected as retrieval hints. */
+  mentioned_document_ids?: string[] | null
   max_turns?: number
   conversation_history?: Array<{ role: 'user' | 'assistant'; content: string }>
 }

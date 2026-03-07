@@ -22,6 +22,10 @@ import { TutorialWelcomeModal } from '@/components/tutorial/TutorialWelcomeModal
 export default function App() {
   const { isAuthenticated, login, error: authError, isLoading: authLoading } = useAuth()
   if (!isAuthenticated) return <LoginPage login={login} error={authError} isLoading={authLoading} />
+  return <AuthenticatedApp />
+}
+
+function AuthenticatedApp() {
   const { viewerState } = usePdfViewer()
   const tutorial = useTutorial()
 
@@ -57,8 +61,9 @@ export default function App() {
     }
   }
 
-  function handleScopeChange(newScope: QueryScope) {
+  function handleScopeChange(newScope: QueryScope | null) {
     setScope(newScope)
+    if (!newScope) return
     // Step 3 gate: only advance if the user selected the bundle itself or its master document.
     const isValidTutorialScope =
       newScope.type === 'bundle' ||
@@ -74,9 +79,11 @@ export default function App() {
     documentId?: string | null,
     bundleId?: string | null,
     agentMode?: boolean,
+    documentIds?: string[] | null,
+    mentionedDocumentIds?: string[] | null,
   ) {
     tutorial.notifyQuerySubmitted()
-    sendMessage(query, templateKey, templateParams, documentId, bundleId, agentMode)
+    sendMessage(query, templateKey, templateParams, documentId, bundleId, agentMode, documentIds, mentionedDocumentIds)
   }
 
   return (
@@ -121,7 +128,7 @@ export default function App() {
         </Separator>
 
         {/* ── Main area panel ───────────────────────────────────── */}
-        <Panel minSize="300px" className="flex flex-col">
+        <Panel minSize="300px" className="flex flex-col overflow-hidden">
           <MainArea
             messages={messages}
             documents={documents}

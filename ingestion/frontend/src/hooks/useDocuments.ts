@@ -54,7 +54,7 @@ export interface UseDocuments {
   remove: (id: string) => Promise<void>
   createBundle: (title: string) => Promise<BundleRecord>
   removeBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
-  updateDocumentName: (documentId: string, fields: { document_name?: string; role?: string }) => Promise<void>
+  updateDocumentName: (documentId: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
   updateBundleTitle: (bundleId: string, title: string) => Promise<void>
   assignToBundle: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   removeFromBundle: (documentId: string) => Promise<void>
@@ -194,7 +194,7 @@ export function useDocuments(): UseDocuments {
   }, [])
 
   const updateDocumentName = useCallback(
-    async (documentId: string, fields: { document_name?: string; role?: string }) => {
+    async (documentId: string, fields: { document_name?: string; role?: string; description?: string }) => {
       const updatedDoc = await apiUpdateDocument(documentId, fields)
       setDocuments((prev) => prev.map((d) => d.document_id === documentId ? updatedDoc : d))
     },

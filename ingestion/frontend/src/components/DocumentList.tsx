@@ -24,7 +24,7 @@ const BUNDLE_ROLE_BADGES: Record<string, string> = {
 }
 const BUNDLE_ROLE_COLORS: Record<string, string> = {
   master:     'bg-amber-100 text-amber-700',
-  appendix:   'bg-blue-100 text-blue-700',
+  appendix:   'bg-teal-100 text-teal-700',
   supporting: 'bg-purple-100 text-purple-700',
 }
 
@@ -33,7 +33,7 @@ const BUNDLE_ROLE_COLORS: Record<string, string> = {
 interface DocumentRowProps {
   doc: DocumentRecord
   onDelete: (id: string) => void
-  onUpdate?: (id: string, fields: { document_name?: string; role?: string }) => Promise<void>
+  onUpdate?: (id: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
   onRemoveFromBundle?: (id: string) => void
   showBundleActions?: boolean
 }
@@ -42,19 +42,24 @@ function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, showBundleAc
   const [confirming, setConfirming] = useState(false)
   const [editingName, setEditingName] = useState(false)
   const [editingRole, setEditingRole] = useState(false)
+  const [editingDescription, setEditingDescription] = useState(false)
   const [nameValue, setNameValue] = useState(doc.document_name || doc.filename)
   const [roleValue, setRoleValue] = useState(doc.role ?? '')
+  const [descriptionValue, setDescriptionValue] = useState(doc.description ?? '')
   const [saving, setSaving] = useState(false)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const roleInputRef = useRef<HTMLInputElement>(null)
+  const descriptionRef = useRef<HTMLTextAreaElement>(null)
   const label = DOC_TYPE_LABELS[doc.document_type] ?? ''
 
   // Keep local values in sync if the doc prop changes (e.g. after a save refresh)
   useEffect(() => { setNameValue(doc.document_name || doc.filename) }, [doc.document_name, doc.filename])
   useEffect(() => { setRoleValue(doc.role ?? '') }, [doc.role])
+  useEffect(() => { setDescriptionValue(doc.description ?? '') }, [doc.description])
 
   useEffect(() => { if (editingName) nameInputRef.current?.focus() }, [editingName])
   useEffect(() => { if (editingRole) roleInputRef.current?.focus() }, [editingRole])
+  useEffect(() => { if (editingDescription) descriptionRef.current?.focus() }, [editingDescription])
 
   async function saveName() {
     const trimmed = nameValue.trim()
@@ -69,6 +74,13 @@ function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, showBundleAc
     setSaving(true)
     try { await onUpdate(doc.document_id, { role: roleValue.trim() || '' }) }
     finally { setSaving(false); setEditingRole(false) }
+  }
+
+  async function saveDescription() {
+    if (!onUpdate) { setEditingDescription(false); return }
+    setSaving(true)
+    try { await onUpdate(doc.document_id, { description: descriptionValue.trim() }) }
+    finally { setSaving(false); setEditingDescription(false) }
   }
 
   return (
@@ -127,6 +139,31 @@ function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, showBundleAc
             {doc.document_name || doc.filename}
           </p>
         )}
+        {/* Description — auto-generated summary, click to edit */}
+        {editingDescription ? (
+          <textarea
+            ref={descriptionRef}
+            value={descriptionValue}
+            onChange={(e) => setDescriptionValue(e.target.value)}
+            onBlur={() => void saveDescription()}
+            onKeyDown={(e) => { if (e.key === 'Escape') setEditingDescription(false) }}
+            disabled={saving}
+            rows={3}
+            placeholder="1-2 sentence summary injected into AI context…"
+            className="mt-1 w-full resize-none rounded border border-blue-300 px-2 py-1 text-xs text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-400"
+          />
+        ) : (
+          <p
+            className="mt-1 text-xs text-slate-400 cursor-pointer hover:text-blue-500 transition-colors line-clamp-2"
+            title="Click to edit summary"
+            onClick={() => setEditingDescription(true)}
+          >
+            {doc.description
+              ? doc.description
+              : <span className="text-slate-200">+ add summary</span>
+            }
+          </p>
+        )}
       </div>
 
       <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-1 mt-0.5">
@@ -179,7 +216,7 @@ interface BundleSectionProps {
   documents: DocumentRecord[]
   onDeleteBundle: (bundleId: string) => void
   onDelete: (id: string) => void
-  onUpdate?: (id: string, fields: { document_name?: string; role?: string }) => Promise<void>
+  onUpdate?: (id: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
   onUpdateBundleTitle?: (bundleId: string, title: string) => Promise<void>
   onRemoveFromBundle: (id: string) => void
 }
@@ -336,7 +373,7 @@ interface DocumentListProps {
   isLoading: boolean
   onDelete: (id: string) => void
   onDeleteBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
-  onUpdateDocument?: (id: string, fields: { document_name?: string; role?: string }) => Promise<void>
+  onUpdateDocument?: (id: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
   onUpdateBundleTitle?: (bundleId: string, title: string) => Promise<void>
   onRemoveFromBundle: (id: string) => void
 }

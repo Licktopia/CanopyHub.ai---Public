@@ -68,12 +68,14 @@ class HybridRetriever:
         n_results: int = 10,
         document_id: str | None = None,
         bundle_id: str | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[SourceChunk]:
         """
         Run hybrid retrieval and return the top-n results as SourceChunk objects.
 
         The retrieval pipeline:
-          1. Resolve scope: document_id → single doc; bundle_id → doc ID list; None → all
+          1. Resolve scope: document_id → single doc; bundle_id → doc ID list;
+             document_ids → explicit list; None → all
           2. Embed query → dense vector
           3. Vector search → ranked list of DocumentChunks
           4. BM25 search → ranked list of (chunk_id, score) tuples
@@ -82,30 +84,33 @@ class HybridRetriever:
           7. Return top n_results SourceChunks, sorted by descending RRF score
 
         Args:
-            query:       The user's natural language question.
-            n_results:   Number of chunks to return after merging.
-            document_id: Restrict both searches to this single document.
-                         Mutually exclusive with bundle_id.
-            bundle_id:   Restrict both searches to all documents in this bundle.
-                         Mutually exclusive with document_id.
+            query:        The user's natural language question.
+            n_results:    Number of chunks to return after merging.
+            document_id:  Restrict both searches to this single document.
+                          Mutually exclusive with bundle_id and document_ids.
+            bundle_id:    Restrict both searches to all documents in this bundle.
+                          Mutually exclusive with document_id and document_ids.
+            document_ids: Restrict both searches to this explicit list of document IDs.
+                          Used for multi-doc scope selections. Mutually exclusive
+                          with document_id and bundle_id.
 
         Returns:
             List of SourceChunk objects, most relevant first.
 
         Raises:
-            ValueError: If both document_id and bundle_id are provided.
+            ValueError: If more than one of document_id, bundle_id, document_ids is provided.
         """
-        if document_id is not None and bundle_id is not None:
+        scope_args = sum(x is not None for x in (document_id, bundle_id, document_ids))
+        if scope_args > 1:
             raise ValueError(
-                "document_id and bundle_id are mutually exclusive — "
-                "pass one or the other, not both."
+                "document_id, bundle_id, and document_ids are mutually exclusive — "
+                "pass at most one."
             )
 
         # Cast to str in case the caller passes a UUID object
         doc_id = str(document_id) if document_id is not None else None
 
-        # Resolve bundle to a list of document IDs for filtering both stores.
-        # Both ChromaDB and BM25 need the same scope so results are consistent.
+        # Resolve scope to a list of document IDs for filtering both stores.
         doc_ids: list[str] | None = None
         if bundle_id is not None:
             doc_ids = self._vector_store.get_bundle_document_ids(bundle_id)
@@ -114,6 +119,11 @@ class HybridRetriever:
                     "HybridRetriever: bundle %r has no member documents — returning empty",
                     bundle_id,
                 )
+                return []
+        elif document_ids is not None:
+            doc_ids = document_ids
+            if not doc_ids:
+                logger.info("HybridRetriever: document_ids list is empty — returning empty")
                 return []
 
         # How many to fetch from each source before merging.
@@ -231,12 +241,17 @@ class HybridRetriever:
         else:
             sources = rrf_sources
 
+        scope_desc = (
+            f"doc_id={doc_id}" if doc_id
+            else f"bundle_id={bundle_id}" if bundle_id
+            else f"document_ids={len(doc_ids)}" if doc_ids
+            else "all"
+        )
         logger.info(
-            "HybridRetriever: query=%r doc_id=%s bundle_id=%s → %d sources "
+            "HybridRetriever: query=%r scope=%s → %d sources "
             "(from %d vector + %d BM25, reranker=%s)",
             query[:60],
-            doc_id,
-            bundle_id,
+            scope_desc,
             len(sources),
             len(vector_chunks),
             len(bm25_chunks),

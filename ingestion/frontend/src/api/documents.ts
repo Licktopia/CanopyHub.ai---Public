@@ -55,7 +55,7 @@ export async function deleteDocument(documentId: string): Promise<void> {
 
 export async function updateDocument(
   documentId: string,
-  fields: { document_name?: string; role?: string },
+  fields: { document_name?: string; role?: string; description?: string },
 ): Promise<DocumentRecord> {
   const res = await client.patch<DocumentRecord>(`/documents/${documentId}`, fields)
   return res.data

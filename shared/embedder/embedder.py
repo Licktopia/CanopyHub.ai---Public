@@ -294,7 +294,8 @@ class VoyageEmbedder(BaseEmbedder):
     To enable: set EMBEDDING_PROVIDER=voyage and VOYAGE_API_KEY in .env.
     """
 
-    _EMBED_BATCH_SIZE = 128  # Voyage API max texts per request
+    _EMBED_BATCH_SIZE = 128   # Voyage API max texts per request
+    _MAX_BATCH_TOKENS = 100_000  # Voyage API max tokens per batch (hard limit 120k; use 100k for headroom)
 
     def __init__(self) -> None:
         import voyageai
@@ -338,14 +339,36 @@ class VoyageEmbedder(BaseEmbedder):
             return []
 
         results: list[EmbeddedChunk] = []
-        total_batches = math.ceil(len(chunks) / self._EMBED_BATCH_SIZE)
+
+        # Build token-aware batches. Voyage enforces both a max-texts limit (128)
+        # and a max-tokens limit (120k). Large legal chunks from 800+ page appendices
+        # can blow the token limit even with far fewer than 128 texts. We estimate
+        # tokens as len(text) // 4 (chars-to-tokens approximation for English) and
+        # flush the batch before either limit is reached.
+        batches: list[list[DocumentChunk]] = []
+        current_batch: list[DocumentChunk] = []
+        current_tokens = 0
+        for chunk in chunks:
+            estimated_tokens = len(chunk.text) // 4
+            if current_batch and (
+                len(current_batch) >= self._EMBED_BATCH_SIZE
+                or current_tokens + estimated_tokens > self._MAX_BATCH_TOKENS
+            ):
+                batches.append(current_batch)
+                current_batch = []
+                current_tokens = 0
+            current_batch.append(chunk)
+            current_tokens += estimated_tokens
+        if current_batch:
+            batches.append(current_batch)
+
+        total_batches = len(batches)
         logger.info(
             "Embedding %d chunks via Voyage API in %d batches (model=%s)",
             len(chunks), total_batches, self._model,
         )
 
-        for batch_idx in range(total_batches):
-            batch = chunks[batch_idx * self._EMBED_BATCH_SIZE:(batch_idx + 1) * self._EMBED_BATCH_SIZE]
+        for batch_idx, batch in enumerate(batches):
             texts = [c.text for c in batch]
             response = self._client.embed(texts, model=self._model, input_type="document")
             for chunk, vector in zip(batch, response.embeddings):

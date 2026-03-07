@@ -99,6 +99,7 @@ def tool_query_documents(
     retriever: "HybridRetriever",
     all_sources: "list[SourceChunk]",
     queries_run: list[str],
+    document_ids: list[str] | None = None,
 ) -> tuple[str, int]:
     """
     Run hybrid retrieval and return globally-numbered excerpts.
@@ -108,13 +109,14 @@ def tool_query_documents(
     in a single agent session, so Claude can cite any excerpt in its final answer.
 
     Args:
-        query:       The search query.
-        n_results:   Number of results to request (clamped to 1–15).
-        document_id: Optional document scope override.
-        bundle_id:   Optional bundle scope override.
-        retriever:   Hybrid retriever instance.
-        all_sources: Mutable list of accumulated SourceChunks — extended in-place.
-        queries_run: Mutable list of query strings — appended in-place.
+        query:        The search query.
+        n_results:    Number of results to request (clamped to 1–15).
+        document_id:  Optional document scope override.
+        bundle_id:    Optional bundle scope override.
+        retriever:    Hybrid retriever instance.
+        all_sources:  Mutable list of accumulated SourceChunks — extended in-place.
+        queries_run:  Mutable list of query strings — appended in-place.
+        document_ids: Optional explicit list of document IDs (multi-doc scope).
 
     Returns:
         (formatted_excerpts_string, count_of_new_chunks)
@@ -131,6 +133,7 @@ def tool_query_documents(
         n_results=n_results,
         document_id=document_id,
         bundle_id=bundle_id,
+        document_ids=document_ids,
     )
 
     # Deduplicate: only add chunks not already in all_sources
@@ -169,21 +172,24 @@ def tool_list_documents(
     document_id: str | None,
     bundle_id: str | None,
     vector_store: "PGVectorStore",
+    document_ids: list[str] | None = None,
 ) -> str:
     """
     Return a formatted list of documents visible in the current scope.
 
     When scoped to a single document, returns only that document.
     When scoped to a bundle, returns only the bundle's member documents.
+    When scoped to an explicit list (multi-doc scope), returns those documents.
     When unscoped (cross-corpus), returns all indexed documents.
 
     This mirrors the scope applied by query_documents so Claude only sees
     documents it can actually search in the current session.
 
     Args:
-        document_id: Request-level document scope, or None.
-        bundle_id:   Request-level bundle scope, or None.
+        document_id:  Request-level document scope, or None.
+        bundle_id:    Request-level bundle scope, or None.
         vector_store: Repository for document metadata lookups.
+        document_ids: Explicit list of document IDs (multi-doc scope), or None.
 
     Returns:
         Human-readable list, or a notice if no documents are in scope.
@@ -195,6 +201,9 @@ def tool_list_documents(
     elif bundle_id:
         bundle_doc_ids = set(vector_store.get_bundle_document_ids(bundle_id))
         records = [r for r in all_records if r.document_id in bundle_doc_ids]
+    elif document_ids:
+        id_set = set(document_ids)
+        records = [r for r in all_records if r.document_id in id_set]
     else:
         records = all_records
 
