@@ -419,6 +419,10 @@ class IngestionService:
             c for c in chunks
             if c.metadata.chunk_type not in (ChunkType.FIGURE_DESCRIPTION,)
         ][:3]
+        # Scanned-only documents (e.g. notification letter appendices) produce no
+        # text chunks — fall back to figure descriptions so they still get a summary.
+        if not text_chunks:
+            text_chunks = [c for c in chunks if c.metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION][:3]
         if not text_chunks:
             return None
 
@@ -433,9 +437,13 @@ class IngestionService:
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=150,
             )
-            summary = response.choices[0].message.content or ""
+            summary = (response.choices[0].message.content or "").strip()
+            # Strip any markdown preamble the model might add (e.g. "# Description\n")
+            summary = "\n".join(
+                line for line in summary.splitlines() if not line.startswith("#")
+            ).strip()
             logger.info("Generated summary for %r: %r", document_name, summary[:80])
-            return summary.strip() or None
+            return summary or None
         except Exception:
             logger.exception("Summary generation failed for %r — skipping", document_name)
             return None

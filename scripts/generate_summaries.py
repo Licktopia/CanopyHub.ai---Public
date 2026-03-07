@@ -40,6 +40,8 @@ def generate_summary(chunks: list[DocumentChunk], document_name: str) -> str | N
 
     text_chunks = [c for c in chunks if c.metadata.chunk_type != ChunkType.FIGURE_DESCRIPTION][:3]
     if not text_chunks:
+        text_chunks = [c for c in chunks if c.metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION][:3]
+    if not text_chunks:
         return None
 
     sample_text = "\n\n".join(c.text for c in text_chunks)[:3000]
@@ -50,7 +52,11 @@ def generate_summary(chunks: list[DocumentChunk], document_name: str) -> str | N
             messages=[{"role": "user", "content": prompt}],
             max_tokens=150,
         )
-        return (response.choices[0].message.content or "").strip() or None
+        summary = (response.choices[0].message.content or "").strip()
+        summary = "\n".join(
+            line for line in summary.splitlines() if not line.startswith("#")
+        ).strip()
+        return summary or None
     except Exception:
         logger.exception("Summary generation failed for %r", document_name)
         return None

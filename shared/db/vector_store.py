@@ -617,10 +617,10 @@ class PGVectorStore:
         self, document_id: str, limit: int = 3
     ) -> list[DocumentChunk]:
         """
-        Return the first `limit` text chunks for a document, ordered by page number.
+        Return the first `limit` chunks for a document, ordered by page number.
 
-        Used by the summary generation backfill script to fetch sample text without
-        a full vector search.
+        Returns all chunk types (including figure_description) so callers can
+        apply their own filtering. Used by the summary generation backfill script.
         """
         with self._cur() as cur:
             cur.execute(
@@ -631,7 +631,6 @@ class PGVectorStore:
                        has_figure, figure_caption, entity_mentions
                 FROM chunks
                 WHERE document_id = %s
-                  AND chunk_type NOT IN ('figure_description')
                 ORDER BY page_numbers[1] ASC NULLS LAST
                 LIMIT %s
                 """,
