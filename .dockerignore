@@ -25,7 +25,6 @@ data/model-cache
 
 # Dev tooling not needed at runtime
 tests
-scripts
 plans
 
 # Frontends have their own build pipeline and are not served by the FastAPI containers
