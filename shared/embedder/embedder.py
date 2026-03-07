@@ -295,7 +295,7 @@ class VoyageEmbedder(BaseEmbedder):
     """
 
     _EMBED_BATCH_SIZE = 128   # Voyage API max texts per request
-    _MAX_BATCH_TOKENS = 100_000  # Voyage API max tokens per batch (hard limit 120k; use 100k for headroom)
+    _MAX_BATCH_TOKENS = 80_000  # Voyage API hard limit is 120k; use 80k to account for token estimation error
 
     def __init__(self) -> None:
         import voyageai
@@ -343,13 +343,14 @@ class VoyageEmbedder(BaseEmbedder):
         # Build token-aware batches. Voyage enforces both a max-texts limit (128)
         # and a max-tokens limit (120k). Large legal chunks from 800+ page appendices
         # can blow the token limit even with far fewer than 128 texts. We estimate
-        # tokens as len(text) // 4 (chars-to-tokens approximation for English) and
-        # flush the batch before either limit is reached.
+        # tokens as len(text) // 3 (conservative chars-to-tokens approximation —
+        # legal text with dense numbers, citations, and tables tokenizes more heavily
+        # than general English, so // 4 underestimates and causes 120k limit errors).
         batches: list[list[DocumentChunk]] = []
         current_batch: list[DocumentChunk] = []
         current_tokens = 0
         for chunk in chunks:
-            estimated_tokens = len(chunk.text) // 4
+            estimated_tokens = len(chunk.text) // 3
             if current_batch and (
                 len(current_batch) >= self._EMBED_BATCH_SIZE
                 or current_tokens + estimated_tokens > self._MAX_BATCH_TOKENS
