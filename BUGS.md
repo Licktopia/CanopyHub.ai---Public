@@ -9,7 +9,9 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 **Discovered:** Ingestion of 800+ page appendix — embedding step failed with Voyage API error: "The max allowed tokens per submitted batch is 120000. Your batch has 128398 tokens after truncation."
 **Symptom:** Upload fails during embedding after entity extraction completes successfully.
 **Root cause:** `VoyageEmbedder.embed_chunks()` batched by text count only (max 128 per request). For large documents with long legal chunks, a batch of 128 texts can easily exceed Voyage's 120,000-token-per-batch limit.
-**Fix:** Replaced fixed-count batching with token-aware batching in `shared/embedder/embedder.py`. Added `_MAX_BATCH_TOKENS = 100_000` constant (20k headroom below the 120k hard limit). Before appending each chunk to the current batch, estimates its token count as `len(text) // 4` and flushes the batch if adding it would exceed either the text count limit or the token limit.
+**Fix (v1 — insufficient):** Replaced fixed-count batching with token-aware batching in `shared/embedder/embedder.py`. Added `_MAX_BATCH_TOKENS = 100_000` constant (20k headroom below the 120k hard limit). Before appending each chunk to the current batch, estimates its token count as `len(text) // 4` and flushes the batch if adding it would exceed either the text count limit or the token limit.
+**Recurrence:** Appendix P ingestion failed with "batch has 122805 tokens after truncation." The v1 fix's `// 4` token estimate was still too optimistic — legal text dense with numbers, table data, and citations tokenizes at roughly 3 chars/token, not 4. The 100k threshold also gave too little headroom.
+**Fix (v2):** Changed estimate to `len(text) // 3` and lowered `_MAX_BATCH_TOKENS` to `80_000`. Combined, this gives ~40k real headroom below Voyage's 120k limit. Fixed in `shared/embedder/embedder.py`.
 
 ---
 
