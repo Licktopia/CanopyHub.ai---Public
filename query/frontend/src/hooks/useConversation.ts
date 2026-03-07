@@ -75,6 +75,8 @@ export interface UseConversation {
     documentId?: string | null,
     bundleId?: string | null,
     agentMode?: boolean,
+    documentIds?: string[] | null,
+    mentionedDocumentIds?: string[] | null,
   ) => void
   stopQuery: () => void
   clearConversation: () => void
@@ -108,6 +110,8 @@ type PendingCall = [
   documentId: string | null | undefined,
   bundleId: string | null | undefined,
   agentMode: boolean,
+  documentIds: string[] | null | undefined,
+  mentionedDocumentIds: string[] | null | undefined,
 ]
 
 export function useConversation(): UseConversation {
@@ -142,12 +146,14 @@ export function useConversation(): UseConversation {
       documentId?: string | null,
       bundleId?: string | null,
       agentMode = false,
+      documentIds?: string[] | null,
+      mentionedDocumentIds?: string[] | null,
     ) => {
       // If a query is already running, queue this call and return.
       // It will fire automatically once the current query finishes (onDone/onError).
       // This prevents two agent sessions competing for the same API rate limit.
       if (isQueryingRef.current) {
-        pendingRef.current = [queryText, templateKey, templateParams, documentId ?? null, bundleId ?? null, agentMode]
+        pendingRef.current = [queryText, templateKey, templateParams, documentId ?? null, bundleId ?? null, agentMode, documentIds ?? null, mentionedDocumentIds ?? null]
         return
       }
 
@@ -290,6 +296,8 @@ export function useConversation(): UseConversation {
             query: queryText,
             document_id: documentId ?? null,
             bundle_id: bundleId ?? null,
+            document_ids: documentIds ?? null,
+            mentioned_document_ids: mentionedDocumentIds ?? null,
             conversation_history: conversationHistory.length > 0 ? conversationHistory : undefined,
           },
           sharedCallbacks,

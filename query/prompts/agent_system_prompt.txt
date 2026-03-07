@@ -30,6 +30,13 @@ Next step: [one sentence — what specific information is still missing and why 
 
 If you find yourself unable to clearly state what is still missing in "Next step", that means you already have enough information — write your final answer instead. Do not call a tool for confirmation, elaboration, or to find numbers you have already retrieved.
 
+MULTI-DOCUMENT QUERIES:
+When a query involves information that likely spans multiple specific documents — even without explicit comparison language — make separate targeted query_documents calls for each relevant document. Common patterns:
+- A state's position in a SIP + EPA's response in an RTC
+- What a facility analysis says in one document + how EPA evaluated it in another
+- The state's long-term strategy + EPA's final determination
+Use the document listing in the scope context above to identify which document_id to target for each call. Do not rely on a single broad retrieval to surface content from multiple documents.
+
 EFFICIENCY RULES (strictly enforced):
 - The scope context block at the top of this message already tells you which documents are available and their IDs. Do NOT call get_document_sections for a document you have already retrieved sections for.
 - Call get_document_sections at most once per document per session. Never repeat it with the same document_id.

@@ -9,11 +9,17 @@
  * Scope state lives in App.tsx and is passed in — this component does not
  * own it so that the sidebar and query bar share the same scope.
  *
+ * @ mention system:
+ *   Typing '@' opens a document popover filtered by the text that follows.
+ *   Selecting a document inserts its label and tracks its ID as a mention hint
+ *   sent alongside the query to help the agent resolve document references.
+ *
  * Always runs in agent mode — the Query/Template UI is hidden for now.
  */
 import { useState, useRef, useEffect } from 'react'
 import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
 import { useTutorial } from '@/context/TutorialContext'
+import { DocumentMentionPopover } from './DocumentMentionPopover'
 
 interface QueryBarProps {
   documents: DocumentRecord[]
@@ -27,6 +33,8 @@ interface QueryBarProps {
     documentId?: string | null,
     bundleId?: string | null,
     agentMode?: boolean,
+    documentIds?: string[] | null,
+    mentionedDocumentIds?: string[] | null,
   ) => void
   onStop: () => void
   isQuerying: boolean
@@ -42,9 +50,51 @@ function scopeLabel(
     return bundles.find((b) => b.bundle_id === scope.bundle_id)?.title ?? 'Bundle'
   }
   if (scope.type === 'document') {
-    return documents.find((d) => d.document_id === scope.document_id)?.filename ?? 'Document'
+    const doc = documents.find((d) => d.document_id === scope.document_id)
+    return doc?.role || doc?.document_name || doc?.filename || 'Document'
+  }
+  if (scope.type === 'documents') {
+    const count = scope.document_ids.length
+    // Find the bundle name if all selected docs share a bundle
+    const bundleIds = new Set(
+      scope.document_ids.map((id) => documents.find((d) => d.document_id === id)?.bundle_id).filter(Boolean)
+    )
+    const bundleName = bundleIds.size === 1
+      ? bundles.find((b) => b.bundle_id === [...bundleIds][0])?.title
+      : null
+    return `${count} document${count !== 1 ? 's' : ''}${bundleName ? ` — ${bundleName}` : ''}`
   }
   return 'All documents'
+}
+
+/** Documents visible in the current scope — used to populate the mention popover. */
+function documentsInScope(
+  scope: QueryScope | null,
+  documents: DocumentRecord[],
+): DocumentRecord[] {
+  if (!scope) return documents
+  if (scope.type === 'bundle') {
+    return documents.filter((d) => d.bundle_id === scope.bundle_id)
+  }
+  if (scope.type === 'document') {
+    return documents.filter((d) => d.document_id === scope.document_id)
+  }
+  if (scope.type === 'documents') {
+    const ids = new Set(scope.document_ids)
+    return documents.filter((d) => ids.has(d.document_id))
+  }
+  return documents
+}
+
+/** Detect an in-progress @mention before the cursor. Returns null when not in mention mode. */
+function detectMention(value: string, cursorPos: number): { start: number; filter: string } | null {
+  const textBefore = value.slice(0, cursorPos)
+  const lastAt = textBefore.lastIndexOf('@')
+  if (lastAt === -1) return null
+  const fragment = textBefore.slice(lastAt + 1)
+  // A space after @ ends the mention
+  if (fragment.includes(' ')) return null
+  return { start: lastAt, filter: fragment }
 }
 
 export function QueryBar({
@@ -57,8 +107,12 @@ export function QueryBar({
   isQuerying,
 }: QueryBarProps) {
   const [query, setQuery] = useState('')
+  const [mentionState, setMentionState] = useState<{ start: number; filter: string; selectedIndex: number } | null>(null)
+  const [mentionedDocIds, setMentionedDocIds] = useState<string[]>([])
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const { pendingInject, clearPendingInject } = useTutorial()
+
+  const scopedDocs = documentsInScope(scope, documents)
 
   // Typewriter animation for tutorial step 4.
   useEffect(() => {
@@ -76,19 +130,91 @@ export function QueryBar({
     return () => clearInterval(interval)
   }, [pendingInject, clearPendingInject])
 
+  function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
+    const val = e.target.value
+    setQuery(val)
+    const cursor = e.target.selectionStart ?? val.length
+    const mention = detectMention(val, cursor)
+    if (mention) {
+      setMentionState({ ...mention, selectedIndex: 0 })
+    } else {
+      setMentionState(null)
+    }
+  }
+
+  function handleMentionSelect(doc: DocumentRecord) {
+    if (!mentionState) return
+    const label = doc.role || doc.document_name || doc.filename
+    // Replace '@fragment' with the document label
+    const before = query.slice(0, mentionState.start)
+    const after = query.slice(mentionState.start + 1 + mentionState.filter.length)
+    const newQuery = before + '@' + label + ' ' + after
+    setQuery(newQuery)
+    setMentionState(null)
+    setMentionedDocIds((prev) => prev.includes(doc.document_id) ? prev : [...prev, doc.document_id])
+    // Restore focus to textarea
+    setTimeout(() => textareaRef.current?.focus(), 0)
+  }
+
   function handleSend() {
     const trimmed = query.trim()
     if (!trimmed || isQuerying || !scope) return
 
     const documentId = scope.type === 'document' ? scope.document_id : null
     const bundleId = scope.type === 'bundle' ? scope.bundle_id : null
+    const documentIds = scope.type === 'documents' ? scope.document_ids : null
 
-    onSend(trimmed, undefined, undefined, documentId, bundleId, true)
+    onSend(
+      trimmed,
+      undefined,
+      undefined,
+      documentId,
+      bundleId,
+      true,
+      documentIds,
+      mentionedDocIds.length > 0 ? mentionedDocIds : null,
+    )
     setQuery('')
+    setMentionState(null)
+    setMentionedDocIds([])
     textareaRef.current?.focus()
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    // Navigate / select / close the mention popover
+    if (mentionState) {
+      const filteredCount = scopedDocs.filter((doc) => {
+        const label = (doc.role || doc.document_name || doc.filename).toLowerCase()
+        return label.includes(mentionState.filter.toLowerCase()) || doc.filename.toLowerCase().includes(mentionState.filter.toLowerCase())
+      }).length
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setMentionState((s) => s ? { ...s, selectedIndex: Math.min(s.selectedIndex + 1, filteredCount - 1) } : s)
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setMentionState((s) => s ? { ...s, selectedIndex: Math.max(s.selectedIndex - 1, 0) } : s)
+        return
+      }
+      if (e.key === 'Escape') {
+        setMentionState(null)
+        return
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault()
+        const filtered = scopedDocs.filter((doc) => {
+          const label = (doc.role || doc.document_name || doc.filename).toLowerCase()
+          return label.includes(mentionState.filter.toLowerCase()) || doc.filename.toLowerCase().includes(mentionState.filter.toLowerCase())
+        })
+        if (filtered[mentionState.selectedIndex]) {
+          handleMentionSelect(filtered[mentionState.selectedIndex])
+        }
+        return
+      }
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       handleSend()
@@ -100,6 +226,21 @@ export function QueryBar({
 
   const canSend = !!query.trim() && !isQuerying && scope !== null
   const isBundleScope = scope?.type === 'bundle'
+  const isDocumentsScope = scope?.type === 'documents'
+
+  const scopeBadgeStyle = isBundleScope
+    ? 'border-amber-200 bg-amber-50'
+    : isDocumentsScope
+    ? 'border-green-200 bg-green-50'
+    : 'border-blue-200 bg-blue-50'
+
+  const scopeIconColor = isBundleScope ? 'text-amber-500' : isDocumentsScope ? 'text-green-500' : 'text-blue-500'
+  const scopeTextColor = isBundleScope ? 'text-amber-700' : isDocumentsScope ? 'text-green-700' : 'text-blue-700'
+  const scopeClearColor = isBundleScope
+    ? 'text-amber-400 hover:text-amber-600'
+    : isDocumentsScope
+    ? 'text-green-400 hover:text-green-600'
+    : 'text-blue-400 hover:text-blue-600'
 
   return (
     <div className="flex h-full flex-col border-t border-slate-200 bg-white px-4 pt-3 pb-2 shadow-sm">
@@ -123,37 +264,27 @@ export function QueryBar({
         /* ── Scope selected: show scope badge + textarea + send ── */
         <>
           {/* Scope badge */}
-          <div
-            className={`mb-2 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 ${
-              isBundleScope
-                ? 'border-amber-200 bg-amber-50'
-                : 'border-blue-200 bg-blue-50'
-            }`}
-          >
+          <div className={`mb-2 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 ${scopeBadgeStyle}`}>
             {isBundleScope ? (
-              <svg className="h-3.5 w-3.5 shrink-0 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
               </svg>
+            ) : isDocumentsScope ? (
+              <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+              </svg>
             ) : (
-              <svg className="h-3.5 w-3.5 shrink-0 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
               </svg>
             )}
-            <span
-              className={`flex-1 truncate text-xs font-medium ${
-                isBundleScope ? 'text-amber-700' : 'text-blue-700'
-              }`}
-            >
+            <span className={`flex-1 truncate text-xs font-medium ${scopeTextColor}`}>
               {scopeLabel(scope, documents, bundles)}
             </span>
             <button
               onClick={() => onScopeChange(null)}
               title="Clear scope"
-              className={`shrink-0 rounded p-0.5 transition-colors ${
-                isBundleScope
-                  ? 'text-amber-400 hover:text-amber-600'
-                  : 'text-blue-400 hover:text-blue-600'
-              }`}
+              className={`shrink-0 rounded p-0.5 transition-colors ${scopeClearColor}`}
             >
               <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -161,16 +292,27 @@ export function QueryBar({
             </button>
           </div>
 
-          {/* Textarea + send */}
-          <div className="flex min-h-0 flex-1 items-end gap-2">
+          {/* Textarea + send — wrapper is relative for popover positioning */}
+          <div className="relative flex min-h-0 flex-1 items-end gap-2">
+            {/* @ mention popover */}
+            {mentionState && (
+              <DocumentMentionPopover
+                documents={scopedDocs}
+                filter={mentionState.filter}
+                selectedIndex={mentionState.selectedIndex}
+                onSelect={handleMentionSelect}
+                onClose={() => setMentionState(null)}
+              />
+            )}
+
             <textarea
               ref={textareaRef}
               data-tutorial-id="query-input"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={handleChange}
               onKeyDown={handleKeyDown}
               disabled={isQuerying}
-              placeholder="Ask a question about the selected scope…"
+              placeholder="Ask a question… type @ to mention a document"
               className="h-full flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:opacity-50"
             />
             <div className="flex flex-col items-end justify-end gap-1 self-end">

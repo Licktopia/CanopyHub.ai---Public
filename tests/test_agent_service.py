@@ -181,7 +181,7 @@ class TestToolQueryDocuments:
             retriever=mock_retriever, all_sources=all_sources, queries_run=[],
         )
         mock_retriever.retrieve.assert_called_once_with(
-            query="BART for AES", n_results=10, document_id=None, bundle_id=None
+            query="BART for AES", n_results=10, document_id=None, bundle_id=None, document_ids=None
         )
         assert count == 1
 
@@ -279,7 +279,7 @@ class TestToolQueryDocuments:
             retriever=mock_retriever, all_sources=all_sources, queries_run=[],
         )
         mock_retriever.retrieve.assert_called_once_with(
-            query="q", n_results=10, document_id="doc-1", bundle_id="bundle-1"
+            query="q", n_results=10, document_id="doc-1", bundle_id="bundle-1", document_ids=None
         )
 
     def test_chunks_added_to_all_sources(self):

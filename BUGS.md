@@ -4,6 +4,15 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-023 — Voyage embedding fails on large documents with batch token limit exceeded
+**Status:** Fixed
+**Discovered:** Ingestion of 800+ page appendix — embedding step failed with Voyage API error: "The max allowed tokens per submitted batch is 120000. Your batch has 128398 tokens after truncation."
+**Symptom:** Upload fails during embedding after entity extraction completes successfully.
+**Root cause:** `VoyageEmbedder.embed_chunks()` batched by text count only (max 128 per request). For large documents with long legal chunks, a batch of 128 texts can easily exceed Voyage's 120,000-token-per-batch limit.
+**Fix:** Replaced fixed-count batching with token-aware batching in `shared/embedder/embedder.py`. Added `_MAX_BATCH_TOKENS = 100_000` constant (20k headroom below the 120k hard limit). Before appending each chunk to the current batch, estimates its token count as `len(text) // 4` and flushes the batch if adding it would exceed either the text count limit or the token limit.
+
+---
+
 ## BUG-022 — PDF viewer shows "Failed to load PDF." in production
 **Status:** Fixed
 **Discovered:** Production — clicking a citation opened the PDF viewer panel but showed "Failed to load PDF." instead of rendering the document.

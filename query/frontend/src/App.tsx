@@ -22,6 +22,10 @@ import { TutorialWelcomeModal } from '@/components/tutorial/TutorialWelcomeModal
 export default function App() {
   const { isAuthenticated, login, error: authError, isLoading: authLoading } = useAuth()
   if (!isAuthenticated) return <LoginPage login={login} error={authError} isLoading={authLoading} />
+  return <AuthenticatedApp />
+}
+
+function AuthenticatedApp() {
   const { viewerState } = usePdfViewer()
   const tutorial = useTutorial()
 
@@ -74,9 +78,11 @@ export default function App() {
     documentId?: string | null,
     bundleId?: string | null,
     agentMode?: boolean,
+    documentIds?: string[] | null,
+    mentionedDocumentIds?: string[] | null,
   ) {
     tutorial.notifyQuerySubmitted()
-    sendMessage(query, templateKey, templateParams, documentId, bundleId, agentMode)
+    sendMessage(query, templateKey, templateParams, documentId, bundleId, agentMode, documentIds, mentionedDocumentIds)
   }
 
   return (

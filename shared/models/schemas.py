@@ -314,6 +314,15 @@ class AgentRequest(BaseModel):
     query: str
     document_id: str | None = None      # None = search across all documents
     bundle_id: str | None = None        # Scope query to a bundle
+    # Explicit list of document IDs — used when the user selects a subset of
+    # bundle documents in the UI (the "documents" scope type). Mutually exclusive
+    # with bundle_id when set; document_id still takes priority for single-doc
+    # tool-call overrides.
+    document_ids: list[str] | None = None
+    # Document IDs that the user explicitly @-mentioned in the query text.
+    # Used to inject a targeted retrieval hint into the agent scope context,
+    # short-circuiting any ambiguity in natural-language document references.
+    mentioned_document_ids: list[str] | None = None
     max_turns: int | None = None        # Overrides settings.agent_max_turns when set
     conversation_history: list[dict] | None = None  # [{role, content}] from prior turns
 
