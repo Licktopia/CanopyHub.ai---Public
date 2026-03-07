@@ -33,6 +33,7 @@ COPY --from=builder /app/.venv /app/.venv
 COPY shared/ ./shared/
 COPY ingestion/ ./ingestion/
 COPY query/ ./query/
+COPY scripts/ ./scripts/
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV VIRTUAL_ENV="/app/.venv"
