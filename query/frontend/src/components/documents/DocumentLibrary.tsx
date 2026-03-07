@@ -2,19 +2,17 @@
  * Scrollable list of ingested documents in the sidebar.
  *
  * Scope selection:
- *   - Click the bundle header or its checkbox → scope to the entire bundle.
- *   - Click individual document checkboxes → build a multi-doc selection
- *     ({ type: 'documents', document_ids: [...] }).
+ *   - Click bundle title or bundle checkbox → toggle bundle scope on/off.
+ *   - Click a document row or its checkbox → toggle single-doc scope on/off.
  *   - Click a standalone (ungrouped) document → single-doc scope (no checkboxes).
  *
- * Bundle checkbox states:
- *   - Checked: bundle is the active scope.
- *   - Indeterminate: some (but not all) member docs are in a multi-doc selection.
- *   - Unchecked: neither.
+ * Selecting a doc while a bundle is active switches to single-doc scope.
+ * Selecting a bundle while a doc is active switches to bundle scope.
+ * Clicking the active item again clears the scope.
  *
  * No delete or management buttons — those live in the ingestion app.
  */
-import { useRef, useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
 import { DocumentItem } from './DocumentItem'
 import { useTutorial } from '@/context/TutorialContext'
@@ -27,7 +25,7 @@ const BUNDLE_ROLE_BADGES: Record<string, string> = {
 
 const BUNDLE_ROLE_COLORS: Record<string, string> = {
   master:     'bg-amber-100 text-amber-700',
-  appendix:   'bg-blue-100 text-blue-700',
+  appendix:   'bg-teal-100 text-teal-700',
   supporting: 'bg-purple-100 text-purple-700',
 }
 
@@ -35,11 +33,10 @@ interface BundleSectionProps {
   bundle: BundleRecord
   documents: DocumentRecord[]
   scope: QueryScope | null
-  onScopeChange: (scope: QueryScope) => void
+  onScopeChange: (scope: QueryScope | null) => void
 }
 
 function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectionProps) {
-  const bundleCheckboxRef = useRef<HTMLInputElement>(null)
   const [expanded, setExpanded] = useState(true)
 
   // Master document always first, rest in original order.
@@ -50,72 +47,58 @@ function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectio
       if (b.bundle_role === 'master' && a.bundle_role !== 'master') return 1
       return 0
     })
-  const memberIds = memberDocs.map((d) => d.document_id)
 
   const isBundleSelected = scope?.type === 'bundle' && scope.bundle_id === bundle.bundle_id
-
-  // Multi-doc selection state for this bundle's members
-  const checkedIds: string[] =
-    scope?.type === 'documents'
-      ? scope.document_ids.filter((id) => memberIds.includes(id))
-      : []
-  const checkedCount = checkedIds.length
-  const isIndeterminate = checkedCount > 0 && checkedCount < memberIds.length
-
-  // Sync indeterminate state (can't be set via JSX)
-  useEffect(() => {
-    if (bundleCheckboxRef.current) {
-      bundleCheckboxRef.current.indeterminate = isIndeterminate
-    }
-  }, [isIndeterminate])
-
   const isHawaiiBundle = bundle.title.toLowerCase().includes('hawaii')
 
-  function handleDocCheck(docId: string, checked: boolean) {
-    // If the current selection belongs to a different bundle, start fresh.
-    const currentIds: string[] =
-      scope?.type === 'documents'
-        ? scope.document_ids.filter((id) => memberIds.includes(id))
-        : []
-
-    const newIds = checked
-      ? [...new Set([...currentIds, docId])]
-      : currentIds.filter((id) => id !== docId)
-
-    // Never leave an empty selection — keep at least one doc or stay in place
-    if (newIds.length === 0) return
-
-    onScopeChange({ type: 'documents', document_ids: newIds })
+  function handleBundleToggle() {
+    if (isBundleSelected) {
+      onScopeChange(null)
+    } else {
+      onScopeChange({ type: 'bundle', bundle_id: bundle.bundle_id })
+    }
   }
 
-  function handleBundleCheckbox() {
-    // Clicking the bundle checkbox always selects the whole bundle
-    onScopeChange({ type: 'bundle', bundle_id: bundle.bundle_id })
+  function handleDocToggle(docId: string) {
+    if (scope?.type === 'document' && scope.document_id === docId) {
+      // Deselect the only selected doc
+      onScopeChange(null)
+    } else if (scope?.type === 'document') {
+      // A different doc is selected — add this one → multi-doc
+      onScopeChange({ type: 'documents', document_ids: [scope.document_id, docId] })
+    } else if (scope?.type === 'documents') {
+      if (scope.document_ids.includes(docId)) {
+        // Remove from multi-doc selection
+        const newIds = scope.document_ids.filter((id) => id !== docId)
+        if (newIds.length === 0) onScopeChange(null)
+        else if (newIds.length === 1) onScopeChange({ type: 'document', document_id: newIds[0] })
+        else onScopeChange({ type: 'documents', document_ids: newIds })
+      } else {
+        // Add to multi-doc selection
+        onScopeChange({ type: 'documents', document_ids: [...scope.document_ids, docId] })
+      }
+    } else {
+      // No scope (or bundle scope) — select this doc
+      onScopeChange({ type: 'document', document_id: docId })
+    }
   }
 
   const headerBg = isBundleSelected
-    ? 'bg-amber-50 ring-1 ring-inset ring-amber-200'
-    : checkedCount > 0
-    ? 'bg-green-50/60 ring-1 ring-inset ring-green-100'
+    ? 'bg-green-50/60 ring-1 ring-inset ring-green-200'
     : 'hover:bg-slate-100'
-
-  const countLabel = checkedCount > 0 && !isBundleSelected
-    ? `(${checkedCount} / ${memberDocs.length})`
-    : `(${memberDocs.length})`
 
   return (
     <div className="mb-1" data-tutorial-id={isHawaiiBundle ? 'hawaii-bundle-header' : undefined}>
       {/* Bundle header row */}
       <div className={`flex items-center rounded-md ${headerBg}`}>
-        {/* Bundle checkbox */}
+        {/* Bundle checkbox — same action as clicking the title */}
         <input
-          ref={bundleCheckboxRef}
           type="checkbox"
           checked={isBundleSelected}
-          onChange={handleBundleCheckbox}
+          onChange={handleBundleToggle}
           onClick={(e) => e.stopPropagation()}
-          title="Select all documents in this bundle"
-          className="ml-1.5 h-3.5 w-3.5 shrink-0 accent-amber-500 cursor-pointer"
+          title="Select this bundle"
+          className="ml-1.5 h-3.5 w-3.5 shrink-0 accent-green-600 cursor-pointer"
         />
 
         {/* Chevron: expand/collapse only */}
@@ -134,14 +117,14 @@ function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectio
           </svg>
         </button>
 
-        {/* Bundle title */}
+        {/* Bundle title — same action as the checkbox */}
         <button
-          onClick={() => onScopeChange({ type: 'bundle', bundle_id: bundle.bundle_id })}
+          onClick={handleBundleToggle}
           className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pr-2 text-left"
           title={`Scope to: ${bundle.title}`}
         >
           <svg
-            className={`h-4 w-4 shrink-0 ${isBundleSelected ? 'text-amber-600' : 'text-amber-500'}`}
+            className={`h-4 w-4 shrink-0 ${isBundleSelected ? 'text-green-600' : 'text-slate-400'}`}
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
@@ -149,15 +132,15 @@ function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectio
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
           </svg>
           <span
-            className={`min-w-0 flex-1 truncate text-xs font-semibold ${
-              isBundleSelected ? 'text-amber-700' : 'text-slate-700'
+            className={`min-w-0 flex-1 truncate text-sm font-semibold ${
+              isBundleSelected ? 'text-green-700' : 'text-slate-700'
             }`}
             title={bundle.title}
           >
             {bundle.title}
           </span>
-          <span className={`shrink-0 text-xs ${checkedCount > 0 && !isBundleSelected ? 'text-green-600 font-medium' : 'text-slate-400'}`}>
-            {countLabel}
+          <span className={`shrink-0 text-xs ${isBundleSelected ? 'text-green-600 font-medium' : 'text-slate-400'}`}>
+            ({memberDocs.length})
           </span>
         </button>
       </div>
@@ -171,21 +154,22 @@ function BundleSection({ bundle, documents, scope, onScopeChange }: BundleSectio
             memberDocs.map((doc) => {
               const roleBadge = doc.bundle_role ? BUNDLE_ROLE_BADGES[doc.bundle_role] : null
               const roleColor = doc.bundle_role ? BUNDLE_ROLE_COLORS[doc.bundle_role] : ''
-              const isChecked = checkedIds.includes(doc.document_id)
-              const isBundleHighlighted = isBundleSelected && !isChecked
+              const isDocSelected =
+                isBundleSelected ||
+                (scope?.type === 'document' && scope.document_id === doc.document_id) ||
+                (scope?.type === 'documents' && scope.document_ids.includes(doc.document_id))
               return (
-                <div key={doc.document_id} className={isBundleHighlighted ? 'rounded-md bg-amber-50/60 ring-1 ring-inset ring-amber-100' : ''}>
+                <div key={doc.document_id}>
                   {roleBadge && (
-                    <span className={`ml-2 inline-block rounded px-1 py-0.5 text-[9px] font-bold tracking-wide ${
-                      isChecked ? 'bg-green-100 text-green-700' : roleColor
-                    }`}>
+                    <span className={`ml-2 inline-block rounded px-1 py-0.5 text-[9px] font-bold tracking-wide ${roleColor}`}>
                       {roleBadge}
                     </span>
                   )}
                   <DocumentItem
                     doc={doc}
-                    isChecked={isChecked}
-                    onCheck={(checked) => handleDocCheck(doc.document_id, checked)}
+                    isChecked={isDocSelected}
+                    onSelect={() => handleDocToggle(doc.document_id)}
+                    onCheck={(_checked) => handleDocToggle(doc.document_id)}
                   />
                 </div>
               )
@@ -202,7 +186,7 @@ interface DocumentLibraryProps {
   bundles: BundleRecord[]
   isLoading: boolean
   scope: QueryScope | null
-  onScopeChange: (scope: QueryScope) => void
+  onScopeChange: (scope: QueryScope | null) => void
 }
 
 export function DocumentLibrary({

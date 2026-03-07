@@ -3,8 +3,13 @@
  *
  * Shows documents in the current scope, filtered by the text typed after '@'.
  * Arrow keys navigate, Enter or click selects, Esc closes.
+ *
+ * Rendered via a React portal into document.body with position:fixed anchored
+ * to the exact pixel position of the '@' character — never clipped by any
+ * overflow:hidden ancestor (e.g. react-resizable-panels).
  */
 import { useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import type { DocumentRecord } from '@/types/api'
 
 interface DocumentMentionPopoverProps {
@@ -13,6 +18,8 @@ interface DocumentMentionPopoverProps {
   selectedIndex: number
   onSelect: (doc: DocumentRecord) => void
   onClose: () => void
+  /** Viewport-space pixel position of the '@' character (top-left of caret line). */
+  anchorPos: { x: number; y: number }
 }
 
 export function DocumentMentionPopover({
@@ -20,7 +27,8 @@ export function DocumentMentionPopover({
   filter,
   selectedIndex,
   onSelect,
-  onClose,
+  onClose: _onClose,
+  anchorPos,
 }: DocumentMentionPopoverProps) {
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -39,9 +47,21 @@ export function DocumentMentionPopover({
 
   if (filtered.length === 0) return null
 
-  return (
+  // Clamp left so the popover doesn't overflow the right edge of the viewport.
+  const popoverWidth = 280
+  const left = Math.min(anchorPos.x, window.innerWidth - popoverWidth - 8)
+
+  return createPortal(
     <div
-      className="absolute bottom-full left-0 right-0 mb-1 max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg z-50"
+      style={{
+        position: 'fixed',
+        left,
+        // Sit just above the caret line; anchorPos.y is the top of the '@' line.
+        bottom: window.innerHeight - anchorPos.y + 4,
+        width: popoverWidth,
+        zIndex: 9999,
+      }}
+      className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg"
       ref={listRef}
     >
       <div className="px-2 py-1 border-b border-slate-100">
@@ -71,6 +91,7 @@ export function DocumentMentionPopover({
           </div>
         )
       })}
-    </div>
+    </div>,
+    document.body,
   )
 }

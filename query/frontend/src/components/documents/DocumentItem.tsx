@@ -24,25 +24,25 @@ interface DocumentItemProps {
   isSelected?: boolean
   isChecked?: boolean
   onSelect?: () => void
-  /** When provided, the row renders in checkbox mode — clicking anywhere toggles the checkbox. */
+  /** When provided, a checkbox is shown. Always pass onSelect too — both row and checkbox call onSelect. */
   onCheck?: (checked: boolean) => void
 }
 
 export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck }: DocumentItemProps) {
   const label = DOC_TYPE_LABELS[doc.document_type] ?? ''
-  const checkboxMode = onCheck !== undefined
+  const hasCheckbox = onCheck !== undefined
 
-  function handleClick() {
-    if (checkboxMode) {
+  function handleRowClick() {
+    if (onSelect) {
+      onSelect()
+    } else if (onCheck) {
       onCheck(!isChecked)
-    } else {
-      onSelect?.()
     }
   }
 
   return (
     <div
-      onClick={handleClick}
+      onClick={handleRowClick}
       className={`flex items-start gap-2 rounded-lg px-2 py-2 cursor-pointer ${
         isSelected
           ? 'bg-blue-50 ring-1 ring-inset ring-blue-200'
@@ -52,7 +52,7 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck }: 
       }`}
     >
       {/* Checkbox (multi-doc mode) or document icon (single-doc mode) */}
-      {checkboxMode ? (
+      {hasCheckbox ? (
         <input
           type="checkbox"
           checked={isChecked ?? false}
@@ -72,7 +72,7 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck }: 
       )}
 
       <div className="min-w-0 flex-1">
-        <p className={`truncate text-sm font-medium italic ${
+        <p className={`truncate text-xs font-medium italic ${
           isSelected ? 'text-blue-700' : isChecked ? 'text-green-700' : 'text-slate-700'
         }`} title={doc.role || doc.document_name || doc.filename}>
           {doc.role || doc.document_name || doc.filename}

@@ -61,8 +61,9 @@ function AuthenticatedApp() {
     }
   }
 
-  function handleScopeChange(newScope: QueryScope) {
+  function handleScopeChange(newScope: QueryScope | null) {
     setScope(newScope)
+    if (!newScope) return
     // Step 3 gate: only advance if the user selected the bundle itself or its master document.
     const isValidTutorialScope =
       newScope.type === 'bundle' ||
