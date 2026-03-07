@@ -59,7 +59,7 @@ const STEPS: Record<NonNullable<TutorialStep>, StepConfig> = {
   2: {
     targetId: 'document-sidebar',
     title: 'Document Library',
-    body: 'This is the document library. Before asking a question, choose your scope — what documents to search.\n\nThis library contains the Hawaii Regional Haze SIP document group. A document group contains a related ecosystem of documents.\n\nSelecting a document group scopes queries to all documents in the group. Selecting a single document narrows your search to just that file. You can also check individual documents within a group to query a specific subset.',
+    body: 'This is the document library. Before asking a question, choose your scope — what documents to search.\n\nThis library contains the Hawaii Regional Haze SIP document group. A document group contains a related ecosystem of documents.\n\nSelecting a document group scopes queries to all documents in the group. Selecting a single document narrows your search to just that file. You can also check individual documents within a group to query a specific subset.\n\nTip: querying the full group works well for broad questions. For targeted questions — when you know which document has the answer — narrowing to that document improves accuracy and speed.',
     nextLabel: 'Got it →',
   },
   3: {
@@ -120,7 +120,7 @@ const STEPS: Record<NonNullable<TutorialStep>, StepConfig> = {
   9: {
     targetId: null,
     title: "You're ready!",
-    body: "You can start your own research, or replay this tutorial anytime using the ? button in the header.\n\nTip: type @ in the query bar to reference a specific document by name — useful when you want the assistant to pull from one document in particular.",
+    body: "You can start your own research, or replay this tutorial anytime using the ? button in the header.\n\nTip: type @ in the query bar to reference a specific document by name — useful when you want the assistant to prioritize one document in particular.\n\nTip: for broad questions, query the full document group. For targeted questions, narrow to the specific document — it's faster and more accurate.",
     nextLabel: 'Start researching →',
   },
 }
