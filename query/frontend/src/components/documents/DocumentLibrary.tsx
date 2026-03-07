@@ -286,7 +286,7 @@ function BundleSection({
                 >
                   {roleBadge && (
                     <span
-                      className={`ml-6 inline-block rounded px-1 py-0.5 text-[9px] font-bold tracking-wide ${roleColor}`}
+                      className={`ml-6 inline-block rounded px-1 py-0.5 text-[9px] font-bold tracking-wide transition-opacity cursor-pointer hover:opacity-70 ${roleColor}`}
                       title={doc.description || undefined}
                     >
                       {roleBadge}
