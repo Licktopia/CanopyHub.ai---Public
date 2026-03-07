@@ -32,7 +32,6 @@ export function BundleManager({
   const [selectedBundleId, setSelectedBundleId] = useState('')
   const [bundleRole, setBundleRole] = useState<BundleRole>('appendix')
   const [roleLabel, setRoleLabel] = useState('')
-  const [descriptionText, setDescriptionText] = useState('')
   const [isAssigning, setIsAssigning] = useState(false)
   const [assignError, setAssignError] = useState<string | null>(null)
 
@@ -59,13 +58,9 @@ export function BundleManager({
         bundle_id: selectedBundleId,
         bundle_role: bundleRole,
         role: roleLabel.trim() || null,
-        description: (bundleRole === 'supporting' && descriptionText.trim())
-          ? descriptionText.trim()
-          : null,
       })
       setSelectedDocId('')
       setRoleLabel('')
-      setDescriptionText('')
     } catch (err) {
       setAssignError(err instanceof Error ? err.message : 'Assignment failed')
     } finally {
@@ -178,21 +173,6 @@ export function BundleManager({
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 placeholder-slate-400 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100"
                   />
                 </div>
-
-                {bundleRole === 'supporting' && (
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-600">
-                      Description <span className="text-slate-400 font-normal">(injected into AI context)</span>
-                    </label>
-                    <textarea
-                      value={descriptionText}
-                      onChange={(e) => setDescriptionText(e.target.value)}
-                      rows={3}
-                      placeholder="e.g. EPA's 2023 proposal to partially approve the Hawaii Regional Haze SIP."
-                      className="w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 placeholder-slate-400 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                    />
-                  </div>
-                )}
 
                 <button
                   onClick={() => void handleAssign()}

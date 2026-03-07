@@ -286,6 +286,8 @@ class AgentService:
                 for doc in bundle.documents:
                     role = f" [{doc.role}]" if doc.role else ""
                     lines.append(f"  • {doc.filename}{role} (document_id: {doc.document_id})")
+                    if doc.description:
+                        lines.append(f"    Summary: {doc.description}")
                 lines.append("]")
                 scope_str = "\n".join(lines) + "\n\n"
 
@@ -297,6 +299,8 @@ class AgentService:
             for doc in selected:
                 role = f" [{doc.role}]" if doc.role else ""
                 lines.append(f"  • {doc.filename}{role} (document_id: {doc.document_id})")
+                if doc.description:
+                    lines.append(f"    Summary: {doc.description}")
             lines.append("]")
             scope_str = "\n".join(lines) + "\n\n"
 

@@ -401,6 +401,7 @@ async def update_document(
         document_id=document_id,
         document_name=body.document_name,
         role=body.role,
+        description=body.description,
     )
 
 

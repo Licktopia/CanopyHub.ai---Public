@@ -401,17 +401,20 @@ class PGVectorStore:
         document_id: str,
         document_name: str | None = None,
         role: str | None = None,
+        description: str | None = None,
     ) -> None:
         """
         Update mutable metadata fields on a document row.
 
         Only the fields provided (not None) are updated. This lets callers
-        change the display name or role label without touching other fields.
+        change the display name, role label, or description without touching
+        other fields.
 
         Args:
             document_id:   The document to update.
             document_name: New human-readable name for citations (if changing).
             role:          New free-text role label within its bundle (if changing).
+            description:   New auto-generated or user-edited summary (if changing).
         """
         updates: list[str] = []
         params: list[object] = []
@@ -421,6 +424,9 @@ class PGVectorStore:
         if role is not None:
             updates.append("role = %s")
             params.append(role)
+        if description is not None:
+            updates.append("description = %s")
+            params.append(description)
         if not updates:
             return
         params.append(document_id)
@@ -606,6 +612,33 @@ class PGVectorStore:
             for cid in chunk_ids
             if cid in row_map
         ]
+
+    def get_chunks_for_document(
+        self, document_id: str, limit: int = 3
+    ) -> list[DocumentChunk]:
+        """
+        Return the first `limit` text chunks for a document, ordered by page number.
+
+        Used by the summary generation backfill script to fetch sample text without
+        a full vector search.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT chunk_id, document_id, document_name, text,
+                       page_numbers, doc_page_numbers, section_title,
+                       chunk_type, token_count, page_bboxes,
+                       has_figure, figure_caption, entity_mentions
+                FROM chunks
+                WHERE document_id = %s
+                  AND chunk_type NOT IN ('figure_description')
+                ORDER BY page_numbers[1] ASC NULLS LAST
+                LIMIT %s
+                """,
+                (document_id, limit),
+            )
+            rows = cur.fetchall()
+        return [_row_to_chunk(dict(row)) for row in rows]
 
     def list_documents(self) -> list[DocumentRecord]:
         """

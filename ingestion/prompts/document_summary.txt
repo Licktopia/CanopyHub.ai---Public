@@ -1,0 +1,5 @@
+The following is the opening text of a document titled "{document_name}" from a Regional Haze State Implementation Plan proceeding.
+
+{sample_text}
+
+In 1-2 sentences, describe what this document covers and its role in the Regional Haze SIP proceeding. Be specific — for example, mention the state, facility names, pollutants, or time periods if they appear in the text. Write only the description, no preamble.

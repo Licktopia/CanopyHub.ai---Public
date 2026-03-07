@@ -403,6 +403,7 @@ class UpdateDocumentRequest(BaseModel):
     """Request body for PATCH /api/documents/{document_id}."""
     document_name: str | None = None
     role: str | None = None
+    description: str | None = None
 
 
 class UpdateBundleRequest(BaseModel):

@@ -128,7 +128,7 @@ function AuthenticatedApp() {
         </Separator>
 
         {/* ── Main area panel ───────────────────────────────────── */}
-        <Panel minSize="300px" className="flex flex-col">
+        <Panel minSize="300px" className="flex flex-col overflow-hidden">
           <MainArea
             messages={messages}
             documents={documents}
