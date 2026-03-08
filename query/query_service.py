@@ -53,7 +53,14 @@ logger = logging.getLogger(__name__)
 
 # Matches [Excerpt N] exactly as instructed in the system prompt.
 # Case-insensitive and allows optional whitespace between "Excerpt" and the number.
-_EXCERPT_CITATION_RE = re.compile(r'\[Excerpt\s+(\d+)\]', re.IGNORECASE)
+# Also catches (#source-N) — a non-standard format the model occasionally emits
+# (resembling Anthropic's Citations API format). N is treated as 1-based to match
+# our excerpt numbering so citations still resolve correctly.
+_EXCERPT_CITATION_RE = re.compile(
+    r'\[Excerpt\s+(\d+)\]|'  # canonical format: group 1
+    r'\(#source-(\d+)\)',     # fallback anchor-link format: group 2
+    re.IGNORECASE,
+)
 
 
 def _parse_cited_excerpts(
@@ -63,19 +70,22 @@ def _parse_cited_excerpts(
     """
     Return only the source chunks that Claude cited in its answer.
 
-    Parses every [Excerpt N] marker from the answer text and maps the 1-indexed
-    excerpt number back to the corresponding SourceChunk. Sources are returned
-    in their original retrieval order (most-relevant first) so the UI ordering
-    is stable.
+    Parses every [Excerpt N] or (#source-N) marker from the answer text and maps
+    the 1-indexed excerpt number back to the corresponding SourceChunk. Sources are
+    returned in their original retrieval order (most-relevant first) so the UI
+    ordering is stable.
 
     Safe fallback: if no citations are found — either because Claude didn't
     follow the format or the answer is a "no information found" reply — all
     sources are returned so the lawyer always has access to the full evidence set.
     """
-    matches = _EXCERPT_CITATION_RE.findall(answer)
+    # findall with two capture groups returns list of (group1, group2) tuples.
+    # Exactly one group will be non-empty per match; coalesce to get the number.
+    raw_matches = _EXCERPT_CITATION_RE.findall(answer)
+    matches = [g1 or g2 for g1, g2 in raw_matches if g1 or g2]
     if not matches:
         logger.warning(
-            "_parse_cited_excerpts: no [Excerpt N] markers in answer; returning all %d sources",
+            "_parse_cited_excerpts: no citation markers in answer; returning all %d sources",
             len(sources),
         )
         return sources

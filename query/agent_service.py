@@ -551,6 +551,7 @@ class AgentService:
                     tools=TOOL_DEFINITIONS,
                     tool_choice="none",
                     model_tier="heavy",
+                    system_only_cache=True,
                 )
                 self._total_usage += final_result.usage
                 answer = final_result.content or ""
@@ -601,6 +602,7 @@ class AgentService:
             tools=TOOL_DEFINITIONS,
             tool_choice="none",
             model_tier="heavy",
+            system_only_cache=True,
         )
         self._total_usage += final_result.usage
         answer = final_result.content or ""
