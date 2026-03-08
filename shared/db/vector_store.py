@@ -382,7 +382,8 @@ class PGVectorStore:
             cur.execute(
                 """
                 UPDATE documents
-                SET bundle_id = %s, bundle_role = %s, role = %s, description = %s
+                SET bundle_id = %s, bundle_role = %s, role = %s,
+                    description = COALESCE(%s, description)
                 WHERE document_id = %s
                 """,
                 (bundle_id, bundle_role, role, description, document_id),

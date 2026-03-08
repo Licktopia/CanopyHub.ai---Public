@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# =============================================================================
+# run-on-prod.sh — Run a Python script inside a one-off prod Fargate task
+# =============================================================================
+# Usage:
+#   ./scripts/run-on-prod.sh scripts/generate_summaries.py [--dry-run] [--force]
+#
+# The script must already exist inside the query Docker image (i.e. in scripts/).
+# All extra arguments after the script path are forwarded to the script.
+#
+# The task uses the same task definition, network config, and secrets as the
+# live sip-query-service, so it has full access to RDS, Secrets Manager, etc.
+#
+# Exit code mirrors the container's exit code (0 = success).
+# =============================================================================
+
+set -euo pipefail
+
+CLUSTER="sip-cluster"
+TASK_DEF="sip-query"          # latest active revision is used automatically
+CONTAINER="query"
+SUBNET="subnet-00601f81145fb9f9d"   # any private subnet in the VPC
+SG="sg-0f623200d7be0a99e"
+LOG_GROUP="/ecs/sip-query"
+REGION="us-east-1"
+POLL_INTERVAL=10
+
+# ---------------------------------------------------------------------------
+# Args
+# ---------------------------------------------------------------------------
+if [[ $# -lt 1 ]]; then
+  echo "Usage: $0 <script_path> [script_args...]" >&2
+  exit 1
+fi
+
+SCRIPT_PATH="$1"
+shift
+SCRIPT_ARGS=("$@")
+
+# Build the command array JSON for --overrides
+CMD_JSON=$(python3 -c "
+import json, sys
+cmd = ['python', sys.argv[1]] + sys.argv[2:]
+print(json.dumps(cmd))
+" "$SCRIPT_PATH" "${SCRIPT_ARGS[@]+"${SCRIPT_ARGS[@]}"}")
+
+OVERRIDES=$(python3 -c "
+import json, sys
+cmd = json.loads(sys.argv[1])
+print(json.dumps({'containerOverrides': [{'name': '$CONTAINER', 'command': cmd}]}))
+" "$CMD_JSON")
+
+echo "==> Launching one-off Fargate task"
+echo "    Script : $SCRIPT_PATH ${SCRIPT_ARGS[*]+"${SCRIPT_ARGS[*]}"}"
+echo "    Cluster: $CLUSTER  Task def: $TASK_DEF"
+echo ""
+
+TASK_ARN=$(aws ecs run-task \
+  --cluster "$CLUSTER" \
+  --task-definition "$TASK_DEF" \
+  --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[$SUBNET],securityGroups=[$SG],assignPublicIp=ENABLED}" \
+  --overrides "$OVERRIDES" \
+  --region "$REGION" \
+  --query 'tasks[0].taskArn' \
+  --output text)
+
+TASK_ID="${TASK_ARN##*/}"
+echo "    Task ID: $TASK_ID"
+echo ""
+
+# ---------------------------------------------------------------------------
+# Poll until stopped
+# ---------------------------------------------------------------------------
+echo "==> Waiting for task to complete..."
+while true; do
+  TASK_STATUS=$(aws ecs describe-tasks \
+    --cluster "$CLUSTER" \
+    --tasks "$TASK_ARN" \
+    --region "$REGION" \
+    --query 'tasks[0].lastStatus' \
+    --output text)
+  echo "    Status: $TASK_STATUS"
+  if [[ "$TASK_STATUS" == "STOPPED" ]]; then break; fi
+  sleep "$POLL_INTERVAL"
+done
+
+# ---------------------------------------------------------------------------
+# Print logs
+# ---------------------------------------------------------------------------
+echo ""
+echo "==> CloudWatch logs:"
+LOG_STREAM="ecs/$CONTAINER/$TASK_ID"
+aws logs get-log-events \
+  --log-group-name "$LOG_GROUP" \
+  --log-stream-name "$LOG_STREAM" \
+  --region "$REGION" \
+  --query 'events[*].message' \
+  --output text 2>/dev/null | sed 's/\t/\n/g' || echo "    (no logs found at $LOG_GROUP/$LOG_STREAM)"
+
+# ---------------------------------------------------------------------------
+# Exit with container's exit code
+# ---------------------------------------------------------------------------
+EXIT_CODE=$(aws ecs describe-tasks \
+  --cluster "$CLUSTER" \
+  --tasks "$TASK_ARN" \
+  --region "$REGION" \
+  --query 'tasks[0].containers[0].exitCode' \
+  --output text)
+
+echo ""
+if [[ "$EXIT_CODE" == "0" ]]; then
+  echo "==> Done (exit code 0)"
+else
+  echo "==> Task failed (exit code $EXIT_CODE)" >&2
+fi
+
+exit "$EXIT_CODE"
