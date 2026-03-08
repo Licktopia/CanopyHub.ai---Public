@@ -41,6 +41,8 @@ from query.tools.definitions import TOOL_DEFINITIONS
 from query.tools.implementations import (
     build_result_summary,
     tool_get_document_sections,
+    tool_get_page,
+    tool_get_surrounding_context,
     tool_list_documents,
     tool_list_entities,
     tool_query_documents,
@@ -182,6 +184,20 @@ class AgentService:
                 entity_type=arguments.get("entity_type"),
                 document_id=resolved_document_id,
                 bundle_id=resolved_bundle_id,
+                vector_store=self._vector_store,
+            ), 0
+        elif name == "get_page":
+            # Resolve document_id: explicit tool arg takes priority over request scope.
+            tool_document_id = arguments.get("document_id") or request_document_id
+            return tool_get_page(
+                document_id=tool_document_id or "",
+                page_number=int(arguments["page_number"]),
+                vector_store=self._vector_store,
+            ), 0
+        elif name == "get_surrounding_context":
+            return tool_get_surrounding_context(
+                excerpt_number=int(arguments["excerpt_number"]),
+                all_sources=self._all_sources,
                 vector_store=self._vector_store,
             ), 0
         elif name == "finish_research":

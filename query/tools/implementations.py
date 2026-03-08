@@ -88,6 +88,10 @@ def build_result_summary(tool_name: str, result_str: str, excerpt_count: int) ->
         entity_count = result_str.count("  • ")
         noun = "entity" if entity_count == 1 else "entities"
         return f"Found {entity_count} {noun}"
+    elif tool_name == "get_page":
+        return "Retrieved page text"
+    elif tool_name == "get_surrounding_context":
+        return "Retrieved surrounding context"
     return "Done"
 
 
@@ -287,6 +291,143 @@ def tool_get_document_sections(
         )
 
     return "\n".join(lines)
+
+
+def tool_get_page(
+    document_id: str,
+    page_number: int,
+    vector_store: "PGVectorStore",
+) -> str:
+    """
+    Return all text on a specific PDF page of a document.
+
+    Chunks are ordered by reading order (page_numbers[1] ASC, chunk_id ASC) and
+    concatenated so the caller sees the full page content as a single block.
+
+    Args:
+        document_id:  The document to retrieve the page from.
+        page_number:  The PDF page number (1-based, matches page numbers shown in citations).
+        vector_store: Repository for chunk lookups.
+
+    Returns:
+        Formatted page text with a header, or a not-found notice.
+    """
+    chunks = vector_store.get_chunks_by_page(document_id, page_number)
+    if not chunks:
+        return (
+            f"No content found on PDF page {page_number} of document {document_id!r}. "
+            "The page may not exist, or the document may not be indexed. "
+            "Check the document's page count via list_documents."
+        )
+
+    doc_name = chunks[0].metadata.document_name
+    seen: set[str] = set()
+    parts: list[str] = []
+    for chunk in chunks:
+        cid = chunk.metadata.chunk_id
+        if cid not in seen:
+            seen.add(cid)
+            parts.append(chunk.text)
+
+    header = f"[PDF Page {page_number} — {doc_name}]\n"
+    return header + "\n\n".join(parts)
+
+
+def tool_get_surrounding_context(
+    excerpt_number: int,
+    all_sources: "list[SourceChunk]",
+    vector_store: "PGVectorStore",
+) -> str:
+    """
+    Return the full context window surrounding a previously retrieved excerpt.
+
+    Fetches three page zones from the same document, in reading order:
+      1. All chunks on the page before the excerpt's first page
+      2. All other chunks on the excerpt's own page(s), excluding the source chunk
+      3. All chunks on the page after the excerpt's last page
+
+    This gives Claude the complete local context around an excerpt that cut off
+    mid-thought, including tables and figure descriptions on adjacent pages.
+    Figure/table description chunks have a different chunk_id scheme from text
+    chunks, but they carry page_numbers and are returned correctly by page lookup.
+
+    Args:
+        excerpt_number: The excerpt number from a previous query_documents call
+                        (e.g. "Excerpt 3" → excerpt_number=3).
+        all_sources:    The accumulated SourceChunks from this agent session.
+        vector_store:   Repository for chunk lookups.
+
+    Returns:
+        Formatted context grouped by page zone, or a descriptive error message.
+    """
+    if excerpt_number < 1 or excerpt_number > len(all_sources):
+        return (
+            f"Excerpt {excerpt_number} does not exist. "
+            f"Valid excerpt numbers are 1 to {len(all_sources)}."
+        )
+
+    source = all_sources[excerpt_number - 1]
+    document_id = source.document_id
+    page_numbers = source.page_numbers
+
+    if not page_numbers:
+        return (
+            f"Excerpt {excerpt_number} has no page number metadata — "
+            "cannot retrieve surrounding context."
+        )
+
+    min_page = min(page_numbers)
+    max_page = max(page_numbers)
+    source_chunk_id = source.chunk_id
+
+    # Zone 1: chunks on the page before the excerpt
+    preceding_parts: list[str] = []
+    if min_page > 1:
+        prev_chunks = vector_store.get_chunks_by_page(document_id, min_page - 1)
+        preceding_parts = [c.text for c in prev_chunks]
+
+    # Zone 2: other chunks on the excerpt's own page(s), excluding the source chunk
+    # Collect from every page the source spans to handle multi-page excerpts.
+    same_page_parts: list[str] = []
+    seen_same: set[str] = set()
+    for page in range(min_page, max_page + 1):
+        for c in vector_store.get_chunks_by_page(document_id, page):
+            if c.metadata.chunk_id != source_chunk_id and c.metadata.chunk_id not in seen_same:
+                seen_same.add(c.metadata.chunk_id)
+                same_page_parts.append(c.text)
+
+    # Zone 3: chunks on the page after the excerpt
+    next_chunks = vector_store.get_chunks_by_page(document_id, max_page + 1)
+    following_parts: list[str] = [c.text for c in next_chunks]
+
+    if not preceding_parts and not same_page_parts and not following_parts:
+        page_desc = f"page {min_page}" if min_page == max_page else f"pages {min_page}–{max_page}"
+        return (
+            f"No surrounding context found for Excerpt {excerpt_number} "
+            f"({source.document_name}, PDF {page_desc}). "
+            "It may be at the start or end of the document."
+        )
+
+    page_desc = f"page {min_page}" if min_page == max_page else f"pages {min_page}–{max_page}"
+    result_parts = [
+        f"[Surrounding context for Excerpt {excerpt_number} — "
+        f"{source.document_name}, PDF {page_desc}]"
+    ]
+
+    if preceding_parts:
+        result_parts.append(f"\n[PDF page {min_page - 1} — preceding]")
+        result_parts.append("\n\n".join(preceding_parts))
+
+    if same_page_parts:
+        same_page_desc = f"page {min_page}" if min_page == max_page else f"pages {min_page}–{max_page}"
+        result_parts.append(f"\n[PDF {same_page_desc} — other chunks on same page]")
+        result_parts.append("\n\n".join(same_page_parts))
+
+    if following_parts:
+        result_parts.append(f"\n[PDF page {max_page + 1} — following]")
+        result_parts.append("\n\n".join(following_parts))
+
+    return "\n\n".join(result_parts)
 
 
 def tool_list_entities(
