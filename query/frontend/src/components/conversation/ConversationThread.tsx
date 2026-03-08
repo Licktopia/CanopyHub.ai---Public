@@ -30,12 +30,13 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
     }
   }, [messages])
 
-  // Prefetch PDFs for all cited sources as soon as a response arrives.
-  // By the time the user clicks a citation, the PDF is already cached in memory.
+  // Prefetch PDFs for all cited sources as soon as they arrive.
+  // onSources fires at the very start of the stream (before tokens), so we
+  // can prefetch immediately — no need to wait for isStreaming to flip false.
+  // pdfCache.prefetchPdf is idempotent and silently swallows errors.
   useEffect(() => {
     const seen = new Set<string>()
     for (const msg of messages) {
-      if (msg.isStreaming) continue // wait until the full source list is set
       const sources = msg.allSources ?? msg.sources ?? []
       for (const src of sources) {
         if (!seen.has(src.document_id)) {
