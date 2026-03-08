@@ -347,7 +347,13 @@ async def get_document_file(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"PDF file for document {document_id!r} not found on disk.",
         )
-    return FileResponse(path=str(file_path), media_type="application/pdf")
+    # PDFs are immutable once uploaded — tell the browser to cache for 1 hour.
+    # "private" ensures CDN/proxy nodes don't cache JWT-gated responses.
+    return FileResponse(
+        path=str(file_path),
+        media_type="application/pdf",
+        headers={"Cache-Control": "private, max-age=3600, immutable"},
+    )
 
 
 @router.delete(
