@@ -172,6 +172,15 @@ class Settings(BaseSettings):
     # Keep false (default) in production to avoid leaking pricing data to users.
     show_cost_in_ui: bool = False
 
+    # ── Retrieval rank eval ────────────────────────────────────────────────────
+    # When true, every agent query logs one record per retrieved excerpt to
+    # retrieval_rank_log_path, capturing the excerpt's retrieval rank within its
+    # query_documents call and whether it was ultimately cited in the answer.
+    # Accumulate 20-30 queries to get meaningful signal on which retrieval ranks
+    # actually contribute to answers — use that to tune n_results per call.
+    retrieval_rank_log_enabled: bool = True
+    retrieval_rank_log_path: str = "./data/logs/retrieval_rank.jsonl"
+
 
 # Module-level singleton — import this everywhere instead of instantiating Settings directly.
 # Pydantic reads the .env file once at import time.
