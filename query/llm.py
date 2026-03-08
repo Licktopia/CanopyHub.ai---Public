@@ -102,7 +102,11 @@ def _tag_message(msg: dict) -> dict:
     return msg
 
 
-def _inject_cache_control(messages: list[dict], model: str) -> list[dict]:
+def _inject_cache_control(
+    messages: list[dict],
+    model: str,
+    system_only: bool = False,
+) -> list[dict]:
     """
     Return a copy of messages with up to 4 cache_control breakpoints injected.
 
@@ -121,17 +125,28 @@ def _inject_cache_control(messages: list[dict], model: str) -> list[dict]:
        messages[-2], the last prior assistant turn, so the entire conversation
        history prefix is cached for follow-up questions.
 
-    3. Accumulated tool results — when the final message is a tool result
-       (i.e. we are inside the agent tool-calling loop or at the synthesis
-       call). Breakpoints are placed on the most recent tool result messages,
-       up to the remaining budget (max 3, since system takes one slot).
+    3. Accumulated tool results — when the final message is a tool result and
+       system_only is False (i.e. we are inside the Haiku routing loop, not the
+       Sonnet synthesis call). Breakpoints are placed on the most recent tool
+       result messages, up to the remaining budget (max 3, since system takes
+       one slot).
 
-       Why this matters: each Haiku routing turn re-sends all prior tool
-       results (document excerpts), which compound across turns. With
-       breakpoints, turn N reads turns 1…N-1 from cache at 0.1× and only
-       pays full price for the new tool result. The Sonnet synthesis call
-       benefits most — it reads 40–60K tokens of accumulated excerpts from
-       cache and only pays for the finish_research acknowledgment (~10 tokens).
+       Why only Haiku routing turns, not Sonnet synthesis?
+       Each Haiku turn re-sends all prior tool results, so caching them means
+       turn N reads turns 1…N-1 from cache at 0.1×. This compounds across turns
+       and saves significant cost on long agent runs.
+
+       The Sonnet synthesis call is NOT given tool-result breakpoints because
+       the accumulated excerpts are query-specific and will never be re-read
+       from cache by a subsequent request. Paying the 2× write rate for those
+       tokens is pure overhead — the synthesis only benefits from the stable
+       system-prompt breakpoint (already placed by step 1).
+
+    Args:
+        messages:    Full conversation history to annotate.
+        model:       Model string — used to gate Anthropic-specific markup.
+        system_only: When True, only the system-prompt breakpoint is placed.
+                     Pass True for the Sonnet synthesis call.
 
     For non-Anthropic models, returns the input list unchanged.
     Does not mutate the input list.
@@ -156,6 +171,9 @@ def _inject_cache_control(messages: list[dict], model: str) -> list[dict]:
             breakpoints_used += 1
             break
 
+    if system_only:
+        return result
+
     remaining = _MAX_CACHE_BREAKPOINTS - _TOOL_DEFINITIONS_BREAKPOINTS - breakpoints_used
     last_role = result[-1].get("role") if result else None
 
@@ -167,7 +185,7 @@ def _inject_cache_control(messages: list[dict], model: str) -> list[dict]:
             result[idx] = _tag_message(result[idx])
 
     elif last_role == "tool":
-        # Agent loop turn or synthesis call.
+        # Haiku routing loop turn.
         # Cache the most recent tool result messages, newest-first, up to budget.
         # Keeping all prior breakpoints active lets each turn read the prefix
         # cached by the previous turn rather than re-processing from scratch.
@@ -578,6 +596,7 @@ class LiteLLMClient(BaseLLM):
         tools: list[dict] | None = None,
         tool_choice: str = "auto",
         model_tier: str = "heavy",
+        system_only_cache: bool = False,
     ) -> ChatResult:
         """
         Send a multi-turn conversation with optional tool definitions.
@@ -590,10 +609,14 @@ class LiteLLMClient(BaseLLM):
         tools — use this for the forced-synthesis call after max_turns is reached.
 
         Args:
-            messages:    Full conversation history (system + user + assistant + tool).
-            tools:       OpenAI-format tool definitions. None = no tools available.
-            tool_choice: "auto" (Claude decides) or "none" (force text answer).
-            model_tier:  "heavy" (default) or "light".
+            messages:          Full conversation history (system + user + assistant + tool).
+            tools:             OpenAI-format tool definitions. None = no tools available.
+            tool_choice:       "auto" (Claude decides) or "none" (force text answer).
+            model_tier:        "heavy" (default) or "light".
+            system_only_cache: When True, only the system-prompt cache breakpoint is
+                               placed. Pass True for synthesis calls — their tool-result
+                               context is query-specific and will never be re-read, so
+                               paying the 2× write rate for those tokens is pure overhead.
 
         Returns:
             ChatResult with content and/or tool_calls parsed from the response.
@@ -604,7 +627,7 @@ class LiteLLMClient(BaseLLM):
             model, model_tier, [t["function"]["name"] for t in (tools or [])],
         )
 
-        kwargs: dict = {"model": model, "messages": _inject_cache_control(messages, model)}
+        kwargs: dict = {"model": model, "messages": _inject_cache_control(messages, model, system_only=system_only_cache)}
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice
@@ -713,7 +736,11 @@ class LiteLLMClient(BaseLLM):
             try:
                 kwargs: dict = {
                     "model": model,
-                    "messages": _inject_cache_control(messages, model),
+                    # system_only=True: the synthesis context contains query-specific
+                    # tool results that will never be re-read from cache by another
+                    # request. Only cache the stable system prompt to avoid paying
+                    # the 2× write rate for ephemeral data. (~$0.11 savings per query)
+                    "messages": _inject_cache_control(messages, model, system_only=True),
                     "stream": True,
                     "stream_options": {"include_usage": True},
                 }

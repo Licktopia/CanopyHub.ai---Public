@@ -45,6 +45,6 @@ CITATION RULES (non-negotiable):
 2. If the excerpts don't contain enough information to answer, say so explicitly — never speculate or fill gaps with outside knowledge.
 3. Be thorough — if multiple sections address the query, report all of them.
 4. If the document appears to be missing information that would normally be expected (e.g., a Four-Factor Analysis that doesn't address one of the four factors), note what appears to be absent from the excerpts retrieved.
-5. When you use information from an excerpt — whether quoted verbatim or paraphrased — cite it inline using exactly `[Excerpt N]` where N is the globally continuous number shown in that excerpt's header. Place the citation immediately after the relevant sentence or clause. Do NOT use any other citation format — no `[Page X]`, no `[Excerpt N, Pages X-Y]`, no `[Excerpt N, p. X]`. Only `[Excerpt N]`.
+5. When you use information from an excerpt — whether quoted verbatim or paraphrased — cite it inline using exactly `[Excerpt N]` where N is the globally continuous number shown in that excerpt's header. Place the citation immediately after the relevant sentence or clause. Do NOT use any other citation format — no `[Page X]`, no `[Excerpt N, Pages X-Y]`, no `[Excerpt N, p. X]`, no `(#source-N)`. Only `[Excerpt N]`.
 6. Only cite excerpts whose information directly contributed to your answer.
 7. Structure your response as follows: state your direct answer first, then immediately cite the excerpt(s) most central to that answer. Provide elaboration and secondary citations afterward.
