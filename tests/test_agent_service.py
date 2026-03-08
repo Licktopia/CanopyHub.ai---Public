@@ -928,3 +928,90 @@ class TestBuildScopeContext:
         first_user_msg = mock_llm.chat.call_args_list[0][1]["messages"][1]["content"]
         assert first_user_msg.startswith("[Scope:")
         assert "What is BART?" in first_user_msg
+
+
+# ── _trim_conversation_history ─────────────────────────────────────────────────
+
+class TestTrimConversationHistory:
+    """Unit tests for AgentService._trim_conversation_history."""
+
+    def _make_pair(self, n: int) -> list[dict]:
+        return [
+            {"role": "user", "content": f"Question {n}"},
+            {"role": "assistant", "content": f"Answer {n}"},
+        ]
+
+    def _service_with_token_counts(self, counts_per_pair: list[int]) -> AgentService:
+        """
+        Build a service whose mocked token_counter returns counts_per_pair[i]
+        for the i-th pair checked (in reverse order, newest first).
+        """
+        service, _, _, _ = _make_service()
+        return service
+
+    def test_empty_history_returns_empty(self):
+        service, _, _, _ = _make_service()
+        with patch("query.agent_service.litellm.token_counter", return_value=100):
+            assert service._trim_conversation_history([]) == []
+
+    def test_single_pair_below_budget_is_kept(self):
+        service, _, _, _ = _make_service()
+        history = self._make_pair(1)
+        with patch("query.agent_service.litellm.token_counter", return_value=100):
+            result = service._trim_conversation_history(history)
+        assert result == history
+
+    def test_single_pair_above_budget_is_still_kept(self):
+        """Always retain at least the most recent pair even if it exceeds the budget."""
+        service, _, _, _ = _make_service()
+        history = self._make_pair(1)
+        # 999999 tokens — way over any budget
+        with patch("query.agent_service.litellm.token_counter", return_value=999999):
+            result = service._trim_conversation_history(history)
+        assert result == history
+
+    def test_all_pairs_fit_returns_full_history(self):
+        service, _, _, _ = _make_service()
+        history = self._make_pair(1) + self._make_pair(2) + self._make_pair(3)
+        # 100 tokens per pair × 3 pairs = 300 tokens — well within 15000 default
+        with patch("query.agent_service.litellm.token_counter", return_value=100):
+            result = service._trim_conversation_history(history)
+        assert result == history
+
+    def test_oldest_pairs_dropped_when_over_budget(self):
+        """When history exceeds the budget, the oldest pairs are dropped first."""
+        service, _, _, _ = _make_service()
+        history = self._make_pair(1) + self._make_pair(2) + self._make_pair(3)
+        # 6000 tokens per pair — pair 1+2 fit (12000), adding pair 3 would exceed 15000
+        # Walking newest-first: pair3 (6000) → pair2 (12000) → pair1 would exceed
+        with patch("query.agent_service.litellm.token_counter", return_value=6000):
+            result = service._trim_conversation_history(history)
+        # pair1 (oldest) should be dropped; pair2 + pair3 (newest) kept
+        assert result == self._make_pair(2) + self._make_pair(3)
+
+    def test_odd_length_history_drops_leading_message(self):
+        """Odd-length history: the leading unpaired message is silently dropped."""
+        service, _, _, _ = _make_service()
+        lone_msg = [{"role": "user", "content": "orphan"}]
+        pair = self._make_pair(1)
+        history = lone_msg + pair
+        with patch("query.agent_service.litellm.token_counter", return_value=100):
+            result = service._trim_conversation_history(history)
+        assert result == pair
+
+    def test_trim_called_in_query_when_history_present(self):
+        """query() must pass trimmed history to the LLM, not the raw list."""
+        service, _, mock_llm, _ = _make_service(
+            chat_results=[
+                ChatResult(content="Answer.", tool_calls=[]),
+                ChatResult(content="Answer.", tool_calls=[]),
+            ]
+        )
+        history = self._make_pair(1) + self._make_pair(2)
+        with patch.object(service, "_trim_conversation_history", return_value=self._make_pair(2)) as mock_trim:
+            service.query(AgentRequest(query="q", conversation_history=history))
+        mock_trim.assert_called_once_with(history)
+        # The trimmed pair should appear in the messages sent to the LLM
+        sent_messages = mock_llm.chat.call_args_list[0][1]["messages"]
+        assert any(m["content"] == "Question 2" for m in sent_messages)
+        assert not any(m["content"] == "Question 1" for m in sent_messages)

@@ -98,6 +98,10 @@ class Settings(BaseSettings):
     # Maximum tool-call iterations before the agent is forced to produce a final
     # answer. Raise this for complex multi-facility or multi-document queries.
     agent_max_turns: int = 20
+    # Token budget for conversation history passed to the agent on follow-up
+    # queries. The backend trims the oldest Q&A pairs first to stay within this
+    # limit. Keeps recent context while protecting the document retrieval budget.
+    conversation_history_token_budget: int = 15000
 
     # ── Document Summary Generation ──────────────────────────────────────────
     # Set SUMMARY_GENERATION_ENABLED=false to skip auto-summary during ingestion.

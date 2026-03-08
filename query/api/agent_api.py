@@ -24,6 +24,7 @@ Streaming response format (SSE):
 import asyncio
 import logging
 
+import litellm
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
@@ -106,6 +107,14 @@ async def agent_query(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
+        )
+    except litellm.ContextWindowExceededError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "The conversation history has grown too long for this query. "
+                "Please start a new conversation and ask your question again."
+            ),
         )
     except Exception as exc:
         logger.exception("Agent pipeline failed: %s", exc)
