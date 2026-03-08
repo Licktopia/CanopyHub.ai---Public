@@ -315,7 +315,7 @@ export function QueryBar({
           <div>
             <p className="text-sm font-medium text-slate-600">Select a scope to begin</p>
             <p className="mt-0.5 text-xs text-slate-400">
-              Choose a bundle or document from the sidebar
+              Choose a document or document group from the sidebar
             </p>
           </div>
         </div>
