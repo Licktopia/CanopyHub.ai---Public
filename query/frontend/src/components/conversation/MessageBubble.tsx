@@ -173,7 +173,7 @@ function PhraseDisplay({ phrase, className }: { phrase: EngagementPhrase; classN
     content.style.fontSize = `${Math.max(9, base * (available / natural))}px`
   }, [phrase])
 
-  const wrapperClass = `flex-1 min-w-0 overflow-hidden whitespace-nowrap ${className ?? ''}`
+  const wrapperClass = `min-w-0 overflow-hidden whitespace-nowrap ${className ?? ''}`
 
   if (isQuote(phrase)) {
     return (
@@ -416,20 +416,21 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
         </svg>
 
-        {/* Icon + phrase fade together as one unit — flex-1 min-w-0 prevents overflow */}
+        {/* Animated icons sit outside the fading span so they never fade */}
+        {isStreaming && !synthesisActive && (
+          <span className="inline-block h-3 w-3 shrink-0 rounded-full border-2 border-slate-200 border-t-emerald-500 animate-spin" aria-hidden />
+        )}
+        {isStreaming && synthesisActive && (
+          <span className="flex shrink-0 items-center gap-px h-3.5" aria-hidden>
+            <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:0ms]" />
+            <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:200ms]" />
+            <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:400ms]" />
+          </span>
+        )}
+
+        {/* Phrase + flanking icons fade together */}
         <span className={`flex flex-1 min-w-0 items-center gap-1.5 transition-opacity duration-500 ${fading ? 'opacity-0' : 'opacity-100'}`}>
-          {/* Animated icons for status/synthesizing; static icons for all other phrase types */}
-          {currentPhraseType === 'status' && isStreaming && (
-            <span className="inline-block h-3 w-3 shrink-0 rounded-full border-2 border-slate-200 border-t-emerald-500 animate-spin" aria-hidden />
-          )}
-          {currentPhraseType === 'synthesizing' && isStreaming && (
-            <span className="flex shrink-0 items-center gap-px h-3.5" aria-hidden>
-              <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:0ms]" />
-              <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:200ms]" />
-              <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:400ms]" />
-            </span>
-          )}
-          {currentPhraseType !== 'status' && currentPhraseType !== 'synthesizing' && (
+          {!isStreaming && (currentPhraseType === 'completion' || currentPhraseType === 'interruption') && (
             <PhraseIcon type={currentPhraseType} />
           )}
 
@@ -437,6 +438,11 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
             phrase={currentPhrase}
             className=""
           />
+
+          {/* Trailing icon — theme/educational/personality icons sit after the phrase */}
+          {currentPhraseType !== 'completion' && currentPhraseType !== 'interruption' && (
+            <PhraseIcon type={currentPhraseType} />
+          )}
         </span>
 
         {/* Steps counter */}
