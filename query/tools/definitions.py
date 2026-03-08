@@ -134,6 +134,65 @@ TOOL_DEFINITIONS: list[dict] = [
     {
         "type": "function",
         "function": {
+            "name": "get_page",
+            "description": (
+                "Retrieve the full text of a specific PDF page from a document. "
+                "Use this when a citation references a specific page and you need more "
+                "context than the retrieved excerpt provides, or when the user asks "
+                "directly about the contents of a particular page. "
+                "Page numbers match those shown in citations (PDF page numbers)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "document_id": {
+                        "type": "string",
+                        "description": (
+                            "The document to retrieve the page from. "
+                            "Document IDs are provided in the scope context at the top of this session. "
+                            "Required when multiple documents are in scope."
+                        ),
+                    },
+                    "page_number": {
+                        "type": "integer",
+                        "description": "The PDF page number to retrieve (1-based, matches citation page numbers).",
+                    },
+                },
+                "required": ["document_id", "page_number"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_surrounding_context",
+            "description": (
+                "Retrieve the full context window surrounding a previously retrieved excerpt. "
+                "Use this when an excerpt cuts off mid-sentence or mid-analysis and you need "
+                "more text to understand it fully. "
+                "Returns three zones in reading order: all chunks on the page before the excerpt, "
+                "any other chunks on the excerpt's own page, and all chunks on the page after. "
+                "Includes tables and figure descriptions if they fall on those pages. "
+                "Pass the excerpt number shown in the query_documents result (e.g. 'Excerpt 3' → 3)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "excerpt_number": {
+                        "type": "integer",
+                        "description": (
+                            "The excerpt number from a previous query_documents call "
+                            "(e.g. if the result showed 'Excerpt 3', pass 3)."
+                        ),
+                    },
+                },
+                "required": ["excerpt_number"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "finish_research",
             "description": (
                 "Signal that you have gathered sufficient evidence and are ready to "

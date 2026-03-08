@@ -24,6 +24,8 @@ EXPECTED_TOOL_NAMES = {
     "query_documents",
     "get_document_sections",
     "list_entities",
+    "get_page",
+    "get_surrounding_context",
     "finish_research",
 }
 
@@ -212,3 +214,27 @@ def test_cache_control_only_on_last_tool():
 def test_cache_control_has_ephemeral_type():
     last_tool = TOOL_DEFINITIONS[-1]
     assert last_tool["cache_control"]["type"] == "ephemeral"
+
+
+def test_get_page_requires_document_id_and_page_number():
+    tool = _get_tool("get_page")
+    required = tool["function"]["parameters"]["required"]
+    assert "document_id" in required
+    assert "page_number" in required
+
+
+def test_get_page_page_number_is_integer():
+    tool = _get_tool("get_page")
+    props = tool["function"]["parameters"]["properties"]
+    assert props["page_number"]["type"] == "integer"
+
+
+def test_get_surrounding_context_requires_excerpt_number():
+    tool = _get_tool("get_surrounding_context")
+    assert "excerpt_number" in tool["function"]["parameters"]["required"]
+
+
+def test_get_surrounding_context_excerpt_number_is_integer():
+    tool = _get_tool("get_surrounding_context")
+    props = tool["function"]["parameters"]["properties"]
+    assert props["excerpt_number"]["type"] == "integer"

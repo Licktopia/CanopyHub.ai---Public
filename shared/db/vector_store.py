@@ -614,6 +614,36 @@ class PGVectorStore:
             if cid in row_map
         ]
 
+    def get_chunks_by_page(self, document_id: str, page_number: int) -> list[DocumentChunk]:
+        """
+        Return all chunks that cover a specific PDF page number.
+
+        Uses PostgreSQL's ANY operator to match against the page_numbers array column.
+        Results are ordered by first page then chunk_id to preserve reading order.
+
+        Args:
+            document_id:  The document to search within.
+            page_number:  The PDF page number (1-based).
+
+        Returns:
+            Chunks whose page_numbers array contains the requested page, in reading order.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT chunk_id, document_id, document_name, text,
+                       page_numbers, doc_page_numbers, section_title,
+                       chunk_type, token_count, page_bboxes,
+                       has_figure, figure_caption, entity_mentions
+                FROM chunks
+                WHERE document_id = %s AND %s = ANY(page_numbers)
+                ORDER BY page_numbers[1] ASC, chunk_id ASC
+                """,
+                (document_id, page_number),
+            )
+            rows = cur.fetchall()
+        return [_row_to_chunk(dict(row)) for row in rows]
+
     def get_chunks_for_document(
         self, document_id: str, limit: int = 3
     ) -> list[DocumentChunk]:
