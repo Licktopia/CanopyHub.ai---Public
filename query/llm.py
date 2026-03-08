@@ -63,6 +63,13 @@ logger = logging.getLogger(__name__)
 # blocks. The "ttl" key is required for 1-hour TTL; omitting it gives 5 minutes.
 _CACHE_CONTROL_1H: dict = {"type": "ephemeral", "ttl": "1h"}
 
+# Anthropic's hard limit on cache breakpoints per request.
+_MAX_CACHE_BREAKPOINTS = 4
+# Breakpoints consumed outside of _inject_cache_control: the tool definitions
+# list has cache_control on finish_research (definitions.py), which counts
+# against the 4-block limit. Reserve one slot for it.
+_TOOL_DEFINITIONS_BREAKPOINTS = 1
+
 
 def _is_anthropic_model(model: str) -> bool:
     """
@@ -77,16 +84,54 @@ def _is_anthropic_model(model: str) -> bool:
     return model.startswith("anthropic/") or model.startswith("claude-")
 
 
+def _tag_message(msg: dict) -> dict:
+    """
+    Return a copy of msg with cache_control appended to its content.
+
+    Handles both plain-string content (converted to a single content block)
+    and existing content block lists (cache_control added to the last block).
+    Returns msg unchanged if content is None or empty.
+    """
+    content = msg.get("content")
+    if isinstance(content, str):
+        return {**msg, "content": [{"type": "text", "text": content, "cache_control": _CACHE_CONTROL_1H}]}
+    if isinstance(content, list) and content:
+        new_content = list(content)
+        new_content[-1] = {**new_content[-1], "cache_control": _CACHE_CONTROL_1H}
+        return {**msg, "content": new_content}
+    return msg
+
+
 def _inject_cache_control(messages: list[dict], model: str) -> list[dict]:
     """
-    Return a copy of messages with a cache_control breakpoint on the system message.
+    Return a copy of messages with up to 4 cache_control breakpoints injected.
 
-    When the model is Anthropic, converts the system message content string to a
-    single-item content block list with cache_control {"type": "ephemeral",
-    "ttl": "1h"}. This tells Anthropic to cache everything up to and including
-    the system prompt for one hour. The first API call writes the cache (billed
-    at 2× the input rate); subsequent calls within the hour serve it at 10% of
-    the input rate — roughly an 18× reduction on the system prompt tokens alone.
+    Anthropic caches everything up to and including each breakpoint. On repeat
+    calls whose prefix matches a cached breakpoint, those tokens are served at
+    0.1× the normal input rate (first write costs 1.25×).
+
+    Three breakpoint positions are used, depending on context:
+
+    1. System message — always. Caches the system prompt (role instructions,
+       domain glossary, tool definitions) for one hour. Applied regardless of
+       what else is in the messages list.
+
+    2. Conversation prefix — when the final message is a user turn and there
+       is prior history (3+ messages total). A breakpoint is placed on
+       messages[-2], the last prior assistant turn, so the entire conversation
+       history prefix is cached for follow-up questions.
+
+    3. Accumulated tool results — when the final message is a tool result
+       (i.e. we are inside the agent tool-calling loop or at the synthesis
+       call). Breakpoints are placed on the most recent tool result messages,
+       up to the remaining budget (max 3, since system takes one slot).
+
+       Why this matters: each Haiku routing turn re-sends all prior tool
+       results (document excerpts), which compound across turns. With
+       breakpoints, turn N reads turns 1…N-1 from cache at 0.1× and only
+       pays full price for the new tool result. The Sonnet synthesis call
+       benefits most — it reads 40–60K tokens of accumulated excerpts from
+       cache and only pays for the finish_research acknowledgment (~10 tokens).
 
     For non-Anthropic models, returns the input list unchanged.
     Does not mutate the input list.
@@ -94,19 +139,42 @@ def _inject_cache_control(messages: list[dict], model: str) -> list[dict]:
     if not _is_anthropic_model(model):
         return messages
 
-    result = []
-    for msg in messages:
+    result = list(messages)
+    breakpoints_used = 0
+
+    # Breakpoint 1: system message (always).
+    for i, msg in enumerate(result):
         if msg.get("role") == "system" and isinstance(msg.get("content"), str):
-            result.append({
+            result[i] = {
                 "role": "system",
                 "content": [{
                     "type": "text",
                     "text": msg["content"],
                     "cache_control": _CACHE_CONTROL_1H,
                 }],
-            })
-        else:
-            result.append(msg)
+            }
+            breakpoints_used += 1
+            break
+
+    remaining = _MAX_CACHE_BREAKPOINTS - _TOOL_DEFINITIONS_BREAKPOINTS - breakpoints_used
+    last_role = result[-1].get("role") if result else None
+
+    if last_role == "user":
+        # Initial query turn (possibly with conversation history).
+        # Cache messages[-2] — the last prior turn before this user query.
+        if len(result) >= 3 and remaining > 0:
+            idx = len(result) - 2
+            result[idx] = _tag_message(result[idx])
+
+    elif last_role == "tool":
+        # Agent loop turn or synthesis call.
+        # Cache the most recent tool result messages, newest-first, up to budget.
+        # Keeping all prior breakpoints active lets each turn read the prefix
+        # cached by the previous turn rather than re-processing from scratch.
+        tool_indices = [i for i, m in enumerate(result) if m.get("role") == "tool"]
+        for idx in tool_indices[-remaining:]:
+            result[idx] = _tag_message(result[idx])
+
     return result
 
 

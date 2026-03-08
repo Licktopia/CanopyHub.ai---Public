@@ -550,8 +550,8 @@ class TestPromptCaching:
         result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
         assert result == messages
 
-    def test_multi_turn_history_only_system_transformed(self):
-        """In a multi-turn agent conversation only the system message is cached."""
+    def test_multi_turn_history_two_breakpoints(self):
+        """In a multi-turn conversation, system and messages[-2] both get cache_control."""
         messages = [
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "q1"},
@@ -559,12 +559,71 @@ class TestPromptCaching:
             {"role": "user", "content": "q2"},
         ]
         result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
-        # System message is transformed
+        # Breakpoint 1: system message is converted to a content block list
         assert isinstance(result[0]["content"], list)
-        # All other messages are passed through as-is
+        assert result[0]["content"][0]["cache_control"] == _CACHE_CONTROL_1H
+        # Middle messages not targeted
         assert result[1] == {"role": "user", "content": "q1"}
-        assert result[2] == {"role": "assistant", "content": "a1"}
+        # Breakpoint 2: last message before new user query (messages[-2] = assistant a1)
+        assert isinstance(result[2]["content"], list)
+        assert result[2]["content"][0]["text"] == "a1"
+        assert result[2]["content"][0]["cache_control"] == _CACHE_CONTROL_1H
+        # Current user query is untouched
         assert result[3] == {"role": "user", "content": "q2"}
+
+    # ── agent loop caching (last message is "tool") ────────────────────────────
+
+    def test_single_tool_result_gets_breakpoint(self):
+        """When the last message is a tool result, it gets a cache breakpoint."""
+        messages = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "query"},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "t1"}]},
+            {"role": "tool", "tool_call_id": "t1", "content": "10 excerpts..."},
+        ]
+        result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
+        # system still cached
+        assert isinstance(result[0]["content"], list)
+        # tool result is now a content block with cache_control
+        assert isinstance(result[3]["content"], list)
+        assert result[3]["content"][0]["cache_control"] == _CACHE_CONTROL_1H
+        # assistant message untouched (None content, nothing to tag)
+        assert result[2]["content"] is None
+
+    def test_multiple_tool_results_all_tagged_within_budget(self):
+        """With 2 tool results and 2 remaining slots (after system + tool defs), all are tagged."""
+        messages = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "q"},
+            {"role": "assistant", "content": None, "tool_calls": []},
+            {"role": "tool", "tool_call_id": "t1", "content": "result 1"},
+            {"role": "assistant", "content": None, "tool_calls": []},
+            {"role": "tool", "tool_call_id": "t2", "content": "result 2"},
+        ]
+        result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
+        assert isinstance(result[3]["content"], list)  # tr1 tagged
+        assert isinstance(result[5]["content"], list)  # tr2 tagged
+
+    def test_excess_tool_results_only_most_recent_tagged(self):
+        """With 4 tool results and only 2 remaining slots, oldest 2 are skipped."""
+        def _tool_turn(tid: str, content: str) -> list[dict]:
+            return [
+                {"role": "assistant", "content": None, "tool_calls": []},
+                {"role": "tool", "tool_call_id": tid, "content": content},
+            ]
+        messages = (
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "q"}]
+            + _tool_turn("t1", "r1")
+            + _tool_turn("t2", "r2")
+            + _tool_turn("t3", "r3")
+            + _tool_turn("t4", "r4")
+        )
+        result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
+        # tool results are at indices 3, 5, 7, 9
+        assert result[3]["content"] == "r1"   # oldest — NOT tagged (str still)
+        assert result[5]["content"] == "r2"   # NOT tagged
+        assert isinstance(result[7]["content"], list)   # r3 tagged
+        assert isinstance(result[9]["content"], list)   # r4 tagged (newest)
 
     def test_cache_control_constant_has_correct_ttl(self):
         assert _CACHE_CONTROL_1H == {"type": "ephemeral", "ttl": "1h"}

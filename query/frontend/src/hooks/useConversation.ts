@@ -278,8 +278,10 @@ export function useConversation(): UseConversation {
 
       if (agentMode) {
         // Build conversation history from completed prior turns so the agent has
-        // context for follow-up queries. Capped at the last 6 messages (3 Q&A pairs)
-        // to avoid bloating the prompt. Uses messagesRef to avoid stale closure.
+        // context for follow-up queries. A loose cap of 40 messages (20 Q&A pairs)
+        // prevents absurdly large payloads; the backend does precise token-based
+        // trimming (CONVERSATION_HISTORY_TOKEN_BUDGET) before sending to the LLM.
+        // Uses messagesRef to avoid stale closure.
         const priorMessages = messagesRef.current.filter(
           (m) => !m.isStreaming && !m.error && (m.role === 'user' ? !!m.query : !!m.answer),
         )
@@ -289,7 +291,7 @@ export function useConversation(): UseConversation {
             content: m.role === 'user' ? (m.query ?? '') : (m.answer ?? ''),
           }))
           .filter((m) => m.content.length > 0)
-          .slice(-6)
+          .slice(-40)
 
         streamAgentQuery(
           {

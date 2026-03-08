@@ -25,6 +25,8 @@ import logging
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
+import litellm
+
 from shared.config import settings
 from shared.models.schemas import (
     AgentRequest,
@@ -371,6 +373,49 @@ class AgentService:
                 "content": tr["content"],
             })
 
+    def _trim_conversation_history(self, history: list[dict]) -> list[dict]:
+        """
+        Trim conversation history to fit within settings.conversation_history_token_budget.
+
+        Walks backwards through Q&A pairs (user + assistant), keeping the most
+        recent pairs that fit within the budget. Always retains at least the most
+        recent pair so the agent never loses immediate context.
+
+        The frontend sends well-formed alternating pairs; if the list is
+        odd-length for any reason, the leading unpaired message is dropped.
+
+        Args:
+            history: Alternating user/assistant messages from prior turns.
+
+        Returns:
+            Trimmed list, same format, most recent pairs preserved.
+        """
+        if not history:
+            return history
+
+        budget = settings.conversation_history_token_budget
+        model = self._llm_client.get_model_name("light")
+        n_pairs = len(history) // 2
+        # If odd-length, skip the leading unpaired message so pairs are aligned.
+        start = len(history) % 2
+        kept: list[dict] = []
+        total_tokens = 0
+
+        for i in range(n_pairs - 1, -1, -1):
+            pair = history[start + i * 2 : start + i * 2 + 2]
+            pair_tokens = litellm.token_counter(model=model, messages=pair)
+            if total_tokens + pair_tokens > budget and kept:
+                logger.debug(
+                    "_trim_conversation_history: dropped %d older pair(s), kept ~%d tokens",
+                    i + 1,
+                    total_tokens,
+                )
+                break
+            kept = pair + kept
+            total_tokens += pair_tokens
+
+        return kept
+
     def _build_usage_info(self) -> UsageInfo | None:
         """
         Return a UsageInfo for the current request's accumulated token usage,
@@ -426,7 +471,7 @@ class AgentService:
         scope_context = self._build_scope_context(request)
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
         if request.conversation_history:
-            messages.extend(request.conversation_history)
+            messages.extend(self._trim_conversation_history(request.conversation_history))
         messages.append({"role": "user", "content": scope_context + request.query})
 
         turns_used = 0
@@ -614,112 +659,131 @@ class AgentService:
         scope_context = self._build_scope_context(request)
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
         if request.conversation_history:
-            messages.extend(request.conversation_history)
+            messages.extend(self._trim_conversation_history(request.conversation_history))
         messages.append({"role": "user", "content": scope_context + request.query})
 
         turns_used = 0
-        for _turn in range(max_turns):
-            logger.debug(
-                "AgentService.stream_query turn %d: sending %d messages [%s]",
-                _turn,
-                len(messages),
-                " → ".join(m["role"] for m in messages),
-            )
-            # After at least one tool call, emit a synthesizing signal before
-            # the next LLM call. If Claude returns more tool_calls the frontend
-            # will see tool_call events immediately after and can dismiss it.
-            # If Claude returns a final answer, the indicator stays until the
-            # first token arrives — bridging the silent synthesis wait.
-            if turns_used > 0:
-                yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
-            result = self._llm_client.chat(
-                messages=messages,
-                tools=tools,
-                tool_choice="auto",
-                model_tier="light",  # Haiku decides which tools to call; Sonnet only writes the final answer
-            )
-            self._total_usage += result.usage
-            logger.debug(
-                "AgentService.stream_query turn %d response: tool_calls=%r content_len=%d",
-                _turn,
-                [tc.name for tc in result.tool_calls],
-                len(result.content or ""),
-            )
-
-            if not result.tool_calls:
-                # Haiku returned a final text answer without calling any more tools.
-                # Use that answer directly. Attempting to forward to Sonnet here breaks
-                # whenever turns_used > 0: the message history ends with a 'tool' role
-                # entry, and Sonnet (prompted to call finish_research before answering)
-                # cannot comply because tool_choice=none blocks tool calls — returning
-                # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
-                logger.info(
-                    "AgentService.stream_query: no tool calls on turn %d — direct answer",
+        try:
+            for _turn in range(max_turns):
+                logger.debug(
+                    "AgentService.stream_query turn %d: sending %d messages [%s]",
                     _turn,
+                    len(messages),
+                    " → ".join(m["role"] for m in messages),
                 )
-                yield from self._sse_final_answer(result.content or "")
-                return
+                # After at least one tool call, emit a synthesizing signal before
+                # the next LLM call. If Claude returns more tool_calls the frontend
+                # will see tool_call events immediately after and can dismiss it.
+                # If Claude returns a final answer, the indicator stays until the
+                # first token arrives — bridging the silent synthesis wait.
+                if turns_used > 0:
+                    yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
+                result = self._llm_client.chat(
+                    messages=messages,
+                    tools=tools,
+                    tool_choice="auto",
+                    model_tier="light",  # Haiku decides which tools to call; Sonnet only writes the final answer
+                )
+                self._total_usage += result.usage
+                logger.debug(
+                    "AgentService.stream_query turn %d response: tool_calls=%r content_len=%d",
+                    _turn,
+                    [tc.name for tc in result.tool_calls],
+                    len(result.content or ""),
+                )
 
-            # finish_research signals Claude is done gathering evidence.
-            # Append the call + acknowledgment to messages, then stream the synthesis.
-            if any(tc.name == "finish_research" for tc in result.tool_calls):
-                finish_tc = next(tc for tc in result.tool_calls if tc.name == "finish_research")
-                messages.append({
-                    "role": "assistant",
-                    "content": result.content,
-                    "tool_calls": [{
-                        "id": finish_tc.id,
+                if not result.tool_calls:
+                    # Haiku returned a final text answer without calling any more tools.
+                    # Use that answer directly. Attempting to forward to Sonnet here breaks
+                    # whenever turns_used > 0: the message history ends with a 'tool' role
+                    # entry, and Sonnet (prompted to call finish_research before answering)
+                    # cannot comply because tool_choice=none blocks tool calls — returning
+                    # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
+                    logger.info(
+                        "AgentService.stream_query: no tool calls on turn %d — direct answer",
+                        _turn,
+                    )
+                    yield from self._sse_final_answer(result.content or "")
+                    return
+
+                # finish_research signals Claude is done gathering evidence.
+                # Append the call + acknowledgment to messages, then stream the synthesis.
+                if any(tc.name == "finish_research" for tc in result.tool_calls):
+                    finish_tc = next(tc for tc in result.tool_calls if tc.name == "finish_research")
+                    messages.append({
+                        "role": "assistant",
+                        "content": result.content,
+                        "tool_calls": [{
+                            "id": finish_tc.id,
+                            "type": "function",
+                            "function": {"name": "finish_research", "arguments": "{}"},
+                        }],
+                    })
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": finish_tc.id,
+                        "content": "Research complete. Compose your final cited answer now.",
+                    })
+                    logger.info(
+                        "AgentService.stream_query: finish_research after %d turns — streaming synthesis",
+                        turns_used,
+                    )
+                    yield from self._sse_stream_final_answer(messages)
+                    return
+
+                # Execute all tool calls and emit SSE events for each.
+                assistant_tool_calls_raw = []
+                tool_results_for_messages = []
+
+                for tc in result.tool_calls:
+                    # Emit tool_call event so the UI can show "Thinking…" progress
+                    yield (
+                        f"data: {json.dumps({'type': 'tool_call', 'tool_name': tc.name, 'tool_input': tc.arguments})}\n\n"
+                    )
+
+                    tool_result_str, excerpt_count = self._execute_tool(
+                        tc.name, tc.arguments, request.document_id, request.bundle_id,
+                        request.document_ids,
+                    )
+                    result_summary = build_result_summary(tc.name, tool_result_str, excerpt_count)
+
+                    # Emit tool_result event
+                    yield (
+                        f"data: {json.dumps({'type': 'tool_result', 'tool_name': tc.name, 'excerpt_count': excerpt_count, 'result_summary': result_summary})}\n\n"
+                    )
+
+                    tool_call_log.append(AgentToolCall(
+                        tool_name=tc.name,
+                        tool_input=tc.arguments,
+                        result_summary=result_summary,
+                    ))
+                    assistant_tool_calls_raw.append({
+                        "id": tc.id,
                         "type": "function",
-                        "function": {"name": "finish_research", "arguments": "{}"},
-                    }],
-                })
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": finish_tc.id,
-                    "content": "Research complete. Compose your final cited answer now.",
-                })
-                logger.info(
-                    "AgentService.stream_query: finish_research after %d turns — streaming synthesis",
-                    turns_used,
-                )
-                yield from self._sse_stream_final_answer(messages)
-                return
+                        "function": {"name": tc.name, "arguments": json.dumps(tc.arguments)},
+                    })
+                    tool_results_for_messages.append({"tool_call_id": tc.id, "content": tool_result_str})
 
-            # Execute all tool calls and emit SSE events for each.
-            assistant_tool_calls_raw = []
-            tool_results_for_messages = []
+                self._append_tool_turn(messages, result, assistant_tool_calls_raw, tool_results_for_messages)
+                turns_used += 1
 
-            for tc in result.tool_calls:
-                # Emit tool_call event so the UI can show "Thinking…" progress
-                yield (
-                    f"data: {json.dumps({'type': 'tool_call', 'tool_name': tc.name, 'tool_input': tc.arguments})}\n\n"
-                )
+        except litellm.ContextWindowExceededError:
+            logger.warning(
+                "AgentService.stream_query: context window exceeded after %d turns",
+                turns_used,
+            )
+            yield f"data: {json.dumps({'type': 'error', 'message': 'The conversation history has grown too long for this query. Please start a new conversation (click Clear Chat) and ask your question again.'})}\n\n"
+            yield 'data: {"type": "done"}\n\n'
+            return
 
-                tool_result_str, excerpt_count = self._execute_tool(
-                    tc.name, tc.arguments, request.document_id, request.bundle_id,
-                    request.document_ids,
-                )
-                result_summary = build_result_summary(tc.name, tool_result_str, excerpt_count)
-
-                # Emit tool_result event
-                yield (
-                    f"data: {json.dumps({'type': 'tool_result', 'tool_name': tc.name, 'excerpt_count': excerpt_count, 'result_summary': result_summary})}\n\n"
-                )
-
-                tool_call_log.append(AgentToolCall(
-                    tool_name=tc.name,
-                    tool_input=tc.arguments,
-                    result_summary=result_summary,
-                ))
-                assistant_tool_calls_raw.append({
-                    "id": tc.id,
-                    "type": "function",
-                    "function": {"name": tc.name, "arguments": json.dumps(tc.arguments)},
-                })
-                tool_results_for_messages.append({"tool_call_id": tc.id, "content": tool_result_str})
-
-            self._append_tool_turn(messages, result, assistant_tool_calls_raw, tool_results_for_messages)
-            turns_used += 1
+        except Exception as exc:
+            logger.error(
+                "AgentService.stream_query: unexpected error after %d turns — %s",
+                turns_used, exc, exc_info=True,
+            )
+            yield f"data: {json.dumps({'type': 'error', 'message': 'An unexpected error occurred. Please try again.'})}\n\n"
+            yield 'data: {"type": "done"}\n\n'
+            return
 
         # max_turns exhausted — warn and force streaming synthesis via Sonnet.
         # Append an explicit instruction so Claude stops planning and composes the answer.
