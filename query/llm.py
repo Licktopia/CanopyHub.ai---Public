@@ -65,6 +65,10 @@ _CACHE_CONTROL_1H: dict = {"type": "ephemeral", "ttl": "1h"}
 
 # Anthropic's hard limit on cache breakpoints per request.
 _MAX_CACHE_BREAKPOINTS = 4
+# Breakpoints consumed outside of _inject_cache_control: the tool definitions
+# list has cache_control on finish_research (definitions.py), which counts
+# against the 4-block limit. Reserve one slot for it.
+_TOOL_DEFINITIONS_BREAKPOINTS = 1
 
 
 def _is_anthropic_model(model: str) -> bool:
@@ -152,7 +156,7 @@ def _inject_cache_control(messages: list[dict], model: str) -> list[dict]:
             breakpoints_used += 1
             break
 
-    remaining = _MAX_CACHE_BREAKPOINTS - breakpoints_used
+    remaining = _MAX_CACHE_BREAKPOINTS - _TOOL_DEFINITIONS_BREAKPOINTS - breakpoints_used
     last_role = result[-1].get("role") if result else None
 
     if last_role == "user":

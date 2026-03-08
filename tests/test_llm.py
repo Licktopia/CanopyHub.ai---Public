@@ -591,7 +591,7 @@ class TestPromptCaching:
         assert result[2]["content"] is None
 
     def test_multiple_tool_results_all_tagged_within_budget(self):
-        """With 3 tool results and 3 remaining slots (after system), all are tagged."""
+        """With 2 tool results and 2 remaining slots (after system + tool defs), all are tagged."""
         messages = [
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "q"},
@@ -599,16 +599,13 @@ class TestPromptCaching:
             {"role": "tool", "tool_call_id": "t1", "content": "result 1"},
             {"role": "assistant", "content": None, "tool_calls": []},
             {"role": "tool", "tool_call_id": "t2", "content": "result 2"},
-            {"role": "assistant", "content": None, "tool_calls": []},
-            {"role": "tool", "tool_call_id": "t3", "content": "result 3"},
         ]
         result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
         assert isinstance(result[3]["content"], list)  # tr1 tagged
         assert isinstance(result[5]["content"], list)  # tr2 tagged
-        assert isinstance(result[7]["content"], list)  # tr3 tagged
 
     def test_excess_tool_results_only_most_recent_tagged(self):
-        """With 5 tool results and only 3 remaining slots, oldest 2 are skipped."""
+        """With 4 tool results and only 2 remaining slots, oldest 2 are skipped."""
         def _tool_turn(tid: str, content: str) -> list[dict]:
             return [
                 {"role": "assistant", "content": None, "tool_calls": []},
@@ -620,15 +617,13 @@ class TestPromptCaching:
             + _tool_turn("t2", "r2")
             + _tool_turn("t3", "r3")
             + _tool_turn("t4", "r4")
-            + _tool_turn("t5", "r5")
         )
         result = _inject_cache_control(messages, "anthropic/claude-sonnet-4-6")
-        # tool results are at indices 3,5,7,9,11
+        # tool results are at indices 3, 5, 7, 9
         assert result[3]["content"] == "r1"   # oldest — NOT tagged (str still)
         assert result[5]["content"] == "r2"   # NOT tagged
         assert isinstance(result[7]["content"], list)   # r3 tagged
-        assert isinstance(result[9]["content"], list)   # r4 tagged
-        assert isinstance(result[11]["content"], list)  # r5 tagged (newest)
+        assert isinstance(result[9]["content"], list)   # r4 tagged (newest)
 
     def test_cache_control_constant_has_correct_ttl(self):
         assert _CACHE_CONTROL_1H == {"type": "ephemeral", "ttl": "1h"}
