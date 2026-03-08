@@ -14,7 +14,7 @@ import { useRef, useState, useEffect, useCallback, useMemo } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/TextLayer.css'
 import { usePdfViewer } from '@/context/PdfViewerContext'
-import { TOKEN_KEY } from '@/api/client'
+import { getPdfBlobUrl } from '@/utils/pdfCache'
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -227,14 +227,19 @@ export function PdfViewer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instanceKey, highlightText, containerWidth])
 
-  // Stable file object — must not be recreated on every render or react-pdf
-  // will see a new reference, cancel the in-progress load, and restart it,
-  // causing an infinite loading loop (visible as a brief flash on hover).
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const pdfFile = useMemo(() => ({
-    url: `/api/documents/${documentId}/file`,
-    httpHeaders: { Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY) ?? ''}` },
-  }) as any, [documentId])
+  // Blob URL for the current document — fetched once per document and cached
+  // in pdfCache. Passing a blob URL (rather than an HTTP URL) means react-pdf
+  // reads from memory on cache hits, with no network round trip.
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (!documentId) return
+    setPdfBlobUrl(null) // show loading state immediately on document switch
+    let cancelled = false
+    getPdfBlobUrl(documentId)
+      .then((url) => { if (!cancelled) setPdfBlobUrl(url) })
+      .catch(() => { if (!cancelled) setPdfBlobUrl('error') })
+    return () => { cancelled = true }
+  }, [documentId])
 
   const pageInputNum = parseInt(pageInput, 10) || 1
   const pageWidth = Math.max(0, containerWidth)
@@ -307,14 +312,24 @@ export function PdfViewer() {
         onScroll={handleScroll}
         className="relative flex-1 overflow-y-auto bg-slate-200"
       >
-        {containerWidth > 0 && (
+        {containerWidth > 0 && pdfBlobUrl === 'error' && (
+          <div className="flex justify-center pt-8 text-sm text-red-500">
+            Failed to load PDF.
+          </div>
+        )}
+        {containerWidth > 0 && !pdfBlobUrl && (
+          <div className="flex justify-center pt-8 text-sm text-slate-500">
+            Loading PDF…
+          </div>
+        )}
+        {containerWidth > 0 && pdfBlobUrl && pdfBlobUrl !== 'error' && (
           <Document
             key={documentId}
-            file={pdfFile}
+            file={pdfBlobUrl}
             onLoadSuccess={({ numPages }) => setNumPages(numPages)}
             loading={
               <div className="flex justify-center pt-8 text-sm text-slate-500">
-                Loading PDF…
+                Parsing PDF…
               </div>
             }
             error={

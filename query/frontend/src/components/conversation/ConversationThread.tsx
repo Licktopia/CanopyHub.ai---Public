@@ -10,6 +10,7 @@
 import { useEffect, useRef } from 'react'
 import type { Message } from '@/hooks/useConversation'
 import { MessageBubble } from './MessageBubble'
+import { prefetchPdf } from '@/utils/pdfCache'
 
 interface ConversationThreadProps {
   messages: Message[]
@@ -26,6 +27,23 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
     if (messages.length > prevCountRef.current) {
       lastMessageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       prevCountRef.current = messages.length
+    }
+  }, [messages])
+
+  // Prefetch PDFs for all cited sources as soon as they arrive.
+  // onSources fires at the very start of the stream (before tokens), so we
+  // can prefetch immediately — no need to wait for isStreaming to flip false.
+  // pdfCache.prefetchPdf is idempotent and silently swallows errors.
+  useEffect(() => {
+    const seen = new Set<string>()
+    for (const msg of messages) {
+      const sources = msg.allSources ?? msg.sources ?? []
+      for (const src of sources) {
+        if (!seen.has(src.document_id)) {
+          seen.add(src.document_id)
+          prefetchPdf(src.document_id)
+        }
+      }
     }
   }, [messages])
 
@@ -60,7 +78,7 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
           </div>
           <div>
             <p className="text-sm font-medium text-slate-600">SIP Document Analyzer</p>
-            <p className="mt-1 text-xs text-slate-400">Upload a document and ask a question to get started.</p>
+            <p className="mt-1 text-xs text-slate-400">Ask a question to get started.</p>
           </div>
         </div>
       ) : (
