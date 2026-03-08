@@ -9,7 +9,19 @@
       "Bash(git push -u origin fix/torch-macos-arm-compat)",
       "Bash(sleep 90 && aws ecs describe-services --cluster sip-cluster --services sip-query-service \\\\\n  --query 'services[0].{runningCount:runningCount,deployments:deployments[*].{status:status,taskDef:taskDefinition,runningCount:runningCount}}' 2>/dev/null)",
       "Bash(aws ecs describe-services --cluster sip-cluster --services sip-query-service \\\\\n  --query 'services[0].events[:5]' --output json 2>/dev/null)",
-      "Bash(sleep 45 && aws ecs describe-services --cluster sip-cluster --services sip-query-service \\\\\n  --query 'services[0].{runningCount:runningCount,events:events[:3]}' 2>/dev/null)"
+      "Bash(sleep 45 && aws ecs describe-services --cluster sip-cluster --services sip-query-service \\\\\n  --query 'services[0].{runningCount:runningCount,events:events[:3]}' 2>/dev/null)",
+      "Bash(gh pr view 35 --json state,mergedAt,mergeCommit)",
+      "Bash(gh run list --branch main --limit 5 --json status,conclusion,displayTitle,createdAt)",
+      "Bash(sleep 30 && gh run list --branch main --limit 3 --json status,conclusion,displayTitle,createdAt)",
+      "Bash(cat /Users/jlichtman/PyCharmMiscProject/Legal-Document-Analyzer/.github/workflows/*.yml | grep -A 20 \"^on:\")",
+      "Bash(gh workflow list)",
+      "Bash(gh workflow run 241586079 --ref main && echo \"Triggered\")",
+      "Bash(gh run watch 22795954484 2>&1 | tail -10)",
+      "Bash(grep -r \"asyncio\\\\|pytest.mark.asyncio\\\\|httpx\" tests/ --include=\"*.py\" -l 2>/dev/null | head -5)",
+      "Bash(aws ecs describe-services --cluster sip-cluster --services sip-query-service --query 'services[0].{subnets:networkConfiguration.awsvpcConfiguration.subnets,sgs:networkConfiguration.awsvpcConfiguration.securityGroups}' --output json 2>/dev/null)",
+      "Bash(aws ecs run-task \\\\\n  --cluster sip-cluster \\\\\n  --task-definition sip-query:32 \\\\\n  --launch-type FARGATE \\\\\n  --network-configuration \"awsvpcConfiguration={subnets=[subnet-00601f81145fb9f9d],securityGroups=[sg-0f623200d7be0a99e],assignPublicIp=ENABLED}\" \\\\\n  --overrides '{\"containerOverrides\":[{\"name\":\"sip-query\",\"command\":[\"python\",\"scripts/generate_summaries.py\"]}]}' \\\\\n  --query 'tasks[0].taskArn' \\\\\n  --output text 2>&1)",
+      "Bash(aws ecs run-task \\\\\n  --cluster sip-cluster \\\\\n  --task-definition sip-query:32 \\\\\n  --launch-type FARGATE \\\\\n  --network-configuration \"awsvpcConfiguration={subnets=[subnet-00601f81145fb9f9d],securityGroups=[sg-0f623200d7be0a99e],assignPublicIp=ENABLED}\" \\\\\n  --overrides '{\"containerOverrides\":[{\"name\":\"query\",\"command\":[\"python\",\"scripts/generate_summaries.py\"]}]}' \\\\\n  --query 'tasks[0].taskArn' \\\\\n  --output text 2>&1)",
+      "Bash(gh api repos/BerriAI/litellm/releases --jq '.[].tag_name' | grep -E \"1\\\\.8[12]\" | head -10)"
     ]
   }
 }

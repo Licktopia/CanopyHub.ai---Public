@@ -4,7 +4,7 @@
 # agent_system_prompt.txt) to provide runtime context. They use Python
 # str.format() placeholders — keep the {placeholder} markers intact.
 #
-# Edit the wording here to change how sections are labelled in the prompt.
+# Edit the wording here to change how sections are labeled in the prompt.
 # Restart the server to pick up changes.
 
 domain_reference: "\n\nDOMAIN REFERENCE:\n{domain_glossary}"
