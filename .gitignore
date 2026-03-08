@@ -21,6 +21,7 @@ build/
 data/documents/*
 data/chroma/*
 data/logs/*
+data/*.pkl
 !data/documents/.gitkeep
 !data/chroma/.gitkeep
 !data/logs/.gitkeep
