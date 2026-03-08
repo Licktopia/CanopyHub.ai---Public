@@ -644,6 +644,37 @@ class PGVectorStore:
             rows = cur.fetchall()
         return [_row_to_chunk(dict(row)) for row in rows]
 
+    def get_chunks_by_doc_page(self, document_id: str, doc_page: str) -> list[DocumentChunk]:
+        """
+        Return all chunks whose printed document page number matches doc_page.
+
+        This looks up by the page number printed in the document footer (e.g. "43",
+        "A-1"), which is what lawyers cite and what in-document cross-references
+        like "see page 43" refer to. Distinct from the PDF page index.
+
+        Args:
+            document_id:  The document to search within.
+            doc_page:     The printed page number string (e.g. "43", "A-1").
+
+        Returns:
+            Chunks whose doc_page_numbers array contains doc_page, in reading order.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT chunk_id, document_id, document_name, text,
+                       page_numbers, doc_page_numbers, section_title,
+                       chunk_type, token_count, page_bboxes,
+                       has_figure, figure_caption, entity_mentions
+                FROM chunks
+                WHERE document_id = %s AND %s = ANY(doc_page_numbers)
+                ORDER BY page_numbers[1] ASC, chunk_id ASC
+                """,
+                (document_id, doc_page),
+            )
+            rows = cur.fetchall()
+        return [_row_to_chunk(dict(row)) for row in rows]
+
     def get_chunks_for_document(
         self, document_id: str, limit: int = 3
     ) -> list[DocumentChunk]:

@@ -652,27 +652,29 @@ def _make_document_chunk(
 
 
 def test_tool_get_page_returns_text_when_found():
+    """PDF-only result (no doc page match) returns the PDF block with content."""
     vs = MagicMock()
-    vs.get_chunks_by_page.return_value = [
-        _make_document_chunk(text="Page 10 content.")
-    ]
+    vs.get_chunks_by_page.return_value = [_make_document_chunk(text="Page 10 content.")]
+    vs.get_chunks_by_doc_page.return_value = []
     result = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
     assert "Page 10 content." in result
     vs.get_chunks_by_page.assert_called_once_with("doc-abc", 10)
+    vs.get_chunks_by_doc_page.assert_called_once_with("doc-abc", "10")
 
 
 def test_tool_get_page_includes_page_number_in_header():
+    """When only PDF lookup returns results, header says 'PDF Page N'."""
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = [_make_document_chunk(page_numbers=[42])]
+    vs.get_chunks_by_doc_page.return_value = []
     result = tool_get_page(document_id="doc-abc", page_number=42, vector_store=vs)
     assert "PDF Page 42" in result
 
 
 def test_tool_get_page_includes_document_name_in_header():
     vs = MagicMock()
-    vs.get_chunks_by_page.return_value = [
-        _make_document_chunk(document_name="Hawaii SIP")
-    ]
+    vs.get_chunks_by_page.return_value = [_make_document_chunk(document_name="Hawaii SIP")]
+    vs.get_chunks_by_doc_page.return_value = []
     result = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
     assert "Hawaii SIP" in result
 
@@ -680,16 +682,18 @@ def test_tool_get_page_includes_document_name_in_header():
 def test_tool_get_page_not_found_returns_notice():
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = []
+    vs.get_chunks_by_doc_page.return_value = []
     result = tool_get_page(document_id="doc-abc", page_number=999, vector_store=vs)
     assert "No content found" in result
     assert "999" in result
 
 
 def test_tool_get_page_deduplicates_chunks_with_same_id():
-    """Same chunk_id appearing twice should only produce one copy of the text."""
+    """Same chunk_id appearing twice in PDF results should only produce one copy of the text."""
     chunk = _make_document_chunk(chunk_id="doc-abc_0010", text="Deduplicated text.")
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = [chunk, chunk]
+    vs.get_chunks_by_doc_page.return_value = []
     result = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
     assert result.count("Deduplicated text.") == 1
 
@@ -700,9 +704,50 @@ def test_tool_get_page_concatenates_multiple_chunks():
         _make_document_chunk(chunk_id="doc-abc_0010", text="First chunk."),
         _make_document_chunk(chunk_id="doc-abc_0011", text="Second chunk."),
     ]
+    vs.get_chunks_by_doc_page.return_value = []
     result = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
     assert "First chunk." in result
     assert "Second chunk." in result
+
+
+def test_tool_get_page_same_page_shows_single_block():
+    """When PDF and doc lookups return identical chunks, only one block is shown."""
+    chunk = _make_document_chunk(chunk_id="doc-abc_0010", text="Same content.")
+    vs = MagicMock()
+    vs.get_chunks_by_page.return_value = [chunk]
+    vs.get_chunks_by_doc_page.return_value = [chunk]
+    result = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
+    assert result.count("Same content.") == 1
+    assert "---" not in result  # no separator between blocks
+    assert "Page 10" in result
+
+
+def test_tool_get_page_different_pages_shows_two_blocks():
+    """When PDF and doc pages differ, both blocks are returned with distinct headers."""
+    pdf_chunk = _make_document_chunk(chunk_id="pdf-chunk", page_numbers=[43], text="PDF page content.")
+    doc_chunk = _make_document_chunk(chunk_id="doc-chunk", page_numbers=[47], text="Document page content.")
+    vs = MagicMock()
+    vs.get_chunks_by_page.return_value = [pdf_chunk]
+    vs.get_chunks_by_doc_page.return_value = [doc_chunk]
+    result = tool_get_page(document_id="doc-abc", page_number=43, vector_store=vs)
+    assert "PDF page content." in result
+    assert "Document page content." in result
+    assert "PDF Page 43" in result
+    assert "Document Page 43" in result
+    assert "---" in result  # separator between blocks
+
+
+def test_tool_get_page_only_doc_page_match():
+    """When only doc page lookup returns results, that block is shown."""
+    doc_chunk = _make_document_chunk(chunk_id="doc-chunk", page_numbers=[47], text="Doc page content.")
+    vs = MagicMock()
+    vs.get_chunks_by_page.return_value = []
+    vs.get_chunks_by_doc_page.return_value = [doc_chunk]
+    result = tool_get_page(document_id="doc-abc", page_number=43, vector_store=vs)
+    assert "Doc page content." in result
+    assert "Document Page 43" in result
+    assert "PDF Page 47" in result  # header shows the corresponding PDF page
+    assert "[PDF Page 43" not in result  # no separate PDF-only block
 
 
 # ── tool_get_surrounding_context ───────────────────────────────────────────────

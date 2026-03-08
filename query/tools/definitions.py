@@ -136,11 +136,23 @@ TOOL_DEFINITIONS: list[dict] = [
         "function": {
             "name": "get_page",
             "description": (
-                "Retrieve the full text of a specific PDF page from a document. "
+                "Retrieve the full text of a page from a document. "
                 "Use this when a citation references a specific page and you need more "
                 "context than the retrieved excerpt provides, or when the user asks "
-                "directly about the contents of a particular page. "
-                "Page numbers match those shown in citations (PDF page numbers)."
+                "directly about the contents of a particular page.\n\n"
+                "IMPORTANT — page number ambiguity: documents have two page numbering "
+                "systems. The PDF page index starts at 1 for the first physical page. "
+                "The printed document page number is what appears in the document's "
+                "footer and is what lawyers and cross-references (e.g. 'see page 43') "
+                "mean. These differ when a document has front matter (cover pages, TOC).\n\n"
+                "This tool fetches both interpretations and returns up to two labeled "
+                "blocks. Use context to pick the right one:\n"
+                "- If the user explicitly said 'PDF page 43', use the PDF Page block.\n"
+                "- If the document text says 'see page 43', or the user just says "
+                "'page 43' without qualification, prefer the Document Page block.\n"
+                "- If only one block is returned, use it.\n"
+                "Do not present both blocks to the user — pick the appropriate one "
+                "and cite it clearly."
             ),
             "parameters": {
                 "type": "object",
@@ -155,7 +167,7 @@ TOOL_DEFINITIONS: list[dict] = [
                     },
                     "page_number": {
                         "type": "integer",
-                        "description": "The PDF page number to retrieve (1-based, matches citation page numbers).",
+                        "description": "The page number to retrieve (used as both PDF page index and printed document page number).",
                     },
                 },
                 "required": ["document_id", "page_number"],

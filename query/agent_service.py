@@ -40,6 +40,7 @@ from query.domain_context import format_glossary
 from query.prompts import build_agent_system_prompt
 from query.query_service import _parse_cited_excerpts
 from query.tools.definitions import TOOL_DEFINITIONS
+from query.eval.retrieval_rank_log import log_retrieval_ranks
 from query.tools.implementations import (
     build_result_summary,
     tool_get_document_sections,
@@ -142,9 +143,11 @@ class AgentService:
                 resolved_document_id = request_document_id
                 resolved_bundle_id = request_bundle_id
                 resolved_document_ids = request_document_ids
-            return tool_query_documents(
+            n_requested = int(arguments.get("n_results", 10))
+            pre_count = len(self._all_sources)
+            result_str, excerpt_count = tool_query_documents(
                 query=arguments["query"],
-                n_results=int(arguments.get("n_results", 10)),
+                n_results=n_requested,
                 document_id=resolved_document_id,
                 bundle_id=resolved_bundle_id,
                 retriever=self._retriever,
@@ -152,6 +155,15 @@ class AgentService:
                 queries_run=self._queries_run,
                 document_ids=resolved_document_ids,
             )
+            # Record range for retrieval rank logging — only when new chunks arrived.
+            if excerpt_count > 0:
+                self._query_tool_ranges.append((
+                    arguments["query"],
+                    pre_count + 1,          # start_num (1-based, inclusive)
+                    len(self._all_sources), # end_num   (1-based, inclusive)
+                    n_requested,
+                ))
+            return result_str, excerpt_count
         elif name == "list_documents":
             return tool_list_documents(
                 document_id=request_document_id,
@@ -460,6 +472,7 @@ class AgentService:
         self._all_sources = []
         self._queries_run = []
         self._sections_retrieved: set[str] = set()  # doc_ids already fetched via get_document_sections
+        self._query_tool_ranges: list[tuple[str, int, int, int]] = []  # (query, start, end, n_requested)
         self._total_usage = CallUsage()
         tool_call_log: list[AgentToolCall] = []
 
@@ -507,6 +520,14 @@ class AgentService:
                 # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
                 answer = result.content or ""
                 used_sources = _parse_cited_excerpts(answer, self._all_sources)
+                log_retrieval_ranks(
+                    query_preview=request.query,
+                    document_id=request.document_id,
+                    bundle_id=request.bundle_id,
+                    tool_call_ranges=self._query_tool_ranges,
+                    all_sources=self._all_sources,
+                    used_sources=used_sources,
+                )
                 logger.info(
                     "AgentService.query: no tool calls on turn %d — direct answer, %d/%d sources cited",
                     _turn, len(used_sources), len(self._all_sources),
@@ -556,6 +577,14 @@ class AgentService:
                 self._total_usage += final_result.usage
                 answer = final_result.content or ""
                 used_sources = _parse_cited_excerpts(answer, self._all_sources)
+                log_retrieval_ranks(
+                    query_preview=request.query,
+                    document_id=request.document_id,
+                    bundle_id=request.bundle_id,
+                    tool_call_ranges=self._query_tool_ranges,
+                    all_sources=self._all_sources,
+                    used_sources=used_sources,
+                )
                 logger.info(
                     "AgentService.query: %d/%d sources cited",
                     len(used_sources), len(self._all_sources),
@@ -607,6 +636,14 @@ class AgentService:
         self._total_usage += final_result.usage
         answer = final_result.content or ""
         used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        log_retrieval_ranks(
+            query_preview=request.query,
+            document_id=request.document_id,
+            bundle_id=request.bundle_id,
+            tool_call_ranges=self._query_tool_ranges,
+            all_sources=self._all_sources,
+            used_sources=used_sources,
+        )
         logger.info(
             "AgentService.query: forced synthesis after max turns — %d/%d sources cited",
             len(used_sources), len(self._all_sources),
@@ -650,6 +687,7 @@ class AgentService:
         self._all_sources = []
         self._queries_run = []
         self._sections_retrieved: set[str] = set()
+        self._query_tool_ranges: list[tuple[str, int, int, int]] = []  # (query, start, end, n_requested)
         self._total_usage = CallUsage()
         tool_call_log: list[AgentToolCall] = []
 
@@ -705,7 +743,7 @@ class AgentService:
                         "AgentService.stream_query: no tool calls on turn %d — direct answer",
                         _turn,
                     )
-                    yield from self._sse_final_answer(result.content or "")
+                    yield from self._sse_final_answer(result.content or "", request)
                     return
 
                 # finish_research signals Claude is done gathering evidence.
@@ -730,7 +768,7 @@ class AgentService:
                         "AgentService.stream_query: finish_research after %d turns — streaming synthesis",
                         turns_used,
                     )
-                    yield from self._sse_stream_final_answer(messages)
+                    yield from self._sse_stream_final_answer(messages, request)
                     return
 
                 # Execute all tool calls and emit SSE events for each.
@@ -813,9 +851,13 @@ class AgentService:
         )
         yield f"data: {json.dumps({'type': 'warning', 'message': warning_msg})}\n\n"
         yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
-        yield from self._sse_stream_final_answer(messages)
+        yield from self._sse_stream_final_answer(messages, request)
 
-    def _sse_stream_final_answer(self, messages: list[dict]) -> Iterator[str]:
+    def _sse_stream_final_answer(
+        self,
+        messages: list[dict],
+        request: "AgentRequest",
+    ) -> Iterator[str]:
         """
         Stream the final synthesis via stream_chat() and yield SSE events.
 
@@ -828,6 +870,7 @@ class AgentService:
 
         Args:
             messages: Full conversation history including the finish_research turn.
+            request:  Original AgentRequest — used for retrieval rank logging scope.
 
         Yields:
             SSE-formatted event strings.
@@ -873,6 +916,14 @@ class AgentService:
 
         # Filter to only the excerpts Claude actually cited
         used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        log_retrieval_ranks(
+            query_preview=request.query,
+            document_id=request.document_id,
+            bundle_id=request.bundle_id,
+            tool_call_ranges=self._query_tool_ranges,
+            all_sources=self._all_sources,
+            used_sources=used_sources,
+        )
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 
@@ -883,7 +934,7 @@ class AgentService:
         logger.info("AgentService._sse_stream_final_answer: done event sent")
         yield 'data: {"type": "done"}\n\n'
 
-    def _sse_final_answer(self, answer: str) -> Iterator[str]:
+    def _sse_final_answer(self, answer: str, request: "AgentRequest") -> Iterator[str]:
         """
         Yield SSE events for the final-answer phase.
 
@@ -894,7 +945,8 @@ class AgentService:
         Normal path is _sse_stream_final_answer() (called after finish_research).
 
         Args:
-            answer: The complete final answer text from the LLM.
+            answer:  The complete final answer text from the LLM.
+            request: Original AgentRequest — used for retrieval rank logging scope.
 
         Yields:
             SSE-formatted event strings.
@@ -909,6 +961,14 @@ class AgentService:
 
         # Filter to only the excerpts Claude actually cited
         used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        log_retrieval_ranks(
+            query_preview=request.query,
+            document_id=request.document_id,
+            bundle_id=request.bundle_id,
+            tool_call_ranges=self._query_tool_ranges,
+            all_sources=self._all_sources,
+            used_sources=used_sources,
+        )
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 

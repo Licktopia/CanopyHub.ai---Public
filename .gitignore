@@ -2,6 +2,9 @@
 .env
 .env.local
 
+# Claude Code local settings (personal approved-commands list, not shared)
+.claude/settings.local.json
+
 # Virtual environment
 .venv/
 venv/
@@ -18,6 +21,7 @@ build/
 data/documents/*
 data/chroma/*
 data/logs/*
+data/*.pkl
 !data/documents/.gitkeep
 !data/chroma/.gitkeep
 !data/logs/.gitkeep
