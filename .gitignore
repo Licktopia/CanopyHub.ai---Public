@@ -2,6 +2,9 @@
 .env
 .env.local
 
+# Claude Code local settings (personal approved-commands list, not shared)
+.claude/settings.local.json
+
 # Virtual environment
 .venv/
 venv/
