@@ -446,9 +446,11 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
       </button>
       {open && (
         <div className="border-t border-slate-200 px-3 py-2 space-y-1.5">
-          {steps.slice(-3).map((step, i) => {
-            // Absolute step number (1-indexed) within the full sequence
-            const stepNum = steps.length - Math.min(steps.length, 3) + i + 1
+          {(isStreaming ? steps.slice(-3) : steps).map((step, i) => {
+            // During streaming: show last 3 steps; offset so numbers reflect absolute position.
+            // After completion: show all steps from the beginning.
+            const stepOffset = isStreaming ? steps.length - Math.min(steps.length, 3) : 0
+            const stepNum = stepOffset + i + 1
             return (
               <div key={i} className="flex items-start gap-2">
                 <span className="shrink-0 w-4 text-right text-slate-400 font-mono leading-none mt-0.5">
