@@ -293,34 +293,8 @@ def tool_get_document_sections(
     return "\n".join(lines)
 
 
-def tool_get_page(
-    document_id: str,
-    page_number: int,
-    vector_store: "PGVectorStore",
-) -> str:
-    """
-    Return all text on a specific PDF page of a document.
-
-    Chunks are ordered by reading order (page_numbers[1] ASC, chunk_id ASC) and
-    concatenated so the caller sees the full page content as a single block.
-
-    Args:
-        document_id:  The document to retrieve the page from.
-        page_number:  The PDF page number (1-based, matches page numbers shown in citations).
-        vector_store: Repository for chunk lookups.
-
-    Returns:
-        Formatted page text with a header, or a not-found notice.
-    """
-    chunks = vector_store.get_chunks_by_page(document_id, page_number)
-    if not chunks:
-        return (
-            f"No content found on PDF page {page_number} of document {document_id!r}. "
-            "The page may not exist, or the document may not be indexed. "
-            "Check the document's page count via list_documents."
-        )
-
-    doc_name = chunks[0].metadata.document_name
+def _chunks_to_text(chunks: list) -> str:
+    """Deduplicate and concatenate chunk texts in order."""
     seen: set[str] = set()
     parts: list[str] = []
     for chunk in chunks:
@@ -328,9 +302,64 @@ def tool_get_page(
         if cid not in seen:
             seen.add(cid)
             parts.append(chunk.text)
+    return "\n\n".join(parts)
 
-    header = f"[PDF Page {page_number} — {doc_name}]\n"
-    return header + "\n\n".join(parts)
+
+def tool_get_page(
+    document_id: str,
+    page_number: int,
+    vector_store: "PGVectorStore",
+) -> str:
+    """
+    Return text for a page number interpreted two ways: as a PDF page index and
+    as the document's printed page number.
+
+    Many documents have front matter (cover pages, TOC) that shifts printed page
+    numbers away from PDF page indices. "Page 43" in a cross-reference means the
+    document's printed page 43, which may be PDF page 47. But a user might also
+    mean PDF page 43 literally. Both lookups are returned when they differ so the
+    caller can choose the appropriate one.
+
+    Args:
+        document_id:  The document to retrieve the page from.
+        page_number:  The page number to look up (used as both PDF page index and
+                      printed page number).
+        vector_store: Repository for chunk lookups.
+
+    Returns:
+        One or two labeled blocks of page text, or a not-found notice.
+    """
+    pdf_chunks = vector_store.get_chunks_by_page(document_id, page_number)
+    doc_chunks = vector_store.get_chunks_by_doc_page(document_id, str(page_number))
+
+    pdf_ids = {c.metadata.chunk_id for c in pdf_chunks}
+    doc_ids = {c.metadata.chunk_id for c in doc_chunks}
+
+    if not pdf_chunks and not doc_chunks:
+        return (
+            f"No content found for page {page_number} of document {document_id!r}. "
+            "The page may not exist or the document may not be indexed. "
+            "Check the document's page count via list_documents."
+        )
+
+    doc_name = (pdf_chunks or doc_chunks)[0].metadata.document_name
+    sections: list[str] = []
+
+    if pdf_ids == doc_ids:
+        # Both lookups return the same content — printed page equals PDF page index.
+        header = f"[Page {page_number} — {doc_name}]"
+        sections.append(header + "\n" + _chunks_to_text(pdf_chunks))
+    else:
+        if pdf_chunks:
+            header = f"[PDF Page {page_number} — {doc_name}]"
+            sections.append(header + "\n" + _chunks_to_text(pdf_chunks))
+        if doc_chunks:
+            # Include the PDF page number so the caller knows where this actually lives.
+            pdf_page = doc_chunks[0].metadata.page_numbers[0] if doc_chunks[0].metadata.page_numbers else "?"
+            header = f"[Document Page {page_number} = PDF Page {pdf_page} — {doc_name}]"
+            sections.append(header + "\n" + _chunks_to_text(doc_chunks))
+
+    return "\n\n---\n\n".join(sections)
 
 
 def tool_get_surrounding_context(
