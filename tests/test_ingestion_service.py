@@ -533,8 +533,7 @@ class TestIngestionIntegration:
     """
     End-to-end test: ingest a real SIP PDF and verify the results.
 
-    Uses real PDFParser + Chunker + LocalEmbedder with in-memory ChromaDB
-    and a temp BM25 index. GPU is used if available.
+    Uses real PDFParser + Chunker + VoyageEmbedder with PostgreSQL and a temp BM25 index.
 
     These tests verify the full pipeline integration — they run in ~30-60 seconds
     due to the embedding step.
@@ -555,12 +554,12 @@ class TestIngestionIntegration:
 
         from shared.db.bm25_index import BM25Index
         from shared.db.vector_store import PGVectorStore
-        from shared.embedder.embedder import LocalEmbedder
+        from shared.embedder.embedder import VoyageEmbedder
 
         tmp = tmp_path_factory.mktemp("integration")
         vector_store = PGVectorStore(dsn=db_url)
         bm25_index = BM25Index(persist_dir=str(tmp))
-        embedder = LocalEmbedder()
+        embedder = VoyageEmbedder()
 
         service = IngestionService(
             vector_store=vector_store,
@@ -609,8 +608,8 @@ class TestIngestionIntegration:
         vs = ingested["vector_store"]
         doc_id = ingested["result"].document_id
 
-        from shared.embedder.embedder import LocalEmbedder
-        embedder = LocalEmbedder()
+        from shared.embedder.embedder import VoyageEmbedder
+        embedder = VoyageEmbedder()
         query_vec = embedder.embed_query("BART determination Best Available Retrofit Technology")
 
         results = vs.query(query_vec, n_results=5, document_id=doc_id)

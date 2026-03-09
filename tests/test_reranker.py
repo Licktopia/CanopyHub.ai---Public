@@ -1,13 +1,10 @@
 """
-Tests for app/query/reranker.py.
+Tests for query/reranker.py.
 
 Strategy:
-  - LocalReranker unit tests use the real CrossEncoder model (bge-reranker-v2-m3).
-    CrossEncoder inference on short text pairs is fast (<1s on GPU), so no `slow`
-    mark is needed. Tests use short, distinctive texts with obvious relevance signals.
   - Retriever integration tests inject a mock reranker into HybridRetriever to
     verify the wiring without loading any ML models.
-  - VoyageReranker stub test verifies it raises NotImplementedError on init.
+  - VoyageReranker unit tests verify correct API calls, result ordering, and error handling.
   - Factory tests verify get_reranker() returns the right type and raises on bad input.
 
 Run: uv run pytest tests/test_reranker.py -v
@@ -18,7 +15,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from shared.models.schemas import ChunkMetadata, ChunkType, SourceChunk
-from query.reranker import BaseReranker, LocalReranker, VoyageReranker, get_reranker
+from query.reranker import BaseReranker, VoyageReranker, get_reranker
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -38,84 +35,6 @@ def _make_source_chunk(
         text=text,
         chunk_type=ChunkType.TEXT,
     )
-
-
-# ── LocalReranker unit tests ───────────────────────────────────────────────────
-
-class TestLocalRerankerUnit:
-    """Unit tests for LocalReranker using the real bge-reranker-v2-m3 model."""
-
-    @pytest.fixture(scope="class")
-    def reranker(self) -> LocalReranker:
-        """Load the reranker once per test class — model load is expensive."""
-        return LocalReranker()
-
-    def test_returns_exactly_top_k_chunks(self, reranker: LocalReranker):
-        """rerank() must return exactly top_k chunks (not more, not fewer)."""
-        chunks = [_make_source_chunk(f"doc1_{i:04d}", f"Chunk text {i}") for i in range(10)]
-        result = reranker.rerank(query="BART determination", chunks=chunks, top_k=3)
-        assert len(result) == 3
-
-    def test_results_are_source_chunks(self, reranker: LocalReranker):
-        """Every item returned must be a SourceChunk."""
-        chunks = [_make_source_chunk(f"doc1_{i:04d}", f"Text {i}") for i in range(5)]
-        result = reranker.rerank(query="Four-Factor Analysis", chunks=chunks, top_k=2)
-        for item in result:
-            assert isinstance(item, SourceChunk)
-
-    def test_most_relevant_chunk_ranks_first(self, reranker: LocalReranker):
-        """
-        The most clearly relevant chunk should rank first.
-
-        We use an obvious signal: one chunk discusses the exact query topic,
-        the others are about completely unrelated subjects. The cross-encoder
-        should confidently rank the on-topic chunk highest.
-        """
-        on_topic = _make_source_chunk(
-            chunk_id="doc1_0000",
-            text=(
-                "The BART determination for this facility concludes that the best "
-                "available retrofit technology is low-NOx burners."
-            ),
-        )
-        off_topic_1 = _make_source_chunk(
-            chunk_id="doc1_0001",
-            text="The water table elevation varies seasonally by approximately 2 meters.",
-        )
-        off_topic_2 = _make_source_chunk(
-            chunk_id="doc1_0002",
-            text="Annual precipitation in this region averages 45 inches per year.",
-        )
-
-        chunks = [off_topic_1, off_topic_2, on_topic]  # on_topic not first in input
-        result = reranker.rerank(
-            query="What is the BART determination for the facility?",
-            chunks=chunks,
-            top_k=3,
-        )
-
-        assert result[0].chunk_id == on_topic.chunk_id, (
-            f"Expected on-topic chunk first, got chunk_id={result[0].chunk_id!r}"
-        )
-
-    def test_top_k_larger_than_chunks_returns_all(self, reranker: LocalReranker):
-        """top_k >= len(chunks) must return all chunks, not raise."""
-        chunks = [_make_source_chunk(f"doc1_{i:04d}", f"Legal text {i}") for i in range(3)]
-        result = reranker.rerank(query="Class I area visibility", chunks=chunks, top_k=100)
-        assert len(result) == 3
-
-    def test_empty_chunks_returns_empty(self, reranker: LocalReranker):
-        """Passing an empty list must return an empty list, not raise."""
-        result = reranker.rerank(query="BART", chunks=[], top_k=5)
-        assert result == []
-
-    def test_chunk_ids_are_preserved(self, reranker: LocalReranker):
-        """Chunk IDs must survive reranking unchanged."""
-        original_ids = {f"doc1_{i:04d}" for i in range(5)}
-        chunks = [_make_source_chunk(cid, f"Text about topic {i}") for i, cid in enumerate(sorted(original_ids))]
-        result = reranker.rerank(query="visibility impairment", chunks=chunks, top_k=5)
-        returned_ids = {c.chunk_id for c in result}
-        assert returned_ids == original_ids
 
 
 # ── Retriever integration with mock reranker ───────────────────────────────────
@@ -408,16 +327,6 @@ class TestVoyageRerankerUnit:
 # ── Factory function ───────────────────────────────────────────────────────────
 
 class TestGetReranker:
-    def test_returns_local_reranker_for_local_provider(self):
-        """get_reranker() with RERANKER_PROVIDER=local must return a LocalReranker."""
-        with patch("query.reranker.settings") as mock_settings:
-            mock_settings.reranker_provider = "local"
-            mock_settings.local_rerank_model = "BAAI/bge-reranker-v2-m3"
-            # Patch LocalReranker.__init__ to avoid loading the real model
-            with patch.object(LocalReranker, "__init__", return_value=None):
-                result = get_reranker()
-        assert isinstance(result, LocalReranker)
-
     def test_raises_value_error_for_unknown_provider(self):
         """get_reranker() must raise ValueError for an unrecognised provider string."""
         with patch("query.reranker.settings") as mock_settings:
@@ -439,11 +348,3 @@ class TestGetReranker:
                 result = get_reranker()
         assert isinstance(result, VoyageReranker)
 
-    def test_provider_comparison_is_case_insensitive(self):
-        """Provider string must be lowercased before comparison."""
-        with patch("query.reranker.settings") as mock_settings:
-            mock_settings.reranker_provider = "LOCAL"  # uppercase
-            mock_settings.local_rerank_model = "BAAI/bge-reranker-v2-m3"
-            with patch.object(LocalReranker, "__init__", return_value=None):
-                result = get_reranker()
-        assert isinstance(result, LocalReranker)
