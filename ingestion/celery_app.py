@@ -52,4 +52,23 @@ celery_app.conf.update(
     task_track_started=True,
     # Clean up result records after 24 hours to prevent unbounded Redis growth.
     result_expires=86400,
+    # Keep the broker (task queue) connection alive during long ingestion jobs.
+    # Without keepalive, AWS VPC and NAT gateway drop idle TCP connections after
+    # ~350 seconds, causing "Connection to Redis lost" mid-task. TCP keepalive
+    # sends periodic probes so the connection is never truly idle.
+    broker_transport_options={
+        "socket_keepalive": True,
+        "socket_connect_timeout": 30,
+        "health_check_interval": 30,
+    },
+    # Same keepalive settings for the result backend (separate Redis connection
+    # used to write PROGRESS/SUCCESS/FAILURE state back to Redis).
+    result_backend_transport_options={
+        "socket_keepalive": True,
+        "socket_connect_timeout": 30,
+        "health_check_interval": 30,
+    },
+    # Retry broker connection on startup (already default True in Celery 5, but
+    # explicit here to document intent).
+    broker_connection_retry_on_startup=True,
 )
