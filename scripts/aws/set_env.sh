@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Prevent Git Bash on Windows from converting Unix paths (e.g. /health) to
+# Windows paths (e.g. C:/Program Files/Git/health) in AWS CLI arguments.
+export MSYS_NO_PATHCONV=1
 # =============================================================================
 # set_env.sh -- Update environment variables on a deployed ECS service
 # =============================================================================

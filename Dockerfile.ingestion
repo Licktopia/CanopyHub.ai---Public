@@ -35,6 +35,7 @@ COPY ingestion/ ./ingestion/
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV VIRTUAL_ENV="/app/.venv"
+ENV PYTHONUNBUFFERED=1
 
 EXPOSE 8001
 
