@@ -88,10 +88,6 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
 
-    outputs:
-      ingestion-image-uri: ${{ steps.push-ingestion.outputs.image-uri }}
-      worker-image-uri:    ${{ steps.push-worker.outputs.image-uri }}
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -169,7 +165,7 @@ jobs:
         with:
           task-definition: task-def-ingestion.json
           container-name: ingestion
-          image: ${{ needs.build-and-push.outputs.ingestion-image-uri }}
+          image: ${{ secrets.ECR_REGISTRY }}/sip-ingestion:${{ github.sha }}
 
       - name: Deploy ingestion service
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
@@ -208,7 +204,7 @@ jobs:
         with:
           task-definition: task-def-worker.json
           container-name: worker
-          image: ${{ needs.build-and-push.outputs.worker-image-uri }}
+          image: ${{ secrets.ECR_REGISTRY }}/sip-worker:${{ github.sha }}
 
       - name: Deploy worker service
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
