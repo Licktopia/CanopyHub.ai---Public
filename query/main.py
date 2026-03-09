@@ -15,7 +15,10 @@ Lifespan:
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -57,13 +60,21 @@ async def lifespan(app: FastAPI):
     after `yield` runs on shutdown.
 
     Startup order matters:
-      1. VectorStore — opens the ChromaDB connection (fast, just opens files)
-      2. BM25Index(skip_load=True) — skips the pickle; corpus is empty until step 3
-      3. rebuild_from_vector_store() — fetches all chunks from ChromaDB to fill BM25
-      4. Embedder — loads the embedding model onto GPU (~2-5 seconds for bge-m3)
-      5. IngestionService — wraps the above, wired together here
+      1. Alembic migrations — apply any pending schema changes before touching the DB
+      2. VectorStore — opens the PostgreSQL connection
+      3. BM25Index(skip_load=True) — skips the pickle; corpus is empty until step 4
+      4. rebuild_from_vector_store() — fetches all chunks from PostgreSQL to fill BM25
+      5. Embedder — loads the embedding model onto GPU (~2-5 seconds for bge-m3)
+      6. IngestionService — wraps the above, wired together here
     """
     logger.info("SIP Document Analyzer starting up")
+
+    # Run any pending Alembic migrations before the rest of startup touches the DB.
+    # alembic.ini is at the project root; resolve relative to this file so the path
+    # works regardless of the working directory the process was launched from.
+    _alembic_cfg = AlembicConfig(str(Path(__file__).parent.parent / "alembic.ini"))
+    alembic_command.upgrade(_alembic_cfg, "head")
+    logger.info("Database migrations applied")
 
     vector_store = PGVectorStore()
     # skip_load=True: the query service never uses the pickle — it always

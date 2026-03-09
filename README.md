@@ -100,6 +100,27 @@ Document manager UI at http://localhost:5174.
 
 ---
 
+## Database migrations
+
+Schema changes are managed with [Alembic](https://alembic.sqlalchemy.org/). Migrations run automatically at app startup — no manual step needed in normal development.
+
+```bash
+# Apply all pending migrations manually (also runs automatically at startup)
+uv run alembic upgrade head
+
+# Check current migration state
+uv run alembic current
+
+# Create a new migration after changing shared/db/schema.sql
+uv run alembic revision -m "add summary column to documents"
+# Then fill in the upgrade() / downgrade() functions in the generated file under alembic/versions/
+```
+
+> **Every PR that changes the database schema must include an Alembic migration.**
+> Add the migration in the same commit as the schema change.
+
+---
+
 ## Running tests
 
 ```bash
