@@ -9,9 +9,11 @@
 #   ./scripts/aws/set_env.sh <service> KEY=VALUE [KEY=VALUE ...] [--wait]
 #
 # Services:
-#   query   -- sip-query-service  (API + frontend proxy)
-#   worker  -- sip-worker-service (Celery ingestion worker)
-#   both    -- update both services
+#   query      -- sip-query-service     (query API)
+#   ingestion  -- sip-ingestion-service (document/bundle management API)
+#   worker     -- sip-worker-service    (Celery ingestion worker)
+#   both       -- update query + worker
+#   all        -- update all three services
 #
 # Flags:
 #   --wait  Block until the new tasks are running and healthy.
@@ -36,7 +38,7 @@ CLUSTER="sip-cluster"
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 usage() {
-  echo "Usage: $0 <query|worker|both> KEY=VALUE [KEY=VALUE ...] [--wait]"
+  echo "Usage: $0 <query|ingestion|worker|both|all> KEY=VALUE [KEY=VALUE ...] [--wait]"
   exit 1
 }
 
@@ -158,17 +160,25 @@ done
 
 case "$TARGET" in
   query)
-    update_service "sip-query" "sip-query-service" "query" "${PAIRS[@]}"
+    update_service "sip-query"     "sip-query-service"     "query"     "${PAIRS[@]}"
+    ;;
+  ingestion)
+    update_service "sip-ingestion" "sip-ingestion-service" "ingestion" "${PAIRS[@]}"
     ;;
   worker)
-    update_service "sip-worker" "sip-worker-service" "worker" "${PAIRS[@]}"
+    update_service "sip-worker"    "sip-worker-service"    "worker"    "${PAIRS[@]}"
     ;;
   both)
-    update_service "sip-query"  "sip-query-service"  "query"  "${PAIRS[@]}"
-    update_service "sip-worker" "sip-worker-service" "worker" "${PAIRS[@]}"
+    update_service "sip-query"     "sip-query-service"     "query"     "${PAIRS[@]}"
+    update_service "sip-worker"    "sip-worker-service"    "worker"    "${PAIRS[@]}"
+    ;;
+  all)
+    update_service "sip-query"     "sip-query-service"     "query"     "${PAIRS[@]}"
+    update_service "sip-ingestion" "sip-ingestion-service" "ingestion" "${PAIRS[@]}"
+    update_service "sip-worker"    "sip-worker-service"    "worker"    "${PAIRS[@]}"
     ;;
   *)
-    echo "Error: unknown service '$TARGET'. Use query, worker, or both."
+    echo "Error: unknown service '$TARGET'. Use query, ingestion, worker, both, or all."
     usage
     ;;
 esac
@@ -179,10 +189,13 @@ if $WAIT; then
   echo ""
   echo "Waiting for services to stabilize (this can take ~2 min)..."
   case "$TARGET" in
-    query)  aws ecs wait services-stable --cluster "$CLUSTER" --services "sip-query-service" ;;
-    worker) aws ecs wait services-stable --cluster "$CLUSTER" --services "sip-worker-service" ;;
-    both)   aws ecs wait services-stable --cluster "$CLUSTER" \
-              --services "sip-query-service" "sip-worker-service" ;;
+    query)     aws ecs wait services-stable --cluster "$CLUSTER" --services "sip-query-service" ;;
+    ingestion) aws ecs wait services-stable --cluster "$CLUSTER" --services "sip-ingestion-service" ;;
+    worker)    aws ecs wait services-stable --cluster "$CLUSTER" --services "sip-worker-service" ;;
+    both)      aws ecs wait services-stable --cluster "$CLUSTER" \
+                 --services "sip-query-service" "sip-worker-service" ;;
+    all)       aws ecs wait services-stable --cluster "$CLUSTER" \
+                 --services "sip-query-service" "sip-ingestion-service" "sip-worker-service" ;;
   esac
   echo "Deployment complete."
 fi

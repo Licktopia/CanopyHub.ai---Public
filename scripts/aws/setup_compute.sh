@@ -56,9 +56,11 @@ RDS_SECRET_ID="sip/database-url"
 # ALB
 ALB_NAME="sip-alb"
 TARGET_GROUP_NAME="sip-query-tg"
+TARGET_GROUP_INGESTION_NAME="sip-ingestion-tg"
 
 # CloudWatch log groups
 LOG_GROUP_QUERY="/ecs/sip-query"
+LOG_GROUP_INGESTION="/ecs/sip-ingestion"
 LOG_GROUP_WORKER="/ecs/sip-worker"
 
 # ── Colour helpers ─────────────────────────────────────────────────────────────
@@ -136,11 +138,12 @@ create_sg() {
   fi
 }
 
-SG_ALB=$(create_sg    "sip-alb-sg"    "SIP ALB inbound HTTP from internet")
-SG_QUERY=$(create_sg  "sip-query-sg"  "SIP query service containers")
-SG_WORKER=$(create_sg "sip-worker-sg" "SIP ingestion Celery worker containers")
-SG_RDS=$(create_sg    "sip-rds-sg"    "SIP RDS PostgreSQL port 5432 from ECS tasks")
-SG_EFS=$(create_sg    "sip-efs-sg"    "SIP EFS mount targets NFS from ECS tasks")
+SG_ALB=$(create_sg        "sip-alb-sg"        "SIP ALB inbound HTTP from internet")
+SG_QUERY=$(create_sg      "sip-query-sg"      "SIP query service containers")
+SG_INGESTION=$(create_sg  "sip-ingestion-sg"  "SIP ingestion HTTP service containers")
+SG_WORKER=$(create_sg     "sip-worker-sg"     "SIP ingestion Celery worker containers")
+SG_RDS=$(create_sg        "sip-rds-sg"        "SIP RDS PostgreSQL port 5432 from ECS tasks")
+SG_EFS=$(create_sg        "sip-efs-sg"        "SIP EFS mount targets NFS from ECS tasks")
 
 # Helper: add an inbound SG-to-SG rule only if it doesn't already exist
 allow_ingress() {
@@ -171,14 +174,19 @@ allow_ingress_cidr() {
 allow_ingress_cidr "$SG_ALB"    tcp 80   "0.0.0.0/0"
 
 # Query service: only the ALB can connect on port 8000
-allow_ingress      "$SG_QUERY"  tcp 8000 "$SG_ALB"
+allow_ingress      "$SG_QUERY"      tcp 8000 "$SG_ALB"
 
-# RDS PostgreSQL: query service and worker connect on port 5432
+# Ingestion HTTP service: only the ALB can connect on port 8001
+allow_ingress      "$SG_INGESTION"  tcp 8001 "$SG_ALB"
+
+# RDS PostgreSQL: query, ingestion, and worker connect on port 5432
 allow_ingress      "$SG_RDS"    tcp 5432 "$SG_QUERY"
+allow_ingress      "$SG_RDS"    tcp 5432 "$SG_INGESTION"
 allow_ingress      "$SG_RDS"    tcp 5432 "$SG_WORKER"
 
-# EFS: NFS port 2049 — query and worker tasks mount the documents filesystem
+# EFS: NFS port 2049 — query, ingestion, and worker tasks mount the documents filesystem
 allow_ingress      "$SG_EFS"    tcp 2049 "$SG_QUERY"
+allow_ingress      "$SG_EFS"    tcp 2049 "$SG_INGESTION"
 allow_ingress      "$SG_EFS"    tcp 2049 "$SG_WORKER"
 
 info "Security groups configured"
@@ -458,6 +466,7 @@ create_log_group() {
 }
 
 create_log_group "$LOG_GROUP_QUERY"
+create_log_group "$LOG_GROUP_INGESTION"
 create_log_group "$LOG_GROUP_WORKER"
 
 
@@ -515,22 +524,73 @@ else
   warn "Target group '$TARGET_GROUP_NAME' already exists: $TG_ARN"
 fi
 
+# Ingestion service target group (port 8001)
+TG_INGESTION_ARN=$(aws elbv2 describe-target-groups \
+  --names "$TARGET_GROUP_INGESTION_NAME" \
+  --query "TargetGroups[0].TargetGroupArn" \
+  --output text --region "$REGION" 2>/dev/null)
+
+if [[ "$TG_INGESTION_ARN" == "None" || -z "$TG_INGESTION_ARN" ]]; then
+  TG_INGESTION_ARN=$(aws elbv2 create-target-group \
+    --name "$TARGET_GROUP_INGESTION_NAME" \
+    --protocol HTTP \
+    --port 8001 \
+    --vpc-id "$VPC_ID" \
+    --target-type ip \
+    --health-check-path "/health" \
+    --health-check-interval-seconds 30 \
+    --healthy-threshold-count 2 \
+    --unhealthy-threshold-count 3 \
+    --query "TargetGroups[0].TargetGroupArn" \
+    --output text --region "$REGION")
+  info "Created ingestion target group: $TG_INGESTION_ARN"
+else
+  warn "Target group '$TARGET_GROUP_INGESTION_NAME' already exists: $TG_INGESTION_ARN"
+fi
+
 LISTENER_ARN=$(aws elbv2 describe-listeners \
   --load-balancer-arn "$ALB_ARN" \
   --query "Listeners[?Port==\`80\`].ListenerArn | [0]" \
   --output text --region "$REGION" 2>/dev/null)
 
 if [[ "$LISTENER_ARN" == "None" || -z "$LISTENER_ARN" ]]; then
-  aws elbv2 create-listener \
+  LISTENER_ARN=$(aws elbv2 create-listener \
     --load-balancer-arn "$ALB_ARN" \
     --protocol HTTP \
     --port 80 \
     --default-actions Type=forward,TargetGroupArn="$TG_ARN" \
-    --region "$REGION" > /dev/null
-  info "Created ALB listener (HTTP:80 → target group)"
+    --query "Listeners[0].ListenerArn" \
+    --output text --region "$REGION")
+  info "Created ALB listener (HTTP:80 → query target group)"
 else
   warn "ALB listener already exists — skipping"
 fi
+
+# Path-based routing rules: /api/documents* and /api/bundles* → ingestion service.
+# These are priority 10 and 20 — lower number = higher priority, evaluated before
+# the default rule (which forwards everything else to the query target group).
+add_listener_rule() {
+  local priority="$1" path="$2"
+  local existing
+  existing=$(aws elbv2 describe-rules \
+    --listener-arn "$LISTENER_ARN" \
+    --query "Rules[?Priority==\`$priority\`].RuleArn | [0]" \
+    --output text --region "$REGION" 2>/dev/null)
+  if [[ "$existing" != "None" && -n "$existing" ]]; then
+    warn "Listener rule priority $priority already exists — skipping"
+  else
+    aws elbv2 create-rule \
+      --listener-arn "$LISTENER_ARN" \
+      --priority "$priority" \
+      --conditions "[{\"Field\":\"path-pattern\",\"Values\":[\"$path\"]}]" \
+      --actions "[{\"Type\":\"forward\",\"TargetGroupArn\":\"$TG_INGESTION_ARN\"}]" \
+      --region "$REGION" > /dev/null
+    info "Created listener rule: $path → ingestion service (priority $priority)"
+  fi
+}
+
+add_listener_rule 10 "/api/documents*"
+add_listener_rule 20 "/api/bundles*"
 
 
 # =============================================================================
@@ -666,6 +726,81 @@ EOF
 )" > /dev/null
 info "Registered task definition: $TASK_DEF_QUERY"
 
+# ── Ingestion HTTP service task definition ─────────────────────────────────────
+# Handles document/bundle management API (port 8001). Needs EFS for PDF uploads
+# and PyMuPDF for document registry reads (hence libgl1 in Dockerfile.ingestion).
+aws ecs register-task-definition --region "$REGION" --cli-input-json "$(cat <<EOF
+{
+  "family": "${TASK_DEF_INGESTION}",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "executionRoleArn": "${EXECUTION_ROLE_ARN}",
+  "taskRoleArn": "${TASK_ROLE_ARN}",
+  "cpu": "512",
+  "memory": "1024",
+  "volumes": [
+    {
+      "name": "documents",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "${EFS_ID}",
+        "transitEncryption": "ENABLED",
+        "authorizationConfig": {
+          "accessPointId": "${AP_DOCS}",
+          "iam": "DISABLED"
+        }
+      }
+    }
+  ],
+  "containerDefinitions": [
+    {
+      "name": "ingestion",
+      "image": "${ECR_REGISTRY}/sip-ingestion:latest",
+      "essential": true,
+      "portMappings": [
+        { "containerPort": 8001, "protocol": "tcp" }
+      ],
+      "environment": [
+        { "name": "EMBEDDING_PROVIDER", "value": "voyage" },
+        { "name": "REDIS_URL",          "value": "${REDIS_URL}" },
+        { "name": "DATA_DIR",           "value": "/app/data" },
+        { "name": "UPLOAD_DIR",         "value": "/app/data/documents" },
+        { "name": "LOG_FORMAT",         "value": "json" },
+        { "name": "RETRIEVAL_RANK_LOG_SINK", "value": "stdout" }
+      ],
+      "secrets": [
+        { "name": "ANTHROPIC_API_KEY", "valueFrom": "${SECRET_ARN_ANTHROPIC}" },
+        { "name": "VOYAGE_API_KEY",    "valueFrom": "${SECRET_ARN_VOYAGE}"    },
+        { "name": "DATABASE_URL",      "valueFrom": "${SECRET_ARN_DATABASE}"  }
+      ],
+      "mountPoints": [
+        {
+          "sourceVolume": "documents",
+          "containerPath": "/app/data/documents",
+          "readOnly": false
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group":         "${LOG_GROUP_INGESTION}",
+          "awslogs-region":        "${REGION}",
+          "awslogs-stream-prefix": "ecs"
+        }
+      },
+      "healthCheck": {
+        "command": ["CMD-SHELL", "curl -f http://localhost:8001/health || exit 1"],
+        "interval": 30,
+        "timeout":  5,
+        "retries":  3,
+        "startPeriod": 20
+      }
+    }
+  ]
+}
+EOF
+)" > /dev/null
+info "Registered task definition: $TASK_DEF_INGESTION"
+
 # ── Worker task definition ─────────────────────────────────────────────────────
 # More CPU/RAM because PDF parsing (PyMuPDF) and entity extraction are heavy.
 # FARGATE_SPOT reduces worker cost by up to 70% — Celery retries interrupted tasks.
@@ -694,14 +829,14 @@ aws ecs register-task-definition --region "$REGION" --cli-input-json "$(cat <<EO
   "containerDefinitions": [
     {
       "name": "worker",
-      "image": "${ECR_REGISTRY}/sip-ingestion:latest",
+      "image": "${ECR_REGISTRY}/sip-worker:latest",
       "essential": true,
       "environment": [
         { "name": "EMBEDDING_PROVIDER", "value": "voyage" },
         { "name": "REDIS_URL",          "value": "${REDIS_URL}" },
         { "name": "DATA_DIR",           "value": "/app/data" },
         { "name": "UPLOAD_DIR",         "value": "/app/data/documents" },
-        { "name": "LOG_LEVEL",          "value": "INFO" }
+        { "name": "LOG_FORMAT",         "value": "json" }
       ],
       "secrets": [
         { "name": "ANTHROPIC_API_KEY", "valueFrom": "${SECRET_ARN_ANTHROPIC}" },
@@ -764,6 +899,28 @@ else
   info "Created ECS service: $SERVICE_QUERY (desired=1, registered with ALB)"
 fi
 
+# Ingestion HTTP service — registered with the ingestion ALB target group
+existing_ingestion=$(aws ecs describe-services \
+  --cluster "$CLUSTER_NAME" \
+  --services "$SERVICE_INGESTION" \
+  --query "services[?status=='ACTIVE'].serviceName | [0]" \
+  --output text --region "$REGION" 2>/dev/null)
+if [[ "$existing_ingestion" == "$SERVICE_INGESTION" ]]; then
+  warn "ECS service '$SERVICE_INGESTION' already exists — skipping"
+else
+  aws ecs create-service \
+    --cluster "$CLUSTER_NAME" \
+    --service-name "$SERVICE_INGESTION" \
+    --task-definition "$TASK_DEF_INGESTION" \
+    --desired-count 1 \
+    --launch-type FARGATE \
+    --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS_CSV],securityGroups=[$SG_INGESTION],assignPublicIp=ENABLED}" \
+    --load-balancers "targetGroupArn=$TG_INGESTION_ARN,containerName=ingestion,containerPort=8001" \
+    --health-check-grace-period-seconds 60 \
+    --region "$REGION" > /dev/null
+  info "Created ECS service: $SERVICE_INGESTION (desired=1, registered with ALB)"
+fi
+
 # Worker service — no inbound, no ALB
 existing_worker=$(aws ecs describe-services \
   --cluster "$CLUSTER_NAME" \
@@ -801,8 +958,9 @@ Infrastructure provisioned:
   ECS cluster    : $CLUSTER_NAME
 
 ECS services started (desired=1):
-  $SERVICE_QUERY   — query API behind ALB
-  $SERVICE_WORKER  — Celery ingestion worker
+  $SERVICE_QUERY      — query API behind ALB (port 8000)
+  $SERVICE_INGESTION  — ingestion HTTP API behind ALB (port 8001)
+  $SERVICE_WORKER     — Celery ingestion worker
 
 ━━━ NEXT STEPS ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
