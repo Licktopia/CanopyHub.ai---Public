@@ -1,0 +1,114 @@
+"""
+Ingestion service FastAPI entry point.
+
+Handles document and bundle management: upload, list, delete, bundle assignment.
+Ingestion pipeline runs as a Celery worker (see Dockerfile.worker); this service
+dispatches tasks to that worker and polls job status.
+
+Run with: uvicorn ingestion.main:app --reload --port 8001
+"""
+
+import logging
+from contextlib import asynccontextmanager
+
+import sentry_sdk
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from shared.auth import require_auth
+from shared.config import settings
+from shared.logging_config import configure_logging
+
+configure_logging("ingestion")
+
+if settings.sentry_dsn:
+    sentry_sdk.init(
+        dsn=settings.sentry_dsn,
+        traces_sample_rate=0.1,
+    )
+
+from ingestion.api import auth_api, bundles_api, documents_api
+from ingestion.entity_extractor import EntityExtractor
+from ingestion.ingestion_service import IngestionService
+from shared.db.bm25_index import BM25Index
+from shared.db.vector_store import PGVectorStore
+from shared.embedder.embedder import get_embedder
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Initialize shared resources needed by the ingestion API.
+
+    The IngestionService is used by the API for synchronous operations
+    (list, delete, bundle assignment, document registry reads). The actual
+    ingestion pipeline runs in the Celery worker — this service only
+    dispatches tasks and reads registry state.
+
+    Startup order:
+      1. VectorStore — opens the PostgreSQL connection
+      2. BM25Index(skip_load=True) — no pickle; corpus rebuilt from DB below
+      3. rebuild_from_vector_store() — fills BM25 from PostgreSQL
+      4. Embedder — not used for retrieval here, but IngestionService requires it
+      5. EntityExtractor — optional; controls whether entity indexing runs
+      6. IngestionService — wired together
+    """
+    logger.info("Ingestion service starting up")
+
+    vector_store = PGVectorStore()
+    bm25_index = BM25Index(skip_load=True)
+    bm25_index.rebuild_from_vector_store(vector_store)
+    embedder = get_embedder()
+
+    entity_extractor = EntityExtractor() if settings.entity_extraction_enabled else None
+    if entity_extractor is None:
+        logger.info("Entity extraction disabled")
+
+    app.state.ingestion_service = IngestionService(
+        vector_store=vector_store,
+        bm25_index=bm25_index,
+        embedder=embedder,
+        entity_extractor=entity_extractor,
+    )
+
+    logger.info("Ingestion service ready")
+    yield
+    logger.info("Ingestion service shutting down")
+
+
+app = FastAPI(
+    title="SIP Document Analyzer — Ingestion Service",
+    description="Document and bundle management for the SIP Document Analyzer",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",  # query app (local dev)
+        "http://localhost:5174",  # ingestion app (local dev)
+        "https://legal-document-analyzer-olive.vercel.app",  # query app (production)
+        "https://sip-squirrel-ingester.vercel.app",          # ingestion app (production)
+        "https://canopyhub.ai",                              # query app (custom domain)
+        "https://www.canopyhub.ai",                          # query app (www subdomain)
+    ],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+# Auth router is public — no require_auth dependency.
+app.include_router(auth_api.router, prefix="/api")
+
+# Document and bundle management require a valid JWT Bearer token.
+_auth = [Depends(require_auth)]
+app.include_router(documents_api.router, prefix="/api", dependencies=_auth)
+app.include_router(bundles_api.router, prefix="/api", dependencies=_auth)
+
+
+@app.get("/health")
+async def health_check():
+    """Basic health check endpoint."""
+    return {"status": "ok"}

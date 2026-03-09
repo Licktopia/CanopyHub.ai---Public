@@ -134,7 +134,8 @@ export interface UsageInfo {
   prompt_tokens: number
   completion_tokens: number
   cache_read_tokens: number
-  cache_write_tokens: number
+  cache_write_1h_tokens: number
+  cache_write_5m_tokens: number
 }
 
 export interface QueryResponse {
@@ -214,7 +215,8 @@ export interface SseUsageEvent {
   prompt_tokens: number
   completion_tokens: number
   cache_read_tokens: number
-  cache_write_tokens: number
+  cache_write_1h_tokens: number
+  cache_write_5m_tokens: number
 }
 
 export type SseEvent =

@@ -60,7 +60,8 @@ function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
       prompt_tokens: payload.prompt_tokens,
       completion_tokens: payload.completion_tokens,
       cache_read_tokens: payload.cache_read_tokens,
-      cache_write_tokens: payload.cache_write_tokens,
+      cache_write_1h_tokens: payload.cache_write_1h_tokens,
+      cache_write_5m_tokens: payload.cache_write_5m_tokens,
     })
   }
 }

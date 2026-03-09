@@ -27,11 +27,9 @@ WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
 
-# Shared library code, ingestion service (imported by query API for document/bundle
-# registry management and Celery task dispatch), and query service source.
+# Shared library code and query service source.
 # query/frontend/ is excluded via .dockerignore — not served by this container.
 COPY shared/ ./shared/
-COPY ingestion/ ./ingestion/
 COPY query/ ./query/
 COPY scripts/ ./scripts/
 

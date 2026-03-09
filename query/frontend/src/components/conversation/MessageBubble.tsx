@@ -661,8 +661,8 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             {message.usage.prompt_tokens.toLocaleString()} in
             {' / '}
             {message.usage.completion_tokens.toLocaleString()} out
-            {(message.usage.cache_read_tokens > 0 || message.usage.cache_write_tokens > 0) && (
-              <> · {message.usage.cache_read_tokens.toLocaleString()}r/{message.usage.cache_write_tokens.toLocaleString()}w cached</>
+            {(message.usage.cache_read_tokens > 0 || message.usage.cache_write_1h_tokens > 0 || message.usage.cache_write_5m_tokens > 0) && (
+              <> · {message.usage.cache_read_tokens.toLocaleString()}r/{(message.usage.cache_write_1h_tokens + message.usage.cache_write_5m_tokens).toLocaleString()}w cached</>
             )}
           </p>
         )}

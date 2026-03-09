@@ -13,6 +13,17 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      // Documents and bundles are served by the ingestion service (port 8001).
+      // These rules must come before the catch-all /api rule — Vite matches first-wins.
+      '/api/documents': {
+        target: 'http://localhost:8001',
+        changeOrigin: true,
+      },
+      '/api/bundles': {
+        target: 'http://localhost:8001',
+        changeOrigin: true,
+      },
+      // All other /api routes go to the query service (port 8000).
       '/api': {
         target: 'http://localhost:8000',
         changeOrigin: true,

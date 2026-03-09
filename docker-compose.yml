@@ -76,14 +76,41 @@ services:
       - redis_data:/data
 
 
+  # ── Ingestion HTTP API ────────────────────────────────────────────────────────
+  # Handles document/bundle management endpoints: upload, list, delete, assign.
+  # The actual ingestion pipeline runs in the celery_worker service below.
+  ingestion:
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile.ingestion
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./data/documents:/app/data/documents
+      - ./data/logs:/app/data/logs
+      - ./data/model-cache:/app/data/model-cache
+    env_file:
+      - .env
+    environment:
+      HF_HOME: /app/data/model-cache
+      DATABASE_URL: postgresql://jlichtman@postgres:5432/sip_analyzer
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+
   # ── Celery worker (ingestion pipeline) ───────────────────────────────────────
-  # Runs the ingestion pipeline tasks in a separate process from the query API.
+  # Runs the ingestion pipeline tasks in a separate process from the ingestion API.
   # --concurrency=2 processes two PDF uploads in parallel; tune based on server RAM.
   celery_worker:
     platform: linux/amd64
     build:
       context: .
-      dockerfile: Dockerfile.ingestion
+      dockerfile: Dockerfile.worker
     env_file:
       - .env
     environment:

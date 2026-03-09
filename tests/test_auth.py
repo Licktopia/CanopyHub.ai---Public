@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from jose import jwt
 
-from query.auth import create_access_token, require_auth, verify_password
+from shared.auth import create_access_token, require_auth, verify_password
 from shared.config import settings
 
 

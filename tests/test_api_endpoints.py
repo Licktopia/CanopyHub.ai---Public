@@ -257,7 +257,7 @@ class TestCeleryResultToResponse:
     """Unit tests for the _celery_result_to_response helper (no HTTP needed)."""
 
     def _run(self, state: str, info=None, result=None) -> dict:
-        from query.api.documents_api import _celery_result_to_response
+        from ingestion.api.documents_api import _celery_result_to_response
 
         async_result = MagicMock()
         async_result.state = state
@@ -305,7 +305,7 @@ class TestCeleryResultToResponse:
         assert resp.status == IngestionJobStatus.ERROR
 
     def test_meta_none_does_not_crash(self):
-        from query.api.documents_api import _celery_result_to_response
+        from ingestion.api.documents_api import _celery_result_to_response
 
         async_result = MagicMock()
         async_result.state = "PENDING"
@@ -332,7 +332,7 @@ class TestDocumentsApi:
 
     @pytest.fixture
     def client(self, mock_service):
-        from query.api.documents_api import router, _get_service
+        from ingestion.api.documents_api import router, _get_service
 
         app = FastAPI()
         app.include_router(router, prefix="/api")
@@ -443,7 +443,7 @@ class TestDocumentsApi:
         """bundle_role is required when bundle_id is provided."""
         files = {"file": ("report.pdf", b"%PDF-1.4", "application/pdf")}
         data = {"bundle_id": "bundle-123"}
-        with patch("query.api.documents_api.ingest_document_task") as _:
+        with patch("ingestion.api.documents_api.ingest_document_task") as _:
             response = client.post("/api/documents/upload", files=files, data=data)
         assert response.status_code == 422
         assert "bundle_role" in response.json()["detail"]
@@ -451,9 +451,9 @@ class TestDocumentsApi:
     def test_upload_success_returns_202(self, client, mock_service, tmp_path):
         """Happy path: valid PDF → 202 accepted with job_id."""
         with (
-            patch("query.api.documents_api.ingest_document_task") as mock_task,
-            patch("query.api.documents_api._store_job_meta"),
-            patch("query.api.documents_api.settings") as mock_settings,
+            patch("ingestion.api.documents_api.ingest_document_task") as mock_task,
+            patch("ingestion.api.documents_api._store_job_meta"),
+            patch("ingestion.api.documents_api.settings") as mock_settings,
         ):
             mock_settings.upload_dir = str(tmp_path)
             mock_task.delay.return_value = MagicMock(id="job-abc-123")
@@ -480,7 +480,7 @@ class TestBundlesApi:
 
     @pytest.fixture
     def client(self, mock_service):
-        from query.api.bundles_api import router, _get_service
+        from ingestion.api.bundles_api import router, _get_service
 
         app = FastAPI()
         app.include_router(router, prefix="/api")
@@ -558,14 +558,14 @@ class TestBundlesApi:
         from shared.config import settings
 
         mock_service.list_bundles.return_value = [_make_bundle_record("protected-id")]
-        with patch("query.api.bundles_api.settings") as mock_settings:
+        with patch("ingestion.api.bundles_api.settings") as mock_settings:
             mock_settings.protected_bundle_id_list = ["protected-id"]
             response = client.delete("/api/bundles/protected-id")
         assert response.status_code == 403
 
     def test_delete_bundle_success_returns_204(self, client, mock_service):
         mock_service.list_bundles.return_value = [_make_bundle_record("b-1")]
-        with patch("query.api.bundles_api.settings") as mock_settings:
+        with patch("ingestion.api.bundles_api.settings") as mock_settings:
             mock_settings.protected_bundle_id_list = []
             response = client.delete("/api/bundles/b-1")
         assert response.status_code == 204
@@ -573,7 +573,7 @@ class TestBundlesApi:
 
     def test_delete_bundle_with_delete_documents_flag(self, client, mock_service):
         mock_service.list_bundles.return_value = [_make_bundle_record("b-1")]
-        with patch("query.api.bundles_api.settings") as mock_settings:
+        with patch("ingestion.api.bundles_api.settings") as mock_settings:
             mock_settings.protected_bundle_id_list = []
             client.delete("/api/bundles/b-1?delete_documents=true")
         mock_service.delete_bundle.assert_called_once_with(bundle_id="b-1", delete_documents=True)

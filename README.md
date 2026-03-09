@@ -60,17 +60,25 @@ To stop and remove these containers when you're done:
 docker rm -f sip-redis sip-postgres
 ```
 
-### 5. Start the backend (terminal 1)
+### 5. Start the query backend (terminal 1)
 
 ```bash
 uv run uvicorn query.main:app --reload --port 8000
 ```
 
-API available at http://localhost:8000. Interactive API docs at http://localhost:8000/docs.
+Query API at http://localhost:8000. Interactive docs at http://localhost:8000/docs.
 
-### 6. Start the Celery worker (terminal 2)
+### 6. Start the ingestion backend (terminal 2)
 
-The worker handles PDF ingestion in the background. Required for document uploads.
+```bash
+uv run uvicorn ingestion.main:app --reload --port 8001
+```
+
+Ingestion API at http://localhost:8001. Interactive docs at http://localhost:8001/docs.
+
+### 7. Start the Celery worker (terminal 3)
+
+The worker handles the PDF ingestion pipeline in the background. Required for document uploads.
 
 ```bash
 uv run celery -A ingestion.celery_app worker --loglevel=info
@@ -82,7 +90,7 @@ uv run celery -A ingestion.celery_app worker --loglevel=info
 > ```
 > Tasks run sequentially in a single process. This is fine for local development.
 
-### 7. Start the query frontend (terminal 3)
+### 8. Start the query frontend (terminal 4)
 
 ```bash
 cd query/frontend && npm run dev
@@ -90,7 +98,7 @@ cd query/frontend && npm run dev
 
 Research assistant UI at http://localhost:5173.
 
-### 8. Start the ingestion frontend (terminal 4)
+### 9. Start the ingestion frontend (terminal 5)
 
 ```bash
 cd ingestion/frontend && npm run dev
@@ -151,7 +159,9 @@ query/               # FastAPI backend — retrieval, LLM, agent, REST API
 ├── domain/          # Environmental law glossary and query templates
 └── frontend/        # Query app React UI (port 5173)
 
-ingestion/           # Celery worker — PDF parsing, chunking, embedding
+ingestion/           # Ingestion service — document/bundle management API + Celery worker
+├── main.py          # FastAPI entry point (port 8001)
+├── api/             # Route handlers (documents, bundles, auth)
 ├── celery_app.py
 ├── tasks.py
 ├── ingestion_service.py
@@ -186,18 +196,24 @@ data/
 
 | Component | URL / identifier |
 |-----------|-----------------|
-| Query app | https://legal-document-analyzer-olive.vercel.app |
-| Ingestion app | https://sip-squirrel-ingester.vercel.app |
+| Query app (Vercel) | https://legal-document-analyzer-olive.vercel.app |
+| Ingestion app (Vercel) | https://sip-squirrel-ingester.vercel.app |
 | API (ALB) | http://sip-alb-43162014.us-east-1.elb.amazonaws.com |
 | ECS cluster | sip-cluster (us-east-1) |
 | RDS | sip-postgres.colsi2g2m4z0.us-east-1.rds.amazonaws.com |
 | Redis | sip-redis.prexfs.0001.use1.cache.amazonaws.com |
+
+**ECS services:** `sip-query` (port 8000), `sip-ingestion` (port 8001), `sip-worker` (Celery, no port).
 
 To view the current environment variables on a deployed service:
 
 ```bash
 # Query service
 aws ecs describe-task-definition --task-definition sip-query \
+  --query 'taskDefinition.containerDefinitions[0].environment' --output table
+
+# Ingestion service
+aws ecs describe-task-definition --task-definition sip-ingestion \
   --query 'taskDefinition.containerDefinitions[0].environment' --output table
 
 # Worker service
@@ -211,8 +227,9 @@ To update an environment variable on a deployed service without a full redeploy:
 
 ```bash
 ./scripts/aws/set_env.sh query SHOW_COST=true SHOW_COST_IN_UI=true
+./scripts/aws/set_env.sh ingestion RETRIEVAL_RANK_LOG_SINK=stdout
 ./scripts/aws/set_env.sh worker ENTITY_EXTRACTION_ENABLED=false
-./scripts/aws/set_env.sh both LOG_LEVEL=DEBUG --wait
+./scripts/aws/set_env.sh all LOG_LEVEL=DEBUG --wait
 ```
 
 ---
