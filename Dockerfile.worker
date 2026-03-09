@@ -32,6 +32,7 @@ COPY ingestion/ ./ingestion/
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV VIRTUAL_ENV="/app/.venv"
+ENV PYTHONUNBUFFERED=1
 
 # Celery worker — no HTTP port exposed (not a web server)
 CMD ["celery", "-A", "ingestion.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
