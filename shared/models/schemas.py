@@ -293,7 +293,8 @@ class UsageInfo(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     cache_read_tokens: int
-    cache_write_tokens: int
+    cache_write_1h_tokens: int
+    cache_write_5m_tokens: int
 
 
 class QueryResponse(BaseModel):

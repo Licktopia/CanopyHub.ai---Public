@@ -117,6 +117,73 @@ def _tag_message(msg: dict, cache_control: dict = _CACHE_CONTROL_5M) -> dict:
     return msg
 
 
+def _estimate_5m_region_tokens(annotated_messages: list[dict]) -> int:
+    """
+    Estimate the number of tokens in the 5-minute cache region.
+
+    After _inject_cache_control() has run, messages tagged with
+    _CACHE_CONTROL_5M sit between the last 1h breakpoint (system prompt) and
+    the end of the cached prefix. The Anthropic API returns a single
+    cache_creation_input_tokens value with no TTL breakdown; this function
+    estimates how many of those tokens fall in the 5m region so the cost
+    tracker can bill them at the cheaper 5m write rate.
+
+    The 5m region spans from the message after the last 1h-tagged message up
+    to and including the last 5m-tagged message. All messages in that range
+    are counted — tagged and untagged alike — because Anthropic caches the
+    full prefix up to each breakpoint, not just the tagged message.
+
+    Token counting uses tiktoken cl100k_base, which is a close approximation
+    to Anthropic's tokeniser. Minor discrepancies are acceptable given that
+    this estimate is only used to split a known total into two billing buckets.
+
+    Returns 0 when there are no 5m breakpoints (e.g. synthesis calls with
+    system_only=True, or simple query()/stream_query() calls).
+    """
+    import tiktoken  # lazy import — only needed when Anthropic caching is active
+
+    enc = tiktoken.get_encoding("cl100k_base")
+
+    # Find the last 1h-tagged message index.
+    last_1h_idx = -1
+    for i, msg in enumerate(annotated_messages):
+        content = msg.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if block.get("cache_control") == _CACHE_CONTROL_1H:
+                    last_1h_idx = i
+                    break
+
+    if last_1h_idx == -1:
+        return 0  # no 1h marks — no 5m region to measure
+
+    # Find the last 5m-tagged message index.
+    last_5m_idx = -1
+    for i, msg in enumerate(annotated_messages):
+        content = msg.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if block.get("cache_control") == _CACHE_CONTROL_5M:
+                    last_5m_idx = i
+                    break  # break inner only; outer loop finds the last occurrence
+
+    if last_5m_idx == -1:
+        return 0  # no 5m marks
+
+    # Count tokens in every message between the two markers (inclusive of last_5m_idx).
+    total = 0
+    for msg in annotated_messages[last_1h_idx + 1 : last_5m_idx + 1]:
+        content = msg.get("content")
+        if isinstance(content, str):
+            total += len(enc.encode(content))
+        elif isinstance(content, list):
+            for block in content:
+                text = block.get("text") or block.get("content") or ""
+                if isinstance(text, str):
+                    total += len(enc.encode(text))
+    return total
+
+
 def _inject_cache_control(
     messages: list[dict],
     model: str,
@@ -233,14 +300,16 @@ class CallUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
+    cache_write_1h_tokens: int = 0
+    cache_write_5m_tokens: int = 0
 
     def __iadd__(self, other: "CallUsage") -> "CallUsage":
         self.cost_usd += other.cost_usd
         self.prompt_tokens += other.prompt_tokens
         self.completion_tokens += other.completion_tokens
         self.cache_read_tokens += other.cache_read_tokens
-        self.cache_write_tokens += other.cache_write_tokens
+        self.cache_write_1h_tokens += other.cache_write_1h_tokens
+        self.cache_write_5m_tokens += other.cache_write_5m_tokens
         return self
 
     @classmethod
@@ -253,7 +322,8 @@ class CallUsage:
             prompt_tokens=rec.prompt_tokens or 0,
             completion_tokens=rec.completion_tokens or 0,
             cache_read_tokens=rec.cache_read_tokens or 0,
-            cache_write_tokens=rec.cache_write_tokens or 0,
+            cache_write_1h_tokens=rec.cache_write_1h_tokens or 0,
+            cache_write_5m_tokens=rec.cache_write_5m_tokens or 0,
         )
 
 
@@ -553,7 +623,10 @@ class LiteLLMClient(BaseLLM):
         ], model)
         response = litellm.completion(model=model, messages=messages)
         if response.usage:
-            rec = cost_tracker.record(response.usage, model=model, call_type=CALL_TYPE_QUERY)
+            # query() only caches the system prompt (1h); user message is untagged.
+            # No 5m content → all cache writes are 1h.
+            rec = cost_tracker.record(response.usage, model=model, call_type=CALL_TYPE_QUERY,
+                                      estimated_5m_tokens=0)
             self._last_call_usage = CallUsage.from_record(rec)
         else:
             self._last_call_usage = CallUsage()
@@ -605,7 +678,9 @@ class LiteLLMClient(BaseLLM):
             if hasattr(chunk, "usage") and chunk.usage:
                 _stream_usage = chunk.usage
         if _stream_usage:
-            rec = cost_tracker.record(_stream_usage, model=model, call_type=CALL_TYPE_STREAM_QUERY)
+            # stream_query() only caches the system prompt (1h); no 5m content.
+            rec = cost_tracker.record(_stream_usage, model=model, call_type=CALL_TYPE_STREAM_QUERY,
+                                      estimated_5m_tokens=0)
             self._last_call_usage = CallUsage.from_record(rec)
         else:
             self._last_call_usage = CallUsage()
@@ -648,7 +723,9 @@ class LiteLLMClient(BaseLLM):
             model, model_tier, [t["function"]["name"] for t in (tools or [])],
         )
 
-        kwargs: dict = {"model": model, "messages": _inject_cache_control(messages, model, system_only=system_only_cache)}
+        annotated = _inject_cache_control(messages, model, system_only=system_only_cache)
+        estimated_5m = 0 if system_only_cache else _estimate_5m_region_tokens(annotated)
+        kwargs: dict = {"model": model, "messages": annotated}
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice
@@ -685,7 +762,8 @@ class LiteLLMClient(BaseLLM):
                 CALL_TYPE_AGENT_SYNTHESIS if model_tier == "heavy"
                 else CALL_TYPE_AGENT_TURN
             )
-            rec = cost_tracker.record(response.usage, model=model, call_type=call_type)
+            rec = cost_tracker.record(response.usage, model=model, call_type=call_type,
+                                      estimated_5m_tokens=estimated_5m)
             call_usage = CallUsage.from_record(rec)
 
         # Parse tool calls — each tc.function.arguments is a JSON string
@@ -786,7 +864,9 @@ class LiteLLMClient(BaseLLM):
             logger.error("LiteLLMClient.stream_chat: error during chunk iteration — %s", exc, exc_info=True)
             raise
         if _stream_usage:
-            rec = cost_tracker.record(_stream_usage, model=model, call_type=CALL_TYPE_AGENT_SYNTHESIS)
+            # stream_chat() is synthesis-only (system_only cache) — all writes are 1h.
+            rec = cost_tracker.record(_stream_usage, model=model, call_type=CALL_TYPE_AGENT_SYNTHESIS,
+                                      estimated_5m_tokens=0)
             self._last_call_usage = CallUsage.from_record(rec)
         else:
             self._last_call_usage = CallUsage()

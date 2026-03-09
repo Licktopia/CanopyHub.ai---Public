@@ -139,7 +139,11 @@ def _aggregate(records: list[dict[str, Any]], top_n: int) -> dict[str, Any]:
         pt = int(rec.get("prompt_tokens", 0) or 0)
         ot = int(rec.get("completion_tokens", 0) or 0)
         cr = int(rec.get("cache_read_tokens", 0) or 0)
-        cw = int(rec.get("cache_write_tokens", 0) or 0)
+        # Support both new split fields and legacy single field.
+        cw_1h = int(rec.get("cache_write_1h_tokens", 0) or 0)
+        cw_5m = int(rec.get("cache_write_5m_tokens", 0) or 0)
+        cw_legacy = int(rec.get("cache_write_tokens", 0) or 0)
+        cw = cw_1h + cw_5m if (cw_1h or cw_5m) else cw_legacy
 
         total_cost += cost
         by_call_type[ct]["calls"] += 1
