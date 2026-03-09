@@ -4,6 +4,15 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-024 — Alembic migrations crash at startup in Docker: "No 'script_location' key found"
+**Status:** Fixed
+**Discovered:** Sentry alert — `CommandError` in `query.main` lifespan at startup
+**Symptom:** Query service failed to start with `alembic.exceptions.CommandError: No 'script_location' key found in configuration.`
+**Root cause:** `Dockerfile.query` was missing `COPY alembic.ini` and `COPY alembic/` instructions. The query service lifespan runs Alembic migrations on startup via `AlembicConfig(str(Path(__file__).parent.parent / "alembic.ini"))`. In Docker the resolved path `/app/alembic.ini` didn't exist; `SafeConfigParser.read()` silently ignores missing files, leaving the config empty — so `alembic_command.upgrade()` couldn't find `script_location`.
+**Fix:** Added `COPY alembic.ini ./` and `COPY alembic/ ./alembic/` to `Dockerfile.query` runtime stage.
+
+---
+
 ## BUG-023 — Voyage embedding fails on large documents with batch token limit exceeded
 **Status:** Fixed
 **Discovered:** Ingestion of 800+ page appendix — embedding step failed with Voyage API error: "The max allowed tokens per submitted batch is 120000. Your batch has 128398 tokens after truncation."
