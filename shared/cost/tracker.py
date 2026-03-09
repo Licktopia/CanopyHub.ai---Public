@@ -70,8 +70,12 @@ logger = logging.getLogger(__name__)
 #   cache_write (5m): ~125% of input price (5-minute ephemeral write)
 #   cache_write (1h): ~200% of input price (1-hour ephemeral write)
 #
-# cache_write here is the 1-hour price — that is the TTL used throughout
-# this application (set via {"type": "ephemeral", "ttl": "1h"}).
+# cache_write here uses the 1-hour price as a conservative upper bound.
+# In practice the application mixes TTLs: system prompt and tool definitions
+# use 1h (2× write rate); tool results use 5m (1.25× write rate). The
+# Anthropic API returns a single cache_creation_input_tokens field with no
+# TTL breakdown, so we cannot attribute cost precisely. Using the 1-hour rate
+# means cost_usd slightly overestimates write costs for tool result tokens.
 # 5-minute write rates (for reference): Sonnet $3.75/MTok, Haiku $1.25/MTok.
 _PRICE_TABLE: dict[str, dict[str, float]] = {
     "anthropic/claude-sonnet-4-6": {

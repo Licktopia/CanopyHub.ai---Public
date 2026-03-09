@@ -59,9 +59,17 @@ logger = logging.getLogger(__name__)
 
 # ── Prompt caching ─────────────────────────────────────────────────────────────
 
-# 1-hour ephemeral cache — used as the cache_control value on Anthropic content
-# blocks. The "ttl" key is required for 1-hour TTL; omitting it gives 5 minutes.
+# 1-hour ephemeral cache — used for stable, session-reusable content (system
+# prompt). The "ttl" key is required; omitting it gives the 5-minute default.
+# Write cost: 2× base input price. Worthwhile because the system prompt is
+# re-read on every chat() call and across multiple queries within an hour.
 _CACHE_CONTROL_1H: dict = {"type": "ephemeral", "ttl": "1h"}
+
+# 5-minute ephemeral cache — used for tool results, which are only re-read
+# within a single agent run (seconds to minutes). Using 1h here would pay
+# the 2× write rate for tokens that are never read after the run completes.
+# Write cost: 1.25× base input price.
+_CACHE_CONTROL_5M: dict = {"type": "ephemeral"}
 
 # Anthropic's hard limit on cache breakpoints per request.
 _MAX_CACHE_BREAKPOINTS = 4
@@ -84,20 +92,27 @@ def _is_anthropic_model(model: str) -> bool:
     return model.startswith("anthropic/") or model.startswith("claude-")
 
 
-def _tag_message(msg: dict) -> dict:
+def _tag_message(msg: dict, cache_control: dict = _CACHE_CONTROL_5M) -> dict:
     """
     Return a copy of msg with cache_control appended to its content.
 
     Handles both plain-string content (converted to a single content block)
     and existing content block lists (cache_control added to the last block).
     Returns msg unchanged if content is None or empty.
+
+    Args:
+        msg:           The message dict to annotate.
+        cache_control: The cache_control value to attach. Defaults to 5-minute
+                       TTL, which is appropriate for tool results (re-read only
+                       within a single agent run). Pass _CACHE_CONTROL_1H for
+                       content that should persist across queries.
     """
     content = msg.get("content")
     if isinstance(content, str):
-        return {**msg, "content": [{"type": "text", "text": content, "cache_control": _CACHE_CONTROL_1H}]}
+        return {**msg, "content": [{"type": "text", "text": content, "cache_control": cache_control}]}
     if isinstance(content, list) and content:
         new_content = list(content)
-        new_content[-1] = {**new_content[-1], "cache_control": _CACHE_CONTROL_1H}
+        new_content[-1] = {**new_content[-1], "cache_control": cache_control}
         return {**msg, "content": new_content}
     return msg
 
@@ -112,24 +127,30 @@ def _inject_cache_control(
 
     Anthropic caches everything up to and including each breakpoint. On repeat
     calls whose prefix matches a cached breakpoint, those tokens are served at
-    0.1× the normal input rate (first write costs 1.25×).
+    0.1× the normal input rate. Write costs depend on TTL: 1.25× for 5-minute,
+    2× for 1-hour.
 
     Three breakpoint positions are used, depending on context:
 
-    1. System message — always. Caches the system prompt (role instructions,
-       domain glossary, tool definitions) for one hour. Applied regardless of
-       what else is in the messages list.
+    1. System message — always, with 1-hour TTL. Caches the system prompt
+       (role instructions, domain glossary) for one hour. The 2× write cost
+       is justified because the system prompt is re-read on every chat() call
+       and across multiple queries within the hour.
 
     2. Conversation prefix — when the final message is a user turn and there
        is prior history (3+ messages total). A breakpoint is placed on
-       messages[-2], the last prior assistant turn, so the entire conversation
-       history prefix is cached for follow-up questions.
+       messages[-2], the last prior assistant turn, using 5-minute TTL.
+       This covers follow-up questions within a session.
 
     3. Accumulated tool results — when the final message is a tool result and
        system_only is False (i.e. we are inside the Haiku routing loop, not the
        Sonnet synthesis call). Breakpoints are placed on the most recent tool
-       result messages, up to the remaining budget (max 3, since system takes
-       one slot).
+       result messages using 5-minute TTL, up to the remaining budget (max 2,
+       since system takes one slot and tool definitions take one).
+
+       Tool results use 5-minute TTL because they are only re-read within a
+       single agent run (seconds to minutes). Using 1-hour TTL would pay the
+       2× write rate for tokens never read after the run completes.
 
        Why only Haiku routing turns, not Sonnet synthesis?
        Each Haiku turn re-sends all prior tool results, so caching them means
@@ -138,8 +159,8 @@ def _inject_cache_control(
 
        The Sonnet synthesis call is NOT given tool-result breakpoints because
        the accumulated excerpts are query-specific and will never be re-read
-       from cache by a subsequent request. Paying the 2× write rate for those
-       tokens is pure overhead — the synthesis only benefits from the stable
+       from cache by a subsequent request. Even at 1.25× write rate, caching
+       them is pure overhead — the synthesis only benefits from the stable
        system-prompt breakpoint (already placed by step 1).
 
     Args:
