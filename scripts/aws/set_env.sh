@@ -27,7 +27,7 @@
 #   - Adds the key if it does not exist; overwrites it if it does.
 #   - Does NOT modify secrets (API keys, DATABASE_URL) -- manage those in
 #     AWS Secrets Manager directly.
-#   - Requires: aws CLI, python3
+#   - Requires: aws CLI, python3 (or python on Windows)
 #   - AWS profile / region must already be configured (us-east-1, sip-admin).
 # =============================================================================
 
@@ -54,7 +54,7 @@ patch_env() {
   shift 2
   # remaining args are KEY=VALUE pairs
 
-  python3 - "$td_json" "$container" "$@" <<'PYEOF'
+  $PYTHON - "$td_json" "$container" "$@" <<'PYEOF'
 import json, sys
 
 td   = json.loads(sys.argv[1])
@@ -102,7 +102,7 @@ update_service() {
 
   # 3. Extract only the fields accepted by register-task-definition
   local new_td
-  new_td=$(python3 - "$patched" <<'PYEOF'
+  new_td=$($PYTHON - "$patched" <<'PYEOF'
 import json, sys
 td = json.loads(sys.argv[1])
 keep = ["family","taskRoleArn","executionRoleArn","networkMode","cpu","memory",
@@ -145,7 +145,10 @@ set -- "${POSITIONAL[@]+"${POSITIONAL[@]}"}"
 # ── Validate ──────────────────────────────────────────────────────────────────
 
 require_cmd aws
-require_cmd python3
+
+# Use python3 if available, fall back to python (Windows/Git Bash)
+PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || true)
+[[ -n "$PYTHON" ]] || { echo "Error: 'python3' or 'python' is required but not installed."; exit 1; }
 
 [[ $# -lt 2 ]] && usage
 
