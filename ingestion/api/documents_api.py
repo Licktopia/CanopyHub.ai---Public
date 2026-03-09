@@ -78,7 +78,14 @@ def _get_redis() -> redis_module.Redis:
     """
     global _redis_client
     if _redis_client is None:
-        _redis_client = redis_module.Redis.from_url(settings.redis_url)
+        # health_check_interval sends a PING every 30 s on idle connections,
+        # preventing AWS VPC from silently dropping the TCP connection during
+        # long gaps between uploads (which would cause .delay() to hang → 504).
+        _redis_client = redis_module.Redis.from_url(
+            settings.redis_url,
+            socket_keepalive=True,
+            health_check_interval=30,
+        )
     return _redis_client
 
 

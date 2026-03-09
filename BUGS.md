@@ -4,6 +4,20 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-025 — Redis idle connections drop after long inactivity, breaking uploads and task dispatch
+**Status:** Fixed
+**Discovered:** Sentry alert + 504 errors during production ingestion (March 2026)
+
+**Symptom:** After the ingestion service and Celery worker had been idle for ~2.5 hours, document uploads returned HTTP 504 and the worker stopped picking up new tasks. Sentry logged `celery.backends.redis` "Connection to Redis lost" errors (retries 0/20, 1/20, 2/20) roughly 2 minutes apart.
+
+**Root cause:** AWS VPC silently drops idle TCP connections. Both the Celery worker and the ingestion API held Redis connections that went idle during the quiet period. The worker's broker connection died, so it never received the queued task (no worker logs after startup). The ingestion API's direct Redis client (`_get_redis()`) also had a dead connection — when a new upload arrived and `.delay()` tried to use it, the call hung until the ALB hit its 60-second timeout and returned 504. Neither client had keepalive or health-check configured.
+
+**Fix:**
+- `ingestion/celery_app.py`: Added `socket_keepalive=True`, `health_check_interval=30`, and `socket_connect_timeout=30` to both `broker_transport_options` and `result_backend_transport_options`. Health checks send a PING every 30 s on idle connections; TCP keepalive handles the broker's BLPOP connection at the kernel level.
+- `ingestion/api/documents_api.py`: Added `socket_keepalive=True` and `health_check_interval=30` to the lazily-initialised `_redis_client` so the ingestion API's direct Redis connection stays alive between uploads.
+
+---
+
 ## BUG-024 — Alembic migrations crash at startup in Docker: "No 'script_location' key found"
 **Status:** Fixed
 **Discovered:** Sentry alert — `CommandError` in `query.main` lifespan at startup
