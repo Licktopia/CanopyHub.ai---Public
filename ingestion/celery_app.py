@@ -22,12 +22,19 @@ Usage:
         result = AsyncResult(job_id, app=celery_app)
 """
 
+import sentry_sdk
 from celery import Celery
 
 from shared.config import settings
 from shared.logging_config import configure_logging
 
 configure_logging("worker")
+
+if settings.sentry_dsn:
+    sentry_sdk.init(
+        dsn=settings.sentry_dsn,
+        traces_sample_rate=0.1,
+    )
 
 
 celery_app = Celery(
