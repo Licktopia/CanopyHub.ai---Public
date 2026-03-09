@@ -336,6 +336,17 @@ Rules:
 - 72 characters max for the subject line
 - Body is optional — use for non-obvious "why", not "what"
 
+### Version Bumping
+
+**Every PR must bump the version in `pyproject.toml`.** A GitHub Actions check (`version-check.yml`) blocks merging if the version is unchanged.
+
+Use [semver](https://semver.org/) conventions:
+- `patch` (0.2.x) — bug fixes, docs, chores, minor tweaks
+- `minor` (0.x.0) — new features, non-breaking enhancements
+- `major` (x.0.0) — breaking changes, major architectural shifts
+
+Edit the `version` field in `pyproject.toml` as part of the branch before opening the PR.
+
 ### Pull Requests
 
 When pushing a branch and opening a PR, use this template (already in `.github/PULL_REQUEST_TEMPLATE.md`):

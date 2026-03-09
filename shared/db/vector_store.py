@@ -127,15 +127,19 @@ class PGVectorStore:
                   lifecycle. Schema creation still runs on __init__.
         """
         if conn is not None:
+            # Test path: caller injects a pre-built connection and manages its lifecycle.
+            # _ensure_schema() creates tables directly so tests work without Alembic.
             self._db = conn
             self._owns_conn = False
+            self._ensure_schema()
         else:
+            # Production path: schema is managed by Alembic (run at app startup in
+            # query/main.py lifespan before this constructor is called).
             effective_dsn = dsn or settings.database_url
             self._db = psycopg2.connect(effective_dsn)
             self._db.autocommit = False
             self._owns_conn = True
 
-        self._ensure_schema()
         logger.info("PGVectorStore initialized")
 
     def _ensure_schema(self) -> None:

@@ -1,0 +1,46 @@
+# =============================================================================
+# version-check.yml -- Require a version bump in pyproject.toml on every PR.
+#
+# Blocks merging if the version string in pyproject.toml is unchanged relative
+# to main. This ensures every merged PR increments the app version so that
+# deployed builds are always uniquely identifiable.
+#
+# Convention (semver):
+#   patch (0.2.x) — bug fixes, docs, chores, minor tweaks
+#   minor (0.x.0) — new features, non-breaking enhancements
+#   major (x.0.0) — breaking changes, major architectural shifts
+# =============================================================================
+
+name: Version Check
+
+on:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  check-version:
+    name: Require version bump
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Need full history to read main's pyproject.toml
+
+      - name: Check version was bumped
+        run: |
+          BASE=$(git show origin/main:pyproject.toml | grep '^version = ' | cut -d'"' -f2)
+          PR=$(grep '^version = ' pyproject.toml | cut -d'"' -f2)
+
+          if [ "$BASE" = "$PR" ]; then
+            echo "❌  Version not bumped: pyproject.toml is still $PR"
+            echo ""
+            echo "Bump the version before merging:"
+            echo "  patch: bug fixes, docs, chores  →  e.g. $BASE → bump patch"
+            echo "  minor: new features             →  e.g. $BASE → bump minor"
+            echo "  major: breaking changes         →  e.g. $BASE → bump major"
+            exit 1
+          fi
+
+          echo "✅  Version bumped: $BASE → $PR"

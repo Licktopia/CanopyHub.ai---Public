@@ -1,6 +1,6 @@
 [project]
 name = "sip-document-analyzer"
-version = "0.2.0"
+version = "0.2.1"
 description = "RAG-powered document analysis tool for environmental lawyers working with SIP documents"
 requires-python = ">=3.11"
 dependencies = [
@@ -32,6 +32,7 @@ dependencies = [
     "python-jose[cryptography]>=3.5.0",
     "sentry-sdk[fastapi]>=2.54.0",
     "boto3>=1.35.0",
+    "alembic>=1.13.0",
 ]
 
 [tool.hatch.build.targets.wheel]
