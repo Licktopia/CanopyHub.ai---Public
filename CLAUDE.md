@@ -6,7 +6,7 @@ This is a RAG-powered document analysis tool for environmental lawyers who work 
 
 **Primary use case: Document digestion and information extraction.** The lawyer needs to quickly understand what a 300-page SIP or EPA action says about specific facilities, analyses, and requirements. The tool helps the lawyer digest document content efficiently — surfacing relevant factual information with citations so the lawyer can then apply their own legal expertise to develop arguments. The lawyer does the legal reasoning; the tool does the reading.
 
-**Document scope:** SIPs (particularly Regional Haze SIPs), EPA proposals to act on state SIPs, EPA final rules and final actions, and EPA response to comments (RTC) documents. The architecture could be adapted for other environmental law document types in the future, but this project is specifically tailored to SIP documents.
+**Document scope:** SIPs (particularly Regional Haze SIPs), EPA proposals to act on state SIPs, EPA final rules and final actions, and EPA response to comments (RTC) documents.
 
 **See `PROJECT_PLAN.md` for the full detailed plan, architecture, and phased implementation guide.**
 
@@ -14,14 +14,18 @@ This is a RAG-powered document analysis tool for environmental lawyers who work 
 
 ## Tech Stack
 
-- **Backend**: Python 3.11+, FastAPI
-- **Frontend**: React with TypeScript
-- **PDF Processing**: PyMuPDF (fitz) + pdfplumber
+- **Backend**: Python 3.11+, FastAPI (microservices: query + ingestion + worker)
+- **Frontend**: Two React + TypeScript apps (query frontend, ingestion frontend) via Vite + Tailwind CSS 4
+- **PDF Processing**: PyMuPDF (fitz) + pdfplumber; vision pipeline (Claude) for figures & complex tables
 - **Embeddings**: `voyage-law-2` via Voyage AI API — legal-specific, 16K context, tops legal retrieval benchmarks
 - **Reranker**: Voyage `rerank-2.5` — cross-encoder reranking for precision
-- **Vector DB**: PostgreSQL + pgvector
+- **Vector DB**: PostgreSQL + pgvector (migrated from ChromaDB)
 - **LLM**: Claude via LiteLLM (provider-agnostic abstraction) — Haiku for lightweight tasks, Sonnet for main answer generation; swap to OpenAI/Gemini/etc. by changing a config string
 - **Search**: Hybrid — semantic (vector similarity) + keyword (BM25 via rank_bm25)
+- **Task Queue**: Celery + Redis (background ingestion jobs)
+- **Auth**: JWT Bearer tokens (password-gated, shared secret)
+- **Migrations**: Alembic (PostgreSQL schema)
+- **Deployment**: Docker (3 containers) on AWS ECS
 
 ## Bug Tracking
 
@@ -48,173 +52,313 @@ Add the entry even for bugs that were minor or self-evident — the log is most 
 ## Project Structure
 
 ```
-app/
-├── main.py              # FastAPI app entry
-├── config.py            # Pydantic Settings
-├── ingestion/           # PDF parsing, chunking, embedding, storage
-├── query/               # Retrieval, Claude integration, prompts
-├── eval/                # Evaluation framework
-├── api/                 # API route handlers
-└── models/              # Pydantic schemas
-frontend/                # React app
-data/                    # PDFs and ChromaDB persistence
-tests/                   # pytest tests
+shared/                      # Shared code used by both services
+├── config.py                # Pydantic Settings singleton (all env vars)
+├── auth.py                  # JWT validation helpers
+├── logging_config.py        # Structured logging setup
+├── models/
+│   └── schemas.py           # All Pydantic models (480+ lines)
+├── db/
+│   ├── vector_store.py      # PGVectorStore (PostgreSQL + pgvector)
+│   ├── bm25_index.py        # BM25 keyword index
+│   └── schema.sql           # PostgreSQL DDL
+├── embedder/
+│   └── embedder.py          # Swappable embedder (Voyage / Local BGE-m3)
+└── cost/
+    ├── tracker.py           # LLM token usage & cost logging
+    └── stats.py             # Cost aggregation & reporting
+
+query/                       # Query service (FastAPI, port 8000)
+├── main.py                  # App entry + lifespan initialization
+├── llm.py                   # LiteLLM wrapper (BaseLLM, LiteLLMClient, chat())
+├── retriever.py             # HybridRetriever: vector + BM25 + RRF + rerank
+├── reranker.py              # Cross-encoder reranker (Voyage / Local BGE)
+├── query_service.py         # Query orchestration (retrieve → prompt → LLM)
+├── agent_service.py         # Agentic query loop (tool-calling, multi-turn)
+├── domain_context.py        # Glossary & abbreviations for prompt injection
+├── templates.py             # Pre-built extraction templates
+├── prompts.py               # Prompt building & chunk formatting functions
+├── api/
+│   ├── queries_api.py       # POST /api/query (+ ?stream=true SSE)
+│   ├── agent_api.py         # POST /api/agent (+ ?stream=true SSE)
+│   └── auth_api.py          # POST /api/token
+├── tools/
+│   ├── definitions.py       # Claude tool schema definitions
+│   └── implementations.py   # Tool implementation functions
+├── domain/
+│   ├── glossary.yaml        # Environmental law term definitions
+│   └── templates.yaml       # Query template definitions
+├── prompts/
+│   ├── system_prompt.txt    # Base system prompt (lawyer-editable)
+│   ├── agent_system_prompt.txt  # Agent tool-use system prompt
+│   └── prompt_sections.yaml # Reusable prompt components
+├── eval/
+│   ├── evaluator.py         # Evaluation harness
+│   └── retrieval_rank_log.py # Rank logging for retrieval eval
+├── scripts/                 # Developer CLI utilities
+└── frontend/                # Query React app (Vite, port 5173)
+
+ingestion/                   # Ingestion service (FastAPI, port 8001)
+├── main.py                  # App entry + lifespan initialization
+├── celery_app.py            # Celery configuration (Redis broker)
+├── tasks.py                 # Celery task: ingest_document_task
+├── pdf_parser.py            # PDF parsing (PyMuPDF + pdfplumber)
+├── chunker.py               # Section-aware chunking
+├── figure_extractor.py      # Vision pipeline (Claude) for figures/complex tables
+├── entity_extractor.py      # Named entity extraction & indexing
+├── ingestion_service.py     # Orchestration: parse→chunk→extract→embed→store
+├── api/
+│   ├── documents_api.py     # POST/GET/DELETE /api/documents, job polling
+│   ├── bundles_api.py       # POST/GET/PATCH /api/bundles
+│   └── auth_api.py          # POST /api/token
+├── domain/
+│   ├── entity_taxonomy.yaml # Entity type definitions (12 types)
+│   └── sip_structure.yaml   # SIP parsing structure hints
+├── scripts/
+│   └── extract_entities.py  # Backfill entity extraction for existing docs
+└── frontend/                # Ingestion React app (Vite, port 5174)
+
+alembic/                     # PostgreSQL schema migrations
+├── env.py
+└── versions/
+    └── 20260308_*.py        # Initial schema (chunks, documents, bundles)
+
+data/
+├── documents/               # Uploaded PDFs
+├── eval/
+│   └── test_cases.yaml      # Evaluation test cases (lawyer-maintainable)
+└── logs/
+    ├── usage.jsonl          # LLM cost tracking log
+    └── retrieval_rank.jsonl  # Retrieval ranking evaluation log
+
+tests/                       # pytest test suite (714+ tests)
+Dockerfile.query             # Query service container
+Dockerfile.ingestion         # Ingestion service container
+Dockerfile.worker            # Celery worker container
+docker-compose.yml           # Production compose
+docker-compose.dev.yml       # Local development compose
+docker-compose.gpu.yml       # GPU-enabled compose (RTX 4090)
 ```
 
 ## Critical Design Decisions
 
 ### Chunking Strategy
 - Section-aware chunking that respects document structure (don't split mid-section)
-- Target: ~500-800 tokens per chunk with ~100 token overlap
-- Tables are kept as complete units
-- Every chunk carries metadata: page_number(s), section_title, document_id, chunk_id
+- Target: ~600 tokens per chunk with ~100 token overlap
+- Tables and images are kept as complete units (never split)
+- Every chunk carries metadata: page_number(s), doc_page_numbers, section_title, document_id, chunk_id, entity_mentions
+- Complex tables (merged cells) are flagged for vision extraction rather than text extraction
 
 ### Citation Requirements
 - This is for lawyers — accuracy is non-negotiable
 - Every answer must reference specific page numbers
 - Source text must be quoted so the lawyer can verify
+- `page_numbers` = PDF page numbers (for PDF.js navigation); `doc_page_numbers` = printed page numbers (what the lawyer cites)
 - If the retrieved context is insufficient, say so rather than guessing
 
 ### Domain Awareness (Regulatory Knowledge)
 - **We do NOT fine-tune or train models** for environmental law knowledge
-- Instead, domain expertise is encoded across four layers:
-  1. **System Prompt** (`app/query/prompts.py`) — Claude's role as a SIP document research assistant, focused on accurate information extraction (not argument generation)
-  2. **Domain Glossary** (`app/query/domain_context.py`, data in `data/domain/glossary.yaml`) — definitions of BART, Four-Factor Analysis, RPG, FLM, Class I areas, EPA proposals/final rules, RTC, etc., injected into prompts
-  3. **Query Templates** (`app/query/templates.py`) — pre-built information extraction templates (Four-Factor Analysis Summary, BART Determination Summary, Facility Overview, EPA Proposal Summary, etc.)
-  4. **Chunking hints** (`data/domain/sip_structure.yaml`) — patterns for recognizing SIP document structure during parsing
+- Instead, domain expertise is encoded across five layers:
+  1. **System Prompt** (`query/prompts/system_prompt.txt`) — Claude's role as a SIP document research assistant
+  2. **Domain Glossary** (`query/domain_context.py`, data in `query/domain/glossary.yaml`) — definitions of BART, Four-Factor Analysis, RPG, FLM, Class I areas, etc., injected into prompts
+  3. **Query Templates** (`query/templates.py`) — pre-built structured extraction patterns (Four-Factor Analysis, BART Determination, EPA Proposal, Response to Comments, etc.) that guide Claude's output format for common legal analysis tasks
+  4. **Entity Taxonomy** (`ingestion/domain/entity_taxonomy.yaml`) — 12 named entity types (facilities, Class I areas, pollutants, agencies, etc.) extracted at ingestion time and indexed for exhaustive enumeration queries via the agent's `list_entities` tool; this is what handles "list all facilities in this SIP" queries
+  5. **Chunking hints** (`ingestion/domain/sip_structure.yaml`) — patterns for recognizing SIP document structure during parsing
 - Claude already has substantial environmental law knowledge from training — the prompt layer activates and focuses it
 - **Key principle: the tool extracts information, the lawyer does the legal reasoning**
-- The lawyer is the key collaborator for building and refining domain content
-- See `PROJECT_PLAN.md` Phase 2 for full details and examples
 
 ### Retrieval
-- Hybrid search: combine vector similarity with BM25 keyword search
+- Hybrid search: combine vector similarity (pgvector cosine) with BM25 keyword search
 - Legal documents use specific terms of art — keyword search catches these when semantic search might miss
-- Use Reciprocal Rank Fusion to merge results from both methods
-- Phase 4 adds a reranker step: retrieve broadly (top 20-50), then rerank to select top 3-5 for Claude
+- Reciprocal Rank Fusion (k=60) to merge results from both methods
+- Reranker: retrieve broadly (top 50 from each source) → RRF → cross-encoder rerank → top 15 → return top N
 
 ### Embedding Model Strategy
-- **The embedder is a swappable interface** — abstract base class with concrete implementations
-- Active: `VoyageEmbedder` using `voyage-law-2` API (legal-specific, superior for legal docs)
-- Controlled by `EMBEDDING_PROVIDER` env var (default: "voyage")
-- See `PROJECT_PLAN.md` "Embedding Model Strategy" section for details
+- `VoyageEmbedder` using `voyage-law-2` API — legal-specific, 16K context, superior for legal docs
+- Asymmetric embedding: `input_type="document"` for chunks, `input_type="query"` for queries
+- Controlled by `VOYAGE_EMBEDDING_MODEL` env var
 
 ### Document Bundle Model
-A **bundle** is a named group of related PDFs that together constitute a single logical filing. SIP submissions routinely consist of a main document plus 20+ appendices, each delivered as a separate PDF. EPA actions (proposals, final rules, RTCs) are related documents from the same proceeding. Bundles let the lawyer query all of these together as a unit.
+A **bundle** is a named group of related PDFs that together constitute a single logical filing.
 
 **Key concepts:**
-- **Bundle** — a named container (`bundle_id`, `title`, `created_at`)
-- **Master document** — one document per bundle is designated master; it holds the single table of contents (which may reference the other PDFs as appendices) and the single glossary of abbreviations that applies to the whole filing. All other documents in the bundle inherit abbreviations from the master.
-- **Role** — free-text label describing a document's place in the filing (e.g., `"main"`, `"Appendix A — Emissions Inventory"`, `"EPA Proposal"`, `"supporting"`). Not an enum — lawyers choose their own descriptive labels.
-- **Standalone documents** — a document with no bundle assignment (`bundle_id=None`) remains fully queryable on its own.
+- **Bundle** — a named container (`bundle_id`, `title`, `created_at`), stored in PostgreSQL `bundles` table
+- **Master document** — one document per bundle is designated master; holds the single TOC and glossary of abbreviations that applies to the whole filing
+- **Role** — free-text label describing a document's place in the filing (e.g., `"main"`, `"Appendix A — Emissions Inventory"`). Not an enum — lawyers choose their own descriptive labels
+- **Standalone documents** — a document with no bundle assignment (`bundle_id=NULL`) remains fully queryable on its own
 
 **Query scoping (three levels):**
 | Scope | How |
 |-------|-----|
 | Single document | `document_id=X` |
 | Entire bundle | `bundle_id=Y` |
-| All documents / cross-bundle | no filter |
+| Explicit subset of documents | `document_ids=[X, Y, Z]` |
 
 **Storage:**
-- `bundle_registry.json` alongside `document_registry.json` — tracks bundle metadata
-- `bundle_id` stored in every chunk's ChromaDB metadata — bundle-scoped vector search filters at the DB level (no two-step lookup)
+- `bundles` table in PostgreSQL — bundle metadata, master_document_id
+- `bundle_id` stored in every chunk row — bundle-scoped vector search filters at DB level (no two-step lookup)
 - Abbreviations for a bundle query come exclusively from the master document's glossary
 
 **Design rules:**
 - Every bundle must have exactly one master document
 - A document belongs to at most one bundle at a time
-- The table of contents lives only in the master document; appendices may or may not be listed there
-- The master document's abbreviations section applies to all documents in the bundle
-- See `PROJECT_PLAN.md` "Document Bundle Model" section for the full data model
+- The master document's abbreviations apply to all documents in the bundle
+
+### Agentic Query Loop
+- `AgentService` with multi-turn tool-calling loop (max 20 turns)
+- 6 tools: `query_documents`, `list_entities`, `get_document_sections`, `get_document_abbreviations`, `list_documents`, `finish_research`
+- `finish_research` must be the last tool (required for cache_control positioning)
+- Conversation history trimmed to 15K token budget (oldest Q&A pairs removed first)
+- Global excerpt deduplication by chunk_id; continuous numbering across tool calls
+- Max turns guard: forced synthesis + warning SSE event if limit hit
+
+### Background Ingestion
+- Upload endpoint returns `job_id` immediately (202 Accepted)
+- Celery + Redis queue processes ingestion in background worker
+- Job status polled via `GET /api/documents/jobs/{job_id}` (Celery AsyncResult)
+- Worker instantiates fresh service dependencies per task (no shared state)
+- Progress callback updates Celery PROGRESS state (7 steps with entity extraction, 6 without)
+
+### Cost Control
+- Prompt caching: 5-min TTL for entity extraction; 1-hour for query/agent system prompts
+- Two model tiers: `model_light` (Haiku, ~20x cheaper) for tool calls; `model_heavy` (Sonnet) for answers
+- Per-call token usage logging to `data/logs/usage.jsonl` and optionally CloudWatch
+- `SHOW_COST_IN_UI=true` displays cost in the frontend after each response
+
+### Authentication
+- JWT Bearer tokens; password-gated via `APP_PASSWORD` env var
+- `POST /api/token` issues a signed token (24-hour expiry)
+- All document/query/bundle endpoints require `Authorization: Bearer <token>` header
+- `protected_bundle_ids` config: specific bundles that require auth even with public access enabled
 
 ## Environment Setup
+
+### Local Development with Docker Compose
+
+```bash
+# Copy and configure environment
+cp .env.example .env
+# Fill in: ANTHROPIC_API_KEY, VOYAGE_API_KEY, DATABASE_URL, REDIS_URL, APP_PASSWORD, SECRET_KEY
+
+# Start all services (PostgreSQL, Redis, query, ingestion, worker)
+docker compose -f docker-compose.dev.yml up
+
+# Query frontend: http://localhost:5173
+# Ingestion frontend: http://localhost:5174
+# Query API: http://localhost:8000
+# Ingestion API: http://localhost:8001
+```
+
+### Manual Setup (without Docker)
 
 ```bash
 # Install dependencies (uv manages the .venv automatically)
 uv sync
 
-# Copy and configure environment
-cp .env.example .env
-# Edit .env with your ANTHROPIC_API_KEY
+# Apply database migrations
+uv run alembic upgrade head
 
-# Run the backend
-uv run uvicorn app.main:app --reload --port 8000
+# Start query service
+uv run uvicorn query.main:app --reload --port 8000
+
+# Start ingestion service
+uv run uvicorn ingestion.main:app --reload --port 8001
+
+# Start Celery worker
+uv run celery -A ingestion.celery_app worker --loglevel=info
 
 # Run tests
 uv run pytest
+uv run pytest -m "not slow"  # skip slow integration tests
 ```
 
 ## Current Phase
 
-**Phase 4 in progress** — Core pipeline complete (ingestion, hybrid retrieval, reranking, agentic query loop, React frontend, entity extraction). Current focus: remaining Phase 4 items (eval harness).
+**Phase 5 COMPLETE — Production deployment on AWS ECS.** Phase 4 refinements are largely complete. Remaining open items are in the backlog below.
 
-### Phase 4 Progress
-- [x] Task 2: Reranking layer (`app/query/reranker.py`)
-- [x] Task 3: Agentic Query Brain (`app/query/agent_service.py`)
-- [x] Task 7: Entity Extraction and Indexing — **COMPLETE**
-  - `app/ingestion/entity_extractor.py` — per-chunk LLM extraction, 5-min prompt cache
-  - `app/db/vector_store.py` — `store_entity_index`, `get_entity_index`, `list_entities`
-  - `app/query/tools/definitions.py` — `list_entities` tool exposed to agent
-  - `app/query/agent_service.py` — `_tool_list_entities` implementation
-  - `scripts/extract_entities.py` — migration script for pre-existing documents
-  - `data/domain/entity_taxonomy.yaml` — 12 entity types (8 original + 4 added by lawyer)
-  - Config: `ENTITY_EXTRACTION_ENABLED`, `ENTITY_EXTRACTION_BATCH_SIZE`
-  - 714 tests passing
-- [x] voyage-law-2 embeddings (`VoyageEmbedder`) — **COMPLETE**
-  - `app/ingestion/embedder.py` — `VoyageEmbedder` replacing `VoyageLawEmbedder` stub
-  - `voyageai` added to `pyproject.toml`; `EMBEDDING_PROVIDER=voyage` is now the default
-  - Asymmetric embedding: `input_type="document"` for chunks, `input_type="query"` for queries
-  - 8 unit tests in `TestVoyageEmbedder` (mocked client — no real API calls); 712 tests passing
-
-## Current Tasks
+### Completed Phases
+- [x] Phase 1: Document Ingestion Pipeline
+- [x] Phase 2: Query Engine & Claude Integration
+- [x] Phase 3: React Frontend
+- [x] Phase 4: Refinement & Evaluation
+  - [x] Reranking layer (`query/reranker.py`)
+  - [x] Agentic Query Brain (`query/agent_service.py`) — 6 tools, multi-turn, max 20 turns
+  - [x] Entity Extraction and Indexing (`ingestion/entity_extractor.py`) — 12 entity types
+  - [x] Vision pipeline for figures & complex tables (`ingestion/figure_extractor.py`)
+  - [x] voyage-law-2 embeddings (`VoyageEmbedder`)
+  - [x] Cost tracking (`shared/cost/tracker.py`, CloudWatch integration)
+  - [x] JWT authentication (`shared/auth.py`)
+  - [x] Tutorial overlay for first-time users
+- [x] Phase 5: Cloud Deployment
+  - [x] Microservices refactor: query service + ingestion service + Celery worker
+  - [x] PostgreSQL + pgvector (migrated from ChromaDB)
+  - [x] Alembic migrations
+  - [x] Celery + Redis background jobs
+  - [x] Docker (3 Dockerfiles + 3 docker-compose files)
+  - [x] AWS ECS deployment (3 services)
+  - [x] GitHub Actions CI/CD (test + deploy-query + deploy-ingestion + version-check)
+  - [x] Dual frontends (query app @ 5173, ingestion app @ 5174)
 
 ### Backlog
-- [ ] Phase 4: Evaluation harness (test cases, scoring)
-- [ ] Phase 4: Figure extraction improvement (vision pipeline for figure content)
-- [ ] Phase 5: Cloud Deployment — containerize, split into 3 services (ingestion, query, embedding), split frontend into query app + separate ingestion app (see PROJECT_PLAN.md Phase 5)
-- [ ] Phase 6: MCP Server Integration (Claude Desktop, Claude Code integration)
+- [ ] Phase 4: Evaluation harness — complete scoring pipeline (`query/eval/evaluator.py` exists; need more test cases + automated scoring)
+- [ ] Phase 4: Retrieval rank evaluation — analyze `data/logs/retrieval_rank.jsonl` to tune n_results
+- [ ] Phase 6: MCP Server Integration — expose tools for Claude Desktop / Claude Code
 
 ## Key Files to Understand
 
 When starting work on this project:
 1. `PROJECT_PLAN.md` — Full architecture and implementation details
-2. `app/config.py` — All configuration settings
-3. `app/ingestion/pdf_parser.py` — How PDFs are processed
-4. `app/ingestion/chunker.py` — How text is split into retrievable chunks
-5. `app/query/prompts.py` — System prompts that enforce citation behavior and domain expertise
-6. `app/query/domain_context.py` — Environmental law glossary injected into prompts
-7. `app/query/templates.py` — Specialized analysis templates (BART review, reasonable progress, etc.)
-8. `app/query/retriever.py` — The hybrid search pipeline
-9. `data/domain/glossary.yaml` — Environmental law term definitions (maintained with lawyer input)
-10. `data/domain/entity_taxonomy.yaml` — Named entity types (facilities, Class I areas, pollutants, agencies, etc.) with extraction prompts and known values; used for ingestion-time entity indexing (Phase 4+)
-11. `app/ingestion/entity_extractor.py` — Ingestion-time entity extraction; builds per-document EntityIndex stored in registry
-12. `app/mcp/server.py` — (Phase 6) MCP server exposing tools for Claude Desktop integration
+2. `shared/config.py` — All configuration settings and env vars
+3. `ingestion/pdf_parser.py` — How PDFs are processed
+4. `ingestion/chunker.py` — How text is split into retrievable chunks
+5. `query/prompts/system_prompt.txt` — System prompt enforcing citation behavior
+6. `query/domain_context.py` — Environmental law glossary injected into prompts
+7. `query/templates.py` — Specialized analysis templates (BART, four-factor, etc.)
+8. `query/retriever.py` — The hybrid search pipeline
+9. `query/domain/glossary.yaml` — Environmental law term definitions
+10. `ingestion/domain/entity_taxonomy.yaml` — Named entity types with extraction prompts
+11. `ingestion/entity_extractor.py` — Ingestion-time entity extraction
+12. `query/agent_service.py` — Agentic query loop with tool-calling
+13. `shared/db/vector_store.py` — PGVectorStore (PostgreSQL + pgvector)
 
 ## Testing
 
 **Policy: write tests immediately after each module, before moving on.**
 Tests are not an afterthought — they are the verification step that closes out each build task.
 
-### When to test
-- After `pdf_parser.py` → test with a real SIP PDF: verify page numbers, section headers, table extraction
-- After `chunker.py` → verify chunk boundaries, token counts, metadata, no mid-sentence splits
-- After `embedder.py` → verify embedding shape, batch processing, API response handling
-- After the repository layer → verify store/retrieve roundtrip
-- After each API endpoint → verify request/response contracts
-
 ### Test file locations
-Each module in `app/` has a corresponding test file in `tests/`:
+All test files live in `tests/`:
 - `tests/test_pdf_parser.py`
 - `tests/test_chunker.py`
 - `tests/test_embedder.py`
 - `tests/test_vector_store.py`
 - `tests/test_ingestion_service.py`
-- `tests/test_integration.py` — end-to-end: upload PDF → query → verify citations
+- `tests/test_entity_extractor.py`
+- `tests/test_figure_extractor.py`
+- `tests/test_llm.py`
+- `tests/test_retriever.py`
+- `tests/test_reranker.py`
+- `tests/test_query_service.py`
+- `tests/test_agent_service.py`
+- `tests/test_prompts.py`
+- `tests/test_domain_context.py`
+- `tests/test_templates.py`
+- `tests/test_tool_definitions.py`
+- `tests/test_tool_implementations.py`
+- `tests/test_api_endpoints.py`
+- `tests/test_cost_tracker.py`
+- `tests/test_auth.py`
+- `tests/test_bundle_service.py`
+- `tests/test_evaluator.py`
+- `tests/test_stats.py`
 
 ### Running tests
 ```bash
 # Run all tests
 uv run pytest
+
+# Skip slow integration tests (embedding, LLM calls)
+uv run pytest -m "not slow"
 
 # Run a specific file
 uv run pytest tests/test_pdf_parser.py -v
@@ -223,59 +367,62 @@ uv run pytest tests/test_pdf_parser.py -v
 ### What makes a good test here
 - Use real SIP document PDFs (place samples in `data/documents/`) — synthetic data won't catch real parsing failures
 - Assert on specifics: exact page numbers, section titles, chunk counts — not just "it didn't crash"
-- For the ingestion pipeline, the most important invariant is: **every chunk must have accurate page_numbers in its metadata**, because the entire citation system depends on it
+- Mock external APIs (Voyage, Anthropic) — tests must run without API keys
+- **The most important invariant: every chunk must have accurate `page_numbers` in its metadata**, because the entire citation system depends on it
 
 ## Common Tasks
 
-- **Add a new document**: `POST /api/documents/upload` with multipart form data
-- **Query a document**: `POST /api/query` with `{ "document_id": "...", "query": "..." }`
-- **Run evaluation**: `python -m app.eval.evaluator`
-- **Run MCP server locally** (Phase 6): `python -m app.mcp.server` (connects via stdio for Claude Desktop)
+- **Upload a document** (API): `POST /api/documents/upload` (ingestion service, port 8001)
+- **Poll ingestion job**: `GET /api/documents/jobs/{job_id}` (ingestion service)
+- **Query a document** (API): `POST /api/query` with `{ "document_id": "...", "query": "..." }` (query service, port 8000)
+- **Agentic query** (API): `POST /api/agent` (query service)
+- **Backfill entities**: `uv run python ingestion/scripts/extract_entities.py`
+- **Run evaluation**: `uv run python query/eval/evaluator.py`
+- **Apply DB migrations**: `uv run alembic upgrade head`
 
 ## Service Layer Architecture
 
-The project follows strict separation of concerns. Each layer has a single responsibility and must not reach into another layer's domain.
+The project is split into two services sharing common code in `shared/`. Within each service, strict layering is enforced.
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  Interface Layer  app/api/  app/mcp/                        │
-│  Thin entry points only — no business logic here            │
-├─────────────────────────────────────────────────────────────┤
-│  Service Layer    app/ingestion/  app/query/                 │
-│  All business logic and orchestration lives here            │
-├─────────────────────────────────────────────────────────────┤
-│  Repository Layer  app/db/                                   │
-│  All database/vector store access — ChromaDB, BM25          │
-├─────────────────────────────────────────────────────────────┤
-│  Helpers  app/utils/                                         │
-│  Pure, stateless utility functions — no side effects        │
-├─────────────────────────────────────────────────────────────┤
-│  Models  app/models/                                         │
-│  Pydantic schemas only — no logic                           │
-└─────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│  Interface Layer   query/api/   ingestion/api/               │
+│  Thin route handlers only — no business logic here           │
+├──────────────────────────────────────────────────────────────┤
+│  Service Layer     query/*.py   ingestion/*.py               │
+│  All business logic and orchestration lives here             │
+├──────────────────────────────────────────────────────────────┤
+│  Repository Layer  shared/db/                                │
+│  All PostgreSQL / pgvector / BM25 access encapsulated here   │
+├──────────────────────────────────────────────────────────────┤
+│  Shared Models     shared/models/schemas.py                  │
+│  Pydantic schemas only — no logic                            │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 **Rules to enforce:**
-- **Interface layer** (`app/api/`, `app/mcp/`): Route/tool handlers call service functions and return responses. If a handler has more than ~10 lines of logic, that logic belongs in the service layer. No FastAPI `Request`/`Response` objects outside this layer.
-- **Service layer** (`app/ingestion/`, `app/query/`): Orchestrates between repositories, external APIs, and other services. No raw database calls — always go through the repository layer.
-- **Repository layer** (`app/db/`): All ChromaDB, BM25, and future vector store interactions are encapsulated here. Services never call ChromaDB directly.
-- **Helpers** (`app/utils/`): Pure functions only — text processing, token counting, format conversion. No state, no I/O, no dependencies on services or repositories.
-- **Models** (`app/models/`): Pydantic schemas for data structures and API contracts. No methods that perform business logic.
+- **Interface layer** (`*/api/`): Route handlers call service functions and return responses. No business logic — if a handler has more than ~10 lines, it belongs in the service layer.
+- **Service layer** (`query/*.py`, `ingestion/*.py`): Orchestrates between repositories, external APIs, and other services. No raw DB calls — always go through `shared/db/`.
+- **Repository layer** (`shared/db/`): All PostgreSQL, pgvector, and BM25 interactions encapsulated here. Services never touch psycopg2 or pgvector directly.
+- **Models** (`shared/models/schemas.py`): Pydantic schemas only. No methods that perform business logic.
 
 ## Future Productization Notes
 
-The current system is single-tenant by design. Keep the following in mind to avoid making a future multi-tenant SaaS pivot harder:
+The current system is single-tenant by design. Keep the following in mind for a future multi-tenant SaaS pivot:
 
-- **Don't hardcode collection names or registry paths** in ways that assume a single user — each tenant will eventually need isolated document storage
-- **The `collection_name` param on `ChromaVectorStore` is the right pattern** — it was added for test isolation but is exactly the hook needed for per-tenant isolation later; preserve and extend this pattern rather than working around it
+- **`DATABASE_URL` is the right isolation boundary** — each tenant would get a separate PostgreSQL schema or database; preserve the `PGVectorStore(dsn)` pattern rather than hardcoding connection strings
+- **No hardcoded collection names or paths** — bundle_id and document_id are UUIDs; per-tenant namespacing can be added as a column filter
+- **Celery workers are already stateless** — tasks instantiate fresh dependencies per execution; scales horizontally without changes
+- **JWT auth is already in place** — extend with user identity claims when multi-tenancy lands
 
 ## Architecture Notes
 
-The project is structured so that core logic lives in `app/ingestion/` and `app/query/`, and interface layers (FastAPI REST API, MCP server) are thin wrappers that call into that shared logic. This means:
-- `app/api/` — REST API interface (for React frontend and direct API consumers)
-- `app/mcp/` — MCP interface (for Claude Desktop, Claude Code, and MCP-compatible clients)
-- Both call the same underlying ingestion, retrieval, and query modules
-- New interfaces can be added without duplicating business logic
+The two services share code via `shared/` but deploy independently. This means:
+- `query/` — retrieval + LLM generation; serves the lawyer's query UI
+- `ingestion/` — PDF processing + job queue; serves the document management UI
+- `shared/` — config, models, DB layer, embedder, cost tracking; compiled into both containers
+- Both services have their own React frontend in `*/frontend/`
+- New services (e.g., an MCP server) can import from `shared/` and the service modules without duplicating logic
 
 ## Git Conventions
 
@@ -311,13 +458,17 @@ Format: **Conventional Commits** — `type(scope): short imperative description`
 **Valid scopes** for this project:
 - `ingestion` — PDF parsing, chunking, embedding, figure/table extraction
 - `query` — retrieval, LLM calls, agent, prompts, tools
-- `api` — FastAPI route handlers
-- `mcp` — MCP server
+- `worker` — Celery tasks and worker configuration
+- `api` — FastAPI route handlers (either service)
+- `mcp` — MCP server (Phase 6)
 - `config` — app configuration and environment variables
-- `db` — ChromaDB, BM25, vector store layer
+- `db` — PostgreSQL, pgvector, BM25 layer
+- `auth` — JWT authentication
 - `eval` — evaluation harness
 - `cost` — cost tracking
-- `frontend` — React app
+- `frontend` — React apps (either service)
+- `shared` — shared models, config, utilities
+- `infra` — Docker, ECS, GitHub Actions, Alembic migrations
 - `tests` — test infrastructure (use specific scope when possible)
 
 Examples:
@@ -326,8 +477,8 @@ feat(query): add prompt caching with TTL-based cost control
 fix(ingestion): reduce vision API rate limit errors during figure extraction
 refactor(db): simplify BM25 hybrid rank fusion logic
 test(query): add token usage assertions to LLM service tests
-chore(config): add CACHE_TTL and COST_LOG_PATH env vars
-perf(ingestion): batch figure extraction requests to stay under rate limit
+chore(infra): update ECS task definition CPU limits
+feat(worker): add celery task retry on transient DB errors
 ```
 
 Rules:
@@ -341,13 +492,17 @@ Rules:
 **Every PR must bump the version in `pyproject.toml`.** A GitHub Actions check (`version-check.yml`) blocks merging if the version is unchanged.
 
 Use [semver](https://semver.org/) conventions:
-- `patch` (0.2.x) — bug fixes, docs, chores, minor tweaks
+- `patch` (0.x.y) — bug fixes, docs, chores, minor tweaks
 - `minor` (0.x.0) — new features, non-breaking enhancements
 - `major` (x.0.0) — breaking changes, major architectural shifts
 
 Edit the `version` field in `pyproject.toml` as part of the branch before opening the PR.
 
 ### Pull Requests
+
+**Before opening a PR, verify:**
+1. Version bumped in `pyproject.toml` (the `version-check.yml` CI job will block the merge if not)
+2. All tests pass (`uv run pytest -m "not slow"`)
 
 When pushing a branch and opening a PR, use this template (already in `.github/PULL_REQUEST_TEMPLATE.md`):
 
