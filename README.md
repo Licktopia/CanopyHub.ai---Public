@@ -76,6 +76,12 @@ The worker handles PDF ingestion in the background. Required for document upload
 uv run celery -A ingestion.celery_app worker --loglevel=info
 ```
 
+> **Windows:** Celery's default `prefork` pool uses POSIX semaphores that don't work on Windows. Use `--pool=solo` instead:
+> ```bash
+> uv run celery -A ingestion.celery_app worker --loglevel=info --pool=solo
+> ```
+> Tasks run sequentially in a single process. This is fine for local development.
+
 ### 7. Start the query frontend (terminal 3)
 
 ```bash

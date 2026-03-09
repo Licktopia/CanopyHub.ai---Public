@@ -1,39 +1,33 @@
 services:
 
-  # ── ChromaDB vector store ────────────────────────────────────────────────────
-  # Runs ChromaDB as a standalone networked server. The app service connects to
-  # it via HttpClient (CHROMA_HOST=chromadb) rather than an embedded file client.
-  # Pinned to 1.5.1 to match the chromadb Python package version in uv.lock —
-  # client and server must be on the same major version.
-  chromadb:
-    image: chromadb/chroma:1.5.1
-    platform: linux/amd64  # Force AMD64 on Mac ARM (Rosetta); native on Linux servers
+  # ── PostgreSQL + pgvector ─────────────────────────────────────────────────────
+  # Stores all document chunks, embeddings, document/bundle metadata.
+  # pgvector/pgvector:pg16 is the official image with the pgvector extension
+  # pre-installed. The extension is enabled automatically by schema.sql on first
+  # startup via the store's _ensure_schema() call.
+  postgres:
+    image: pgvector/pgvector:pg16
     volumes:
-      # Persist the ChromaDB data files on the host so they survive container
-      # restarts. The app service also mounts this directory for its BM25 pickle
-      # and JSON registry files — they use different filenames and don't conflict.
-      - ./data/chroma:/data  # ChromaDB 1.5.1+ uses /data as its default persistence path
+      # Persist data across container restarts.
+      - postgres_data:/var/lib/postgresql/data
     ports:
-      # Host port 8001 → container port 8000 (ChromaDB's default).
-      # Only used for direct debugging (e.g. curl http://localhost:8001/api/v1/heartbeat).
-      # The app service communicates with ChromaDB on the internal Docker network,
-      # not through this host-facing port.
-      - "8001:8000"
+      # Exposed for direct debugging (e.g. psql -h localhost -U jlichtman sip_analyzer).
+      # The app and celery_worker services connect via the internal Docker network.
+      - "5432:5432"
     environment:
-      IS_PERSISTENT: "TRUE"         # Write data to disk instead of memory-only mode
-      ANONYMIZED_TELEMETRY: "FALSE" # Don't send usage data to Chroma's servers
+      POSTGRES_USER: jlichtman
+      POSTGRES_DB: sip_analyzer
+      # Trust auth — no password required. Matches the DATABASE_URL format in .env.
+      POSTGRES_HOST_AUTH_METHOD: trust
     healthcheck:
-      # Poll the heartbeat endpoint until ChromaDB is ready to accept connections.
-      # The app service will not start until this check passes (see depends_on below).
-      test: ["CMD", "python3", "-c",
-             "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v2/heartbeat')"]
+      test: ["CMD-SHELL", "pg_isready -U jlichtman -d sip_analyzer"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
 
 
-  # ── FastAPI query API ────────────────────────────────────────────────────────
+  # ── FastAPI query API ─────────────────────────────────────────────────────────
   app:
     platform: linux/amd64  # Force AMD64 on Mac ARM (Rosetta); native on Linux servers
     build:
@@ -44,35 +38,27 @@ services:
     volumes:
       # Uploaded PDFs — persisted on the host so documents survive restarts.
       - ./data/documents:/app/data/documents
-      # BM25 index pickle (bm25_index.pkl) + document and bundle registry JSON
-      # files. These are written by the app service; ChromaDB's vector files in
-      # the same directory are written by the chromadb service above.
-      - ./data/chroma:/app/data/chroma
       # Append-only cost tracking log (usage.jsonl).
       - ./data/logs:/app/data/logs
-      # HuggingFace model cache — persists bge-m3 and the reranker model across
-      # container restarts so they aren't re-downloaded on every `docker compose up`.
-      # The first startup will still download (~570MB for bge-m3); after that it's instant.
+      # HuggingFace model cache — persists embedding/reranker models across restarts
+      # so they aren't re-downloaded on every `docker compose up`.
       - ./data/model-cache:/app/data/model-cache
     env_file:
-      # Load all secrets and settings from the local .env file.
+      # Load secrets and settings from the local .env file.
       # Keys set in `environment` below override values from this file.
       - .env
     environment:
       # Tell HuggingFace / sentence-transformers where to cache downloaded models.
       # Must match the volume mount path above.
       HF_HOME: /app/data/model-cache
-      # Connect to ChromaDB by its Docker Compose service name — Docker's
-      # internal DNS resolves "chromadb" to the container's IP automatically.
-      CHROMA_HOST: chromadb
-      # Port 8000 is ChromaDB's internal container port. This overrides the
-      # default of 8001 in shared/config.py (which is for running chroma manually).
-      CHROMA_PORT: "8000"
+      # Connect to PostgreSQL by its Docker Compose service name — Docker's internal
+      # DNS resolves "postgres" to the container's IP automatically.
+      DATABASE_URL: postgresql://jlichtman@postgres:5432/sip_analyzer
       # Connect to Redis for Celery job status polling via AsyncResult.
       REDIS_URL: redis://redis:6379/0
     depends_on:
-      chromadb:
-        condition: service_healthy  # Wait for ChromaDB to be ready before starting
+      postgres:
+        condition: service_healthy  # Wait for PostgreSQL to be ready before starting
       redis:
         condition: service_started
     # GPU passthrough is NOT configured here — this base file works on any machine
@@ -80,7 +66,7 @@ services:
     #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up
 
 
-  # ── Redis (Celery broker + result backend) ───────────────────────────────────
+  # ── Redis (Celery broker + result backend) ────────────────────────────────────
   # Redis is used by Celery as both the message broker (task queue) and the result
   # backend (job status store). The query API polls AsyncResult via this backend.
   redis:
@@ -102,19 +88,20 @@ services:
       - .env
     environment:
       REDIS_URL: redis://redis:6379/0
-      CHROMA_HOST: chromadb
-      CHROMA_PORT: "8000"
+      DATABASE_URL: postgresql://jlichtman@postgres:5432/sip_analyzer
       HF_HOME: /app/data/model-cache
     volumes:
       - ./data/documents:/app/data/documents
-      - ./data/chroma:/app/data/chroma
       - ./data/logs:/app/data/logs
       - ./data/model-cache:/app/data/model-cache
     depends_on:
-      - redis
-      - chromadb
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
     restart: unless-stopped
 
 
 volumes:
+  postgres_data:
   redis_data:
