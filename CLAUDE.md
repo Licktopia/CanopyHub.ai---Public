@@ -17,10 +17,9 @@ This is a RAG-powered document analysis tool for environmental lawyers who work 
 - **Backend**: Python 3.11+, FastAPI
 - **Frontend**: React with TypeScript
 - **PDF Processing**: PyMuPDF (fitz) + pdfplumber
-- **Embeddings (Phase 1-3)**: `BAAI/bge-m3` via sentence-transformers (local GPU) — 8192 token context, dense+sparse retrieval
-- **Embeddings (Phase 4+)**: `voyage-law-2` via Voyage AI API — legal-specific, 16K context, tops legal retrieval benchmarks
-- **Reranker (Phase 4+)**: Voyage `rerank-2.5` or Cohere `rerank-english-v3.0` — cross-encoder reranking for precision
-- **Vector DB**: ChromaDB (local dev), pgvector or Pinecone (production)
+- **Embeddings**: `voyage-law-2` via Voyage AI API — legal-specific, 16K context, tops legal retrieval benchmarks
+- **Reranker**: Voyage `rerank-2.5` — cross-encoder reranking for precision
+- **Vector DB**: PostgreSQL + pgvector
 - **LLM**: Claude via LiteLLM (provider-agnostic abstraction) — Haiku for lightweight tasks, Sonnet for main answer generation; swap to OpenAI/Gemini/etc. by changing a config string
 - **Search**: Hybrid — semantic (vector similarity) + keyword (BM25 via rank_bm25)
 
@@ -96,11 +95,9 @@ tests/                   # pytest tests
 
 ### Embedding Model Strategy
 - **The embedder is a swappable interface** — abstract base class with concrete implementations
-- Phase 1-3: `LocalEmbedder` using `BAAI/bge-m3` on local GPU (free, fast iteration)
-- Phase 4+: `VoyageEmbedder` using `voyage-law-2` API (legal-specific, superior for legal docs)
-- Controlled by `EMBEDDING_PROVIDER` env var ("local" or "voyage")
-- This design allows easy A/B comparison of models on the same data
-- See `PROJECT_PLAN.md` "Embedding Model Strategy" section for full details and model comparison table
+- Active: `VoyageEmbedder` using `voyage-law-2` API (legal-specific, superior for legal docs)
+- Controlled by `EMBEDDING_PROVIDER` env var (default: "voyage")
+- See `PROJECT_PLAN.md` "Embedding Model Strategy" section for details
 
 ### Document Bundle Model
 A **bundle** is a named group of related PDFs that together constitute a single logical filing. SIP submissions routinely consist of a main document plus 20+ appendices, each delivered as a separate PDF. EPA actions (proposals, final rules, RTCs) are related documents from the same proceeding. Bundles let the lawyer query all of these together as a unit.
@@ -201,7 +198,7 @@ Tests are not an afterthought — they are the verification step that closes out
 ### When to test
 - After `pdf_parser.py` → test with a real SIP PDF: verify page numbers, section headers, table extraction
 - After `chunker.py` → verify chunk boundaries, token counts, metadata, no mid-sentence splits
-- After `embedder.py` → verify embedding shape, GPU usage, batch processing
+- After `embedder.py` → verify embedding shape, batch processing, API response handling
 - After the repository layer → verify store/retrieve roundtrip
 - After each API endpoint → verify request/response contracts
 
