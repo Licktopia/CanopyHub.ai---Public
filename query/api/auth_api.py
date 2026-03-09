@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 
-from query.auth import create_access_token, verify_password
+from shared.auth import create_access_token, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 

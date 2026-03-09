@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from query.api.auth_api import router
-from query.auth import verify_password
+from shared.auth import verify_password
 from shared.config import settings
 
 

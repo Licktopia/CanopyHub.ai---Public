@@ -1,0 +1,37 @@
+# ── Stage 1: dependency builder ───────────────────────────────────────────────
+# Installs all Python packages into an isolated .venv. This layer is cached by
+# Docker and skipped on rebuilds unless pyproject.toml or uv.lock changes.
+FROM --platform=linux/amd64 python:3.11-slim AS builder
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+WORKDIR /app
+
+COPY pyproject.toml uv.lock ./
+
+RUN uv sync --frozen --no-dev
+
+
+# ── Stage 2: runtime ──────────────────────────────────────────────────────────
+FROM --platform=linux/amd64 python:3.11-slim AS runtime
+
+# libgomp1: OpenMP — used by numpy/scipy and other numeric packages
+# libgl1:   OpenGL — required by PyMuPDF (fitz) for PDF parsing
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgomp1 \
+    libgl1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=builder /app/.venv /app/.venv
+
+# Shared library code and ingestion service source.
+COPY shared/ ./shared/
+COPY ingestion/ ./ingestion/
+
+ENV PATH="/app/.venv/bin:$PATH"
+ENV VIRTUAL_ENV="/app/.venv"
+
+# Celery worker — no HTTP port exposed (not a web server)
+CMD ["celery", "-A", "ingestion.celery_app", "worker", "--loglevel=info", "--concurrency=2"]

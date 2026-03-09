@@ -34,13 +34,11 @@ if settings.sentry_dsn:
         traces_sample_rate=0.1,
     )
 
-from query.api import agent_api, auth_api, bundles_api, documents_api, queries_api
-from query.auth import require_auth
+from query.api import agent_api, auth_api, queries_api
+from shared.auth import require_auth
 from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
-from ingestion.entity_extractor import EntityExtractor
-from ingestion.ingestion_service import IngestionService
 from query.agent_service import AgentService
 from query.llm import get_llm_client
 from query.query_service import QueryService
@@ -83,18 +81,6 @@ async def lifespan(app: FastAPI):
     bm25_index = BM25Index(skip_load=True)
     bm25_index.rebuild_from_vector_store(vector_store)
     embedder = get_embedder()
-
-    # Phase 4: entity extraction (optional — set ENTITY_EXTRACTION_ENABLED=false to bypass)
-    entity_extractor = EntityExtractor() if settings.entity_extraction_enabled else None
-    if entity_extractor is None:
-        logger.info("Entity extraction disabled — skipping entity indexing during ingestion")
-
-    app.state.ingestion_service = IngestionService(
-        vector_store=vector_store,
-        bm25_index=bm25_index,
-        embedder=embedder,
-        entity_extractor=entity_extractor,
-    )
 
     # Phase 4: reranker (optional — set RERANKER_ENABLED=false to bypass)
     reranker = get_reranker() if settings.reranker_enabled else None
@@ -141,6 +127,8 @@ app.add_middleware(
         "http://localhost:5174",  # ingestion app (local dev)
         "https://legal-document-analyzer-olive.vercel.app",  # query app (production)
         "https://sip-squirrel-ingester.vercel.app",          # ingestion app (production)
+        "https://canopyhub.ai",                              # query app (custom domain)
+        "https://www.canopyhub.ai",                          # query app (www subdomain)
     ],
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
@@ -151,9 +139,7 @@ app.include_router(auth_api.router, prefix="/api")
 
 # All other API routes require a valid JWT Bearer token.
 _auth = [Depends(require_auth)]
-app.include_router(documents_api.router, prefix="/api", dependencies=_auth)
 app.include_router(queries_api.router, prefix="/api", dependencies=_auth)
-app.include_router(bundles_api.router, prefix="/api", dependencies=_auth)
 app.include_router(agent_api.router, prefix="/api", dependencies=_auth)
 
 
