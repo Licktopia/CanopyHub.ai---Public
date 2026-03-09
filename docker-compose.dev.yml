@@ -4,27 +4,40 @@
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 #
 # What this adds on top of the base file:
-#   - Mounts app source and data files so edits are reflected immediately
-#     without rebuilding the image (no `docker compose build` needed per change)
+#   - Mounts source packages (shared/, ingestion/, query/) so edits are reflected
+#     immediately without rebuilding the image (no `docker compose build` per change)
+#   - Mounts domain YAMLs and prompts for the same reason
 #   - Adds --reload so uvicorn restarts automatically when Python files change
+#   - Adds Watchfiles to the Celery worker so it restarts on code changes
 
 services:
   app:
     volumes:
-      # Mount the monorepo source packages so code changes are live inside the
-      # container. These overlay the COPY layers from the Dockerfile — the mounted
-      # versions take precedence, so you edit locally and uvicorn picks it up on reload.
-      - ./packages:/app/packages
-      - ./services:/app/services
-      # Mount domain YAMLs and prompts so changes to glossary, templates, or
-      # prompt text files don't require a rebuild either.
-      - ./data/domain:/app/data/domain
-      - ./data/prompts:/app/data/prompts
+      # Mount the source packages so code changes are live inside the container.
+      # These overlay the COPY layers from Dockerfile.query — the mounted versions
+      # take precedence, so you edit locally and uvicorn picks it up on reload.
+      - ./shared:/app/shared
+      - ./ingestion:/app/ingestion
+      - ./query:/app/query
     command:
       - uvicorn
-      - services.query.main:app
+      - query.main:app
       - --host
       - "0.0.0.0"
       - --port
       - "8000"
       - --reload  # Restart on any .py file change inside the mounted source directories
+
+  celery_worker:
+    volumes:
+      # Mount source so code changes are picked up without rebuilding.
+      - ./shared:/app/shared
+      - ./ingestion:/app/ingestion
+    command:
+      - celery
+      - -A
+      - ingestion.celery_app
+      - worker
+      - --loglevel=info
+      - --concurrency=2
+      - --autoreload  # Restart worker on .py file changes (requires watchdog)
