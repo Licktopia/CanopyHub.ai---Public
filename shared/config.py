@@ -168,6 +168,12 @@ class Settings(BaseSettings):
     # actually contribute to answers — use that to tune n_results per call.
     retrieval_rank_log_enabled: bool = True
     retrieval_rank_log_path: str = "./data/logs/retrieval_rank.jsonl"
+    # Sink for retrieval rank records.
+    # "file"   — append to retrieval_rank_log_path (local dev default).
+    # "stdout" — emit each record as a JSON log line via the logging module;
+    #            CloudWatch captures stdout and Logs Insights can query the
+    #            records directly (filter event = "retrieval_rank").
+    retrieval_rank_log_sink: str = "file"
 
 
 # Module-level singleton — import this everywhere instead of instantiating Settings directly.
