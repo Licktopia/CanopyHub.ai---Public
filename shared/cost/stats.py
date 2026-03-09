@@ -126,6 +126,8 @@ def _aggregate(records: list[dict[str, Any]], top_n: int) -> dict[str, Any]:
     )
     total_cache_read = 0
     total_cache_write = 0
+    total_cache_write_1h = 0
+    total_cache_write_5m = 0
     # For savings: only compare records where we know the price — pairing
     # cost_without_cache and actual_cost for the same records avoids spurious
     # negative savings when an unknown-model record has cost_usd > 0.
@@ -139,7 +141,11 @@ def _aggregate(records: list[dict[str, Any]], top_n: int) -> dict[str, Any]:
         pt = int(rec.get("prompt_tokens", 0) or 0)
         ot = int(rec.get("completion_tokens", 0) or 0)
         cr = int(rec.get("cache_read_tokens", 0) or 0)
-        cw = int(rec.get("cache_write_tokens", 0) or 0)
+        # Support both new split fields and legacy single field.
+        cw_1h = int(rec.get("cache_write_1h_tokens", 0) or 0)
+        cw_5m = int(rec.get("cache_write_5m_tokens", 0) or 0)
+        cw_legacy = int(rec.get("cache_write_tokens", 0) or 0)
+        cw = cw_1h + cw_5m if (cw_1h or cw_5m) else cw_legacy
 
         total_cost += cost
         by_call_type[ct]["calls"] += 1
@@ -148,6 +154,8 @@ def _aggregate(records: list[dict[str, Any]], top_n: int) -> dict[str, Any]:
         by_model[model]["cost"] += cost
         total_cache_read += cr
         total_cache_write += cw
+        total_cache_write_1h += cw_1h
+        total_cache_write_5m += cw_5m
 
         # Hypothetical cost if every token were charged at the standard input rate.
         # Only computed for known models — unknown-model records are excluded from
@@ -179,6 +187,8 @@ def _aggregate(records: list[dict[str, Any]], top_n: int) -> dict[str, Any]:
         "by_model": dict(by_model),
         "cache_read_tokens": total_cache_read,
         "cache_write_tokens": total_cache_write,
+        "cache_write_1h_tokens": total_cache_write_1h,
+        "cache_write_5m_tokens": total_cache_write_5m,
         "cache_hit_rate": cache_hit_rate,
         "net_savings": net_savings,
         "top_calls": top_calls,
@@ -233,11 +243,18 @@ def _print_report(
     print("\n  Cache performance:")
     cr = stats["cache_read_tokens"]
     cw = stats["cache_write_tokens"]
+    cw_1h = stats["cache_write_1h_tokens"]
+    cw_5m = stats["cache_write_5m_tokens"]
     if cr == 0 and cw == 0:
         print("    No cached tokens recorded yet.")
     else:
         rate_pct = stats["cache_hit_rate"] * 100
-        print(f"    Cache write tokens:        {cw:>12,}")
+        if cw_1h or cw_5m:
+            print(f"    Cache write 1h tokens:     {cw_1h:>12,}  (system prompt, tools)")
+            print(f"    Cache write 5m tokens:     {cw_5m:>12,}  (tool results)")
+        else:
+            # Legacy records: no TTL split available
+            print(f"    Cache write tokens:        {cw:>12,}")
         print(f"    Cache read tokens:         {cr:>12,}")
         print(
             f"    Hit rate:                  {rate_pct:>11.1f}%"

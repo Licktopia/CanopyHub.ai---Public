@@ -14,8 +14,13 @@ export function TutorialWelcomeModal() {
           <img src="/logo.png" alt="SIP Squirrel" className="mx-auto mb-4 h-24 w-24 object-contain" />
           <h2 className="text-2xl font-bold text-slate-800">Welcome to SIP Squirrel</h2>
           <p className="mt-3 text-sm text-slate-500 leading-relaxed">
-            A research assistant for environmental lawyers working with State
-            Implementation Plans. Want a quick walkthrough?
+            SIP Squirrel is an AI-powered research tool for complex environmental
+            documents and regulatory filings. Ask any question and get precise
+            answers backed by exact page numbers and quoted source text —
+            fully traceable, so you can verify every response in seconds.
+          </p>
+          <p className="mt-2 text-sm text-slate-500">
+            Would you like a quick walkthrough?
           </p>
         </div>
         <div className="flex flex-col gap-3">

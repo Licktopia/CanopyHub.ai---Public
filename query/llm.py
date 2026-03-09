@@ -59,9 +59,17 @@ logger = logging.getLogger(__name__)
 
 # ── Prompt caching ─────────────────────────────────────────────────────────────
 
-# 1-hour ephemeral cache — used as the cache_control value on Anthropic content
-# blocks. The "ttl" key is required for 1-hour TTL; omitting it gives 5 minutes.
+# 1-hour ephemeral cache — used for stable, session-reusable content (system
+# prompt). The "ttl" key is required; omitting it gives the 5-minute default.
+# Write cost: 2× base input price. Worthwhile because the system prompt is
+# re-read on every chat() call and across multiple queries within an hour.
 _CACHE_CONTROL_1H: dict = {"type": "ephemeral", "ttl": "1h"}
+
+# 5-minute ephemeral cache — used for tool results, which are only re-read
+# within a single agent run (seconds to minutes). Using 1h here would pay
+# the 2× write rate for tokens that are never read after the run completes.
+# Write cost: 1.25× base input price.
+_CACHE_CONTROL_5M: dict = {"type": "ephemeral"}
 
 # Anthropic's hard limit on cache breakpoints per request.
 _MAX_CACHE_BREAKPOINTS = 4
@@ -84,22 +92,96 @@ def _is_anthropic_model(model: str) -> bool:
     return model.startswith("anthropic/") or model.startswith("claude-")
 
 
-def _tag_message(msg: dict) -> dict:
+def _tag_message(msg: dict, cache_control: dict = _CACHE_CONTROL_5M) -> dict:
     """
     Return a copy of msg with cache_control appended to its content.
 
     Handles both plain-string content (converted to a single content block)
     and existing content block lists (cache_control added to the last block).
     Returns msg unchanged if content is None or empty.
+
+    Args:
+        msg:           The message dict to annotate.
+        cache_control: The cache_control value to attach. Defaults to 5-minute
+                       TTL, which is appropriate for tool results (re-read only
+                       within a single agent run). Pass _CACHE_CONTROL_1H for
+                       content that should persist across queries.
     """
     content = msg.get("content")
     if isinstance(content, str):
-        return {**msg, "content": [{"type": "text", "text": content, "cache_control": _CACHE_CONTROL_1H}]}
+        return {**msg, "content": [{"type": "text", "text": content, "cache_control": cache_control}]}
     if isinstance(content, list) and content:
         new_content = list(content)
-        new_content[-1] = {**new_content[-1], "cache_control": _CACHE_CONTROL_1H}
+        new_content[-1] = {**new_content[-1], "cache_control": cache_control}
         return {**msg, "content": new_content}
     return msg
+
+
+def _estimate_5m_region_tokens(annotated_messages: list[dict]) -> int:
+    """
+    Estimate the number of tokens in the 5-minute cache region.
+
+    After _inject_cache_control() has run, messages tagged with
+    _CACHE_CONTROL_5M sit between the last 1h breakpoint (system prompt) and
+    the end of the cached prefix. The Anthropic API returns a single
+    cache_creation_input_tokens value with no TTL breakdown; this function
+    estimates how many of those tokens fall in the 5m region so the cost
+    tracker can bill them at the cheaper 5m write rate.
+
+    The 5m region spans from the message after the last 1h-tagged message up
+    to and including the last 5m-tagged message. All messages in that range
+    are counted — tagged and untagged alike — because Anthropic caches the
+    full prefix up to each breakpoint, not just the tagged message.
+
+    Token counting uses tiktoken cl100k_base, which is a close approximation
+    to Anthropic's tokeniser. Minor discrepancies are acceptable given that
+    this estimate is only used to split a known total into two billing buckets.
+
+    Returns 0 when there are no 5m breakpoints (e.g. synthesis calls with
+    system_only=True, or simple query()/stream_query() calls).
+    """
+    import tiktoken  # lazy import — only needed when Anthropic caching is active
+
+    enc = tiktoken.get_encoding("cl100k_base")
+
+    # Find the last 1h-tagged message index.
+    last_1h_idx = -1
+    for i, msg in enumerate(annotated_messages):
+        content = msg.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if block.get("cache_control") == _CACHE_CONTROL_1H:
+                    last_1h_idx = i
+                    break
+
+    if last_1h_idx == -1:
+        return 0  # no 1h marks — no 5m region to measure
+
+    # Find the last 5m-tagged message index.
+    last_5m_idx = -1
+    for i, msg in enumerate(annotated_messages):
+        content = msg.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if block.get("cache_control") == _CACHE_CONTROL_5M:
+                    last_5m_idx = i
+                    break  # break inner only; outer loop finds the last occurrence
+
+    if last_5m_idx == -1:
+        return 0  # no 5m marks
+
+    # Count tokens in every message between the two markers (inclusive of last_5m_idx).
+    total = 0
+    for msg in annotated_messages[last_1h_idx + 1 : last_5m_idx + 1]:
+        content = msg.get("content")
+        if isinstance(content, str):
+            total += len(enc.encode(content))
+        elif isinstance(content, list):
+            for block in content:
+                text = block.get("text") or block.get("content") or ""
+                if isinstance(text, str):
+                    total += len(enc.encode(text))
+    return total
 
 
 def _inject_cache_control(
@@ -112,24 +194,30 @@ def _inject_cache_control(
 
     Anthropic caches everything up to and including each breakpoint. On repeat
     calls whose prefix matches a cached breakpoint, those tokens are served at
-    0.1× the normal input rate (first write costs 1.25×).
+    0.1× the normal input rate. Write costs depend on TTL: 1.25× for 5-minute,
+    2× for 1-hour.
 
     Three breakpoint positions are used, depending on context:
 
-    1. System message — always. Caches the system prompt (role instructions,
-       domain glossary, tool definitions) for one hour. Applied regardless of
-       what else is in the messages list.
+    1. System message — always, with 1-hour TTL. Caches the system prompt
+       (role instructions, domain glossary) for one hour. The 2× write cost
+       is justified because the system prompt is re-read on every chat() call
+       and across multiple queries within the hour.
 
     2. Conversation prefix — when the final message is a user turn and there
        is prior history (3+ messages total). A breakpoint is placed on
-       messages[-2], the last prior assistant turn, so the entire conversation
-       history prefix is cached for follow-up questions.
+       messages[-2], the last prior assistant turn, using 5-minute TTL.
+       This covers follow-up questions within a session.
 
     3. Accumulated tool results — when the final message is a tool result and
        system_only is False (i.e. we are inside the Haiku routing loop, not the
        Sonnet synthesis call). Breakpoints are placed on the most recent tool
-       result messages, up to the remaining budget (max 3, since system takes
-       one slot).
+       result messages using 5-minute TTL, up to the remaining budget (max 2,
+       since system takes one slot and tool definitions take one).
+
+       Tool results use 5-minute TTL because they are only re-read within a
+       single agent run (seconds to minutes). Using 1-hour TTL would pay the
+       2× write rate for tokens never read after the run completes.
 
        Why only Haiku routing turns, not Sonnet synthesis?
        Each Haiku turn re-sends all prior tool results, so caching them means
@@ -138,8 +226,8 @@ def _inject_cache_control(
 
        The Sonnet synthesis call is NOT given tool-result breakpoints because
        the accumulated excerpts are query-specific and will never be re-read
-       from cache by a subsequent request. Paying the 2× write rate for those
-       tokens is pure overhead — the synthesis only benefits from the stable
+       from cache by a subsequent request. Even at 1.25× write rate, caching
+       them is pure overhead — the synthesis only benefits from the stable
        system-prompt breakpoint (already placed by step 1).
 
     Args:
@@ -212,14 +300,16 @@ class CallUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
+    cache_write_1h_tokens: int = 0
+    cache_write_5m_tokens: int = 0
 
     def __iadd__(self, other: "CallUsage") -> "CallUsage":
         self.cost_usd += other.cost_usd
         self.prompt_tokens += other.prompt_tokens
         self.completion_tokens += other.completion_tokens
         self.cache_read_tokens += other.cache_read_tokens
-        self.cache_write_tokens += other.cache_write_tokens
+        self.cache_write_1h_tokens += other.cache_write_1h_tokens
+        self.cache_write_5m_tokens += other.cache_write_5m_tokens
         return self
 
     @classmethod
@@ -232,7 +322,8 @@ class CallUsage:
             prompt_tokens=rec.prompt_tokens or 0,
             completion_tokens=rec.completion_tokens or 0,
             cache_read_tokens=rec.cache_read_tokens or 0,
-            cache_write_tokens=rec.cache_write_tokens or 0,
+            cache_write_1h_tokens=rec.cache_write_1h_tokens or 0,
+            cache_write_5m_tokens=rec.cache_write_5m_tokens or 0,
         )
 
 
@@ -532,7 +623,10 @@ class LiteLLMClient(BaseLLM):
         ], model)
         response = litellm.completion(model=model, messages=messages)
         if response.usage:
-            rec = cost_tracker.record(response.usage, model=model, call_type=CALL_TYPE_QUERY)
+            # query() only caches the system prompt (1h); user message is untagged.
+            # No 5m content → all cache writes are 1h.
+            rec = cost_tracker.record(response.usage, model=model, call_type=CALL_TYPE_QUERY,
+                                      estimated_5m_tokens=0)
             self._last_call_usage = CallUsage.from_record(rec)
         else:
             self._last_call_usage = CallUsage()
@@ -584,7 +678,9 @@ class LiteLLMClient(BaseLLM):
             if hasattr(chunk, "usage") and chunk.usage:
                 _stream_usage = chunk.usage
         if _stream_usage:
-            rec = cost_tracker.record(_stream_usage, model=model, call_type=CALL_TYPE_STREAM_QUERY)
+            # stream_query() only caches the system prompt (1h); no 5m content.
+            rec = cost_tracker.record(_stream_usage, model=model, call_type=CALL_TYPE_STREAM_QUERY,
+                                      estimated_5m_tokens=0)
             self._last_call_usage = CallUsage.from_record(rec)
         else:
             self._last_call_usage = CallUsage()
@@ -627,7 +723,9 @@ class LiteLLMClient(BaseLLM):
             model, model_tier, [t["function"]["name"] for t in (tools or [])],
         )
 
-        kwargs: dict = {"model": model, "messages": _inject_cache_control(messages, model, system_only=system_only_cache)}
+        annotated = _inject_cache_control(messages, model, system_only=system_only_cache)
+        estimated_5m = 0 if system_only_cache else _estimate_5m_region_tokens(annotated)
+        kwargs: dict = {"model": model, "messages": annotated}
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice
@@ -664,7 +762,8 @@ class LiteLLMClient(BaseLLM):
                 CALL_TYPE_AGENT_SYNTHESIS if model_tier == "heavy"
                 else CALL_TYPE_AGENT_TURN
             )
-            rec = cost_tracker.record(response.usage, model=model, call_type=call_type)
+            rec = cost_tracker.record(response.usage, model=model, call_type=call_type,
+                                      estimated_5m_tokens=estimated_5m)
             call_usage = CallUsage.from_record(rec)
 
         # Parse tool calls — each tc.function.arguments is a JSON string
@@ -765,7 +864,9 @@ class LiteLLMClient(BaseLLM):
             logger.error("LiteLLMClient.stream_chat: error during chunk iteration — %s", exc, exc_info=True)
             raise
         if _stream_usage:
-            rec = cost_tracker.record(_stream_usage, model=model, call_type=CALL_TYPE_AGENT_SYNTHESIS)
+            # stream_chat() is synthesis-only (system_only cache) — all writes are 1h.
+            rec = cost_tracker.record(_stream_usage, model=model, call_type=CALL_TYPE_AGENT_SYNTHESIS,
+                                      estimated_5m_tokens=0)
             self._last_call_usage = CallUsage.from_record(rec)
         else:
             self._last_call_usage = CallUsage()

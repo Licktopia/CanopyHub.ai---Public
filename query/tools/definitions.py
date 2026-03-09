@@ -16,7 +16,8 @@ should be re-added to this list for that path only.
 
 Cache note: the cache_control breakpoint must always remain on the LAST tool in the
 list (finish_research). This caches all tool definitions together for 1 hour, saving
-~1500–3000 input tokens per turn after the first call in a session.
+~1350 input tokens per turn after the first call in a session (6 tools, measured
+via tiktoken cl100k_base on the serialised definitions JSON).
 """
 
 TOOL_DEFINITIONS: list[dict] = [
@@ -221,7 +222,7 @@ TOOL_DEFINITIONS: list[dict] = [
         },
         # cache_control on the last tool caches all tool definitions together for
         # 1 hour. LiteLLM passes this through to Anthropic's native tool format.
-        # Tool definitions are identical on every agent turn, so this saves ~1500–3000
+        # Tool definitions are identical on every agent turn, so this saves ~1350
         # tokens per turn at 10% of the input rate after the first call.
         "cache_control": {"type": "ephemeral", "ttl": "1h"},
     },

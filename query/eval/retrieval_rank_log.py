@@ -89,15 +89,13 @@ def log_retrieval_ranks(
     timestamp = datetime.now(timezone.utc).isoformat()
     preview = query_preview[:80] if query_preview else None
 
-    log_path = Path(settings.retrieval_rank_log_path)
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-
-    records: list[str] = []
+    records: list[dict] = []
     for call_index, (tool_query, start_num, end_num, n_requested) in enumerate(tool_call_ranges):
         n_returned = end_num - start_num + 1
         for rank, global_num in enumerate(range(start_num, end_num + 1), start=1):
             chunk = all_sources[global_num - 1]
-            record = {
+            records.append({
+                "event": "retrieval_rank",
                 "timestamp": timestamp,
                 "query_preview": preview,
                 "document_id": document_id,
@@ -111,16 +109,41 @@ def log_retrieval_ranks(
                 "chunk_id": chunk.chunk_id,
                 "document_name": chunk.document_name,
                 "cited": chunk.chunk_id in cited_chunk_ids,
-            }
-            records.append(json.dumps(record))
+            })
 
+    sink = settings.retrieval_rank_log_sink
+    if sink == "stdout":
+        _emit_to_stdout(records)
+    else:
+        _emit_to_file(records)
+
+
+def _emit_to_stdout(records: list[dict]) -> None:
+    """Emit each record as a structured JSON log line via the logging module.
+
+    CloudWatch captures stdout and Logs Insights can query records directly:
+        fields @message
+        | filter event = "retrieval_rank"
+        | stats avg(cited) by retrieval_rank
+    """
+    for record in records:
+        logger.info(json.dumps(record))
+    logger.debug(
+        "retrieval_rank_log: emitted %d excerpt records to stdout",
+        len(records),
+    )
+
+
+def _emit_to_file(records: list[dict]) -> None:
+    """Append records as JSONL to the configured file path (local dev)."""
+    log_path = Path(settings.retrieval_rank_log_path)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with log_path.open("a", encoding="utf-8") as f:
-            f.write("\n".join(records) + "\n")
+            f.write("\n".join(json.dumps(r) for r in records) + "\n")
         logger.debug(
-            "retrieval_rank_log: wrote %d excerpt records for %d tool call(s)",
+            "retrieval_rank_log: wrote %d excerpt records to file",
             len(records),
-            len(tool_call_ranges),
         )
     except OSError as exc:
         logger.error("retrieval_rank_log: failed to write — %s", exc)

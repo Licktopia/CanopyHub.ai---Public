@@ -73,7 +73,8 @@ def _make_service(
         prompt_tokens=100,
         completion_tokens=50,
         cache_read_tokens=0,
-        cache_write_tokens=0,
+        cache_write_1h_tokens=0,
+        cache_write_5m_tokens=0,
     )
 
     mock_vector_store = MagicMock()

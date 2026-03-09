@@ -30,6 +30,7 @@ from query.llm import (
     BaseLLM,
     LiteLLMClient,
     _CACHE_CONTROL_1H,
+    _CACHE_CONTROL_5M,
     _inject_cache_control,
     _is_anthropic_model,
     get_llm_client,
@@ -567,7 +568,7 @@ class TestPromptCaching:
         # Breakpoint 2: last message before new user query (messages[-2] = assistant a1)
         assert isinstance(result[2]["content"], list)
         assert result[2]["content"][0]["text"] == "a1"
-        assert result[2]["content"][0]["cache_control"] == _CACHE_CONTROL_1H
+        assert result[2]["content"][0]["cache_control"] == _CACHE_CONTROL_5M
         # Current user query is untouched
         assert result[3] == {"role": "user", "content": "q2"}
 
@@ -586,7 +587,7 @@ class TestPromptCaching:
         assert isinstance(result[0]["content"], list)
         # tool result is now a content block with cache_control
         assert isinstance(result[3]["content"], list)
-        assert result[3]["content"][0]["cache_control"] == _CACHE_CONTROL_1H
+        assert result[3]["content"][0]["cache_control"] == _CACHE_CONTROL_5M
         # assistant message untouched (None content, nothing to tag)
         assert result[2]["content"] is None
 
@@ -627,6 +628,11 @@ class TestPromptCaching:
 
     def test_cache_control_constant_has_correct_ttl(self):
         assert _CACHE_CONTROL_1H == {"type": "ephemeral", "ttl": "1h"}
+
+    def test_cache_control_5m_has_no_ttl_key(self):
+        """5-minute TTL is the Anthropic default — no ttl key required."""
+        assert _CACHE_CONTROL_5M == {"type": "ephemeral"}
+        assert "ttl" not in _CACHE_CONTROL_5M
 
     @patch("query.llm.litellm.completion")
     def test_query_sends_cached_system_message_for_anthropic(self, mock_completion):

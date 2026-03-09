@@ -444,7 +444,8 @@ class AgentService:
             prompt_tokens=u.prompt_tokens,
             completion_tokens=u.completion_tokens,
             cache_read_tokens=u.cache_read_tokens,
-            cache_write_tokens=u.cache_write_tokens,
+            cache_write_1h_tokens=u.cache_write_1h_tokens,
+            cache_write_5m_tokens=u.cache_write_5m_tokens,
         )
 
     # ── Non-streaming query ────────────────────────────────────────────────────
@@ -929,7 +930,7 @@ class AgentService:
 
         if settings.show_cost_in_ui:
             u = self._total_usage
-            yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_tokens': u.cache_write_tokens})}\n\n"
+            yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_1h_tokens': u.cache_write_1h_tokens, 'cache_write_5m_tokens': u.cache_write_5m_tokens})}\n\n"
 
         logger.info("AgentService._sse_stream_final_answer: done event sent")
         yield 'data: {"type": "done"}\n\n'
@@ -974,6 +975,6 @@ class AgentService:
 
         if settings.show_cost_in_ui:
             u = self._total_usage
-            yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_tokens': u.cache_write_tokens})}\n\n"
+            yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_1h_tokens': u.cache_write_1h_tokens, 'cache_write_5m_tokens': u.cache_write_5m_tokens})}\n\n"
 
         yield 'data: {"type": "done"}\n\n'

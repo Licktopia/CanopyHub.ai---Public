@@ -69,7 +69,7 @@ class TestPriceTable:
         assert "voyage-law-2" in _PRICE_TABLE
 
     def test_all_entries_have_required_keys(self):
-        required = {"input", "output", "cache_read", "cache_write"}
+        required = {"input", "output", "cache_read", "cache_write_1h", "cache_write_5m"}
         for model, prices in _PRICE_TABLE.items():
             assert required <= prices.keys(), f"Missing keys for {model}"
 
@@ -114,7 +114,7 @@ class TestCalculateCost:
         cost = tracker._calculate_cost(
             model="anthropic/claude-sonnet-4-6",
             prompt_tokens=0, completion_tokens=0,
-            cache_read_tokens=0, cache_write_tokens=0,
+            cache_read_tokens=0, cache_write_1h_tokens=0, cache_write_5m_tokens=0,
         )
         assert cost == 0.0
 
@@ -123,7 +123,7 @@ class TestCalculateCost:
         cost = tracker._calculate_cost(
             model="anthropic/claude-sonnet-4-6",
             prompt_tokens=1_000_000, completion_tokens=0,
-            cache_read_tokens=0, cache_write_tokens=0,
+            cache_read_tokens=0, cache_write_1h_tokens=0, cache_write_5m_tokens=0,
         )
         assert cost == pytest.approx(3.00, rel=1e-6)
 
@@ -132,7 +132,7 @@ class TestCalculateCost:
         cost = tracker._calculate_cost(
             model="anthropic/claude-sonnet-4-6",
             prompt_tokens=0, completion_tokens=1_000_000,
-            cache_read_tokens=0, cache_write_tokens=0,
+            cache_read_tokens=0, cache_write_1h_tokens=0, cache_write_5m_tokens=0,
         )
         assert cost == pytest.approx(15.00, rel=1e-6)
 
@@ -141,25 +141,34 @@ class TestCalculateCost:
         cost = tracker._calculate_cost(
             model="anthropic/claude-sonnet-4-6",
             prompt_tokens=0, completion_tokens=0,
-            cache_read_tokens=1_000_000, cache_write_tokens=0,
+            cache_read_tokens=1_000_000, cache_write_1h_tokens=0, cache_write_5m_tokens=0,
         )
         assert cost == pytest.approx(0.30, rel=1e-6)
 
-    def test_cache_write_more_expensive_than_input(self, tracker: CostTracker):
-        # 1M cache-write tokens at $6.00/MTok (200% of $3.00 — 1-hour TTL)
+    def test_cache_write_1h_more_expensive_than_input(self, tracker: CostTracker):
+        # 1M 1h-write tokens at $6.00/MTok (200% of $3.00)
         cost = tracker._calculate_cost(
             model="anthropic/claude-sonnet-4-6",
             prompt_tokens=0, completion_tokens=0,
-            cache_read_tokens=0, cache_write_tokens=1_000_000,
+            cache_read_tokens=0, cache_write_1h_tokens=1_000_000, cache_write_5m_tokens=0,
         )
         assert cost == pytest.approx(6.00, rel=1e-6)
 
+    def test_cache_write_5m_cheaper_than_1h(self, tracker: CostTracker):
+        # 1M 5m-write tokens at $3.75/MTok (125% of $3.00)
+        cost = tracker._calculate_cost(
+            model="anthropic/claude-sonnet-4-6",
+            prompt_tokens=0, completion_tokens=0,
+            cache_read_tokens=0, cache_write_1h_tokens=0, cache_write_5m_tokens=1_000_000,
+        )
+        assert cost == pytest.approx(3.75, rel=1e-6)
+
     def test_haiku_cheaper_than_sonnet(self, tracker: CostTracker):
         sonnet_cost = tracker._calculate_cost(
-            "anthropic/claude-sonnet-4-6", 1000, 1000, 0, 0
+            "anthropic/claude-sonnet-4-6", 1000, 1000, 0, 0, 0
         )
         haiku_cost = tracker._calculate_cost(
-            "anthropic/claude-haiku-4-5", 1000, 1000, 0, 0
+            "anthropic/claude-haiku-4-5", 1000, 1000, 0, 0, 0
         )
         assert haiku_cost < sonnet_cost
 
@@ -168,7 +177,7 @@ class TestCalculateCost:
         cost = tracker._calculate_cost(
             model="anthropic/claude-sonnet-4-6",
             prompt_tokens=3000, completion_tokens=500,
-            cache_read_tokens=0, cache_write_tokens=0,
+            cache_read_tokens=0, cache_write_1h_tokens=0, cache_write_5m_tokens=0,
         )
         # 3000/1M * $3.00 + 500/1M * $15.00 = $0.009 + $0.0075 = $0.0165
         assert cost == pytest.approx(0.0165, rel=1e-4)
@@ -177,22 +186,23 @@ class TestCalculateCost:
         cost = tracker._calculate_cost(
             model="openai/gpt-4o",
             prompt_tokens=10_000, completion_tokens=1_000,
-            cache_read_tokens=0, cache_write_tokens=0,
+            cache_read_tokens=0, cache_write_1h_tokens=0, cache_write_5m_tokens=0,
         )
         assert cost == 0.0
 
     def test_combined_all_categories(self, tracker: CostTracker):
-        # 1000 prompt + 200 output + 500 cache-read + 300 cache-write (Sonnet, 1h write)
+        # 1000 prompt + 200 output + 500 cache-read + 200 1h-write + 100 5m-write (Sonnet)
         cost = tracker._calculate_cost(
             model="anthropic/claude-sonnet-4-6",
             prompt_tokens=1000, completion_tokens=200,
-            cache_read_tokens=500, cache_write_tokens=300,
+            cache_read_tokens=500, cache_write_1h_tokens=200, cache_write_5m_tokens=100,
         )
         expected = (
             (1000 / 1_000_000) * 3.00
             + (200 / 1_000_000) * 15.00
             + (500 / 1_000_000) * 0.30
-            + (300 / 1_000_000) * 6.00  # 1-hour write price
+            + (200 / 1_000_000) * 6.00   # 1h write
+            + (100 / 1_000_000) * 3.75   # 5m write
         )
         assert cost == pytest.approx(expected, rel=1e-6)
 
@@ -206,12 +216,15 @@ class TestRecord:
         assert isinstance(rec, UsageRecord)
 
     def test_token_fields_populated(self, tracker: CostTracker):
+        # 200 total writes, 80 estimated as 5m → split: 1h=120, 5m=80
         usage = _mock_usage(prompt=1500, completion=300, cache_read=500, cache_write=200)
-        rec = tracker.record(usage, model="anthropic/claude-sonnet-4-6", call_type=CALL_TYPE_QUERY)
+        rec = tracker.record(usage, model="anthropic/claude-sonnet-4-6", call_type=CALL_TYPE_QUERY,
+                             estimated_5m_tokens=80)
         assert rec.prompt_tokens == 1500
         assert rec.completion_tokens == 300
         assert rec.cache_read_tokens == 500
-        assert rec.cache_write_tokens == 200
+        assert rec.cache_write_1h_tokens == 120
+        assert rec.cache_write_5m_tokens == 80
 
     def test_cost_is_nonzero_for_known_model(self, tracker: CostTracker):
         usage = _mock_usage(prompt=1000, completion=200)
@@ -273,7 +286,8 @@ class TestRecord:
         usage.completion_tokens = 100
         rec = tracker.record(usage, model="anthropic/claude-sonnet-4-6", call_type=CALL_TYPE_QUERY)
         assert rec.cache_read_tokens == 0
-        assert rec.cache_write_tokens == 0
+        assert rec.cache_write_1h_tokens == 0
+        assert rec.cache_write_5m_tokens == 0
 
     def test_none_usage_attributes_default_to_zero(self, tracker: CostTracker):
         """None values (e.g. from providers that don't report all fields) don't crash."""
@@ -324,7 +338,7 @@ class TestJsonlLog:
         expected_keys = {
             "timestamp", "model", "call_type",
             "prompt_tokens", "completion_tokens",
-            "cache_read_tokens", "cache_write_tokens",
+            "cache_read_tokens", "cache_write_1h_tokens", "cache_write_5m_tokens",
             "cost_usd", "document_id", "query_preview",
         }
         assert expected_keys <= record_dict.keys()
@@ -373,7 +387,8 @@ class TestShowCost:
             prompt_tokens=1000,
             completion_tokens=200,
             cache_read_tokens=500,
-            cache_write_tokens=100,
+            cache_write_1h_tokens=80,
+            cache_write_5m_tokens=20,
             cost_usd=0.005,
             document_id=None,
             query_preview=None,
@@ -392,7 +407,8 @@ class TestShowCost:
             prompt_tokens=1000,
             completion_tokens=200,
             cache_read_tokens=0,
-            cache_write_tokens=0,
+            cache_write_1h_tokens=0,
+            cache_write_5m_tokens=0,
             cost_usd=0.005,
             document_id=None,
             query_preview=None,

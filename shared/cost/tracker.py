@@ -66,25 +66,29 @@ logger = logging.getLogger(__name__)
 #   Voyage AI: https://www.voyageai.com  (Phase 4)
 #
 # Prompt caching rates (Anthropic, two TTL options):
-#   cache_read:       ~10% of input price  (served from cache, either TTL)
-#   cache_write (5m): ~125% of input price (5-minute ephemeral write)
-#   cache_write (1h): ~200% of input price (1-hour ephemeral write)
+#   cache_read:        ~10%  of input price  (served from cache, either TTL)
+#   cache_write (5m):  ~125% of input price  (5-minute ephemeral write)
+#   cache_write (1h):  ~200% of input price  (1-hour ephemeral write)
 #
-# cache_write here is the 1-hour price — that is the TTL used throughout
-# this application (set via {"type": "ephemeral", "ttl": "1h"}).
-# 5-minute write rates (for reference): Sonnet $3.75/MTok, Haiku $1.25/MTok.
+# This application mixes TTLs per call: the system prompt and tool definitions
+# use 1h; tool results and conversation prefix use 5m. The Anthropic API
+# returns a single cache_creation_input_tokens field with no TTL breakdown,
+# so LiteLLMClient estimates the split before each call and passes it to
+# record() via the estimated_5m_tokens parameter.
 _PRICE_TABLE: dict[str, dict[str, float]] = {
     "anthropic/claude-sonnet-4-6": {
         "input": 3.00,
         "output": 15.00,
         "cache_read": 0.30,
-        "cache_write": 6.00,   # 1-hour write (200% of $3.00)
+        "cache_write_1h": 6.00,   # 200% of $3.00
+        "cache_write_5m": 3.75,   # 125% of $3.00
     },
     "anthropic/claude-haiku-4-5": {
         "input": 1.00,
         "output": 5.00,
         "cache_read": 0.10,
-        "cache_write": 2.00,   # 1-hour write (200% of $1.00)
+        "cache_write_1h": 2.00,   # 200% of $1.00
+        "cache_write_5m": 1.25,   # 125% of $1.00
     },
     # Voyage AI — Phase 4. No cache pricing (Voyage does not support prompt caching).
     # voyage-law-2 is priced per input token only; output is not separately billed.
@@ -92,7 +96,8 @@ _PRICE_TABLE: dict[str, dict[str, float]] = {
         "input": 0.12,
         "output": 0.0,
         "cache_read": 0.0,
-        "cache_write": 0.0,
+        "cache_write_1h": 0.0,
+        "cache_write_5m": 0.0,
     },
     # rerank-2.5 is priced per query ($0.05/1K), not per token.
     # Track reranker calls separately if per-query cost reporting is needed.
@@ -121,16 +126,17 @@ class UsageRecord:
     All token counts come directly from the provider response — zero when
     a category is not applicable (e.g. cache fields before caching is enabled).
     """
-    timestamp: str           # ISO 8601 UTC — when the call completed
-    model: str               # Full model string, e.g. "anthropic/claude-sonnet-4-6"
-    call_type: str           # One of the CALL_TYPE_* constants below
-    prompt_tokens: int       # Standard (non-cached) input tokens, billed at full rate
-    completion_tokens: int   # Output tokens
-    cache_read_tokens: int   # Input tokens served from cache (~10% of input rate)
-    cache_write_tokens: int  # Input tokens written to cache (~125% of input rate)
-    cost_usd: float          # Calculated total cost for this call
-    document_id: str | None  # Scope context — which document was being queried/ingested
-    query_preview: str | None  # First 80 chars of the user query (None for ingestion calls)
+    timestamp: str               # ISO 8601 UTC — when the call completed
+    model: str                   # Full model string, e.g. "anthropic/claude-sonnet-4-6"
+    call_type: str               # One of the CALL_TYPE_* constants below
+    prompt_tokens: int           # Standard (non-cached) input tokens, billed at full rate
+    completion_tokens: int       # Output tokens
+    cache_read_tokens: int       # Input tokens served from cache (~10% of input rate)
+    cache_write_1h_tokens: int   # Tokens written to cache at 1h TTL (~200% of input rate)
+    cache_write_5m_tokens: int   # Tokens written to cache at 5m TTL (~125% of input rate)
+    cost_usd: float              # Calculated total cost for this call
+    document_id: str | None      # Scope context — which document was being queried/ingested
+    query_preview: str | None    # First 80 chars of the user query (None for ingestion calls)
 
 
 # Call type constants — used as the call_type field in UsageRecord.
@@ -177,6 +183,7 @@ class CostTracker:
         call_type: str,
         document_id: str | None = None,
         query_preview: str | None = None,
+        estimated_5m_tokens: int = 0,
     ) -> UsageRecord:
         """
         Record usage from a LiteLLM response.usage object.
@@ -186,41 +193,44 @@ class CostTracker:
         optionally emits a console summary when settings.show_cost is True.
 
         The usage object is duck-typed: any object with prompt_tokens and
-        completion_tokens attributes works. Missing attributes default to 0
-        so this method is safe to call even when caching is not yet active
-        (cache_read_tokens and cache_write_tokens will both be 0).
+        completion_tokens attributes works. Missing attributes default to 0.
+
+        The Anthropic API returns a single cache_creation_input_tokens value
+        with no TTL breakdown. The caller must pass estimated_5m_tokens so
+        the tracker can split writes into their correct billing buckets:
+          cache_write_5m = min(total_writes, estimated_5m_tokens)
+          cache_write_1h = total_writes - cache_write_5m
 
         Args:
-            usage:         LiteLLM response.usage object from any completion call.
-            model:         Full model identifier (e.g. "anthropic/claude-sonnet-4-6").
-                           Must match a price table entry or alias for cost to be
-                           calculated; unknown models record cost_usd=0.0.
-            call_type:     One of the CALL_TYPE_* constants in this module.
-            document_id:   Optional document scope for cost attribution.
-            query_preview: Optional query text — truncated to 80 chars.
+            usage:              LiteLLM response.usage object from any completion call.
+            model:              Full model identifier (e.g. "anthropic/claude-sonnet-4-6").
+                                Must match a price table entry or alias for cost to be
+                                calculated; unknown models record cost_usd=0.0.
+            call_type:          One of the CALL_TYPE_* constants in this module.
+            document_id:        Optional document scope for cost attribution.
+            query_preview:      Optional query text — truncated to 80 chars.
+            estimated_5m_tokens: Estimated number of tokens in the 5m cache region
+                                for this call. Computed by LiteLLMClient from the
+                                annotated message list before the API call.
 
         Returns:
             The UsageRecord that was written to the log.
         """
         prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
         completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+        cache_read_tokens = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
 
-        # Anthropic prompt caching fields. LiteLLM preserves the original
-        # Anthropic field names on the usage object. Both are 0 when prompt
-        # caching is not active (i.e. before Strategy 1 is implemented).
-        cache_read_tokens = int(
-            getattr(usage, "cache_read_input_tokens", 0) or 0
-        )
-        cache_write_tokens = int(
-            getattr(usage, "cache_creation_input_tokens", 0) or 0
-        )
+        total_write_tokens = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+        cache_write_5m_tokens = min(total_write_tokens, max(0, estimated_5m_tokens))
+        cache_write_1h_tokens = total_write_tokens - cache_write_5m_tokens
 
         cost = self._calculate_cost(
             model=model,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cache_read_tokens=cache_read_tokens,
-            cache_write_tokens=cache_write_tokens,
+            cache_write_1h_tokens=cache_write_1h_tokens,
+            cache_write_5m_tokens=cache_write_5m_tokens,
         )
 
         rec = UsageRecord(
@@ -230,7 +240,8 @@ class CostTracker:
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cache_read_tokens=cache_read_tokens,
-            cache_write_tokens=cache_write_tokens,
+            cache_write_1h_tokens=cache_write_1h_tokens,
+            cache_write_5m_tokens=cache_write_5m_tokens,
             cost_usd=cost,
             document_id=document_id,
             query_preview=query_preview[:80] if query_preview else None,
@@ -251,7 +262,8 @@ class CostTracker:
         prompt_tokens: int,
         completion_tokens: int,
         cache_read_tokens: int,
-        cache_write_tokens: int,
+        cache_write_1h_tokens: int,
+        cache_write_5m_tokens: int,
     ) -> float:
         """
         Calculate cost in USD for a single API call.
@@ -262,7 +274,8 @@ class CostTracker:
         cost_usd=0.0 and a debug log note.
 
         Prompt tokens from Anthropic represent non-cached standard input only.
-        Cache read and write tokens are billed separately at their own rates.
+        Cache reads and writes are billed separately; writes are split by TTL
+        since 1h and 5m have different rates.
         """
         prices = self._resolve_prices(model)
         if prices is None:
@@ -276,7 +289,8 @@ class CostTracker:
             (prompt_tokens / 1_000_000) * prices["input"]
             + (completion_tokens / 1_000_000) * prices["output"]
             + (cache_read_tokens / 1_000_000) * prices["cache_read"]
-            + (cache_write_tokens / 1_000_000) * prices["cache_write"]
+            + (cache_write_1h_tokens / 1_000_000) * prices["cache_write_1h"]
+            + (cache_write_5m_tokens / 1_000_000) * prices["cache_write_5m"]
         )
         return round(cost, 8)
 
@@ -367,9 +381,10 @@ class CostTracker:
         active and how much is being saved.
         """
         cache_info = ""
-        if rec.cache_read_tokens or rec.cache_write_tokens:
+        if rec.cache_read_tokens or rec.cache_write_1h_tokens or rec.cache_write_5m_tokens:
             cache_info = (
-                f" [cache write={rec.cache_write_tokens:,} "
+                f" [cache write_1h={rec.cache_write_1h_tokens:,} "
+                f"write_5m={rec.cache_write_5m_tokens:,} "
                 f"read={rec.cache_read_tokens:,}]"
             )
         logger.info(
