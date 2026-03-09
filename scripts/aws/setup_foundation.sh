@@ -26,7 +26,8 @@ set -uo pipefail
 
 REGION="us-east-1"
 REPO_NAME_QUERY="sip-analyzer"      # query API image
-REPO_NAME_INGESTION="sip-ingestion" # Celery worker image
+REPO_NAME_INGESTION="sip-ingestion" # ingestion HTTP API image
+REPO_NAME_WORKER="sip-worker"       # Celery worker image
 GITHUB_ORG="Licktopia"
 GITHUB_REPO="Legal-Document-Analyzer"
 
@@ -78,6 +79,7 @@ create_ecr_repo() {
 
 create_ecr_repo "$REPO_NAME_QUERY"
 create_ecr_repo "$REPO_NAME_INGESTION"
+create_ecr_repo "$REPO_NAME_WORKER"
 
 
 # =============================================================================

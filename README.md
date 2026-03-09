@@ -196,8 +196,8 @@ data/
 
 | Component | URL / identifier |
 |-----------|-----------------|
-| Query app (Vercel) | https://legal-document-analyzer-olive.vercel.app |
-| Ingestion app (Vercel) | https://sip-squirrel-ingester.vercel.app |
+| Query app | https://sipsquirrel.canopyhub.ai |
+| Ingestion app | https://ingester.canopyhub.ai |
 | API (ALB) | http://sip-alb-43162014.us-east-1.elb.amazonaws.com |
 | ECS cluster | sip-cluster (us-east-1) |
 | RDS | sip-postgres.colsi2g2m4z0.us-east-1.rds.amazonaws.com |

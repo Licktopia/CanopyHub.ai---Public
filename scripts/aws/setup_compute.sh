@@ -33,8 +33,10 @@ CLUSTER_NAME="sip-cluster"
 
 # ECS service and task definition names
 SERVICE_QUERY="sip-query-service"
+SERVICE_INGESTION="sip-ingestion-service"
 SERVICE_WORKER="sip-worker-service"
 TASK_DEF_QUERY="sip-query"
+TASK_DEF_INGESTION="sip-ingestion"
 TASK_DEF_WORKER="sip-worker"
 
 # ElastiCache

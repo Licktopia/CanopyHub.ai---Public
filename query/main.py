@@ -123,12 +123,14 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173",  # query app (local dev)
-        "http://localhost:5174",  # ingestion app (local dev)
-        "https://legal-document-analyzer-olive.vercel.app",  # query app (production)
-        "https://sip-squirrel-ingester.vercel.app",          # ingestion app (production)
-        "https://canopyhub.ai",                              # query app (custom domain)
-        "https://www.canopyhub.ai",                          # query app (www subdomain)
+        "http://localhost:5173",                              # query app (local dev)
+        "http://localhost:5174",                              # ingestion app (local dev)
+        "https://sipsquirrel.canopyhub.ai",                  # query app
+        "https://ingester.canopyhub.ai",                     # ingestion app
+        "https://canopyhub.ai",                              # root domain (redirects to sipsquirrel)
+        "https://www.canopyhub.ai",                          # www subdomain
+        "https://legal-document-analyzer-olive.vercel.app",  # query app (old — remove after cutover)
+        "https://sip-squirrel-ingester.vercel.app",          # ingestion app (old — remove after cutover)
     ],
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
