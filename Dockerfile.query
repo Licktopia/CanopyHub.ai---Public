@@ -35,6 +35,11 @@ COPY ingestion/ ./ingestion/
 COPY query/ ./query/
 COPY scripts/ ./scripts/
 
+# Alembic migrations — run at startup in query/main.py lifespan to apply any
+# pending schema changes before the rest of startup touches the DB.
+COPY alembic.ini ./
+COPY alembic/ ./alembic/
+
 ENV PATH="/app/.venv/bin:$PATH"
 ENV VIRTUAL_ENV="/app/.venv"
 
