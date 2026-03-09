@@ -1,4 +1,18 @@
 {
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "canopyhub.ai" }],
+      "destination": "https://sipsquirrel.canopyhub.ai/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "www.canopyhub.ai" }],
+      "destination": "https://sipsquirrel.canopyhub.ai/:path*",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/:path*",
