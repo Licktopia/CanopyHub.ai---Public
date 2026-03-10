@@ -97,7 +97,7 @@ function AuthenticatedApp() {
           minSize="180px"
           collapsible
           collapsedSize="0%"
-          className="flex flex-col bg-white"
+          className="flex flex-col bg-[#faf8f4]"
         >
           <Sidebar
             documents={documents}
@@ -110,11 +110,11 @@ function AuthenticatedApp() {
         </Panel>
 
         {/* ── Drag handle with collapse toggle ──────────────────── */}
-        <Separator className="group relative flex w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-slate-200 transition-colors hover:bg-blue-400">
+        <Separator className="group relative flex w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-slate-200 transition-colors hover:bg-[#6B7A2A]">
           <button
             onClick={toggleSidebar}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="absolute z-10 flex h-6 w-6 items-center justify-center rounded-full border border-slate-300 bg-white shadow-sm opacity-0 transition-opacity group-hover:opacity-100 hover:border-blue-400 hover:text-blue-600"
+            className="absolute z-10 flex h-6 w-6 items-center justify-center rounded-full border border-slate-300 bg-white shadow-sm opacity-0 transition-opacity group-hover:opacity-100 hover:border-[#6B7A2A] hover:text-[#6B7A2A]"
           >
             <svg
               className={`h-3 w-3 transition-transform ${sidebarCollapsed ? 'rotate-180' : ''}`}
@@ -145,7 +145,7 @@ function AuthenticatedApp() {
         {/* ── PDF viewer panel (shown when a citation is opened) ─ */}
         {viewerState.isOpen && (
           <>
-            <Separator className="group relative flex w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-slate-200 transition-colors hover:bg-blue-400" />
+            <Separator className="group relative flex w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-slate-200 transition-colors hover:bg-[#6B7A2A]" />
             <Panel defaultSize="40%" minSize="280px" className="flex flex-col">
               <PdfViewer />
             </Panel>

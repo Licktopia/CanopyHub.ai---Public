@@ -45,7 +45,7 @@ export function MainArea({
         <ConversationThread messages={messages} onClear={onClear} />
       </Panel>
 
-      <Separator className="h-1.5 cursor-row-resize bg-slate-200 transition-colors hover:bg-blue-400" />
+      <Separator className="h-1.5 cursor-row-resize bg-slate-200 transition-colors hover:bg-[#6B7A2A]" />
 
       <Panel defaultSize="28%" minSize="80px" maxSize="70%" className="flex flex-col">
         <QueryBar

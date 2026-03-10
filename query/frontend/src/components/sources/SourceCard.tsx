@@ -176,8 +176,16 @@ export function SourceCard({ source, index }: SourceCardProps) {
 
   const pageLabel = `p. ${source.page_numbers.join('–')}`
 
+  // Left border color communicates chunk type at a glance.
+  const borderAccent =
+    source.chunk_type === 'table' || source.chunk_type === 'table_description'
+      ? 'border-l-amber-400'
+      : source.chunk_type === 'figure_description'
+      ? 'border-l-purple-400'
+      : 'border-l-[#6B7A2A]/50'
+
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-sm">
+    <div className={`rounded-lg border border-slate-200 border-l-[3px] ${borderAccent} bg-white p-3 text-sm shadow-sm`}>
       {/* Header */}
       <div className="mb-2 flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -203,7 +211,7 @@ export function SourceCard({ source, index }: SourceCardProps) {
             data-tutorial-id="citation-view-btn"
             onClick={() => openViewer(source)}
             title="Open citation in PDF viewer"
-            className="rounded px-1.5 py-0.5 text-xs font-medium text-blue-600 hover:bg-blue-50"
+            className="rounded px-1.5 py-0.5 text-xs font-medium text-[#6B7A2A] hover:bg-[#6B7A2A]/8"
           >
             View
           </button>

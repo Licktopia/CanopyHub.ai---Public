@@ -604,7 +604,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
               Template: {TEMPLATE_LABELS[message.templateKey] ?? message.templateKey}
             </p>
           )}
-          <div className="rounded-2xl bg-blue-600 px-4 py-2.5 text-sm text-white">
+          <div className="rounded-2xl bg-[#6B7A2A] px-4 py-2.5 text-sm text-white">
             {message.query}
           </div>
         </div>
@@ -636,7 +636,9 @@ export function MessageBubble({ message }: MessageBubbleProps) {
           />
         )}
 
-        <div className="rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
+        <div className="relative rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200 overflow-hidden">
+          {/* Brand accent bar on the left edge */}
+          <div className="absolute inset-y-0 left-0 w-[3px] rounded-l-2xl bg-[#6B7A2A]/25" />
           {message.error ? (
             <p className="text-sm text-red-600">{message.error}</p>
           ) : (
@@ -656,9 +658,9 @@ export function MessageBubble({ message }: MessageBubbleProps) {
               )}
               {message.isStreaming && (message.answer === '' || !message.answer) && (
                 <span className="inline-flex items-center gap-1 py-1">
-                  <span className="h-2 w-2 rounded-full bg-slate-300 animate-bounce [animation-delay:0ms]" />
-                  <span className="h-2 w-2 rounded-full bg-slate-300 animate-bounce [animation-delay:150ms]" />
-                  <span className="h-2 w-2 rounded-full bg-slate-300 animate-bounce [animation-delay:300ms]" />
+                  <span className="h-2 w-2 rounded-full bg-[#6B7A2A]/40 animate-bounce [animation-delay:0ms]" />
+                  <span className="h-2 w-2 rounded-full bg-[#6B7A2A]/40 animate-bounce [animation-delay:150ms]" />
+                  <span className="h-2 w-2 rounded-full bg-[#6B7A2A]/40 animate-bounce [animation-delay:300ms]" />
                 </span>
               )}
             </>
