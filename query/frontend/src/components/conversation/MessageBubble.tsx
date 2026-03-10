@@ -16,9 +16,14 @@ import { useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message, ToolStep } from '@/hooks/useConversation'
-import type { SourceChunk } from '@/types/api'
 import { usePdfViewer } from '@/context/PdfViewerContext'
 import { SourcePanel } from '@/components/sources/SourcePanel'
+import { preprocessAnswer } from '@/lib/citationPreprocess'
+
+/** Truncate a string to maxLen, appending … if cut. */
+function truncate(s: string, maxLen: number): string {
+  return s.length <= maxLen ? s : s.slice(0, maxLen).trimEnd() + '…'
+}
 import {
   type EngagementPhrase,
   type PhraseType,
@@ -44,40 +49,6 @@ const TEMPLATE_LABELS: Record<string, string> = {
   facility_overview: 'Facility Overview',
   epa_proposal: 'EPA Proposal',
   response_to_comments: 'Response to Comments',
-}
-
-/**
- * Replace every [Excerpt N] marker with a markdown link [label](#source-N).
- *
- * The label is built from the source's printed page numbers and section title,
- * e.g. "p. 47 · Four-Factor Analysis". The #source-N href is intercepted by
- * the custom <a> renderer to open the PDF viewer instead of navigating.
- *
- * Uses `allSources` (the original, pre-filter retrieval order) so that the
- * 1-indexed N in [Excerpt N] always maps to the correct SourceChunk even
- * after the displayed sources list has been filtered down.
- */
-const CHUNK_TYPE_LABEL: Record<string, string> = {
-  table:             'Table',
-  table_description: 'Table',
-  figure_description: 'Figure',
-}
-
-/**
- * Extract the table identifier (e.g. "Table 6.4-1") from chunk text.
- *
- * Two sources:
- *  - table_description chunks: text starts with the label directly, e.g.
- *    "Table 6.6-1. Controls Selected for Hawaii..."
- *  - table chunks (pdfplumber markdown): the table number often appears in the
- *    first merged-header row, e.g. "| Table 6.4-1 Summary of... | | |"
- *
- * Returns null when no numbered table reference is found, so callers can fall
- * back to the generic "Table" label.
- */
-function extractTableNumber(text: string): string | null {
-  const m = text.match(/\bTable\s+\d+(?:[.\-]\d+)*/i)
-  return m ? m[0] : null
 }
 
 const CHUNK_TYPE_STYLE: Record<string, string> = {
@@ -113,11 +84,6 @@ function ChunkTypeIcon({ type }: { type: string }) {
       <path d="M9.5 1a.5.5 0 01.5.5v1a.5.5 0 01-.5.5h-3a.5.5 0 01-.5-.5v-1a.5.5 0 01.5-.5h3zm-3-1A1.5 1.5 0 005 1.5v1A1.5 1.5 0 006.5 4h3A1.5 1.5 0 0011 2.5v-1A1.5 1.5 0 009.5 0h-3zM4.5 7a.5.5 0 000 1h7a.5.5 0 000-1h-7zm0 2.5a.5.5 0 000 1h7a.5.5 0 000-1h-7zm0 2.5a.5.5 0 000 1h4a.5.5 0 000-1h-4z"/>
     </svg>
   )
-}
-
-/** Truncate a string to maxLen, appending … if cut. */
-function truncate(s: string, maxLen: number): string {
-  return s.length <= maxLen ? s : s.slice(0, maxLen).trimEnd() + '…'
 }
 
 /** Icon for a given tool name in the Thinking section. */
@@ -487,82 +453,7 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
   )
 }
 
-function buildExcerptLink(numStr: string, allSources: SourceChunk[]): string {
-  const idx = parseInt(numStr, 10) - 1
-  if (idx < 0 || idx >= allSources.length) return `[Excerpt ${numStr}]`
-
-  const source = allSources[idx]
-
-  const pagePart = source.page_numbers?.length
-    ? `p. ${source.page_numbers[0]}`
-    : ''
-
-  // For tables, prefer the specific table number from chunk text (e.g. "Table 6.4-1")
-  // so the badge distinguishes tables on the same page. For figures and text, use the
-  // generic type label or section title respectively.
-  let sectionPart: string
-  if (source.chunk_type === 'table' || source.chunk_type === 'table_description') {
-    sectionPart = extractTableNumber(source.text) ?? CHUNK_TYPE_LABEL[source.chunk_type]
-  } else {
-    const typeLabel = CHUNK_TYPE_LABEL[source.chunk_type]
-    sectionPart = typeLabel ?? truncate(source.section_title ?? '', 35)
-  }
-
-  let label: string
-  if (pagePart && sectionPart) {
-    label = `${pagePart} · ${sectionPart}`
-  } else if (pagePart) {
-    label = pagePart
-  } else if (sectionPart) {
-    label = sectionPart
-  } else {
-    label = `Excerpt ${numStr}`
-  }
-
-  return `[${label}](#source-${numStr})`
-}
-
-function preprocessAnswer(answer: string, allSources: SourceChunk[]): string {
-  // Pass 1: normalize markdown links the model emits with a #source-N href,
-  //   e.g. [p. 385 · TSD for CSP No. 0235-01-C](#source-1)
-  // Also handles the double-bracket form [label]](#source-N) — an extra ]
-  // before ( that the model sometimes emits when it writes both a display label
-  // and an anchor in the same token, confusing the markdown parser.
-  // Converting them here avoids relying on the markdown renderer to produce an
-  // <a> that the custom renderer intercepts — which breaks whenever nested
-  // brackets confuse the markdown parser.
-  let result = answer.replace(/\[([^\]]*)\]\]?\(#source-(\d+)\)/g, (_match, _label, numStr: string) =>
-    buildExcerptLink(numStr, allSources),
-  )
-
-  // Pass 2: match canonical [Excerpt N] and deviant forms the LLM occasionally produces:
-  //   [Excerpts N, M, P]     — plural with multiple comma-separated numbers
-  //   [Excerpt N, Pages X-Y] — single with trailing page info
-  //   [Excerpt N, O]         — comma-separated numbers without "Excerpts" plural
-  //   [Excerpts N and M]     — "and"-separated numbers
-  //   [Excerpt N/M]          — slash-separated numbers
-  // Strategy: capture ALL content inside the brackets after "Excerpt(s) ",
-  // extract every digit sequence, filter to valid 1-based excerpt indices,
-  // and render one clickable badge per excerpt.
-  result = result.replace(/\[Excerpts?\s+([^\]]+)\]/gi, (_match, bracketContent: string) => {
-    const nums = (bracketContent.match(/\d+/g) ?? []).filter(n => {
-      const idx = parseInt(n, 10) - 1
-      return idx >= 0 && idx < allSources.length
-    })
-    if (nums.length === 0) return _match
-    return nums.map((n) => buildExcerptLink(n, allSources)).join(' ')
-  })
-
-  // Pass 3: convert any remaining standalone (#source-N) anchors that are NOT
-  // immediately preceded by ] (which would mean they're already part of a
-  // [label](#source-N) link and handled above). The model occasionally emits
-  // bare (#source-N) references without a label bracket.
-  result = result.replace(/(?<!\])\(#source-(\d+)\)/g, (_match, numStr: string) =>
-    buildExcerptLink(numStr, allSources),
-  )
-
-  return result
-}
+// preprocessAnswer and buildExcerptLink are imported from @/lib/citationPreprocess
 
 export function MessageBubble({ message }: MessageBubbleProps) {
   const { openViewer } = usePdfViewer()

@@ -1,0 +1,327 @@
+/**
+ * Tests for citation preprocessing — the pipeline that normalizes LLM citation
+ * formats into clickable [label](#source-N) markdown links.
+ *
+ * The LLM is instructed to use [Excerpt N] but frequently generates alternative
+ * formats. These tests verify that ALL formats are caught and converted.
+ */
+import { describe, it, expect } from 'vitest'
+import { buildExcerptLink, extractTableNumber, preprocessAnswer } from '../citationPreprocess'
+import type { SourceChunk } from '@/types/api'
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Build a minimal SourceChunk for testing. */
+function makeSource(overrides: Partial<SourceChunk> = {}): SourceChunk {
+  return {
+    chunk_id: 'chunk-1',
+    document_id: 'doc-1',
+    document_name: 'Test Document',
+    text: 'Some chunk text',
+    page_numbers: [42],
+    doc_page_numbers: ['42'],
+    section_title: 'Test Section',
+    chunk_type: 'text',
+    ...overrides,
+  }
+}
+
+/** Build an allSources array with N sources. */
+function makeSources(n: number): SourceChunk[] {
+  return Array.from({ length: n }, (_, i) =>
+    makeSource({
+      chunk_id: `chunk-${i + 1}`,
+      page_numbers: [100 + i],
+      section_title: `Section ${i + 1}`,
+    }),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// extractTableNumber
+// ---------------------------------------------------------------------------
+
+describe('extractTableNumber', () => {
+  it('extracts simple table number', () => {
+    expect(extractTableNumber('Table 6.1-2 summary')).toBe('Table 6.1-2')
+  })
+
+  it('extracts table number from markdown row', () => {
+    expect(extractTableNumber('| Table 6.4-1 Summary | | |')).toBe('Table 6.4-1')
+  })
+
+  it('returns null when no table number', () => {
+    expect(extractTableNumber('No table here')).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// buildExcerptLink
+// ---------------------------------------------------------------------------
+
+describe('buildExcerptLink', () => {
+  it('returns fallback for out-of-bounds index', () => {
+    expect(buildExcerptLink('5', [])).toBe('[Excerpt 5]')
+    expect(buildExcerptLink('0', makeSources(3))).toBe('[Excerpt 0]')
+    expect(buildExcerptLink('99', makeSources(3))).toBe('[Excerpt 99]')
+  })
+
+  it('builds label from page + section', () => {
+    const sources = [makeSource({ page_numbers: [376], section_title: 'TSD for CSP' })]
+    expect(buildExcerptLink('1', sources)).toBe('[p. 376 · TSD for CSP](#source-1)')
+  })
+
+  it('uses page only when section is missing', () => {
+    const sources = [makeSource({ page_numbers: [10], section_title: '' })]
+    expect(buildExcerptLink('1', sources)).toBe('[p. 10](#source-1)')
+  })
+
+  it('uses table number from chunk text for table types', () => {
+    const sources = [makeSource({
+      page_numbers: [94],
+      chunk_type: 'table',
+      text: '| Table 6.1-2 Summary | data |',
+    })]
+    expect(buildExcerptLink('1', sources)).toBe('[p. 94 · Table 6.1-2](#source-1)')
+  })
+
+  it('uses generic Table label when no table number found', () => {
+    const sources = [makeSource({
+      page_numbers: [50],
+      chunk_type: 'table_description',
+      text: 'A description of some table',
+    })]
+    expect(buildExcerptLink('1', sources)).toBe('[p. 50 · Table](#source-1)')
+  })
+
+  it('uses Figure label for figure_description type', () => {
+    const sources = [makeSource({
+      page_numbers: [75],
+      chunk_type: 'figure_description',
+      text: 'Figure showing emissions',
+    })]
+    expect(buildExcerptLink('1', sources)).toBe('[p. 75 · Figure](#source-1)')
+  })
+
+  it('truncates long section titles to 35 chars', () => {
+    const sources = [makeSource({
+      page_numbers: [1],
+      section_title: 'A Very Long Section Title That Exceeds The Limit',
+    })]
+    const result = buildExcerptLink('1', sources)
+    expect(result).toContain('…')
+    expect(result).toMatch(/^\[p\. 1 · .{1,38}\]\(#source-1\)$/)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// preprocessAnswer — Pass 0: double-bracket normalization
+// ---------------------------------------------------------------------------
+
+describe('preprocessAnswer — Pass 0 (double-bracket normalization)', () => {
+  const sources = makeSources(20)
+
+  it('normalizes [label]](#source-N) to a valid link', () => {
+    const input = 'text [p. 376 · TSD for CSP No. 0235-01-C]](#source-11) more'
+    const result = preprocessAnswer(input, sources)
+    expect(result).not.toContain(']](#source-')
+    expect(result).toContain('](#source-11)')
+  })
+
+  it('handles multiple double-bracket citations on same line', () => {
+    const input = '[p. 384 · TSD]](#source-16) [p. 383 · TSD]](#source-17)'
+    const result = preprocessAnswer(input, sources)
+    expect(result).not.toContain(']](#source-')
+    expect(result).toContain('](#source-16)')
+    expect(result).toContain('](#source-17)')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// preprocessAnswer — Pass 1: markdown link normalization
+// ---------------------------------------------------------------------------
+
+describe('preprocessAnswer — Pass 1 (markdown links)', () => {
+  const sources = makeSources(5)
+
+  it('replaces [label](#source-N) with buildExcerptLink output', () => {
+    const input = 'text [custom label](#source-1) more'
+    const result = preprocessAnswer(input, sources)
+    // Should be replaced by buildExcerptLink using source metadata
+    expect(result).toContain('[p. 100 · Section 1](#source-1)')
+    expect(result).not.toContain('custom label')
+  })
+
+  it('replaces [label]](#source-N) with buildExcerptLink output', () => {
+    const input = 'text [custom label]](#source-2) more'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('](#source-2)')
+    expect(result).not.toContain('custom label')
+    expect(result).not.toContain(']](#source-')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// preprocessAnswer — Pass 2: [Excerpt N] variants
+// ---------------------------------------------------------------------------
+
+describe('preprocessAnswer — Pass 2 ([Excerpt N] variants)', () => {
+  const sources = makeSources(5)
+
+  it('replaces [Excerpt N]', () => {
+    const result = preprocessAnswer('See [Excerpt 1].', sources)
+    expect(result).toContain('[p. 100 · Section 1](#source-1)')
+  })
+
+  it('replaces [Excerpts N, M]', () => {
+    const result = preprocessAnswer('See [Excerpts 1, 3].', sources)
+    expect(result).toContain('](#source-1)')
+    expect(result).toContain('](#source-3)')
+  })
+
+  it('replaces [Excerpts N and M]', () => {
+    const result = preprocessAnswer('See [Excerpts 2 and 4].', sources)
+    expect(result).toContain('](#source-2)')
+    expect(result).toContain('](#source-4)')
+  })
+
+  it('replaces [Excerpt N, Pages X-Y] (strips page info)', () => {
+    const result = preprocessAnswer('See [Excerpt 1, Pages 5-7].', sources)
+    // Only excerpt 1 is a valid source index; "5" and "7" are out of range
+    expect(result).toContain('](#source-1)')
+  })
+
+  it('preserves [Excerpt N] when N is out of range', () => {
+    const result = preprocessAnswer('See [Excerpt 99].', sources)
+    expect(result).toContain('[Excerpt 99]')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// preprocessAnswer — Pass 3: bare (#source-N)
+// ---------------------------------------------------------------------------
+
+describe('preprocessAnswer — Pass 3 (bare anchors)', () => {
+  const sources = makeSources(5)
+
+  it('replaces (#source-N) not preceded by ]', () => {
+    const result = preprocessAnswer('some text (#source-1) here', sources)
+    expect(result).toContain('[p. 100 · Section 1](#source-1)')
+    expect(result).not.toContain(' (#source-1) ')
+  })
+
+  it('does not double-process (#source-N) inside a valid link', () => {
+    // After Pass 2, [Excerpt 1] becomes [label](#source-1) — Pass 3 should
+    // leave the (#source-1) inside the link alone (it's preceded by ]).
+    const result = preprocessAnswer('See [Excerpt 1].', sources)
+    // Should have exactly one link, not a double badge
+    const linkCount = (result.match(/\(#source-1\)/g) ?? []).length
+    expect(linkCount).toBe(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// preprocessAnswer — real-world patterns from production
+// ---------------------------------------------------------------------------
+
+describe('preprocessAnswer — production patterns', () => {
+  // Sources matching the user's actual data
+  const sources = Array.from({ length: 20 }, (_, i) =>
+    makeSource({
+      chunk_id: `chunk-${i + 1}`,
+      page_numbers: [370 + i],
+      section_title: i >= 10 ? 'TSD for CSP No. 0235-01-C' : `Section ${i + 1}`,
+    }),
+  )
+
+  it('handles quote followed by double-bracket citation', () => {
+    const input = '"Control measures..." [p. 376 · TSD for CSP No. 0235-01-C]](#source-11)'
+    const result = preprocessAnswer(input, sources)
+    expect(result).not.toContain(']](#source-')
+    expect(result).toContain('](#source-11)')
+  })
+
+  it('handles two double-bracket citations in a row', () => {
+    const input = 'schedules. [p. 384 · TSD for CSP No. 0235-01-C]](#source-16) [p. 383 · TSD for CSP No. 0235-01-C]](#source-17)'
+    const result = preprocessAnswer(input, sources)
+    expect(result).not.toContain(']](#source-')
+    expect(result).toContain('](#source-16)')
+    expect(result).toContain('](#source-17)')
+  })
+
+  it('handles mix of working and broken citations', () => {
+    const input = 'p. 98 text. [Excerpt 1] and [p. 384 · TSD for CSP No. 0235-01-C]](#source-16)'
+    const result = preprocessAnswer(input, sources)
+    expect(result).not.toContain(']](#source-')
+    expect(result).toContain('](#source-1)')
+    expect(result).toContain('](#source-16)')
+  })
+
+  it('handles inline plain-text citations with double-bracket citations', () => {
+    const input = 'p. 94 · Table 6.1-2 [p. 384 · TSD for CSP No. 0235-01-C]](#source-16) p. 539 · Cost Threshold'
+    const result = preprocessAnswer(input, sources)
+    expect(result).not.toContain(']](#source-')
+  })
+
+  it('full production response excerpt: no raw (#source-N) in output', () => {
+    const input = [
+      '"Control measures..." [p. 376 · TSD for CSP No. 0235-01-C]](#source-11)',
+      'The DOH-CAB established a cost threshold. [p. 383 · TSD for CSP No. 0235-01-C]](#source-17)',
+      'DOH-CAB found this cost close. [p. 384 · TSD for CSP No. 0235-01-C]](#source-16)',
+      'schedules. [p. 384 · TSD for CSP No. 0235-01-C]](#source-16) [p. 383 · TSD for CSP No. 0235-01-C]](#source-17)',
+      'remaining useful life. [p. 376 · TSD for CSP No. 0235-01-C]](#source-11)',
+      'source." p. 98 · Section 1 [p. 384 · TSD for CSP No. 0235-01-C]](#source-16)',
+      'DOH-CAB determined. [p. 384 · TSD for CSP No. 0235-01-C]](#source-16)',
+    ].join('\n')
+    const result = preprocessAnswer(input, sources)
+    // No double-bracket ]](#source- should remain
+    expect(result).not.toMatch(/\]\]\(#source-/)
+    // No bare (#source-N) not part of a link (i.e., not preceded by ])
+    expect(result).not.toMatch(/[^\]]\(#source-\d+\)/)
+    // All source references should be proper markdown links [label](#source-N)
+    const linkMatches = result.match(/\[([^\]]+)\]\(#source-\d+\)/g) ?? []
+    expect(linkMatches.length).toBeGreaterThanOrEqual(7)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// preprocessAnswer — edge cases
+// ---------------------------------------------------------------------------
+
+describe('preprocessAnswer — edge cases', () => {
+  const sources = makeSources(5)
+
+  it('returns answer unchanged when no citations present', () => {
+    const input = 'Just a plain answer with no citations.'
+    expect(preprocessAnswer(input, sources)).toBe(input)
+  })
+
+  it('handles empty answer', () => {
+    expect(preprocessAnswer('', sources)).toBe('')
+  })
+
+  it('handles empty allSources — fallback to [Excerpt N]', () => {
+    const input = 'See [Excerpt 1] and (#source-2).'
+    const result = preprocessAnswer(input, [])
+    expect(result).toContain('[Excerpt 1]')
+    expect(result).toContain('[Excerpt 2]')
+  })
+
+  it('handles (#source-N) with no label at all', () => {
+    const result = preprocessAnswer('some text (#source-3) here', sources)
+    expect(result).toContain('[p. 102 · Section 3](#source-3)')
+  })
+
+  it('handles case-insensitive [excerpt N]', () => {
+    const result = preprocessAnswer('[excerpt 1]', sources)
+    expect(result).toContain('](#source-1)')
+  })
+
+  it('handles [Excerpt N/M] slash-separated', () => {
+    const result = preprocessAnswer('[Excerpt 1/2]', sources)
+    expect(result).toContain('](#source-1)')
+    expect(result).toContain('](#source-2)')
+  })
+})
