@@ -178,6 +178,7 @@ class PDFParser:
         abbreviations = self._extract_abbreviations(all_blocks)
         logger.info("Extracted %d abbreviations", len(abbreviations))
 
+        table_count = sum(1 for b in all_blocks if b.block_type == "table")
         return ParsedDocument(
             document_id=document_id,
             filename=pdf_path.name,
@@ -186,6 +187,8 @@ class PDFParser:
             document_type=document_type,
             blocks=all_blocks,
             abbreviations=abbreviations,
+            has_toc=use_toc,
+            table_count=table_count,
         )
 
     # ── Abbreviation extraction ───────────────────────────────────────────────

@@ -1,12 +1,12 @@
 """
-Tests for query/retriever.py and the get_chunks_by_ids method on PGVectorStore.
+Tests for query/retriever.py and the get_chunks_by_ids / fts_search methods on PGVectorStore.
 
 Strategy:
   - Uses DATABASE_TEST_URL env var to connect to a real PostgreSQL + pgvector instance.
   - All tests are skipped automatically if DATABASE_TEST_URL is not set.
   - `clean_db` is an autouse fixture that truncates all tables before each test.
   - `_make_store()` registers documents before adding chunks (FK constraint).
-  - Use real BM25Index instances (in-memory, no persistence needed).
+  - FTS search uses the real PostgreSQL tsvector column (no mocking needed).
   - Embedder is mocked via a small stub that returns hand-crafted vectors so no GPU is needed.
   - Focus on: RRF math, document_id filtering, deduplication, empty-corpus edge cases.
 
@@ -20,7 +20,6 @@ from unittest.mock import MagicMock
 import psycopg2
 import pytest
 
-from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
 from shared.models.schemas import (
     ChunkMetadata,
@@ -122,13 +121,6 @@ def _make_store(
     return store
 
 
-def _make_bm25(chunks: list[DocumentChunk]) -> BM25Index:
-    """Create an in-memory BM25Index seeded with the given chunks (no persistence)."""
-    index = BM25Index(persist_dir="/tmp/test_bm25_nonexistent", skip_load=True)
-    index.add_chunks(chunks)
-    return index
-
-
 def _stub_embedder(query_vector: list[float]) -> MagicMock:
     """Return a mock embedder whose embed_query always returns query_vector."""
     embedder = MagicMock()
@@ -195,9 +187,8 @@ class TestHybridRetrieverBasic:
         query_vec: list[float] | None = None,
     ) -> HybridRetriever:
         store = _make_store(list(zip(chunks, vectors)), dsn=dsn)
-        bm25 = _make_bm25(chunks)
         embedder = _stub_embedder(query_vec or _unit_vec(1, 0, 0, 0))
-        return HybridRetriever(vector_store=store, bm25_index=bm25, embedder=embedder)
+        return HybridRetriever(vector_store=store, embedder=embedder)
 
     def test_returns_source_chunks(self, db_url: str):
         chunks = [_make_chunk(chunk_index=i, text=f"BART four factor analysis part {i}")
@@ -241,9 +232,8 @@ class TestHybridRetrieverBasic:
 
     def test_empty_store_returns_empty(self, db_url: str):
         store = _make_store([], dsn=db_url)
-        bm25 = _make_bm25([])
         embedder = _stub_embedder(_unit_vec(1, 0, 0, 0))
-        retriever = HybridRetriever(vector_store=store, bm25_index=bm25, embedder=embedder)
+        retriever = HybridRetriever(vector_store=store, embedder=embedder)
         assert retriever.retrieve("anything") == []
 
 
@@ -259,12 +249,12 @@ class TestRRF:
 
     def test_chunk_in_both_lists_scores_higher_than_chunk_in_one(self, db_url: str):
         """
-        A chunk that appears in both vector and BM25 results should rank above
+        A chunk that appears in both vector and FTS results should rank above
         one that only appears in one of them.
         """
         # chunk_a appears in BOTH result sets (it's about BART and is vector-similar)
-        # chunk_b appears only in the vector result set
-        # chunk_c appears only in the BM25 result set
+        # chunk_b appears only in the vector result set (unrelated text, no BART terms)
+        # chunk_c appears only in the FTS result set (BART terms but far vector)
         chunk_a = _make_chunk(
             chunk_index=0, text="BART determination four factor analysis coal boiler"
         )
@@ -278,7 +268,7 @@ class TestRRF:
         # chunk_a gets the best vector score (most similar to query vec)
         # chunk_b gets second vector score
         # chunk_c gets worst vector score → won't appear in top vector results
-        # BM25 will rank chunk_a and chunk_c highly on "BART four factor"
+        # FTS will rank chunk_a and chunk_c highly on "BART four factor"
         vecs = [
             _unit_vec(1, 0, 0, 0),       # chunk_a: perfectly aligned with query
             _unit_vec(0.9, 0.1, 0, 0),   # chunk_b: close vector match
@@ -287,9 +277,8 @@ class TestRRF:
         query_vec = _unit_vec(1, 0, 0, 0)
 
         store = _make_store(list(zip([chunk_a, chunk_b, chunk_c], vecs)), dsn=db_url)
-        bm25 = _make_bm25([chunk_a, chunk_b, chunk_c])
         embedder = _stub_embedder(query_vec)
-        retriever = HybridRetriever(vector_store=store, bm25_index=bm25, embedder=embedder)
+        retriever = HybridRetriever(vector_store=store, embedder=embedder)
 
         results = retriever.retrieve("BART four factor analysis", n_results=3)
         result_ids = [r.chunk_id for r in results]
@@ -309,12 +298,11 @@ class TestRRF:
         assert two_list_rank1 > mixed_rank
 
     def test_no_duplicate_chunks_in_output(self, db_url: str):
-        """A chunk that appears in both vector and BM25 results appears only once in output."""
+        """A chunk that appears in both vector and FTS results appears only once in output."""
         chunk = _make_chunk(chunk_index=0, text="BART four factor analysis visibility Class I")
         store = _make_store([(chunk, _unit_vec(1, 0, 0, 0))], dsn=db_url)
-        bm25 = _make_bm25([chunk])
         embedder = _stub_embedder(_unit_vec(1, 0, 0, 0))
-        retriever = HybridRetriever(vector_store=store, bm25_index=bm25, embedder=embedder)
+        retriever = HybridRetriever(vector_store=store, embedder=embedder)
 
         results = retriever.retrieve("BART four factor", n_results=5)
         chunk_ids = [r.chunk_id for r in results]
@@ -324,8 +312,8 @@ class TestRRF:
 # ── Document filtering tests ───────────────────────────────────────────────────
 
 class TestDocumentFiltering:
-    def _seed(self, dsn: str) -> tuple[PGVectorStore, BM25Index, list[DocumentChunk]]:
-        """Seed store + BM25 with chunks from two different documents."""
+    def _seed(self, dsn: str) -> tuple[PGVectorStore, list[DocumentChunk]]:
+        """Seed store with chunks from two different documents."""
         chunks_doc1 = [
             _make_chunk("doc1", i, text=f"BART analysis for facility {i} in doc1")
             for i in range(3)
@@ -344,30 +332,29 @@ class TestDocumentFiltering:
             _unit_vec(1, 0, 1, 0),
         ]
         store = _make_store(list(zip(all_chunks, vecs)), dsn=dsn)
-        bm25 = _make_bm25(all_chunks)
-        return store, bm25, all_chunks
+        return store, all_chunks
 
     def test_filter_restricts_to_single_document(self, db_url: str):
-        store, bm25, _ = self._seed(dsn=db_url)
+        store, _ = self._seed(dsn=db_url)
         embedder = _stub_embedder(_unit_vec(1, 0, 0, 0))
-        retriever = HybridRetriever(vector_store=store, bm25_index=bm25, embedder=embedder)
+        retriever = HybridRetriever(vector_store=store, embedder=embedder)
 
         results = retriever.retrieve("BART analysis", n_results=10, document_id="doc1")
         assert all(r.document_id == "doc1" for r in results)
 
     def test_no_filter_returns_from_all_documents(self, db_url: str):
-        store, bm25, _ = self._seed(dsn=db_url)
+        store, _ = self._seed(dsn=db_url)
         embedder = _stub_embedder(_unit_vec(1, 0, 0, 0))
-        retriever = HybridRetriever(vector_store=store, bm25_index=bm25, embedder=embedder)
+        retriever = HybridRetriever(vector_store=store, embedder=embedder)
 
         results = retriever.retrieve("analysis determination", n_results=10, document_id=None)
         doc_ids = {r.document_id for r in results}
         assert "doc1" in doc_ids or "doc2" in doc_ids  # at least one doc returned
 
     def test_filter_nonexistent_document_returns_empty(self, db_url: str):
-        store, bm25, _ = self._seed(dsn=db_url)
+        store, _ = self._seed(dsn=db_url)
         embedder = _stub_embedder(_unit_vec(1, 0, 0, 0))
-        retriever = HybridRetriever(vector_store=store, bm25_index=bm25, embedder=embedder)
+        retriever = HybridRetriever(vector_store=store, embedder=embedder)
 
         results = retriever.retrieve("anything", n_results=5, document_id="nonexistent_doc")
         assert results == []

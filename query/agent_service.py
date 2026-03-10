@@ -80,7 +80,7 @@ class AgentService:
     ) -> None:
         """
         Args:
-            retriever:    Hybrid retriever (vector + BM25 + RRF + optional reranker).
+            retriever:    Hybrid retriever (vector + FTS + RRF + optional reranker).
             llm_client:   LLM client — must implement chat() for the tool-calling loop.
             vector_store: Repository layer for document/section metadata lookups.
             max_turns:    Maximum tool-call iterations before forcing a final answer.

@@ -9,7 +9,7 @@ REST API (app/api/queries_api.py) and the future MCP server (app/mcp/server.py)
 call this service — neither duplicates the logic.
 
 Pipeline (for each query):
-  1. Retrieve the top-n chunks using HybridRetriever (vector + BM25 + RRF)
+  1. Retrieve the top-n chunks using HybridRetriever (vector + FTS + RRF)
   2. Resolve which document to use as the abbreviation source:
        a. bundle_id in request → use that bundle's master document's abbreviations
        b. document_id in request + doc is in a bundle → use bundle master's abbreviations

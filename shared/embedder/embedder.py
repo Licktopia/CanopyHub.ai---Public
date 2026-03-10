@@ -107,7 +107,7 @@ class VoyageEmbedder(BaseEmbedder):
             raise RuntimeError(
                 "VOYAGE_API_KEY is not set. Add it to your .env file."
             )
-        self._client = voyageai.Client(api_key=settings.voyage_api_key)
+        self._client = voyageai.Client(api_key=settings.voyage_api_key, max_retries=3)
         self._model = settings.voyage_embedding_model
         logger.info("VoyageEmbedder initialized: model=%s", self._model)
 

@@ -498,7 +498,6 @@ def print_report(results: list[EvalResult]) -> None:
 
 def _build_stack() -> tuple[HybridRetriever, QueryService]:
     """Boot the same service stack as the FastAPI server for standalone use."""
-    from shared.db.bm25_index import BM25Index
     from shared.db.vector_store import PGVectorStore
     from shared.embedder.embedder import get_embedder
     from query.llm import get_llm_client
@@ -506,11 +505,9 @@ def _build_stack() -> tuple[HybridRetriever, QueryService]:
     from query.retriever import HybridRetriever
 
     vector_store = PGVectorStore()
-    bm25_index = BM25Index()
     embedder = get_embedder()
     retriever = HybridRetriever(
         vector_store=vector_store,
-        bm25_index=bm25_index,
         embedder=embedder,
     )
     llm_client = get_llm_client()

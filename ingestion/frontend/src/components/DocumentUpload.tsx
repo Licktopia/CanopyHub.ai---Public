@@ -1,27 +1,27 @@
 /**
- * Drag-and-drop / click file upload zone.
+ * Upload zone + live job queue.
  *
- * When ingesting, shows a live progress panel with stage label,
- * animated progress bar, elapsed time, and ETA.
+ * The upload zone is always visible so new files can be added while jobs run.
+ * Below it, each active or recently completed job gets its own progress row.
+ * Completed and failed jobs show a dismiss button; in-progress jobs do not.
  */
 import { useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
-import type { IngestionJob } from '@/types/api'
+import type { IngestionJob, IngestionJobStatus } from '@/types/api'
 
 interface DocumentUploadProps {
   onUpload: (file: File) => void
-  ingestionJob: IngestionJob | null
-  isFileSending: boolean
+  jobs: Map<string, IngestionJob>
+  onDismiss: (jobId: string) => void
+  activeJobCount: number
 }
 
-function formatTime(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)}s`
-  const m = Math.floor(seconds / 60)
-  const s = Math.round(seconds % 60)
-  return `${m}m ${s.toString().padStart(2, '0')}s`
-}
+const MAX_ACTIVE_JOBS = 5
 
-const STATUS_COLORS: Record<string, string> = {
+// ── Style maps ────────────────────────────────────────────────────────────────
+
+const ROW_COLORS: Record<IngestionJobStatus, string> = {
+  sending:   'border-slate-200  bg-slate-50',
   queued:    'border-slate-200  bg-slate-50',
   parsing:   'border-blue-200   bg-blue-50',
   chunking:  'border-blue-200   bg-blue-50',
@@ -30,7 +30,8 @@ const STATUS_COLORS: Record<string, string> = {
   complete:  'border-green-200  bg-green-50',
   error:     'border-red-200    bg-red-50',
 }
-const BAR_COLORS: Record<string, string> = {
+const BAR_COLORS: Record<IngestionJobStatus, string> = {
+  sending:   'bg-slate-400',
   queued:    'bg-slate-400',
   parsing:   'bg-blue-500',
   chunking:  'bg-blue-500',
@@ -39,7 +40,8 @@ const BAR_COLORS: Record<string, string> = {
   complete:  'bg-green-500',
   error:     'bg-red-500',
 }
-const TEXT_COLORS: Record<string, string> = {
+const TEXT_COLORS: Record<IngestionJobStatus, string> = {
+  sending:   'text-slate-600',
   queued:    'text-slate-600',
   parsing:   'text-blue-700',
   chunking:  'text-blue-700',
@@ -49,115 +51,209 @@ const TEXT_COLORS: Record<string, string> = {
   error:     'text-red-700',
 }
 
-export function DocumentUpload({ onUpload, ingestionJob, isFileSending }: DocumentUploadProps) {
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+function formatTime(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)}s`
+  const m = Math.floor(seconds / 60)
+  const s = Math.round(seconds % 60)
+  return `${m}m ${s.toString().padStart(2, '0')}s`
+}
+
+function isTerminal(status: IngestionJobStatus): boolean {
+  return status === 'complete' || status === 'error'
+}
+
+function isSpinning(status: IngestionJobStatus): boolean {
+  return status === 'sending' || (!isTerminal(status) && status !== 'queued')
+}
+
+// ── Job row ───────────────────────────────────────────────────────────────────
+
+function JobRow({ job, onDismiss }: { job: IngestionJob; onDismiss: () => void }) {
+  const { status, stage_label, progress, total, elapsed_seconds, filename, error } = job
+  const pct = total > 0 ? Math.round((progress / total) * 100) : null
+  const eta =
+    total > 0 && progress > 0 && elapsed_seconds > 10
+      ? Math.round((elapsed_seconds * (total - progress)) / progress)
+      : null
+  const displayLabel = stage_label === 'Starting' ? 'Worker initializing…' : stage_label
+  const terminal = isTerminal(status)
+  const spinning = isSpinning(status)
+
+  return (
+    <div className={cn('rounded-xl border px-4 py-3', ROW_COLORS[status])}>
+      {/* Top row: icon + filename + stage + dismiss */}
+      <div className="flex items-center gap-2">
+        {/* Status icon */}
+        {spinning ? (
+          <div className={cn('h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-t-transparent', BAR_COLORS[status])} />
+        ) : status === 'complete' ? (
+          <svg className="h-3.5 w-3.5 shrink-0 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+          </svg>
+        ) : status === 'queued' ? (
+          <div className="h-3 w-3 shrink-0 rounded-full border-2 border-slate-400" />
+        ) : (
+          <svg className="h-3.5 w-3.5 shrink-0 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        )}
+
+        {/* Filename */}
+        <p
+          className={cn('min-w-0 flex-1 truncate text-xs font-medium', TEXT_COLORS[status])}
+          title={filename}
+        >
+          {filename}
+        </p>
+
+        {/* Stage label */}
+        <p className={cn('shrink-0 text-xs', TEXT_COLORS[status], 'opacity-75')}>
+          {error ? error : displayLabel}
+        </p>
+
+        {/* Dismiss button — only for terminal states */}
+        {terminal && (
+          <button
+            onClick={onDismiss}
+            className={cn(
+              'ml-1 shrink-0 rounded p-0.5 transition-colors',
+              status === 'complete'
+                ? 'text-green-500 hover:bg-green-100 hover:text-green-700'
+                : 'text-red-400 hover:bg-red-100 hover:text-red-600',
+            )}
+            title="Dismiss"
+          >
+            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        )}
+      </div>
+
+      {/* Progress bar — only when actively processing */}
+      {!terminal && status !== 'queued' && (
+        <>
+          <div className="my-2 h-1.5 w-full overflow-hidden rounded-full bg-white/60">
+            {pct !== null ? (
+              <div
+                className={cn('h-full rounded-full transition-all duration-500', BAR_COLORS[status])}
+                style={{ width: `${pct}%` }}
+              />
+            ) : (
+              <div className={cn('h-full w-1/3 animate-[indeterminate_1.5s_ease-in-out_infinite] rounded-full', BAR_COLORS[status])} />
+            )}
+          </div>
+          <div className={cn('flex justify-between text-xs tabular-nums', TEXT_COLORS[status], 'opacity-75')}>
+            <span>{formatTime(elapsed_seconds)} elapsed</span>
+            <span>
+              {pct !== null ? `${pct}%` : ''}
+              {eta !== null ? ` · ~${formatTime(eta)} left` : ''}
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+// ── Main component ────────────────────────────────────────────────────────────
+
+export function DocumentUpload({ onUpload, jobs, onDismiss, activeJobCount }: DocumentUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [isDragging, setIsDragging] = useState(false)
 
-  const isActive =
-    isFileSending ||
-    (ingestionJob !== null &&
-      ingestionJob.status !== 'complete' &&
-      ingestionJob.status !== 'error')
+  const queueFull = activeJobCount >= MAX_ACTIVE_JOBS
 
   function handleFiles(files: FileList | null) {
-    const file = files?.[0]
-    if (!file) return
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
+    if (!files || files.length === 0) return
+    const pdfs = [...files].filter(f => f.name.toLowerCase().endsWith('.pdf'))
+    if (pdfs.length === 0) {
       alert('Only PDF files are accepted.')
       return
     }
-    onUpload(file)
+    if (pdfs.length !== files.length) {
+      alert(`${files.length - pdfs.length} non-PDF file(s) skipped.`)
+    }
+    for (const file of pdfs) {
+      onUpload(file)
+    }
+    // Reset input so the same file can be re-selected if needed
+    if (inputRef.current) inputRef.current.value = ''
   }
 
-  if (isFileSending) {
-    return (
-      <div className={cn('rounded-xl border p-4', STATUS_COLORS.queued)}>
-        <div className="mb-1 flex items-center gap-2">
-          <div className={cn('h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-t-transparent', BAR_COLORS.queued)} />
-          <p className={cn('text-sm font-medium', TEXT_COLORS.queued)}>Sending file to server…</p>
-        </div>
-        <div className="my-2 h-1.5 w-full overflow-hidden rounded-full bg-white/60">
-          <div className={cn('h-full w-1/3 animate-[indeterminate_1.5s_ease-in-out_infinite] rounded-full', BAR_COLORS.queued)} />
-        </div>
-      </div>
-    )
-  }
-
-  if (isActive && ingestionJob) {
-    const { status, stage_label, progress, total, elapsed_seconds, filename } = ingestionJob
-    const displayLabel =
-      stage_label === 'Starting' ? 'Worker initializing…' : stage_label
-    const pct = total > 0 ? Math.round((progress / total) * 100) : null
-    const eta =
-      total > 0 && progress > 0 && elapsed_seconds > 10
-        ? Math.round((elapsed_seconds * (total - progress)) / progress)
-        : null
-
-    const containerCls = STATUS_COLORS[status] ?? STATUS_COLORS.parsing
-    const barCls = BAR_COLORS[status] ?? BAR_COLORS.parsing
-    const textCls = TEXT_COLORS[status] ?? TEXT_COLORS.parsing
-
-    return (
-      <div className={cn('rounded-xl border p-4', containerCls)}>
-        <div className="mb-1 flex items-center gap-2">
-          <div className={cn('h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-t-transparent', barCls)} />
-          <p className={cn('text-sm font-medium', textCls)}>{displayLabel}</p>
-          <p className="ml-auto truncate text-xs text-slate-400 max-w-[200px]" title={filename}>{filename}</p>
-        </div>
-
-        <div className="my-2 h-1.5 w-full overflow-hidden rounded-full bg-white/60">
-          {pct !== null ? (
-            <div
-              className={cn('h-full rounded-full transition-all duration-500', barCls)}
-              style={{ width: `${pct}%` }}
-            />
-          ) : (
-            <div className={cn('h-full w-1/3 animate-[indeterminate_1.5s_ease-in-out_infinite] rounded-full', barCls)} />
-          )}
-        </div>
-
-        <div className={cn('flex justify-between text-xs tabular-nums', textCls, 'opacity-75')}>
-          <span>{formatTime(elapsed_seconds)} elapsed</span>
-          <span>
-            {pct !== null ? `${pct}%` : ''}
-            {eta !== null ? ` · ~${formatTime(eta)} left` : ''}
-          </span>
-        </div>
-      </div>
-    )
-  }
+  const sortedJobs = [...jobs.values()].sort((a, b) => {
+    const t1 = a.started_at ? new Date(a.started_at).getTime() : 0
+    const t2 = b.started_at ? new Date(b.started_at).getTime() : 0
+    return t1 - t2  // oldest first
+  })
 
   return (
-    <>
+    <div className="space-y-2">
+      {/* Upload zone */}
       <input
         ref={inputRef}
         type="file"
-        accept=".pdf"
+        accept=".pdf,application/pdf"
+        multiple
         className="hidden"
-        onChange={(e) => handleFiles(e.target.files)}
+        onChange={e => handleFiles(e.target.files)}
       />
       <button
-        onClick={() => inputRef.current?.click()}
-        onDragOver={(e) => { e.preventDefault(); setIsDragging(true) }}
+        onClick={() => !queueFull && inputRef.current?.click()}
+        onDragOver={e => { e.preventDefault(); if (!queueFull) setIsDragging(true) }}
         onDragLeave={() => setIsDragging(false)}
-        onDrop={(e) => {
+        onDrop={e => {
           e.preventDefault()
           setIsDragging(false)
-          handleFiles(e.dataTransfer.files)
+          if (!queueFull) handleFiles(e.dataTransfer.files)
         }}
+        disabled={queueFull}
         className={cn(
-          'flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed py-8 text-center transition-colors',
-          isDragging
-            ? 'border-blue-400 bg-blue-50'
-            : 'border-slate-300 bg-slate-50 hover:border-slate-400 hover:bg-slate-100',
+          'flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed py-5 text-center transition-colors',
+          queueFull
+            ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-60'
+            : isDragging
+              ? 'border-blue-400 bg-blue-50'
+              : 'border-slate-300 bg-slate-50 hover:border-slate-400 hover:bg-slate-100',
         )}
       >
-        <svg className="h-8 w-8 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 4v12m0 0l-3-3m3 3l3-3M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
-        </svg>
-        <span className="text-sm font-medium text-slate-600">Upload PDF</span>
-        <span className="text-xs text-slate-400">Click or drag &amp; drop</span>
+        {queueFull ? (
+          <>
+            <svg className="h-6 w-6 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span className="text-sm font-medium text-slate-500">Queue full — wait for a job to complete</span>
+          </>
+        ) : (
+          <>
+            <svg className="h-7 w-7 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 4v12m0 0l-3-3m3 3l3-3M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+            </svg>
+            <span className="text-sm font-medium text-slate-600">Upload PDF{activeJobCount > 0 ? 's' : ''}</span>
+            <span className="text-xs text-slate-400">
+              Click or drag &amp; drop · multiple files OK
+              {activeJobCount > 0 && (
+                <span className="ml-1 text-slate-400">· {activeJobCount}/{MAX_ACTIVE_JOBS} slots used</span>
+              )}
+            </span>
+          </>
+        )}
       </button>
-    </>
+
+      {/* Job queue */}
+      {sortedJobs.length > 0 && (
+        <div className="space-y-1.5">
+          {sortedJobs.map(job => (
+            <JobRow
+              key={job.job_id}
+              job={job}
+              onDismiss={() => onDismiss(job.job_id)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

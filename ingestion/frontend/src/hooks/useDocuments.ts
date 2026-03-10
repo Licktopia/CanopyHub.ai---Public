@@ -1,13 +1,20 @@
 /**
  * Document library + Bundle state: fetch, upload, delete, and manage bundles.
  *
- * Upload flow:
+ * Upload flow (multi-job):
  *   1. POST /documents/upload → 202 with {job_id, document_id}
- *   2. Poll GET /documents/jobs/{job_id} every 2 s
- *   3. Expose ingestionJob so the upload component can render stage + progress bar
- *   4. On complete/error → fetchDocuments() + fetchBundles() to refresh the list
+ *      - While uploading: job entry with status='sending' in jobs map
+ *   2. On response: replace sending entry with real job entry, start polling
+ *   3. Poll GET /documents/jobs/{job_id} every 2 s (independent per job)
+ *   4. On complete/error: stop polling, refresh document list
+ *   5. Jobs stay visible until explicitly dismissed via dismissJob()
+ *
+ * Persistence:
+ *   Job IDs are written to localStorage on creation and removed on dismiss.
+ *   On mount, any stored jobs < 24h old are restored and re-polled so progress
+ *   survives a page refresh.
  */
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 import type {
   AssignDocumentRequest,
   BundleRecord,
@@ -15,6 +22,7 @@ import type {
   DocumentRecord,
   DocumentType,
   IngestionJob,
+  QualitySignalDismissal,
 } from '@/types/api'
 import {
   listDocuments,
@@ -28,18 +36,51 @@ import {
   updateBundle as apiUpdateBundle,
   assignDocumentToBundle,
   removeDocumentFromBundle,
+  updateDocumentQualityNotes,
 } from '@/api/documents'
 
 const POLL_INTERVAL_MS = 2000
+const MAX_ACTIVE_JOBS = 5  // max non-terminal jobs allowed at once
+const JOB_STORAGE_KEY = 'sip_ingestion_jobs'
+const JOB_TTL_MS = 24 * 60 * 60 * 1000  // 24h — matches Celery result_expires
+
+// ── localStorage helpers ───────────────────────────────────────────────────────
+
+interface StoredJob {
+  jobId: string
+  filename: string
+  startedAt: string
+}
+
+function loadStoredJobs(): StoredJob[] {
+  try {
+    const raw = localStorage.getItem(JOB_STORAGE_KEY)
+    if (!raw) return []
+    const jobs: StoredJob[] = JSON.parse(raw)
+    const cutoff = Date.now() - JOB_TTL_MS
+    return jobs.filter(j => new Date(j.startedAt).getTime() > cutoff)
+  } catch {
+    return []
+  }
+}
+
+function saveStoredJobs(jobs: StoredJob[]): void {
+  try {
+    localStorage.setItem(JOB_STORAGE_KEY, JSON.stringify(jobs))
+  } catch {
+    // localStorage may be unavailable (private browsing, storage quota)
+  }
+}
+
+// ── Hook interface ─────────────────────────────────────────────────────────────
 
 export interface UseDocuments {
   documents: DocumentRecord[]
   bundles: BundleRecord[]
   isLoading: boolean
   isUploading: boolean
-  isFileSending: boolean
-  ingestionJob: IngestionJob | null
-  uploadError: string | null
+  activeJobCount: number
+  jobs: Map<string, IngestionJob>
   fetchDocuments: () => Promise<void>
   fetchBundles: () => Promise<void>
   upload: (
@@ -51,6 +92,7 @@ export interface UseDocuments {
     role?: string | null,
     description?: string | null,
   ) => Promise<void>
+  dismissJob: (jobId: string) => void
   remove: (id: string) => Promise<void>
   createBundle: (title: string) => Promise<BundleRecord>
   removeBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
@@ -58,21 +100,29 @@ export interface UseDocuments {
   updateBundleTitle: (bundleId: string, title: string) => Promise<void>
   assignToBundle: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   removeFromBundle: (documentId: string) => Promise<void>
+  updateQualityNotes: (documentId: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
 }
+
+// ── Hook implementation ────────────────────────────────────────────────────────
 
 export function useDocuments(): UseDocuments {
   const [documents, setDocuments] = useState<DocumentRecord[]>([])
   const [bundles, setBundles] = useState<BundleRecord[]>([])
   const [isLoading, setIsLoading] = useState(false)
-  const [isFileSending, setIsFileSending] = useState(false)
-  const [ingestionJob, setIngestionJob] = useState<IngestionJob | null>(null)
-  const [uploadError, setUploadError] = useState<string | null>(null)
-  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [jobs, setJobs] = useState<Map<string, IngestionJob>>(new Map())
 
-  const isUploading =
-    ingestionJob !== null &&
-    ingestionJob.status !== 'complete' &&
-    ingestionJob.status !== 'error'
+  // One timer per job — keyed by job_id (or temp sending ID).
+  const pollTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+
+  // Stable ref so mount effect can call startJobPolling without stale closure.
+  const startJobPollingRef = useRef<(jobId: string) => void>(() => {})
+
+  const isUploading = [...jobs.values()].some(
+    j => j.status !== 'complete' && j.status !== 'error',
+  )
+  const activeJobCount = [...jobs.values()].filter(
+    j => j.status !== 'complete' && j.status !== 'error',
+  ).length
 
   const fetchDocuments = useCallback(async () => {
     setIsLoading(true)
@@ -95,39 +145,95 @@ export function useDocuments(): UseDocuments {
     }
   }, [])
 
-  const stopPolling = useCallback(() => {
-    if (pollTimerRef.current !== null) {
-      clearTimeout(pollTimerRef.current)
-      pollTimerRef.current = null
+  const stopJobPolling = useCallback((jobId: string) => {
+    const timer = pollTimers.current.get(jobId)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      pollTimers.current.delete(jobId)
     }
   }, [])
 
-  const startPolling = useCallback(
+  const startJobPolling = useCallback(
     (jobId: string) => {
       const poll = async () => {
         try {
           const job = await getJobStatus(jobId)
-          setIngestionJob(job)
+          // Merge backend data, preserving client-side fields (started_at).
+          setJobs(prev => {
+            const existing = prev.get(jobId)
+            if (!existing) return prev
+            const next = new Map(prev)
+            next.set(jobId, { ...existing, ...job, started_at: existing.started_at })
+            return next
+          })
 
           if (job.status === 'complete') {
-            stopPolling()
+            stopJobPolling(jobId)
             const [docs, buns] = await Promise.all([listDocuments(), listBundles()])
             setDocuments(docs)
             setBundles(buns)
           } else if (job.status === 'error') {
-            stopPolling()
-            setUploadError(job.error ?? 'Ingestion failed')
+            stopJobPolling(jobId)
           } else {
-            pollTimerRef.current = setTimeout(poll, POLL_INTERVAL_MS)
+            pollTimers.current.set(jobId, setTimeout(poll, POLL_INTERVAL_MS))
           }
         } catch (err) {
-          console.error('Job poll failed:', err)
-          pollTimerRef.current = setTimeout(poll, POLL_INTERVAL_MS)
+          console.error(`Job poll failed for ${jobId}:`, err)
+          pollTimers.current.set(jobId, setTimeout(poll, POLL_INTERVAL_MS))
         }
       }
-      pollTimerRef.current = setTimeout(poll, POLL_INTERVAL_MS)
+      pollTimers.current.set(jobId, setTimeout(poll, POLL_INTERVAL_MS))
     },
-    [stopPolling],
+    [stopJobPolling],
+  )
+
+  // Keep ref in sync so the mount effect always has the latest version.
+  useEffect(() => {
+    startJobPollingRef.current = startJobPolling
+  }, [startJobPolling])
+
+  // Restore in-flight jobs from localStorage on mount.
+  useEffect(() => {
+    const stored = loadStoredJobs()
+    if (stored.length === 0) return
+
+    const restored = new Map<string, IngestionJob>()
+    for (const { jobId, filename, startedAt } of stored) {
+      restored.set(jobId, {
+        job_id: jobId,
+        document_id: '',
+        filename,
+        status: 'queued',
+        stage_label: 'Restoring…',
+        progress: 0,
+        total: 0,
+        elapsed_seconds: 0,
+        error: null,
+        started_at: startedAt,
+      })
+      startJobPollingRef.current(jobId)
+    }
+    setJobs(restored)
+  }, []) // intentionally empty — run once on mount only
+
+  // Clear all timers on unmount.
+  useEffect(() => {
+    return () => {
+      for (const timer of pollTimers.current.values()) clearTimeout(timer)
+    }
+  }, [])
+
+  const dismissJob = useCallback(
+    (jobId: string) => {
+      stopJobPolling(jobId)
+      setJobs(prev => {
+        const next = new Map(prev)
+        next.delete(jobId)
+        return next
+      })
+      saveStoredJobs(loadStoredJobs().filter(j => j.jobId !== jobId))
+    },
+    [stopJobPolling],
   )
 
   const upload = useCallback(
@@ -140,39 +246,75 @@ export function useDocuments(): UseDocuments {
       role?: string | null,
       description?: string | null,
     ) => {
-      stopPolling()
-      setUploadError(null)
-      setIsFileSending(true)
+      if (activeJobCount >= MAX_ACTIVE_JOBS) return  // queue full — UI should block this
 
-      try {
-        const accepted = await uploadDocument(file, name, type, bundleId, bundleRole, role, description)
-        setIsFileSending(false)
-        setIngestionJob({
-          job_id: accepted.job_id,
-          document_id: accepted.document_id,
-          filename: accepted.filename,
-          status: 'queued',
-          stage_label: 'Queued',
+      const tempId = `sending-${crypto.randomUUID()}`
+      const startedAt = new Date().toISOString()
+
+      // Show file as "sending" immediately so the user sees feedback.
+      setJobs(prev => {
+        const next = new Map(prev)
+        next.set(tempId, {
+          job_id: tempId,
+          document_id: '',
+          filename: file.name,
+          status: 'sending',
+          stage_label: 'Sending…',
           progress: 0,
           total: 0,
           elapsed_seconds: 0,
           error: null,
+          started_at: startedAt,
         })
-        startPolling(accepted.job_id)
+        return next
+      })
+
+      try {
+        const accepted = await uploadDocument(file, name, type, bundleId, bundleRole, role, description)
+
+        // Replace temp entry with the real job returned by the server.
+        setJobs(prev => {
+          const next = new Map(prev)
+          next.delete(tempId)
+          next.set(accepted.job_id, {
+            job_id: accepted.job_id,
+            document_id: accepted.document_id,
+            filename: accepted.filename,
+            status: 'queued',
+            stage_label: 'Queued',
+            progress: 0,
+            total: 0,
+            elapsed_seconds: 0,
+            error: null,
+            started_at: startedAt,
+          })
+          return next
+        })
+
+        // Persist so the job survives a page refresh.
+        const stored = loadStoredJobs()
+        stored.push({ jobId: accepted.job_id, filename: accepted.filename, startedAt })
+        saveStoredJobs(stored)
+
+        startJobPolling(accepted.job_id)
       } catch (err) {
-        setIsFileSending(false)
         const message = err instanceof Error ? err.message : 'Upload failed'
-        setUploadError(message)
-        setIngestionJob(null)
+        setJobs(prev => {
+          const existing = prev.get(tempId)
+          if (!existing) return prev
+          const next = new Map(prev)
+          next.set(tempId, { ...existing, status: 'error', stage_label: 'Failed', error: message })
+          return next
+        })
       }
     },
-    [startPolling, stopPolling],
+    [activeJobCount, startJobPolling],
   )
 
   const remove = useCallback(async (id: string) => {
     try {
       await deleteDocument(id)
-      setDocuments((prev) => prev.filter((d) => d.document_id !== id))
+      setDocuments(prev => prev.filter(d => d.document_id !== id))
       const buns = await listBundles()
       setBundles(buns)
     } catch (err) {
@@ -182,7 +324,7 @@ export function useDocuments(): UseDocuments {
 
   const createBundle = useCallback(async (title: string): Promise<BundleRecord> => {
     const bundle = await apiCreateBundle(title)
-    setBundles((prev) => [...prev, bundle])
+    setBundles(prev => [...prev, bundle])
     return bundle
   }, [])
 
@@ -196,20 +338,20 @@ export function useDocuments(): UseDocuments {
   const updateDocumentName = useCallback(
     async (documentId: string, fields: { document_name?: string; role?: string; description?: string }) => {
       const updatedDoc = await apiUpdateDocument(documentId, fields)
-      setDocuments((prev) => prev.map((d) => d.document_id === documentId ? updatedDoc : d))
+      setDocuments(prev => prev.map(d => d.document_id === documentId ? updatedDoc : d))
     },
     [],
   )
 
   const updateBundleTitle = useCallback(async (bundleId: string, title: string) => {
     const updatedBundle = await apiUpdateBundle(bundleId, title)
-    setBundles((prev) => prev.map((b) => b.bundle_id === bundleId ? updatedBundle : b))
+    setBundles(prev => prev.map(b => b.bundle_id === bundleId ? updatedBundle : b))
   }, [])
 
   const assignToBundle = useCallback(
     async (documentId: string, req: AssignDocumentRequest) => {
       const updatedDoc = await assignDocumentToBundle(documentId, req)
-      setDocuments((prev) => prev.map((d) => d.document_id === documentId ? updatedDoc : d))
+      setDocuments(prev => prev.map(d => d.document_id === documentId ? updatedDoc : d))
       try {
         const [docs, buns] = await Promise.all([listDocuments(), listBundles()])
         setDocuments(docs)
@@ -223,7 +365,7 @@ export function useDocuments(): UseDocuments {
 
   const removeFromBundle = useCallback(async (documentId: string) => {
     const updatedDoc = await removeDocumentFromBundle(documentId)
-    setDocuments((prev) => prev.map((d) => d.document_id === documentId ? updatedDoc : d))
+    setDocuments(prev => prev.map(d => d.document_id === documentId ? updatedDoc : d))
     try {
       const [docs, buns] = await Promise.all([listDocuments(), listBundles()])
       setDocuments(docs)
@@ -233,17 +375,25 @@ export function useDocuments(): UseDocuments {
     }
   }, [])
 
+  const updateQualityNotes = useCallback(
+    async (documentId: string, signals: Record<string, QualitySignalDismissal>) => {
+      const updatedDoc = await updateDocumentQualityNotes(documentId, signals)
+      setDocuments(prev => prev.map(d => d.document_id === documentId ? updatedDoc : d))
+    },
+    [],
+  )
+
   return {
     documents,
     bundles,
     isLoading,
     isUploading,
-    isFileSending,
-    ingestionJob,
-    uploadError,
+    activeJobCount,
+    jobs,
     fetchDocuments,
     fetchBundles,
     upload,
+    dismissJob,
     remove,
     createBundle,
     removeBundle,
@@ -251,5 +401,6 @@ export function useDocuments(): UseDocuments {
     updateBundleTitle,
     assignToBundle,
     removeFromBundle,
+    updateQualityNotes,
   }
 }

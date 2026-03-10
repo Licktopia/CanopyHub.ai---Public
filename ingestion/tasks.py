@@ -9,9 +9,8 @@ Design notes:
   - Each task instantiates its own IngestionService with fresh dependencies.
     Worker processes are long-lived but tasks should be stateless, so we create
     new service instances per task rather than sharing a module-level singleton.
-  - BM25Index is updated in-place by ingestion and persisted to disk via the
-    shared volume mount — the query service picks it up on the next restart or
-    index reload.
+  - Full-text search is handled by a PostgreSQL tsvector generated column on
+    the chunks table — no separate index step; the DB maintains it automatically.
   - on_progress maps pipeline stages to Celery PROGRESS state updates, which
     replaces the previous in-memory app.state.ingestion_jobs dict.
 
@@ -71,7 +70,6 @@ def ingest_document_task(
     # This keeps Celery worker startup fast and avoids importing heavy ML deps
     # (sentence-transformers, torch) in the query API process.
     from shared.config import settings
-    from shared.db.bm25_index import BM25Index
     from shared.db.vector_store import PGVectorStore
     from shared.embedder.embedder import get_embedder
     from shared.models.schemas import BundleRole as BundleRoleEnum, DocumentType
@@ -83,10 +81,9 @@ def ingest_document_task(
     )
 
     vector_store = PGVectorStore()
-    bm25_index = BM25Index()
     embedder = get_embedder()
     entity_extractor = EntityExtractor() if settings.entity_extraction_enabled else None
-    service = IngestionService(vector_store, bm25_index, embedder, entity_extractor)
+    service = IngestionService(vector_store, embedder, entity_extractor)
 
     def on_progress(status_val: str, label: str, progress: int = 0, total: int = 0) -> None:
         """Forward pipeline stage updates to Celery PROGRESS state."""

@@ -85,18 +85,14 @@ class TestRerankerIntegrationWithRetriever:
         vector_store.query.return_value = dc_chunks
         vector_store.get_chunks_by_ids.return_value = dc_chunks
 
-        # Mock BM25 index — returns (chunk_id, score) pairs
-        bm25_index = MagicMock()
-        bm25_index.search.return_value = [
-            (sc.chunk_id, 0.9 - i * 0.1) for i, sc in enumerate(rrf_chunks)
-        ]
+        # Mock FTS search — returns DocumentChunk list directly
+        vector_store.fts_search.return_value = dc_chunks
 
         # Configure mock reranker to return a trimmed list
         mock_reranker.rerank.return_value = reranked_chunks
 
         retriever = HybridRetriever(
             vector_store=vector_store,
-            bm25_index=bm25_index,
             embedder=embedder,
             reranker=mock_reranker,
         )
@@ -169,14 +165,10 @@ class TestRerankerIntegrationWithRetriever:
 
         vector_store = MagicMock()
         vector_store.query.return_value = [dc]
-        vector_store.get_chunks_by_ids.return_value = [dc]
-
-        bm25_index = MagicMock()
-        bm25_index.search.return_value = [(sc.chunk_id, 0.9)]
+        vector_store.fts_search.return_value = [dc]
 
         retriever = HybridRetriever(
             vector_store=vector_store,
-            bm25_index=bm25_index,
             embedder=embedder,
             reranker=None,  # explicitly no reranker
         )

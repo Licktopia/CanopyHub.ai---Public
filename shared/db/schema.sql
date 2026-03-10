@@ -46,6 +46,18 @@ CREATE TABLE IF NOT EXISTS documents (
     -- table) so it can be rebuilt without re-embedding.
     entity_index   JSONB,
 
+    -- ── Ingestion quality signal columns ─────────────────────────────────────
+    -- All nullable so existing rows are unaffected; populated during ingestion.
+    has_toc                       BOOLEAN, -- fitz.get_toc() was non-empty
+    table_count                   INTEGER, -- tables parsed by pdfplumber
+    avg_chars_per_chunk           INTEGER, -- mean len(chunk.text); <50 = likely scanned
+    section_title_coverage        REAL,    -- fraction of chunks with section_title (0–1)
+    vision_chunk_count            INTEGER, -- chunks sent to the vision pipeline
+    figure_extraction_error_count INTEGER, -- vision calls that failed after retries
+    entity_count                  INTEGER, -- total entity mentions after extraction
+    -- Per-signal user dismissals: {"zero_text": {"dismissed": true, "note": "..."}}
+    quality_notes                 JSONB NOT NULL DEFAULT '{}',
+
     CONSTRAINT fk_documents_bundle
         FOREIGN KEY (bundle_id) REFERENCES bundles(bundle_id)
 );

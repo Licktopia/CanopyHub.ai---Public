@@ -42,7 +42,7 @@ for name in ("app.query.agent_service", "app.query.retriever", "app.query.llm"):
     lg.propagate = False
 
 # App modules at INFO (useful but not noisy)
-for name in ("app.query.reranker", "app.db.vector_store", "app.db.bm25_index"):
+for name in ("app.query.reranker", "app.db.vector_store"):
     lg = logging.getLogger(name)
     lg.setLevel(logging.INFO)
     lg.addHandler(_handler)
@@ -55,7 +55,6 @@ for name in ("httpx", "httpcore", "chromadb", "sentence_transformers",
 
 # ── App imports (after logging is configured) ──────────────────────────────────
 from shared.config import settings
-from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
 from shared.models.schemas import AgentRequest
@@ -131,7 +130,6 @@ def main() -> None:
     # ── Build the real pipeline ────────────────────────────────────────────────
     print(_separator("PIPELINE INIT"))
     vector_store = PGVectorStore()
-    bm25_index = BM25Index()
     embedder = get_embedder()
     reranker = get_reranker() if settings.reranker_enabled else None
 
@@ -145,7 +143,6 @@ def main() -> None:
 
     retriever = HybridRetriever(
         vector_store=vector_store,
-        bm25_index=bm25_index,
         embedder=embedder,
         reranker=reranker,
     )

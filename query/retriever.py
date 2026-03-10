@@ -1,25 +1,31 @@
 """
-Hybrid retrieval module: vector similarity + BM25 keyword search + Reciprocal Rank Fusion.
+Hybrid retrieval module: vector similarity + PostgreSQL full-text search + Reciprocal Rank Fusion.
 
 Why hybrid?
   Legal documents use precise terms of art (BART, Four-Factor Analysis, Section 169A).
   Pure semantic search can miss exact term matches when the query uses a different
-  phrasing. BM25 keyword search is strong at exact-match retrieval. Combining both
+  phrasing. Full-text search is strong at exact-match retrieval. Combining both
   with RRF gets the best of both: semantic understanding AND keyword precision.
+
+Why PostgreSQL FTS instead of in-memory BM25?
+  The previous BM25 implementation used rank_bm25 with a pickle file that was rebuilt
+  from the database at query-service startup. This had two problems:
+    1. Race condition: concurrent ingestion workers could overwrite each other's pickle saves.
+    2. Stale index: documents ingested after startup were invisible to keyword search until restart.
+  PostgreSQL FTS (tsvector + ts_rank_cd + GIN index) solves both: it lives in the same
+  table as the chunks, so it is always in sync and scales with the database.
 
 Reciprocal Rank Fusion (RRF):
   score(d) = Σ  1 / (k + rank_i)
   where k=60 is a damping constant that reduces the impact of very high ranks.
-  If a chunk appears in both the vector and BM25 result sets, its scores are summed,
+  If a chunk appears in both the vector and FTS result sets, its scores are summed,
   rewarding agreement between the two retrieval methods. Results are then sorted
   descending by RRF score and the top-n are returned.
 
 Bundle scoping:
-  When bundle_id is provided, both vector search and BM25 are restricted to the
+  When bundle_id is provided, both vector search and FTS are restricted to the
   documents belonging to that bundle. The bundle is resolved to a list of document IDs
-  first, then:
-    - ChromaDB uses a `$in` filter on document_id (native metadata filtering).
-    - BM25 post-filters scored results by the same doc_id set.
+  first, then both searches apply a document_id filter at the SQL level.
   document_id and bundle_id are mutually exclusive.
 """
 
@@ -30,7 +36,6 @@ from shared.config import settings
 from shared.models.schemas import ChunkType, SourceChunk
 
 if TYPE_CHECKING:
-    from shared.db.bm25_index import BM25Index
     from shared.db.vector_store import PGVectorStore
     from shared.embedder.embedder import BaseEmbedder
     from query.reranker import BaseReranker
@@ -44,21 +49,19 @@ _RRF_K: int = settings.rrf_k
 
 class HybridRetriever:
     """
-    Combines vector similarity search and BM25 keyword search via Reciprocal Rank Fusion.
+    Combines vector similarity search and PostgreSQL full-text search via Reciprocal Rank Fusion.
 
-    Initialization is cheap — the embedder, vector store, and BM25 index are already
-    loaded at startup and passed in. This class just wires them together for query time.
+    Initialization is cheap — the embedder and vector store are already loaded at startup
+    and passed in. This class just wires them together for query time.
     """
 
     def __init__(
         self,
         vector_store: "PGVectorStore",
-        bm25_index: "BM25Index",
         embedder: "BaseEmbedder",
         reranker: "BaseReranker | None" = None,
     ) -> None:
         self._vector_store = vector_store
-        self._bm25_index = bm25_index
         self._embedder = embedder
         self._reranker = reranker
 
@@ -78,10 +81,9 @@ class HybridRetriever:
              document_ids → explicit list; None → all
           2. Embed query → dense vector
           3. Vector search → ranked list of DocumentChunks
-          4. BM25 search → ranked list of (chunk_id, score) tuples
-          5. Hydrate BM25 results into DocumentChunks (fetch from vector store by ID)
-          6. Apply RRF to merge the two ranked lists
-          7. Return top n_results SourceChunks, sorted by descending RRF score
+          4. FTS search → ranked list of DocumentChunks (PostgreSQL ts_rank_cd)
+          5. Apply RRF to merge the two ranked lists
+          6. Return top n_results SourceChunks, sorted by descending RRF score
 
         Args:
             query:        The user's natural language question.
@@ -143,66 +145,34 @@ class HybridRetriever:
         )
         logger.debug("Vector search returned %d chunks", len(vector_chunks))
 
-        # ── 2. BM25 search ────────────────────────────────────────────────────
-        # BM25 has no native metadata filter; for bundle queries we score all docs
-        # then post-filter to the bundle's doc IDs. For single-doc queries the
-        # BM25Index already supports document_id filtering natively.
-        bm25_results = self._bm25_index.search(
+        # ── 2. Full-text search ───────────────────────────────────────────────
+        # FTS applies document/bundle filters directly in SQL — no post-filter needed.
+        fts_chunks = self._vector_store.fts_search(
             query=query,
             n_results=fetch_n,
             document_id=doc_id,
+            document_ids=doc_ids,
         )
+        logger.debug("FTS search returned %d chunks", len(fts_chunks))
 
-        # Post-filter BM25 results to the bundle's doc IDs when needed
-        if doc_ids is not None:
-            doc_id_set = set(doc_ids)
-            bm25_results = [
-                (chunk_id, score)
-                for chunk_id, score in bm25_results
-                # We can't filter by doc_id without fetching the chunks, so we
-                # over-fetch and filter after hydration below.
-            ]
-            # We'll filter after hydration (BM25 returns chunk_ids, not doc_ids)
-
-        bm25_chunk_ids = [chunk_id for chunk_id, _score in bm25_results]
-        logger.debug("BM25 search returned %d results", len(bm25_results))
-
-        # ── 3. Hydrate BM25 IDs into DocumentChunks ───────────────────────────
-        # BM25 returns only IDs; fetch the full text + metadata from the vector store.
-        bm25_chunks_by_id = {
-            chunk.metadata.chunk_id: chunk
-            for chunk in self._vector_store.get_chunks_by_ids(bm25_chunk_ids)
-        }
-        # Preserve BM25 rank order; post-filter to bundle scope if needed
-        bm25_chunks = []
-        for cid in bm25_chunk_ids:
-            chunk = bm25_chunks_by_id.get(cid)
-            if chunk is None:
-                continue
-            if doc_ids is not None and chunk.metadata.document_id not in set(doc_ids):
-                continue  # chunk is outside the bundle scope — skip
-            bm25_chunks.append(chunk)
-
-        # ── 4. Reciprocal Rank Fusion ──────────────────────────────────────────
+        # ── 3. Reciprocal Rank Fusion ──────────────────────────────────────────
         rrf_scores: dict[str, float] = {}
 
         for rank, chunk in enumerate(vector_chunks, start=1):
             cid = chunk.metadata.chunk_id
             rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (_RRF_K + rank)
 
-        for rank, chunk in enumerate(bm25_chunks, start=1):
+        for rank, chunk in enumerate(fts_chunks, start=1):
             cid = chunk.metadata.chunk_id
             rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (_RRF_K + rank)
 
-        # ── 5. Build a lookup of all unique chunks ─────────────────────────────
+        # ── 4. Build a lookup of all unique chunks ─────────────────────────────
         all_chunks = {chunk.metadata.chunk_id: chunk for chunk in vector_chunks}
-        for chunk in bm25_chunks:
+        for chunk in fts_chunks:
             all_chunks.setdefault(chunk.metadata.chunk_id, chunk)
 
-        # ── 6. Sort by RRF score, take broad_n candidates ────────────────────
+        # ── 5. Sort by RRF score, take broad_n candidates ────────────────────
         sorted_ids = sorted(rrf_scores, key=lambda cid: rrf_scores[cid], reverse=True)
-        # Without reranker: take n_results directly.
-        # With reranker:    take broad_n (= top_k_retrieval) for the cross-encoder to trim.
         rrf_limit = broad_n if self._reranker else n_results
         top_ids = sorted_ids[:rrf_limit]
 
@@ -225,13 +195,8 @@ class HybridRetriever:
                 )
             )
 
-        # ── 7. Optional reranking ──────────────────────────────────────────────
-        # Cross-encoder sees query + document together — far more precise than
-        # independent bi-encoder scores. Trim from top_k_retrieval → top_k_rerank.
+        # ── 6. Optional reranking ──────────────────────────────────────────────
         if self._reranker:
-            # Respect the caller's n_results but never exceed the configured cap.
-            # Without this, the agent's n_results argument was silently ignored
-            # and every query_documents call returned top_k_rerank chunks regardless.
             rerank_top_k = min(n_results, settings.top_k_rerank)
             sources = self._reranker.rerank(
                 query=query,
@@ -249,12 +214,12 @@ class HybridRetriever:
         )
         logger.info(
             "HybridRetriever: query=%r scope=%s → %d sources "
-            "(from %d vector + %d BM25, reranker=%s)",
+            "(from %d vector + %d FTS, reranker=%s)",
             query[:60],
             scope_desc,
             len(sources),
             len(vector_chunks),
-            len(bm25_chunks),
+            len(fts_chunks),
             "yes" if self._reranker else "no",
         )
         return sources

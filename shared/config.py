@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     # Docker:      postgresql://postgres:postgres@db:5432/sip_analyzer
     # AWS RDS:     pulled from Secrets Manager and injected as DATABASE_URL
     database_url: str = "postgresql://postgres:postgres@localhost:5432/sip_analyzer"
-    # Root data directory. Holds the BM25 index pickle, uploaded PDFs, and logs.
+    # Root data directory. Holds uploaded PDFs and logs.
     # In Docker / ECS: set to the EFS mount point (e.g. /app/data).
     data_dir: str = "./data"
     upload_dir: str = "./data/documents"
@@ -71,15 +71,8 @@ class Settings(BaseSettings):
     top_k_retrieval: int = 50  # broad initial retrieval before reranking
     top_k_rerank: int = 15     # after reranking
 
-    # BM25 tuning — see app/db/bm25_index.py
-    # k1: term frequency saturation (1.2–2.0 typical). Higher = more weight on repeated terms.
-    # b:  length normalization (0 = none, 1 = full). Lower values (0.5–0.6) help avoid
-    #     penalizing long SIP chunks. BM25Okapi defaults: k1=1.5, b=0.75.
-    bm25_k1: float = 1.5
-    bm25_b: float = 0.75
-
     # RRF damping constant — 60 is the standard from Cormack et al. (2009).
-    # Lower values amplify rank differences between vector and BM25 results.
+    # Lower values amplify rank differences between vector and FTS results.
     rrf_k: int = 60
 
     # ── Agent ─────────────────────────────────────────────────────────────────

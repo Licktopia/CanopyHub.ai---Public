@@ -4,7 +4,7 @@ FastAPI application entry point.
 Run with: uvicorn query.main:app --reload --port 8000
 
 Lifespan:
-  Heavy resources (embedding model, ChromaDB, BM25 index) are initialized once
+  Heavy resources (embedding model, pgvector store) are initialized once
   at startup and stored in app.state. API endpoints access them via FastAPI's
   dependency injection (_get_service in app/api/documents.py). This ensures:
     - Startup cost is paid once, not per-request
@@ -36,7 +36,6 @@ if settings.sentry_dsn:
 
 from query.api import agent_api, auth_api, feedback_api, queries_api
 from shared.auth import require_auth
-from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
 from query.agent_service import AgentService
@@ -60,10 +59,8 @@ async def lifespan(app: FastAPI):
     Startup order matters:
       1. Alembic migrations — apply any pending schema changes before touching the DB
       2. VectorStore — opens the PostgreSQL connection
-      3. BM25Index(skip_load=True) — skips the pickle; corpus is empty until step 4
-      4. rebuild_from_vector_store() — fetches all chunks from PostgreSQL to fill BM25
-      5. Embedder — loads the embedding model onto GPU (~2-5 seconds for bge-m3)
-      6. IngestionService — wraps the above, wired together here
+      3. Embedder — loads the embedding model onto GPU (~2-5 seconds for bge-m3)
+      4. HybridRetriever — wires vector store + embedder + optional reranker together
     """
     logger.info("SIP Document Analyzer starting up")
 
@@ -75,11 +72,6 @@ async def lifespan(app: FastAPI):
     logger.info("Database migrations applied")
 
     vector_store = PGVectorStore()
-    # skip_load=True: the query service never uses the pickle — it always
-    # rebuilds BM25 from ChromaDB immediately below. Skipping the pickle load
-    # avoids deserializing a potentially large file only to discard it.
-    bm25_index = BM25Index(skip_load=True)
-    bm25_index.rebuild_from_vector_store(vector_store)
     embedder = get_embedder()
 
     # Phase 4: reranker (optional — set RERANKER_ENABLED=false to bypass)
@@ -91,7 +83,6 @@ async def lifespan(app: FastAPI):
     llm_client = get_llm_client()
     retriever = HybridRetriever(
         vector_store=vector_store,
-        bm25_index=bm25_index,
         embedder=embedder,
         reranker=reranker,
     )

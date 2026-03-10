@@ -272,12 +272,25 @@ class PGVectorStore:
         bundle_role: BundleRole | None = None,
         role: str | None = None,
         description: str | None = None,
+        # Ingestion quality signal columns — all optional; None = not computed.
+        has_toc: bool | None = None,
+        table_count: int | None = None,
+        avg_chars_per_chunk: int | None = None,
+        section_title_coverage: float | None = None,
+        vision_chunk_count: int | None = None,
+        figure_extraction_error_count: int | None = None,
+        entity_count: int | None = None,
     ) -> None:
         """
         Record document-level metadata in the documents table.
 
         Called by IngestionService after add_chunks() completes.
         Uses ON CONFLICT DO UPDATE so re-ingesting is safe.
+
+        Quality signal columns are optional keyword arguments; pass them when
+        the value is available at ingestion time.  quality_notes is never
+        touched here — it is written only by update_quality_notes() when the
+        user dismisses a warning in the UI.
         """
         with self._cur() as cur:
             cur.execute(
@@ -285,25 +298,42 @@ class PGVectorStore:
                 INSERT INTO documents (
                     document_id, filename, document_name, document_type,
                     page_count, chunk_count, abbreviations,
-                    bundle_id, bundle_role, role, description
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    bundle_id, bundle_role, role, description,
+                    has_toc, table_count, avg_chars_per_chunk,
+                    section_title_coverage, vision_chunk_count,
+                    figure_extraction_error_count, entity_count
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s
+                )
                 ON CONFLICT (document_id) DO UPDATE SET
-                    filename      = EXCLUDED.filename,
-                    document_name = EXCLUDED.document_name,
-                    document_type = EXCLUDED.document_type,
-                    page_count    = EXCLUDED.page_count,
-                    chunk_count   = EXCLUDED.chunk_count,
-                    abbreviations = EXCLUDED.abbreviations,
-                    bundle_id     = EXCLUDED.bundle_id,
-                    bundle_role   = EXCLUDED.bundle_role,
-                    role          = EXCLUDED.role,
-                    description   = EXCLUDED.description
+                    filename                      = EXCLUDED.filename,
+                    document_name                 = EXCLUDED.document_name,
+                    document_type                 = EXCLUDED.document_type,
+                    page_count                    = EXCLUDED.page_count,
+                    chunk_count                   = EXCLUDED.chunk_count,
+                    abbreviations                 = EXCLUDED.abbreviations,
+                    bundle_id                     = EXCLUDED.bundle_id,
+                    bundle_role                   = EXCLUDED.bundle_role,
+                    role                          = EXCLUDED.role,
+                    description                   = EXCLUDED.description,
+                    has_toc                       = EXCLUDED.has_toc,
+                    table_count                   = EXCLUDED.table_count,
+                    avg_chars_per_chunk           = EXCLUDED.avg_chars_per_chunk,
+                    section_title_coverage        = EXCLUDED.section_title_coverage,
+                    vision_chunk_count            = EXCLUDED.vision_chunk_count,
+                    figure_extraction_error_count = EXCLUDED.figure_extraction_error_count,
+                    entity_count                  = EXCLUDED.entity_count
                 """,
                 (
                     document_id, filename, document_name, document_type,
                     page_count, chunk_count,
                     psycopg2.extras.Json(abbreviations or {}),
                     bundle_id, bundle_role, role, description,
+                    has_toc, table_count, avg_chars_per_chunk,
+                    section_title_coverage, vision_chunk_count,
+                    figure_extraction_error_count, entity_count,
                 ),
             )
         self._db.commit()
@@ -311,6 +341,35 @@ class PGVectorStore:
             "Registered document %s (%s, %d pages, %d chunks, %d abbreviations)",
             document_id, filename, page_count, chunk_count, len(abbreviations or {}),
         )
+
+    def update_quality_notes(
+        self,
+        document_id: str,
+        signals: dict[str, dict],
+    ) -> None:
+        """
+        Merge per-signal dismissal entries into the document's quality_notes.
+
+        Only the keys present in `signals` are touched; all other existing
+        entries in quality_notes are preserved (jsonb || jsonb merge).
+
+        Args:
+            document_id: Target document.
+            signals:     Dict mapping signal key → {"dismissed": bool, "note": str}.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                UPDATE documents
+                SET quality_notes = quality_notes || %s::jsonb
+                WHERE document_id = %s
+                """,
+                (psycopg2.extras.Json(signals), document_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"Document not found: {document_id}")
+        self._db.commit()
+        logger.info("Updated quality_notes for document %s: %s", document_id, list(signals))
 
     # ── Bundle Write Operations ────────────────────────────────────────────────
 
@@ -475,7 +534,7 @@ class PGVectorStore:
             cur.execute(
                 """
                 UPDATE documents
-                SET bundle_id = NULL, bundle_role = NULL, role = NULL, description = NULL
+                SET bundle_id = NULL, bundle_role = NULL, role = NULL
                 WHERE document_id = %s
                 """,
                 (document_id,),
@@ -565,12 +624,88 @@ class PGVectorStore:
             rows = cur.fetchall()
         return [_row_to_chunk(dict(row)) for row in rows]
 
+    def fts_search(
+        self,
+        query: str,
+        n_results: int = 10,
+        document_id: str | None = None,
+        document_ids: list[str] | None = None,
+    ) -> list[DocumentChunk]:
+        """
+        Full-text keyword search using PostgreSQL tsvector + ts_rank_cd.
+
+        Replaces the in-memory BM25 pickle index. Results are always in sync with
+        the chunks table — no startup rebuild, no stale index after ingestion.
+
+        Scoring uses ts_rank_cd (cover density) with normalization flag 1
+        (divide by 1 + log(document length)), which approximates BM25's length
+        normalization. Cover density rewards chunks where query terms appear
+        close together — important for legal phrase queries like "BART determination".
+
+        The query string is parsed with plainto_tsquery, which handles multi-word
+        phrases and punctuation safely without requiring tsquery syntax from callers.
+
+        Args:
+            query:        The user's natural-language query string.
+            n_results:    Maximum number of chunks to return.
+            document_id:  Restrict search to a single document.
+            document_ids: Restrict search to this set of documents (bundle scope).
+                          Mutually exclusive with document_id.
+
+        Returns:
+            DocumentChunk list ordered by ts_rank_cd score descending.
+            Chunks with no matching tokens are excluded (WHERE @@ filters them out).
+        """
+        if not query.strip():
+            return []
+
+        # Build WHERE clause and params dynamically.
+        # Parameter ordering must match the order of %s placeholders in the SQL:
+        #   1. ts_rank_cd tsquery (SELECT clause)
+        #   2. fts_vector @@ tsquery (WHERE clause)
+        #   3. optional document_id / document_ids filter
+        #   4. LIMIT
+        conditions: list[str] = ["fts_vector @@ plainto_tsquery('english', %s)"]
+        # where_params[0] is for the @@ condition; will be prepended with the
+        # SELECT ts_rank_cd param below to get final ordered params list.
+        where_params: list = [query]
+
+        if document_id is not None:
+            conditions.append("document_id = %s")
+            where_params.append(document_id)
+        elif document_ids is not None:
+            if not document_ids:
+                return []
+            conditions.append("document_id = ANY(%s)")
+            where_params.append(document_ids)
+
+        where = "WHERE " + " AND ".join(conditions)
+        # Full param list: [select_query, where_query, ...filters..., n_results]
+        params: list = [query] + where_params + [n_results]
+
+        sql = f"""
+            SELECT chunk_id, document_id, document_name, text,
+                   page_numbers, doc_page_numbers, section_title,
+                   chunk_type, token_count, page_bboxes,
+                   has_figure, figure_caption, entity_mentions,
+                   ts_rank_cd(fts_vector, plainto_tsquery('english', %s), 1) AS score
+            FROM chunks
+            {where}
+            ORDER BY score DESC
+            LIMIT %s
+        """
+        with self._cur() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+
+        logger.debug("fts_search: query=%r returned %d chunks", query[:60], len(rows))
+        return [_row_to_chunk({k: v for k, v in dict(row).items() if k != "score"}) for row in rows]
+
     def get_all_chunks(self) -> list[DocumentChunk]:
         """
         Retrieve every chunk in the database (all documents, all chunk types).
 
-        Used by BM25Index.rebuild_from_vector_store() at query-service startup.
-        Embeddings are excluded — only text and metadata are needed for tokenisation.
+        Embeddings are excluded — only text and metadata are needed.
         """
         with self._cur() as cur:
             cur.execute(
@@ -591,8 +726,8 @@ class PGVectorStore:
         """
         Retrieve specific chunks by their IDs.
 
-        Used by the retriever to hydrate BM25 results into full DocumentChunk objects.
-        BM25 returns (chunk_id, score) tuples; this method fetches text + metadata.
+        Used by the retriever to fetch full DocumentChunk objects by ID for
+        post-retrieval processing (e.g. reranking, deduplication).
         """
         if not chunk_ids:
             return []
@@ -610,7 +745,7 @@ class PGVectorStore:
             )
             rows = cur.fetchall()
 
-        # Return in the same order as chunk_ids (BM25 order matters for RRF)
+        # Return in the same order as chunk_ids (input order matters for RRF)
         row_map = {row["chunk_id"]: row for row in rows}
         return [
             _row_to_chunk(dict(row_map[cid]))
@@ -717,7 +852,11 @@ class PGVectorStore:
             cur.execute(
                 """
                 SELECT document_id, filename, document_type, page_count,
-                       chunk_count, bundle_id, bundle_role, role, description
+                       chunk_count, bundle_id, bundle_role, role, description,
+                       has_toc, table_count, avg_chars_per_chunk,
+                       section_title_coverage, vision_chunk_count,
+                       figure_extraction_error_count, entity_count,
+                       quality_notes
                 FROM documents
                 ORDER BY document_id
                 """
@@ -734,6 +873,14 @@ class PGVectorStore:
                 bundle_role=row["bundle_role"],
                 role=row["role"],
                 description=row["description"],
+                has_toc=row["has_toc"],
+                table_count=row["table_count"],
+                avg_chars_per_chunk=row["avg_chars_per_chunk"],
+                section_title_coverage=row["section_title_coverage"],
+                vision_chunk_count=row["vision_chunk_count"],
+                figure_extraction_error_count=row["figure_extraction_error_count"],
+                entity_count=row["entity_count"],
+                quality_notes=row["quality_notes"] or {},
             )
             for row in rows
         ]

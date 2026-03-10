@@ -18,10 +18,122 @@
  *
  * No delete or management buttons — those live in the ingestion app.
  */
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
 import { DocumentItem } from './DocumentItem'
 import { useTutorial } from '@/context/TutorialContext'
+
+// ── WorkingGroupPicker ─────────────────────────────────────────────────────────
+// Combobox: type to filter groups, click to select, clear to reset.
+
+function WorkingGroupPicker({
+  bundles,
+  activeBundleId,
+  onChange,
+}: {
+  bundles: BundleRecord[]
+  activeBundleId: string | null
+  onChange: (bundleId: string | null) => void
+}) {
+  const activeBundle = bundles.find((b) => b.bundle_id === activeBundleId) ?? null
+  const [inputValue, setInputValue] = useState(activeBundle?.title ?? '')
+  const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  // Keep input text in sync when active bundle changes from outside (e.g. deleted).
+  useEffect(() => {
+    setInputValue(activeBundle?.title ?? '')
+  }, [activeBundleId, activeBundle?.title])
+
+  // Close dropdown on outside click.
+  useEffect(() => {
+    function handleMouseDown(e: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false)
+        // If input doesn't match a selected group, revert to active bundle name.
+        setInputValue(activeBundle?.title ?? '')
+      }
+    }
+    document.addEventListener('mousedown', handleMouseDown)
+    return () => document.removeEventListener('mousedown', handleMouseDown)
+  }, [activeBundle?.title])
+
+  const filtered = useMemo(() => {
+    const q = inputValue.toLowerCase()
+    if (!q) return bundles
+    return bundles.filter((b) => b.title.toLowerCase().includes(q))
+  }, [bundles, inputValue])
+
+  function handleSelect(bundle: BundleRecord) {
+    onChange(bundle.bundle_id)
+    setInputValue(bundle.title)
+    setOpen(false)
+  }
+
+  function handleClear() {
+    onChange(null)
+    setInputValue('')
+    setOpen(false)
+  }
+
+  return (
+    <div className="border-b border-slate-200/70 px-3 py-2.5" ref={containerRef}>
+      <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+        Working Group
+      </label>
+      <div className="relative">
+        {/* Search icon */}
+        <svg
+          className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+          fill="none" viewBox="0 0 24 24" stroke="currentColor"
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+        </svg>
+        <input
+          type="text"
+          value={inputValue}
+          onChange={(e) => { setInputValue(e.target.value); setOpen(true) }}
+          onFocus={() => setOpen(true)}
+          placeholder="Search groups…"
+          className="w-full rounded-md border border-slate-200 bg-white py-1.5 pl-7 pr-6 text-xs font-medium text-slate-700 placeholder-slate-400 focus:border-[#6B7A2A] focus:outline-none focus:ring-1 focus:ring-[#6B7A2A]"
+        />
+        {/* Clear button */}
+        {(inputValue || activeBundleId) && (
+          <button
+            onMouseDown={(e) => { e.preventDefault(); handleClear() }}
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+          >
+            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        )}
+        {/* Dropdown */}
+        {open && filtered.length > 0 && (
+          <ul className="absolute left-0 right-0 top-full z-50 mt-1 max-h-48 overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg">
+            {filtered.map((b) => (
+              <li key={b.bundle_id}>
+                <button
+                  onMouseDown={(e) => { e.preventDefault(); handleSelect(b) }}
+                  className={`w-full px-2.5 py-1.5 text-left text-xs font-medium hover:bg-[#f0f4e8] ${
+                    b.bundle_id === activeBundleId ? 'bg-[#f0f4e8] text-[#6B7A2A]' : 'text-slate-700'
+                  }`}
+                >
+                  {b.title}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {open && filtered.length === 0 && inputValue && (
+          <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-400 shadow-lg">
+            No groups match
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
 
 // MIME-type keys used in dataTransfer to distinguish bundle drags from doc drags.
 // Using vendor-prefixed strings avoids collisions with browser built-ins.
@@ -77,13 +189,14 @@ function BundleSection({
 }: BundleSectionProps) {
   const [expanded, setExpanded] = useState(true)
 
-  // Derive member docs from props (master first as the default initial order).
+  // Derive member docs from props sorted: Master → Appendix (A-Z) → Supporting (A-Z).
+  const ROLE_ORDER: Record<string, number> = { master: 0, appendix: 1, supporting: 2 }
   const memberDocsFromProps = documents
     .filter((d) => d.bundle_id === bundle.bundle_id)
     .sort((a, b) => {
-      if (a.bundle_role === 'master' && b.bundle_role !== 'master') return -1
-      if (b.bundle_role === 'master' && a.bundle_role !== 'master') return 1
-      return 0
+      const ro = (ROLE_ORDER[a.bundle_role ?? ''] ?? 2) - (ROLE_ORDER[b.bundle_role ?? ''] ?? 2)
+      if (ro !== 0) return ro
+      return (a.role || a.document_name || a.filename).localeCompare(b.role || b.document_name || b.filename)
     })
 
   // Local doc order for drag reordering. Synced when documents prop changes
@@ -262,7 +375,7 @@ function BundleSection({
 
       {/* Member documents */}
       {expanded && (
-        <div className="ml-4 space-y-0.5 border-l border-slate-200 pl-2">
+        <div className="ml-4 overflow-hidden space-y-0.5 border-l border-slate-200 pl-2">
           {orderedDocs.length === 0 ? (
             <p className="py-1 text-xs text-slate-400 italic">No documents assigned</p>
           ) : (
@@ -286,7 +399,7 @@ function BundleSection({
                 >
                   {roleBadge && (
                     <span
-                      className={`ml-6 inline-block rounded px-1 py-0.5 text-[9px] font-bold tracking-wide transition-opacity cursor-pointer hover:opacity-70 ${roleColor}`}
+                      className={`ml-6 inline-block max-w-[calc(100%-1.5rem)] truncate rounded px-1 py-0.5 text-[9px] font-bold tracking-wide transition-opacity cursor-pointer hover:opacity-70 ${roleColor}`}
                       title={doc.description || undefined}
                     >
                       {roleBadge}
@@ -341,32 +454,37 @@ export function DocumentLibrary({
   const { step } = useTutorial()
   const isTutorialActive = step !== null
 
-  // Local bundle order for drag reordering. Synced when bundles prop changes
-  // (new bundle created) without clobbering the user's custom order.
-  const [bundleOrder, setBundleOrder] = useState<string[]>(() =>
-    bundles.map((b) => b.bundle_id)
-  )
+  // Working group: when set, restricts the sidebar to one bundle and auto-scopes to it.
+  const [activeBundleId, setActiveBundleId] = useState<string | null>(null)
+
+  function handleWorkingGroupChange(bundleId: string | null) {
+    setActiveBundleId(bundleId)
+    // Clear scope when switching groups so the user chooses scope explicitly.
+    onScopeChange(null)
+  }
+
+  // If the active bundle is removed from the list (deleted), clear it.
+  useEffect(() => {
+    if (activeBundleId && !bundles.find((b) => b.bundle_id === activeBundleId)) {
+      setActiveBundleId(null)
+      onScopeChange(null)
+    }
+  }, [bundles, activeBundleId]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const dragBundleRef = useRef<string | null>(null)
   const [dragOverBundleId, setDragOverBundleId] = useState<string | null>(null)
 
-  useEffect(() => {
-    setBundleOrder((prev) => {
-      const incomingIds = bundles.map((b) => b.bundle_id)
-      const validSet = new Set(incomingIds)
-      const existingSet = new Set(prev)
-      const newIds = incomingIds.filter((id) => !existingSet.has(id))
-      return [...prev.filter((id) => validSet.has(id)), ...newIds]
-    })
-  }, [bundles])
-
   // During the tutorial, only show the Hawaii bundle so it's easy to find.
+  // When a working group is active, restrict to that bundle only.
+  // When no group is selected (and not in tutorial), show nothing — prompt user to pick a group.
   const visibleBundles = isTutorialActive
     ? bundles.filter((b) => b.title.toLowerCase().includes('hawaii'))
-    : (bundleOrder
-        .map((id) => bundles.find((b) => b.bundle_id === id))
-        .filter(Boolean) as BundleRecord[])
+    : activeBundleId
+    ? bundles.filter((b) => b.bundle_id === activeBundleId)
+    : []
 
-  const ungrouped = isTutorialActive ? [] : documents.filter((d) => !d.bundle_id)
+  // Ungrouped docs are never shown in the query sidebar (scope is group-first).
+  const ungrouped: DocumentRecord[] = []
 
   // ── Bundle drag handlers ────────────────────────────────────────────────────
 
@@ -379,16 +497,6 @@ export function DocumentLibrary({
     e.dataTransfer.dropEffect = 'move'
     if (!dragBundleRef.current || dragBundleRef.current === bundleId) return
     setDragOverBundleId(bundleId)
-    // Live-swap bundle order as the user drags across rows.
-    setBundleOrder((prev) => {
-      const from = prev.indexOf(dragBundleRef.current!)
-      const to = prev.indexOf(bundleId)
-      if (from === -1 || to === -1) return prev
-      const next = [...prev]
-      next.splice(from, 1)
-      next.splice(to, 0, dragBundleRef.current!)
-      return next
-    })
   }
 
   function handleBundleDragEnd() {
@@ -397,30 +505,49 @@ export function DocumentLibrary({
   }
 
   return (
-    <div data-tutorial-id="document-sidebar" className="flex-1 overflow-y-auto px-1">
-      <div className="flex items-center justify-center gap-1 px-2 pb-1 pt-2">
-        <p className="text-sm font-semibold text-slate-500">Search Scope</p>
-        <div className="relative group ml-1">
-          <span className="flex h-3.5 w-3.5 cursor-default items-center justify-center rounded-full border border-slate-300 text-[9px] font-bold text-slate-400">
-            i
-          </span>
-          <div className="pointer-events-none absolute left-1/2 top-full z-50 mt-1.5 w-56 -translate-x-1/2 rounded-lg bg-slate-800 px-3 py-2 text-[10px] leading-snug text-slate-200 opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
-            Select a group for broad questions, or a subset of documents for better speed and accuracy
-          </div>
+    <div data-tutorial-id="document-sidebar" className="flex-1 overflow-y-auto">
+      {/* Working group picker — visible whenever bundles exist, including during tutorial */}
+      {bundles.length > 0 && (
+        <div data-tutorial-id="working-group-picker">
+          <WorkingGroupPicker
+            bundles={bundles}
+            activeBundleId={activeBundleId}
+            onChange={handleWorkingGroupChange}
+          />
         </div>
-      </div>
+      )}
 
       {isLoading && documents.length === 0 && (
-        <div className="flex items-center gap-2 px-2 py-3 text-xs text-slate-400">
+        <div className="flex items-center gap-2 px-3 py-3 text-xs text-slate-400">
           <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-300 border-t-slate-500" />
           Loading…
         </div>
       )}
 
       {!isLoading && documents.length === 0 && (
-        <p className="px-2 py-3 text-xs text-slate-400">
-          No documents yet.
+        <p className="px-3 py-3 text-xs text-slate-400">No documents yet.</p>
+      )}
+
+      {/* Prompt to pick a group when none is selected */}
+      {!isTutorialActive && !activeBundleId && documents.length > 0 && (
+        <p className="px-3 py-3 text-xs text-slate-400 italic">
+          Select a working group above to begin.
         </p>
+      )}
+
+      {/* Scope tip — only shown when a group is active */}
+      {activeBundleId && (
+        <div className="flex items-center justify-center gap-1.5 px-3 pb-1 pt-3">
+          <p className="text-sm font-semibold text-slate-500">Query Scope</p>
+          <div className="relative group">
+            <span className="flex h-3.5 w-3.5 cursor-default items-center justify-center rounded-full border border-slate-300 text-[9px] font-bold text-slate-400">
+              i
+            </span>
+            <div className="pointer-events-none absolute left-1/2 top-full z-50 mt-1.5 w-56 -translate-x-1/2 rounded-lg bg-slate-800 px-3 py-2 text-[10px] leading-snug text-slate-200 opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+              Select the whole group for broad questions, or individual documents for better speed and accuracy
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Bundle sections */}

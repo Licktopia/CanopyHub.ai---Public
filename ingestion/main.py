@@ -30,7 +30,6 @@ if settings.sentry_dsn:
 from ingestion.api import auth_api, bundles_api, documents_api
 from ingestion.entity_extractor import EntityExtractor
 from ingestion.ingestion_service import IngestionService
-from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
 
@@ -49,17 +48,13 @@ async def lifespan(app: FastAPI):
 
     Startup order:
       1. VectorStore — opens the PostgreSQL connection
-      2. BM25Index(skip_load=True) — no pickle; corpus rebuilt from DB below
-      3. rebuild_from_vector_store() — fills BM25 from PostgreSQL
-      4. Embedder — not used for retrieval here, but IngestionService requires it
-      5. EntityExtractor — optional; controls whether entity indexing runs
-      6. IngestionService — wired together
+      2. Embedder — not used for retrieval here, but IngestionService requires it
+      3. EntityExtractor — optional; controls whether entity indexing runs
+      4. IngestionService — wired together
     """
     logger.info("Ingestion service starting up")
 
     vector_store = PGVectorStore()
-    bm25_index = BM25Index(skip_load=True)
-    bm25_index.rebuild_from_vector_store(vector_store)
     embedder = get_embedder()
 
     entity_extractor = EntityExtractor() if settings.entity_extraction_enabled else None
@@ -68,7 +63,6 @@ async def lifespan(app: FastAPI):
 
     app.state.ingestion_service = IngestionService(
         vector_store=vector_store,
-        bm25_index=bm25_index,
         embedder=embedder,
         entity_extractor=entity_extractor,
     )

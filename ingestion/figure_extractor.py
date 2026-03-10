@@ -326,7 +326,7 @@ class FigureExtractor:
         pdf_path: Path,
         parsed_doc: ParsedDocument,
         on_progress: "Callable[[int, int], None] | None" = None,
-    ) -> list[DocumentChunk]:
+    ) -> tuple[list[DocumentChunk], int]:
         """
         Extract descriptions of all data-bearing figures in the PDF.
 
@@ -337,9 +337,10 @@ class FigureExtractor:
             on_progress: Optional callback(current, total) called after each page.
 
         Returns:
-            One DocumentChunk per figure with chunk_type=FIGURE_DESCRIPTION.
-            Returns an empty list if no image pages are found or if Vision
-            extraction fails on all pages.
+            Tuple of (chunks, error_count) where chunks is one DocumentChunk per
+            figure (chunk_type=FIGURE_DESCRIPTION) and error_count is the number
+            of vision calls that failed after retries. Returns ([], 0) if no image
+            pages are found.
         """
         # Build a lookup: pdf_page_number → {section_title, doc_page_number}
         # from the blocks the parser already extracted for each page.
@@ -357,7 +358,7 @@ class FigureExtractor:
                 "No image pages found in %s — skipping figure extraction",
                 pdf_path.name,
             )
-            return []
+            return [], 0
 
         logger.info(
             "Figure extraction: %d pages with images in '%s' (max %d concurrent, batch %d)",
@@ -367,22 +368,24 @@ class FigureExtractor:
         # results maps page_num → figures so we can sort into deterministic order.
         results: dict[int, list[dict]] = {}
         completed = 0
+        error_count = 0
 
-        def _call_vision(page_num: int, img_bytes: bytes) -> tuple[int, list[dict]]:
+        def _call_vision(page_num: int, img_bytes: bytes) -> tuple[int, list[dict], bool]:
             try:
-                return page_num, self._extract_page_figures(img_bytes, page_num)
+                return page_num, self._extract_page_figures(img_bytes, page_num), False
             except Exception as exc:
                 logger.warning("Figure extraction failed on page %d: %s", page_num, exc)
-                return page_num, []
+                return page_num, [], True
 
         # Process in batches: render RENDER_BATCH_SIZE pages → drain Vision calls → repeat.
         # This caps peak PNG memory to one batch rather than the entire document, avoiding
         # OOM kills on large SIPs where rendering all image pages up-front can exceed 1 GB.
+        rendered: list[tuple[int, bytes]] = []
         for batch_start in range(0, len(image_pages), RENDER_BATCH_SIZE):
             batch = image_pages[batch_start:batch_start + RENDER_BATCH_SIZE]
 
             # ── Render batch (sequential — fitz doc object is not thread-safe) ──
-            rendered: list[tuple[int, bytes]] = []
+            rendered = []
             with fitz.open(str(pdf_path)) as fitz_doc:
                 for page_num in batch:
                     page_idx = page_num - 1
@@ -399,8 +402,10 @@ class FigureExtractor:
                     for page_num, img_bytes in rendered
                 }
                 for future in as_completed(futures):
-                    page_num, figures = future.result()
+                    page_num, figures, had_error = future.result()
                     results[page_num] = figures
+                    if had_error:
+                        error_count += 1
                     completed += 1
                     if on_progress:
                         on_progress(completed, len(image_pages))
@@ -424,10 +429,10 @@ class FigureExtractor:
                 chunk_index += 1
 
         logger.info(
-            "Figure extraction complete: %d figure chunks from %d image pages",
-            len(all_figure_chunks), len(rendered),
+            "Figure extraction complete: %d figure chunks from %d image pages (%d errors)",
+            len(all_figure_chunks), len(rendered), error_count,
         )
-        return all_figure_chunks
+        return all_figure_chunks, error_count
 
     # ── Internal helpers ───────────────────────────────────────────────────────
 
@@ -591,7 +596,7 @@ class FigureExtractor:
         pdf_path: Path,
         parsed_doc: ParsedDocument,
         on_progress: "Callable[[int, int], None] | None" = None,
-    ) -> list[DocumentChunk]:
+    ) -> tuple[list[DocumentChunk], int]:
         """
         Extract structured descriptions of complex tables using Claude Vision.
 
@@ -613,8 +618,9 @@ class FigureExtractor:
             on_progress: Optional callback(current, total) called after each page.
 
         Returns:
-            One DocumentChunk per table (chunk_type=TABLE_DESCRIPTION).
-            Returns an empty list if no complex table pages are found.
+            Tuple of (chunks, error_count) where chunks is one DocumentChunk per
+            table (chunk_type=TABLE_DESCRIPTION) and error_count is the number of
+            vision calls that failed after retries.
         """
         page_meta = self._build_page_meta(parsed_doc)
 
@@ -629,7 +635,7 @@ class FigureExtractor:
                 "No complex table pages in %s — skipping table vision extraction",
                 pdf_path.name,
             )
-            return []
+            return [], 0
 
         logger.info(
             "Table vision extraction: %d pages with complex tables in '%s' (max %d concurrent, batch %d)",
@@ -638,20 +644,22 @@ class FigureExtractor:
 
         results: dict[int, list[dict]] = {}
         completed = 0
+        error_count = 0
 
-        def _call_vision(page_num: int, img_bytes: bytes) -> tuple[int, list[dict]]:
+        def _call_vision(page_num: int, img_bytes: bytes) -> tuple[int, list[dict], bool]:
             try:
-                return page_num, self._extract_page_tables(img_bytes, page_num)
+                return page_num, self._extract_page_tables(img_bytes, page_num), False
             except Exception as exc:
                 logger.warning("Table vision extraction failed on page %d: %s", page_num, exc)
-                return page_num, []
+                return page_num, [], True
 
         # Process in batches to cap peak PNG memory (same pattern as extract_figures).
+        rendered: list[tuple[int, bytes]] = []
         for batch_start in range(0, len(complex_table_pages), RENDER_BATCH_SIZE):
             batch = complex_table_pages[batch_start:batch_start + RENDER_BATCH_SIZE]
 
             # ── Render batch (sequential — fitz doc is not thread-safe) ──
-            rendered: list[tuple[int, bytes]] = []
+            rendered = []
             with fitz.open(str(pdf_path)) as fitz_doc:
                 for page_num in batch:
                     page_idx = page_num - 1
@@ -668,8 +676,10 @@ class FigureExtractor:
                     for page_num, img_bytes in rendered
                 }
                 for future in as_completed(futures):
-                    page_num, tables = future.result()
+                    page_num, tables, had_error = future.result()
                     results[page_num] = tables
+                    if had_error:
+                        error_count += 1
                     completed += 1
                     if on_progress:
                         on_progress(completed, len(complex_table_pages))
@@ -693,10 +703,10 @@ class FigureExtractor:
                 chunk_index += 1
 
         logger.info(
-            "Table vision extraction complete: %d table chunks from %d complex-table pages",
-            len(all_table_chunks), len(rendered),
+            "Table vision extraction complete: %d table chunks from %d complex-table pages (%d errors)",
+            len(all_table_chunks), len(rendered), error_count,
         )
-        return all_table_chunks
+        return all_table_chunks, error_count
 
     def _extract_page_tables(self, img_bytes: bytes, page_num: int) -> list[dict]:
         """

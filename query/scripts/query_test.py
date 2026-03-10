@@ -17,7 +17,6 @@ from pathlib import Path
 # Allow running from the project root without installing the package
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
 from query.retriever import HybridRetriever
@@ -55,7 +54,6 @@ def main() -> None:
     # ── Boot the same stack as the server lifespan ─────────────────────────
     print("\nLoading stores...")
     vector_store = PGVectorStore()
-    bm25_index = BM25Index()
 
     docs = vector_store.list_documents()
     if not docs:
@@ -71,7 +69,6 @@ def main() -> None:
 
     retriever = HybridRetriever(
         vector_store=vector_store,
-        bm25_index=bm25_index,
         embedder=embedder,
     )
 

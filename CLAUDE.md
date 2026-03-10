@@ -21,7 +21,7 @@ This is a RAG-powered document analysis tool for environmental lawyers who work 
 - **Reranker**: Voyage `rerank-2.5` — cross-encoder reranking for precision
 - **Vector DB**: PostgreSQL + pgvector (migrated from ChromaDB)
 - **LLM**: Claude via LiteLLM (provider-agnostic abstraction) — Haiku for lightweight tasks, Sonnet for main answer generation; swap to OpenAI/Gemini/etc. by changing a config string
-- **Search**: Hybrid — semantic (vector similarity) + keyword (BM25 via rank_bm25)
+- **Search**: Hybrid — semantic (vector similarity) + keyword (PostgreSQL FTS via tsvector/ts_rank_cd)
 - **Task Queue**: Celery + Redis (background ingestion jobs)
 - **Auth**: JWT Bearer tokens (password-gated, shared secret)
 - **Migrations**: Alembic (PostgreSQL schema)
@@ -59,8 +59,7 @@ shared/                      # Shared code used by both services
 ├── models/
 │   └── schemas.py           # All Pydantic models (480+ lines)
 ├── db/
-│   ├── vector_store.py      # PGVectorStore (PostgreSQL + pgvector)
-│   ├── bm25_index.py        # BM25 keyword index
+│   ├── vector_store.py      # PGVectorStore (PostgreSQL + pgvector + FTS)
 │   └── schema.sql           # PostgreSQL DDL
 ├── embedder/
 │   └── embedder.py          # Swappable embedder (Voyage / Local BGE-m3)
@@ -71,7 +70,7 @@ shared/                      # Shared code used by both services
 query/                       # Query service (FastAPI, port 8000)
 ├── main.py                  # App entry + lifespan initialization
 ├── llm.py                   # LiteLLM wrapper (BaseLLM, LiteLLMClient, chat())
-├── retriever.py             # HybridRetriever: vector + BM25 + RRF + rerank
+├── retriever.py             # HybridRetriever: vector + FTS + RRF + rerank
 ├── reranker.py              # Cross-encoder reranker (Voyage / Local BGE)
 ├── query_service.py         # Query orchestration (retrieve → prompt → LLM)
 ├── agent_service.py         # Agentic query loop (tool-calling, multi-turn)
@@ -168,7 +167,7 @@ docker-compose.gpu.yml       # GPU-enabled compose (RTX 4090)
 - **Key principle: the tool extracts information, the lawyer does the legal reasoning**
 
 ### Retrieval
-- Hybrid search: combine vector similarity (pgvector cosine) with BM25 keyword search
+- Hybrid search: combine vector similarity (pgvector cosine) with PostgreSQL FTS keyword search
 - Legal documents use specific terms of art — keyword search catches these when semantic search might miss
 - Reciprocal Rank Fusion (k=60) to merge results from both methods
 - Reranker: retrieve broadly (top 50 from each source) → RRF → cross-encoder rerank → top 15 → return top N
@@ -393,7 +392,7 @@ The project is split into two services sharing common code in `shared/`. Within 
 │  All business logic and orchestration lives here             │
 ├──────────────────────────────────────────────────────────────┤
 │  Repository Layer  shared/db/                                │
-│  All PostgreSQL / pgvector / BM25 access encapsulated here   │
+│  All PostgreSQL / pgvector / FTS access encapsulated here    │
 ├──────────────────────────────────────────────────────────────┤
 │  Shared Models     shared/models/schemas.py                  │
 │  Pydantic schemas only — no logic                            │
@@ -403,7 +402,7 @@ The project is split into two services sharing common code in `shared/`. Within 
 **Rules to enforce:**
 - **Interface layer** (`*/api/`): Route handlers call service functions and return responses. No business logic — if a handler has more than ~10 lines, it belongs in the service layer.
 - **Service layer** (`query/*.py`, `ingestion/*.py`): Orchestrates between repositories, external APIs, and other services. No raw DB calls — always go through `shared/db/`.
-- **Repository layer** (`shared/db/`): All PostgreSQL, pgvector, and BM25 interactions encapsulated here. Services never touch psycopg2 or pgvector directly.
+- **Repository layer** (`shared/db/`): All PostgreSQL, pgvector, and FTS interactions encapsulated here. Services never touch psycopg2 or pgvector directly.
 - **Models** (`shared/models/schemas.py`): Pydantic schemas only. No methods that perform business logic.
 
 ## Future Productization Notes
@@ -462,7 +461,7 @@ Format: **Conventional Commits** — `type(scope): short imperative description`
 - `api` — FastAPI route handlers (either service)
 - `mcp` — MCP server (Phase 6)
 - `config` — app configuration and environment variables
-- `db` — PostgreSQL, pgvector, BM25 layer
+- `db` — PostgreSQL, pgvector, FTS layer
 - `auth` — JWT authentication
 - `eval` — evaluation harness
 - `cost` — cost tracking
@@ -475,7 +474,7 @@ Examples:
 ```
 feat(query): add prompt caching with TTL-based cost control
 fix(ingestion): reduce vision API rate limit errors during figure extraction
-refactor(db): simplify BM25 hybrid rank fusion logic
+refactor(db): simplify hybrid rank fusion logic
 test(query): add token usage assertions to LLM service tests
 chore(infra): update ECS task definition CPU limits
 feat(worker): add celery task retry on transient DB errors

@@ -9,6 +9,7 @@ import type {
   DocumentRecord,
   DocumentType,
   IngestionJob,
+  QualitySignalDismissal,
   UploadAcceptedResponse,
 } from '@/types/api'
 import client from './client'
@@ -71,6 +72,14 @@ export async function assignDocumentToBundle(
 
 export async function removeDocumentFromBundle(documentId: string): Promise<DocumentRecord> {
   const res = await client.delete<DocumentRecord>(`/documents/${documentId}/bundle`)
+  return res.data
+}
+
+export async function updateDocumentQualityNotes(
+  documentId: string,
+  signals: Record<string, QualitySignalDismissal>,
+): Promise<DocumentRecord> {
+  const res = await client.patch<DocumentRecord>(`/documents/${documentId}/quality`, { signals })
   return res.data
 }
 

@@ -59,13 +59,13 @@ const STEPS: Record<NonNullable<TutorialStep>, StepConfig> = {
   2: {
     targetId: 'document-sidebar',
     title: 'Document Library',
-    body: 'This is the document library. Before asking a question, choose your scope — what documents to search.\n\nThis library contains the Hawaii Regional Haze SIP document group. A document group contains a related ecosystem of documents.\n\nSelecting a document group scopes queries to all documents in the group. Selecting a single document narrows your search to just that file. You can also check individual documents within a group to query a specific subset.\n\nTip: querying the full group works well for broad questions. For targeted questions — when you know which document has the answer — narrowing to that document improves accuracy and speed.',
+    body: 'This is the document library. Before asking a question, you need to set your query scope.\n\nStart by selecting a Working Group from the picker at the top — this loads a related set of documents into the scope selector below.\n\nOnce a group is loaded, you can scope to the full group (broad questions) or check individual documents within it (targeted questions — faster and more accurate when you know which file has the answer).',
     nextLabel: 'Got it →',
   },
   3: {
     targetId: 'hawaii-bundle-header',
-    title: 'Select a scope',
-    body: 'Select the Hawaii Regional Haze SIP document group to scope your query to the full filing.',
+    title: 'Set your scope',
+    body: 'Check the Hawaii Regional Haze SIP bundle to scope your query to the full filing.\n\nYou can also expand the bundle and check individual documents to narrow your query.',
     nextLabel: null,
   },
   4: {

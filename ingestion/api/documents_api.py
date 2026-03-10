@@ -46,6 +46,7 @@ from shared.models.schemas import (
     ErrorResponse,
     IngestionJobResponse,
     IngestionJobStatus,
+    QualityNotesUpdate,
     UpdateDocumentRequest,
     UploadAcceptedResponse,
 )
@@ -484,3 +485,39 @@ async def remove_from_bundle(
             detail=f"Document {document_id!r} not found.",
         )
     return service.remove_document_from_bundle(document_id)
+
+
+@router.patch(
+    "/{document_id}/quality",
+    response_model=DocumentRecord,
+    summary="Update per-signal quality note dismissals",
+    description=(
+        "Merge per-signal dismissal entries into the document's quality_notes. "
+        "Only the signal keys present in the request body are updated; all other "
+        "existing entries are preserved. Pass dismissed=true with an optional note "
+        "to acknowledge a warning, or dismissed=false to reactivate it."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Document not found"},
+    },
+)
+async def update_quality_notes(
+    document_id: str,
+    body: QualityNotesUpdate,
+    service: IngestionService = Depends(_get_service),
+) -> DocumentRecord:
+    """Dismiss (or reactivate) one or more quality signal warnings for a document."""
+    documents = service.list_documents()
+    if not any(doc.document_id == document_id for doc in documents):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    # Convert Pydantic models to plain dicts for the JSON merge.
+    signals_dict = {k: v.model_dump() for k, v in body.signals.items()}
+    service.update_quality_notes(document_id, signals_dict)
+    # Re-fetch so the response reflects the merged state.
+    updated = next(
+        doc for doc in service.list_documents() if doc.document_id == document_id
+    )
+    return updated

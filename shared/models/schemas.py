@@ -116,6 +116,9 @@ class ParsedDocument(BaseModel):
     # Document-specific abbreviations extracted from the front-matter
     # abbreviation/acronym section. Stored in document registry for
     # injection into query prompts. Empty dict if no section found.
+    # ── Quality signal fields (populated by the parser) ───────────────────────
+    has_toc: bool = False       # fitz TOC was non-empty → section-aware chunking active
+    table_count: int = 0        # number of table blocks found in the PDF
 
 
 # ── Chunking Schemas ──────────────────────────────────────────────────────────
@@ -195,6 +198,22 @@ class DocumentUploadResponse(BaseModel):
     status: str = "ingested"
 
 
+class QualitySignalDismissal(BaseModel):
+    """A user's acknowledgement that a specific quality signal is expected / OK."""
+    dismissed: bool
+    note: str = ""
+
+
+class QualityNotesUpdate(BaseModel):
+    """
+    Request body for PATCH /api/documents/{id}/quality.
+
+    Merges the provided signals into the existing quality_notes jsonb — only
+    the keys present in this payload are touched; others are left unchanged.
+    """
+    signals: dict[str, QualitySignalDismissal]
+
+
 class DocumentRecord(BaseModel):
     """
     Summary record for a stored document.
@@ -214,6 +233,18 @@ class DocumentRecord(BaseModel):
     # Longer description injected into the system prompt as LLM context.
     # Only meaningful for supporting documents.
     description: str | None = None
+    # ── Ingestion quality signal columns ─────────────────────────────────────
+    # All optional (None = not yet computed, e.g. document ingested before
+    # this feature was added).
+    has_toc: bool | None = None
+    table_count: int | None = None
+    avg_chars_per_chunk: int | None = None
+    section_title_coverage: float | None = None
+    vision_chunk_count: int | None = None
+    figure_extraction_error_count: int | None = None
+    entity_count: int | None = None
+    # Per-signal dismissals — empty dict means no warnings dismissed yet.
+    quality_notes: dict[str, QualitySignalDismissal] = {}
 
 
 class ErrorResponse(BaseModel):

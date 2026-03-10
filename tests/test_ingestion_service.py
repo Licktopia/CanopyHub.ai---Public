@@ -1,10 +1,10 @@
 """
-Tests for app/ingestion/ingestion_service.py and app/db/bm25_index.py.
+Tests for ingestion/ingestion_service.py.
 
 Structure:
-  TestBM25Index     — unit tests for the BM25 index in isolation
-  TestIngestionService — unit tests using mocked dependencies (no GPU, no disk I/O)
-  TestIngestionIntegration — slow end-to-end test with real PDF + real embedder
+  TestIngestionService          — unit tests using mocked dependencies (no GPU, no disk I/O)
+  TestIngestionServiceEntityExtraction — entity extraction step unit tests
+  TestIngestionIntegration      — slow end-to-end test with real PDF + real embedder
 
 The ingestion service unit tests use pytest's monkeypatch and MagicMock to replace
 the heavy dependencies so they run in milliseconds. The integration test is marked
@@ -16,13 +16,11 @@ Run integration:     uv run pytest tests/test_ingestion_service.py -m slow -v
 
 import math
 import os
-import pickle
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from shared.db.bm25_index import BM25Index
 from ingestion.ingestion_service import IngestionService
 from shared.models.schemas import (
     ChunkMetadata,
@@ -92,147 +90,6 @@ def _make_parsed_doc(document_id: str = "doc1", block_count: int = 3) -> ParsedD
     )
 
 
-# ── BM25 Index Tests ───────────────────────────────────────────────────────────
-
-class TestBM25Index:
-    @pytest.fixture
-    def index(self, tmp_path):
-        return BM25Index(persist_dir=str(tmp_path))
-
-    def test_empty_index_search_returns_empty(self, index):
-        assert index.search("BART determination") == []
-
-    def test_add_and_search_basic(self, index):
-        # BM25 IDF is only non-zero when a term does NOT appear in every document.
-        # With a single-document corpus, every term has df=N, so IDF = max(0, log(1/3)) = 0.
-        # We need at least 3 diverse chunks so query terms have positive IDF.
-        target = _make_chunk(chunk_index=0, text="BART determination for coal-fired power plant emissions")
-        other1 = _make_chunk(chunk_index=1, text="Reasonable progress goals for Class I areas")
-        other2 = _make_chunk(chunk_index=2, text="Visibility impairment trends at national parks")
-        index.add_chunks([target, other1, other2])
-
-        results = index.search("BART emissions", n_results=5)
-        assert len(results) > 0
-        chunk_id, score = results[0]
-        assert chunk_id == target.metadata.chunk_id
-        assert score > 0.0
-
-    def test_search_returns_at_most_n_results(self, index):
-        chunks = [_make_chunk(chunk_index=i, text=f"Legal text {i} about regulations") for i in range(10)]
-        index.add_chunks(chunks)
-        results = index.search("legal regulations", n_results=3)
-        assert len(results) <= 3
-
-    def test_search_with_document_filter(self, index):
-        """Filtering by document_id should exclude other documents' chunks."""
-        chunks_a = [_make_chunk("docA", i, f"BART analysis for facility {i}") for i in range(3)]
-        chunks_b = [_make_chunk("docB", i, f"BART analysis for facility {i}") for i in range(3)]
-        index.add_chunks(chunks_a + chunks_b)
-
-        results = index.search("BART facility", n_results=10, document_id="docA")
-        assert all(cid.startswith("docA_") for cid, _ in results)
-
-    def test_search_with_nonexistent_document_returns_empty(self, index):
-        chunk = _make_chunk(text="BART Four-Factor Analysis emissions")
-        index.add_chunks([chunk])
-        results = index.search("BART", document_id="nonexistent")
-        assert results == []
-
-    def test_query_without_matching_tokens_returns_empty(self, index):
-        """Query that shares no tokens with corpus should return empty (score=0)."""
-        chunk = _make_chunk(text="Four-Factor Analysis cost of compliance")
-        index.add_chunks([chunk])
-        # "zzz" is not in the corpus
-        results = index.search("zzz xxx yyy")
-        assert results == []
-
-    def test_delete_removes_document_chunks(self, index):
-        chunks = [_make_chunk("docA", i) for i in range(3)]
-        index.add_chunks(chunks)
-        assert index.chunk_count == 3
-
-        index.delete_document("docA")
-        results = index.search("legal text", document_id="docA")
-        assert results == []
-        assert index.chunk_count == 0
-
-    def test_delete_preserves_other_documents(self, index):
-        # Use diverse text for docB chunks so BM25 IDF is non-zero after deletion.
-        # After removing docA, only docB chunks remain. We need at least one docB
-        # chunk that lacks the query terms so IDF > 0 for the matching chunks.
-        chunks_a = [_make_chunk("docA", i, "Four-Factor Analysis BART determination") for i in range(2)]
-        chunks_b = [
-            _make_chunk("docB", 0, "Reasonable progress goals for visibility impairment"),
-            _make_chunk("docB", 1, "Class I area permit requirements for emissions"),
-            _make_chunk("docB", 2, "Long-term visibility strategy and monitoring data"),
-        ]
-        index.add_chunks(chunks_a + chunks_b)
-
-        index.delete_document("docA")
-
-        assert index.chunk_count == 3
-        # "reasonable progress" only appears in docB_0, so IDF will be non-zero
-        results = index.search("reasonable progress", document_id="docB")
-        assert len(results) > 0
-
-    def test_delete_nonexistent_is_no_op(self, index):
-        """Deleting a document not in the index should not raise."""
-        index.delete_document("nonexistent")  # should not raise
-
-    def test_save_and_load_roundtrip(self, tmp_path):
-        """Index state should be fully preserved through save → load cycle."""
-        index = BM25Index(persist_dir=str(tmp_path))
-        # Diverse chunks so BM25 IDF is non-zero for query terms
-        chunks = [
-            _make_chunk("doc1", 0, "BART emission limits coal power plant combustion"),
-            _make_chunk("doc1", 1, "Four-Factor Analysis cost compliance time schedule"),
-            _make_chunk("doc1", 2, "Reasonable progress goals visibility Class I areas"),
-        ]
-        index.add_chunks(chunks)
-        index.save()
-
-        # Load into a fresh instance
-        loaded = BM25Index(persist_dir=str(tmp_path))
-        assert loaded.chunk_count == 3
-        assert loaded.document_count == 1
-
-        # "BART" only appears in chunk 0, so it has a positive IDF
-        results = loaded.search("BART coal combustion")
-        assert len(results) > 0
-        assert results[0][0] == chunks[0].metadata.chunk_id
-
-    def test_load_returns_false_when_no_file(self, tmp_path):
-        index = BM25Index(persist_dir=str(tmp_path))
-        # No file exists yet — load() is called in __init__ and returns False
-        assert index.chunk_count == 0
-
-    def test_document_count_property(self, index):
-        assert index.document_count == 0
-        index.add_chunks([_make_chunk("doc1", 0)])
-        index.add_chunks([_make_chunk("doc2", 0)])
-        assert index.document_count == 2
-
-    def test_chunk_count_property(self, index):
-        assert index.chunk_count == 0
-        chunks = [_make_chunk(chunk_index=i) for i in range(5)]
-        index.add_chunks(chunks)
-        assert index.chunk_count == 5
-
-    def test_save_and_delete_after_reload(self, tmp_path):
-        """After loading, delete should correctly update indices."""
-        index = BM25Index(persist_dir=str(tmp_path))
-        index.add_chunks([_make_chunk("doc1", 0, "BART analysis text")])
-        index.add_chunks([_make_chunk("doc2", 0, "Reasonable progress text")])
-        index.save()
-
-        loaded = BM25Index(persist_dir=str(tmp_path))
-        loaded.delete_document("doc1")
-
-        assert loaded.document_count == 1
-        results = loaded.search("BART", document_id="doc1")
-        assert results == []
-
-
 # ── IngestionService Unit Tests ────────────────────────────────────────────────
 
 class TestIngestionService:
@@ -244,7 +101,6 @@ class TestIngestionService:
       - Chunker.chunk → returns a fixed list of DocumentChunks (no tokenization)
       - BaseEmbedder.embed_chunks → returns fake EmbeddedChunks (no GPU)
       - PGVectorStore → MagicMock (records calls)
-      - BM25Index → MagicMock (records calls)
     """
 
     @pytest.fixture
@@ -252,10 +108,6 @@ class TestIngestionService:
         store = MagicMock()
         store.list_documents.return_value = []
         return store
-
-    @pytest.fixture
-    def mock_bm25_index(self):
-        return MagicMock()
 
     @pytest.fixture
     def mock_embedder(self):
@@ -268,10 +120,9 @@ class TestIngestionService:
         return embedder
 
     @pytest.fixture
-    def service(self, mock_vector_store, mock_bm25_index, mock_embedder):
+    def service(self, mock_vector_store, mock_embedder):
         return IngestionService(
             vector_store=mock_vector_store,
-            bm25_index=mock_bm25_index,
             embedder=mock_embedder,
         )
 
@@ -289,8 +140,8 @@ class TestIngestionService:
         with (
             patch.object(service._parser, "parse", return_value=parsed),
             patch.object(service._chunker, "chunk", return_value=chunks),
-            patch.object(service._figure_extractor, "extract_figures", return_value=[]),
-            patch.object(service._figure_extractor, "extract_complex_tables", return_value=[]),
+            patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
         ):
             result = service.ingest_document(sample_pdf, document_name="Test SIP")
 
@@ -301,16 +152,16 @@ class TestIngestionService:
         assert result.status == "ingested"
         assert result.document_id  # non-empty UUID
 
-    def test_ingest_calls_pipeline_in_order(self, service, sample_pdf, mock_vector_store, mock_bm25_index, mock_embedder):
-        """Verify that all six pipeline steps are called."""
+    def test_ingest_calls_pipeline_in_order(self, service, sample_pdf, mock_vector_store, mock_embedder):
+        """Verify that all pipeline steps are called in order."""
         parsed = _make_parsed_doc()
         chunks = [_make_chunk(chunk_index=i) for i in range(2)]
 
         with (
             patch.object(service._parser, "parse", return_value=parsed) as mock_parse,
             patch.object(service._chunker, "chunk", return_value=chunks) as mock_chunk,
-            patch.object(service._figure_extractor, "extract_figures", return_value=[]) as mock_fig,
-            patch.object(service._figure_extractor, "extract_complex_tables", return_value=[]) as mock_tbl,
+            patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)) as mock_fig,
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)) as mock_tbl,
         ):
             service.ingest_document(sample_pdf)
 
@@ -318,15 +169,10 @@ class TestIngestionService:
         mock_chunk.assert_called_once_with(parsed)
         mock_fig.assert_called_once()
         mock_tbl.assert_called_once()
-        # embed_chunks is called with on_batch_progress kwarg — check positional arg only
-        # The mock chunks have ChunkType.TEXT (no placeholder images), so filtering
-        # removes nothing; figure and table extractors return []; embed receives chunks as-is.
         mock_embedder.embed_chunks.assert_called_once()
         assert mock_embedder.embed_chunks.call_args[0][0] == chunks
         mock_vector_store.add_chunks.assert_called_once()
         mock_vector_store.register_document.assert_called_once()
-        mock_bm25_index.add_chunks.assert_called_once_with(chunks)
-        mock_bm25_index.save.assert_called_once()
 
     def test_ingest_document_name_defaults_to_filename_stem(self, service, sample_pdf):
         parsed = _make_parsed_doc()
@@ -335,8 +181,8 @@ class TestIngestionService:
         with (
             patch.object(service._parser, "parse", return_value=parsed),
             patch.object(service._chunker, "chunk", return_value=chunks),
-            patch.object(service._figure_extractor, "extract_figures", return_value=[]),
-            patch.object(service._figure_extractor, "extract_complex_tables", return_value=[]),
+            patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
         ):
             result = service.ingest_document(sample_pdf)  # no document_name
 
@@ -353,8 +199,8 @@ class TestIngestionService:
         with (
             patch.object(service._parser, "parse", return_value=parsed) as mock_parse,
             patch.object(service._chunker, "chunk", return_value=chunks),
-            patch.object(service._figure_extractor, "extract_figures", return_value=[]),
-            patch.object(service._figure_extractor, "extract_complex_tables", return_value=[]),
+            patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
         ):
             service.ingest_document(
                 sample_pdf,
@@ -364,11 +210,35 @@ class TestIngestionService:
         _, kwargs = mock_parse.call_args
         assert kwargs["document_type"] == DocumentType.EPA_PROPOSAL
 
-    def test_delete_delegates_to_both_stores(self, service, mock_vector_store, mock_bm25_index):
+    def test_quality_signals_passed_to_register_document(
+        self, service, sample_pdf, mock_vector_store
+    ):
+        """register_document() must receive computed quality signal columns."""
+        parsed = _make_parsed_doc()
+        # Two chunks with known text lengths and section_titles for predictable metrics.
+        chunks = [_make_chunk(chunk_index=i, text="A" * 100) for i in range(2)]
+
+        with (
+            patch.object(service._parser, "parse", return_value=parsed),
+            patch.object(service._chunker, "chunk", return_value=chunks),
+            patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
+        ):
+            service.ingest_document(sample_pdf)
+
+        _, kwargs = mock_vector_store.register_document.call_args
+        assert kwargs["avg_chars_per_chunk"] == 100
+        assert kwargs["section_title_coverage"] == 1.0  # all chunks have section_title="Test Section"
+        assert kwargs["vision_chunk_count"] == 0
+        assert kwargs["figure_extraction_error_count"] == 0
+        assert kwargs["entity_count"] is None  # no entity extractor
+        # has_toc and table_count come from ParsedDocument defaults
+        assert kwargs["has_toc"] is False
+        assert kwargs["table_count"] == 0
+
+    def test_delete_delegates_to_vector_store(self, service, mock_vector_store):
         service.delete_document("doc123")
         mock_vector_store.delete_document.assert_called_once_with("doc123")
-        mock_bm25_index.delete_document.assert_called_once_with("doc123")
-        mock_bm25_index.save.assert_called_once()
 
     def test_list_documents_delegates_to_vector_store(self, service, mock_vector_store):
         expected = [
@@ -402,10 +272,6 @@ class TestIngestionServiceEntityExtraction:
         store = MagicMock()
         store.list_documents.return_value = []
         return store
-
-    @pytest.fixture
-    def mock_bm25_index(self):
-        return MagicMock()
 
     @pytest.fixture
     def mock_embedder(self):
@@ -442,18 +308,17 @@ class TestIngestionServiceEntityExtraction:
         with (
             patch.object(service._parser, "parse", return_value=parsed),
             patch.object(service._chunker, "chunk", return_value=chunks),
-            patch.object(service._figure_extractor, "extract_figures", return_value=[]),
-            patch.object(service._figure_extractor, "extract_complex_tables", return_value=[]),
+            patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
         ):
             return service.ingest_document(sample_pdf)
 
     def test_entity_extractor_not_called_when_none(
-        self, mock_vector_store, mock_bm25_index, mock_embedder, sample_pdf
+        self, mock_vector_store, mock_embedder, sample_pdf
     ):
         """When no entity_extractor is injected, store_entity_index is never called."""
         service = IngestionService(
             vector_store=mock_vector_store,
-            bm25_index=mock_bm25_index,
             embedder=mock_embedder,
             entity_extractor=None,
         )
@@ -461,12 +326,11 @@ class TestIngestionServiceEntityExtraction:
         mock_vector_store.store_entity_index.assert_not_called()
 
     def test_entity_extractor_called_with_assembled_chunks(
-        self, mock_vector_store, mock_bm25_index, mock_embedder, mock_entity_extractor, sample_pdf
+        self, mock_vector_store, mock_embedder, mock_entity_extractor, sample_pdf
     ):
         """entity_extractor.extract() must be called once with all assembled chunks."""
         service = IngestionService(
             vector_store=mock_vector_store,
-            bm25_index=mock_bm25_index,
             embedder=mock_embedder,
             entity_extractor=mock_entity_extractor,
         )
@@ -476,12 +340,11 @@ class TestIngestionServiceEntityExtraction:
         assert len(chunks_arg) == 3
 
     def test_entity_index_stored_in_vector_store(
-        self, mock_vector_store, mock_bm25_index, mock_embedder, mock_entity_extractor, sample_pdf
+        self, mock_vector_store, mock_embedder, mock_entity_extractor, sample_pdf
     ):
         """store_entity_index() must be called once when entity extraction is enabled."""
         service = IngestionService(
             vector_store=mock_vector_store,
-            bm25_index=mock_bm25_index,
             embedder=mock_embedder,
             entity_extractor=mock_entity_extractor,
         )
@@ -489,7 +352,7 @@ class TestIngestionServiceEntityExtraction:
         mock_vector_store.store_entity_index.assert_called_once()
 
     def test_entity_index_stored_after_register_document(
-        self, mock_vector_store, mock_bm25_index, mock_embedder, mock_entity_extractor, sample_pdf
+        self, mock_vector_store, mock_embedder, mock_entity_extractor, sample_pdf
     ):
         """store_entity_index() must be called after register_document() — required ordering."""
         call_order = []
@@ -498,7 +361,6 @@ class TestIngestionServiceEntityExtraction:
 
         service = IngestionService(
             vector_store=mock_vector_store,
-            bm25_index=mock_bm25_index,
             embedder=mock_embedder,
             entity_extractor=mock_entity_extractor,
         )
@@ -509,12 +371,11 @@ class TestIngestionServiceEntityExtraction:
         )
 
     def test_ingest_result_correct_when_entity_extraction_enabled(
-        self, mock_vector_store, mock_bm25_index, mock_embedder, mock_entity_extractor, sample_pdf
+        self, mock_vector_store, mock_embedder, mock_entity_extractor, sample_pdf
     ):
         """Response chunk count should be correct when entity extraction is enabled."""
         service = IngestionService(
             vector_store=mock_vector_store,
-            bm25_index=mock_bm25_index,
             embedder=mock_embedder,
             entity_extractor=mock_entity_extractor,
         )
@@ -533,10 +394,10 @@ class TestIngestionIntegration:
     """
     End-to-end test: ingest a real SIP PDF and verify the results.
 
-    Uses real PDFParser + Chunker + VoyageEmbedder with PostgreSQL and a temp BM25 index.
+    Uses real PDFParser + Chunker + VoyageEmbedder with PostgreSQL.
+    FTS search is tested via PGVectorStore.fts_search() — no separate index needed.
 
-    These tests verify the full pipeline integration — they run in ~30-60 seconds
-    due to the embedding step.
+    These tests run in ~30-60 seconds due to the embedding step.
     """
 
     @pytest.fixture(scope="class")
@@ -552,18 +413,14 @@ class TestIngestionIntegration:
         if not db_url:
             pytest.skip("DATABASE_TEST_URL not set — skipping integration test")
 
-        from shared.db.bm25_index import BM25Index
         from shared.db.vector_store import PGVectorStore
         from shared.embedder.embedder import VoyageEmbedder
 
-        tmp = tmp_path_factory.mktemp("integration")
         vector_store = PGVectorStore(dsn=db_url)
-        bm25_index = BM25Index(persist_dir=str(tmp))
         embedder = VoyageEmbedder()
 
         service = IngestionService(
             vector_store=vector_store,
-            bm25_index=bm25_index,
             embedder=embedder,
         )
 
@@ -577,7 +434,6 @@ class TestIngestionIntegration:
             "result": result,
             "service": service,
             "vector_store": vector_store,
-            "bm25_index": bm25_index,
         }
 
     def test_ingestion_returns_valid_response(self, ingested):
@@ -615,21 +471,20 @@ class TestIngestionIntegration:
         results = vs.query(query_vec, n_results=5, document_id=doc_id)
 
         assert len(results) > 0
-        # At least one result should mention BART or emission-related content
         all_text = " ".join(r.text.lower() for r in results)
         assert any(kw in all_text for kw in ["bart", "emission", "retrofit", "control"]), (
             f"Expected emission-related content in top results, got: {all_text[:200]}"
         )
 
-    def test_bm25_search_returns_relevant_chunk(self, ingested):
-        """BM25 keyword search for a domain term should return matching chunks."""
-        bm25 = ingested["bm25_index"]
+    def test_fts_search_returns_relevant_chunk(self, ingested):
+        """FTS keyword search for a domain term should return matching chunks."""
+        vs = ingested["vector_store"]
         doc_id = ingested["result"].document_id
 
-        results = bm25.search("Four-Factor Analysis reasonable progress", n_results=5, document_id=doc_id)
+        results = vs.fts_search("Four-Factor Analysis reasonable progress", n_results=5, document_id=doc_id)
         assert len(results) > 0
-        # Scores should be positive
-        assert all(score > 0 for _, score in results)
+        all_text = " ".join(r.text.lower() for r in results)
+        assert "four" in all_text or "factor" in all_text or "progress" in all_text
 
     def test_all_chunks_have_page_numbers(self, ingested):
         """Every stored chunk must have at least one page number (citation requirement)."""
@@ -643,14 +498,15 @@ class TestIngestionIntegration:
             )
 
     def test_delete_removes_all_data(self, ingested):
-        """After deletion, neither vector store nor BM25 should contain the document."""
+        """After deletion, the vector store and FTS index should contain no chunks."""
         doc_id = ingested["result"].document_id
         service = ingested["service"]
         vs = ingested["vector_store"]
-        bm25 = ingested["bm25_index"]
 
         service.delete_document(doc_id)
 
         assert vs.get_chunk_count(doc_id) == 0
         assert len(service.list_documents()) == 0
-        assert bm25.document_count == 0
+        # FTS results should also be empty since the chunks were deleted
+        fts_results = vs.fts_search("Four-Factor Analysis", n_results=5, document_id=doc_id)
+        assert fts_results == []

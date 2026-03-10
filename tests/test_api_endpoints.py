@@ -394,6 +394,27 @@ class TestDocumentsApi:
         assert response.status_code == 200
         assert response.json()["document_id"] == "doc-1"
 
+    # ── PATCH /api/documents/{id}/quality ─────────────────────────────────────
+
+    def test_update_quality_notes_not_found_returns_404(self, client, mock_service):
+        mock_service.list_documents.return_value = []
+        body = {"signals": {"no_toc": {"dismissed": True, "note": "expected"}}}
+        response = client.patch("/api/documents/no-such-doc/quality", json=body)
+        assert response.status_code == 404
+
+    def test_update_quality_notes_success_returns_200(self, client, mock_service):
+        doc = _make_doc_record("doc-1")
+        mock_service.list_documents.return_value = [doc]
+        mock_service.update_quality_notes.return_value = None
+        body = {"signals": {"no_toc": {"dismissed": True, "note": "intentional"}}}
+        response = client.patch("/api/documents/doc-1/quality", json=body)
+        assert response.status_code == 200
+        assert response.json()["document_id"] == "doc-1"
+        mock_service.update_quality_notes.assert_called_once_with(
+            "doc-1",
+            {"no_toc": {"dismissed": True, "note": "intentional"}},
+        )
+
     # ── PUT /api/documents/{id}/bundle ─────────────────────────────────────────
 
     def test_assign_to_bundle_not_found_returns_404(self, client, mock_service):

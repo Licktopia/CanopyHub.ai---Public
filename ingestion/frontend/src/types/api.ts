@@ -39,6 +39,15 @@ export interface AssignDocumentRequest {
   description?: string | null
 }
 
+export interface QualitySignalDismissal {
+  dismissed: boolean
+  note: string
+}
+
+export interface QualityNotesUpdate {
+  signals: Record<string, QualitySignalDismissal>
+}
+
 export interface DocumentRecord {
   document_id: string
   filename: string
@@ -50,6 +59,15 @@ export interface DocumentRecord {
   bundle_role?: BundleRole | null
   role?: string | null
   description?: string | null
+  // Ingestion quality signals (nullable — null if not yet computed)
+  has_toc?: boolean | null
+  table_count?: number | null
+  avg_chars_per_chunk?: number | null
+  section_title_coverage?: number | null
+  vision_chunk_count?: number | null
+  figure_extraction_error_count?: number | null
+  entity_count?: number | null
+  quality_notes?: Record<string, QualitySignalDismissal>
 }
 
 export interface UploadAcceptedResponse {
@@ -59,6 +77,7 @@ export interface UploadAcceptedResponse {
 }
 
 export type IngestionJobStatus =
+  | 'sending'   // file is being HTTP-uploaded (client-side only)
   | 'queued'
   | 'parsing'
   | 'chunking'
@@ -77,4 +96,5 @@ export interface IngestionJob {
   total: number
   elapsed_seconds: number
   error: string | null
+  started_at?: string  // ISO timestamp, set client-side at upload time
 }

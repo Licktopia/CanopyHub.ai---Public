@@ -1,8 +1,8 @@
 """
 Ingestion service — orchestrates the full document processing pipeline.
 
-This is the service layer: it coordinates the repository layer (VectorStore,
-BM25Index) with the processing modules (PDFParser, Chunker, FigureExtractor,
+This is the service layer: it coordinates the repository layer (VectorStore)
+with the processing modules (PDFParser, Chunker, FigureExtractor,
 EntityExtractor, Embedder) to ingest a PDF from upload to searchable storage.
 
 Pipeline:
@@ -17,11 +17,14 @@ Pipeline:
     → EntityExtractor → annotates each chunk with entity_mentions; produces DocumentEntityIndex
                          (skipped when entity_extractor=None or ENTITY_EXTRACTION_ENABLED=false)
     → Embedder        → list[EmbeddedChunk] (each chunk paired with its dense vector)
-    → VectorStore.add_chunks()        (stores vectors + text + metadata in ChromaDB)
+    → VectorStore.add_chunks()        (stores vectors + text + metadata in PostgreSQL)
     → VectorStore.register_document() (records document-level info in registry)
     → VectorStore.store_entity_index() (stores entity index in registry; skipped if not extracted)
-    → BM25Index.add_chunks()          (adds tokenized text to keyword index)
-    → BM25Index.save()                (persists to disk so restarts don't lose the index)
+
+Full-text search (BM25 replacement):
+  The chunks table has a tsvector generated column (fts_vector) with a GIN index.
+  PostgreSQL maintains it automatically on INSERT/UPDATE — no separate index step needed.
+  The query service uses PGVectorStore.fts_search() for keyword retrieval.
 
 Architecture note:
   The ingestion pipeline is CPU/GPU-bound (especially the embedding step which
@@ -36,7 +39,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 from shared.config import settings
-from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
 from ingestion.chunker import Chunker
 from shared.embedder.embedder import BaseEmbedder
@@ -72,14 +74,12 @@ class IngestionService:
     def __init__(
         self,
         vector_store: PGVectorStore,
-        bm25_index: BM25Index,
         embedder: BaseEmbedder,
         entity_extractor: EntityExtractor | None = None,
     ) -> None:
         """
         Args:
-            vector_store:     ChromaDB repository for vector similarity search.
-            bm25_index:       BM25 keyword index for exact-term search.
+            vector_store:     PostgreSQL repository for vector similarity and full-text search.
             embedder:         Embedding model (local GPU or Voyage API).
             entity_extractor: Optional entity extractor. When provided, entity
                               extraction runs for every ingested document and
@@ -89,7 +89,6 @@ class IngestionService:
                               spending API credits on entity extraction.
         """
         self._vector_store = vector_store
-        self._bm25_index = bm25_index
         self._embedder = embedder
         self._entity_extractor = entity_extractor
         self._parser = PDFParser()
@@ -206,14 +205,14 @@ class IngestionService:
         })
         logger.info("[3/%d] Extracting figures from %d image pages", _total_steps, image_page_count)
         report("extracting_figures", f"Extracting figures from {image_page_count} pages…")
-        figure_chunks = self._figure_extractor.extract_figures(
+        figure_chunks, figure_error_count = self._figure_extractor.extract_figures(
             pdf_path=file_path,
             parsed_doc=parsed_doc,
             on_progress=lambda p, t: report(
                 "extracting_figures", f"Extracting figures: page {p} / {t}", p, t
             ),
         )
-        logger.info("[3/%d] Extracted %d figure chunks", _total_steps, len(figure_chunks))
+        logger.info("[3/%d] Extracted %d figure chunks (%d errors)", _total_steps, len(figure_chunks), figure_error_count)
 
         # ── Step 4: Extract complex tables ────────────────────────────────────
         # Tables with merged/spanned cells were excluded from the Chunker (their
@@ -226,14 +225,18 @@ class IngestionService:
         })
         logger.info("[4/%d] Extracting complex tables from %d pages", _total_steps, complex_table_page_count)
         report("extracting_tables", f"Extracting {complex_table_page_count} complex table pages…")
-        table_description_chunks = self._figure_extractor.extract_complex_tables(
+        table_description_chunks, table_error_count = self._figure_extractor.extract_complex_tables(
             pdf_path=file_path,
             parsed_doc=parsed_doc,
             on_progress=lambda p, t: report(
                 "extracting_tables", f"Extracting tables: page {p} / {t}", p, t
             ),
         )
-        logger.info("[4/%d] Extracted %d table description chunks", _total_steps, len(table_description_chunks))
+        logger.info("[4/%d] Extracted %d table description chunks (%d errors)", _total_steps, len(table_description_chunks), table_error_count)
+
+        # Combined vision error count for quality signals.
+        vision_chunk_count = len(figure_chunks) + len(table_description_chunks)
+        figure_extraction_error_count = figure_error_count + table_error_count
 
         all_chunks = text_and_table_chunks + figure_chunks + table_description_chunks
 
@@ -271,6 +274,18 @@ class IngestionService:
             on_batch_progress=lambda b, t: report("embedding", f"Embedding batch {b} / {t}", b, t),
         )
 
+        # ── Quality signal computation ─────────────────────────────────────────
+        # Computed after all_chunks is finalized (post-entity extraction) so the
+        # metrics reflect the actual stored chunk population.
+        if all_chunks:
+            avg_chars_per_chunk = int(sum(len(c.text) for c in all_chunks) / len(all_chunks))
+            chunks_with_section = sum(1 for c in all_chunks if c.metadata.section_title)
+            section_title_coverage = round(chunks_with_section / len(all_chunks), 4)
+        else:
+            avg_chars_per_chunk = 0
+            section_title_coverage = 0.0
+        entity_count = len(entity_index.entities) if entity_index is not None else None
+
         # ── Step 7 (or 6): Store ───────────────────────────────────────────────
         # register_document() runs FIRST so the FK constraint on chunks.document_id
         # is satisfied when we start inserting chunk rows.  chunk_count is already
@@ -287,6 +302,13 @@ class IngestionService:
             bundle_role=bundle_role,
             role=role,
             description=description,
+            has_toc=parsed_doc.has_toc,
+            table_count=parsed_doc.table_count,
+            avg_chars_per_chunk=avg_chars_per_chunk,
+            section_title_coverage=section_title_coverage,
+            vision_chunk_count=vision_chunk_count,
+            figure_extraction_error_count=figure_extraction_error_count,
+            entity_count=entity_count,
         )
 
         # Batch inserts spread the HNSW index work and keep the progress bar
@@ -314,11 +336,6 @@ class IngestionService:
         if entity_index is not None:
             self._vector_store.store_entity_index(entity_index)
 
-        logger.info("[%d/%d] Building BM25 keyword index…", _store_step, _total_steps)
-        report("storing", "Building keyword index…", n, n)
-        self._bm25_index.add_chunks(all_chunks)
-        self._bm25_index.save()
-
         entity_entry_count = len(entity_index.entities) if entity_index is not None else 0
         logger.info(
             "Ingestion complete: %s — %d pages, %d chunks stored "
@@ -340,16 +357,15 @@ class IngestionService:
         """
         Remove a document from all retrieval stores.
 
-        Deletes chunks from both ChromaDB (vector store) and the BM25 index,
-        and removes the document's entry from the document registry.
+        Deletes chunks from the vector store (PostgreSQL CASCADE removes the
+        fts_vector column data automatically) and removes the document's entry
+        from the document registry.
 
         Args:
             document_id: The UUID of the document to remove.
         """
         logger.info("Deleting document %s from all stores", document_id)
         self._vector_store.delete_document(document_id)
-        self._bm25_index.delete_document(document_id)
-        self._bm25_index.save()
 
     def list_documents(self) -> list[DocumentRecord]:
         """
@@ -543,6 +559,20 @@ class IngestionService:
         self._vector_store.remove_document_from_bundle(document_id)
         docs = self._vector_store.list_documents()
         return next(d for d in docs if d.document_id == document_id)
+
+    def update_quality_notes(
+        self,
+        document_id: str,
+        signals: dict[str, dict],
+    ) -> None:
+        """
+        Merge per-signal dismissal entries into the document's quality_notes.
+
+        Args:
+            document_id: Target document.
+            signals:     Dict mapping signal key → {"dismissed": bool, "note": str}.
+        """
+        self._vector_store.update_quality_notes(document_id, signals)
 
     def delete_bundle(self, bundle_id: str, delete_documents: bool = False) -> None:
         """

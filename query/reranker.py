@@ -2,7 +2,7 @@
 Reranking module — cross-encoder reranking of hybrid retrieval results.
 
 Why rerank?
-  Vector similarity and BM25 both score query and document independently (bi-encoders).
+  Vector similarity and FTS both score query and document independently (bi-encoders).
   Cross-encoders see the query AND document together, making much finer relevance
   distinctions at the cost of speed. The two-stage pattern (broad hybrid retrieval →
   precise reranking) gets the best of both worlds:

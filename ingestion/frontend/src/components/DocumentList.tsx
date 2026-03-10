@@ -6,8 +6,95 @@
  * Bundle headers have inline edit for the bundle title.
  * Bundle members also have an "Ungroup" button to remove them from the bundle.
  */
-import { useState, useRef, useEffect } from 'react'
-import type { BundleRecord, DocumentRecord } from '@/types/api'
+import { useState, useRef, useEffect, useMemo } from 'react'
+import { cn } from '@/lib/utils'
+import type { AssignDocumentRequest, BundleRecord, BundleRole, DocumentRecord, QualitySignalDismissal } from '@/types/api'
+
+// ── Quality signal definitions ─────────────────────────────────────────────────
+
+interface QualitySignal {
+  key: string
+  label: string
+  description: string
+  severity: 'error' | 'warning' | 'info'
+}
+
+function computeActiveSignals(doc: DocumentRecord): QualitySignal[] {
+  const signals: QualitySignal[] = []
+
+  if (doc.has_toc === false) {
+    signals.push({
+      key: 'no_toc',
+      label: 'No table of contents detected',
+      description: 'TOC not found; section-level chunking may be less accurate.',
+      severity: 'warning',
+    })
+  }
+  if (doc.table_count === 0 && doc.page_count > 20) {
+    signals.push({
+      key: 'no_table',
+      label: 'No tables detected',
+      description: 'No tables found in a long document — may indicate a parsing issue.',
+      severity: 'info',
+    })
+  }
+  if (doc.avg_chars_per_chunk != null && doc.avg_chars_per_chunk < 200) {
+    signals.push({
+      key: 'short_chunks',
+      label: 'Short average chunk length',
+      description: `Chunks average ${doc.avg_chars_per_chunk} chars — may indicate sparse text or scan artifacts.`,
+      severity: 'warning',
+    })
+  }
+  if (doc.section_title_coverage != null && doc.section_title_coverage < 0.5) {
+    signals.push({
+      key: 'low_section_coverage',
+      label: 'Low section title coverage',
+      description: `Only ${Math.round(doc.section_title_coverage * 100)}% of chunks have section titles — citations may lack section context.`,
+      severity: 'warning',
+    })
+  }
+  if (doc.vision_chunk_count === 0 && doc.page_count > 5) {
+    signals.push({
+      key: 'no_vision',
+      label: 'No vision-extracted content',
+      description: 'No figures or complex tables were extracted — image-only content may not be searchable.',
+      severity: 'info',
+    })
+  }
+  if (doc.figure_extraction_error_count != null && doc.figure_extraction_error_count > 0) {
+    signals.push({
+      key: 'vision_errors',
+      label: 'Vision extraction errors',
+      description: `${doc.figure_extraction_error_count} page(s) failed during vision extraction and were skipped.`,
+      severity: 'error',
+    })
+  }
+  if (doc.entity_count === 0) {
+    signals.push({
+      key: 'no_entities',
+      label: 'No entities extracted',
+      description: 'Entity extraction found nothing — "list all facilities" queries may not work for this document.',
+      severity: 'warning',
+    })
+  }
+  if (doc.entity_count != null && doc.entity_count > 0 && doc.page_count > 0 && doc.entity_count / doc.page_count < 1) {
+    signals.push({
+      key: 'low_entity_density',
+      label: 'Low entity density',
+      description: `Only ${doc.entity_count} entities across ${doc.page_count} pages — entity search may have limited coverage.`,
+      severity: 'info',
+    })
+  }
+
+  return signals
+}
+
+const SEVERITY_ICON: Record<QualitySignal['severity'], string> = {
+  error: '🔴',
+  warning: '🟡',
+  info: 'ℹ️',
+}
 
 const DOC_TYPE_LABELS: Record<string, string> = {
   regional_haze_sip: 'SIP',
@@ -35,10 +122,11 @@ interface DocumentRowProps {
   onDelete: (id: string) => void
   onUpdate?: (id: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
   onRemoveFromBundle?: (id: string) => void
+  onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
   showBundleActions?: boolean
 }
 
-function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, showBundleActions }: DocumentRowProps) {
+export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpdateQualityNotes, showBundleActions, draggable: isDraggable }: DocumentRowProps & { draggable?: boolean }) {
   const [confirming, setConfirming] = useState(false)
   const [editingName, setEditingName] = useState(false)
   const [editingRole, setEditingRole] = useState(false)
@@ -47,10 +135,36 @@ function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, showBundleAc
   const [roleValue, setRoleValue] = useState(doc.role ?? '')
   const [descriptionValue, setDescriptionValue] = useState(doc.description ?? '')
   const [saving, setSaving] = useState(false)
+  const [showSignals, setShowSignals] = useState(false)
+  const [dismissingAll, setDismissingAll] = useState(false)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const roleInputRef = useRef<HTMLInputElement>(null)
   const descriptionRef = useRef<HTMLTextAreaElement>(null)
   const label = DOC_TYPE_LABELS[doc.document_type] ?? ''
+
+  // Quality signals: compute which are active, then filter by dismissal state.
+  const allSignals = useMemo(() => computeActiveSignals(doc), [doc])
+  const qualityNotes = doc.quality_notes ?? {}
+  const undismissedSignals = allSignals.filter(s => !qualityNotes[s.key]?.dismissed)
+  const hasAnySignals = allSignals.length > 0
+  const allDismissed = hasAnySignals && undismissedSignals.length === 0
+
+  async function dismissSignal(key: string) {
+    if (!onUpdateQualityNotes) return
+    await onUpdateQualityNotes(doc.document_id, { [key]: { dismissed: true, note: '' } })
+  }
+
+  async function dismissAll() {
+    if (!onUpdateQualityNotes || undismissedSignals.length === 0) return
+    setDismissingAll(true)
+    try {
+      const signals = Object.fromEntries(undismissedSignals.map(s => [s.key, { dismissed: true, note: '' }]))
+      await onUpdateQualityNotes(doc.document_id, signals)
+      setShowSignals(false)
+    } finally {
+      setDismissingAll(false)
+    }
+  }
 
   // Keep local values in sync if the doc prop changes (e.g. after a save refresh)
   useEffect(() => { setNameValue(doc.document_name || doc.filename) }, [doc.document_name, doc.filename])
@@ -84,127 +198,191 @@ function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, showBundleAc
   }
 
   return (
-    <div className="group flex items-start gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 hover:border-slate-300">
-      <svg className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-      </svg>
+    <div
+      className={cn(
+        'group rounded-lg border bg-white hover:border-slate-300 transition-colors',
+        undismissedSignals.length > 0 ? 'border-amber-300' : 'border-slate-200',
+        isDraggable && 'cursor-grab active:cursor-grabbing active:opacity-60',
+      )}
+      draggable={isDraggable}
+      onDragStart={isDraggable ? e => e.dataTransfer.setData('text/plain', doc.document_id) : undefined}
+    >
+      {/* Main row */}
+      <div className="flex items-start gap-3 px-3 py-2.5">
+        <svg className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
 
-      <div className="min-w-0 flex-1">
-        {/* Role label — click to edit; shown first as the primary descriptor */}
-        {editingRole ? (
-          <input
-            ref={roleInputRef}
-            value={roleValue}
-            onChange={(e) => setRoleValue(e.target.value)}
-            onBlur={() => void saveRole()}
-            onKeyDown={(e) => { if (e.key === 'Enter') void saveRole(); if (e.key === 'Escape') setEditingRole(false) }}
-            disabled={saving}
-            placeholder="Role label (e.g. Appendix A — Emissions Inventory)"
-            className="w-full rounded border border-blue-300 px-1 py-0.5 text-sm text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-400"
-          />
-        ) : (
-          <p
-            className="truncate text-base font-medium text-slate-700 italic cursor-pointer hover:text-blue-500 transition-colors"
-            title="Click to edit role label"
-            onClick={() => setEditingRole(true)}
-          >
-            {doc.role
-              ? <>{doc.role}<span className="ml-1 not-italic font-normal text-slate-400">({doc.page_count}p{label ? ` · ${label}` : ''})</span></>
-              : <span className="text-slate-300 not-italic">+ add role label</span>
-            }
-          </p>
-        )}
-        {!doc.role && (
-          <p className="text-xs text-slate-400">
-            {doc.page_count}p · {doc.chunk_count} chunks{label ? ` · ${label}` : ''}
-          </p>
-        )}
-        {/* Document name — click to edit; shown below as secondary info */}
-        {editingName ? (
-          <input
-            ref={nameInputRef}
-            value={nameValue}
-            onChange={(e) => setNameValue(e.target.value)}
-            onBlur={() => void saveName()}
-            onKeyDown={(e) => { if (e.key === 'Enter') void saveName(); if (e.key === 'Escape') setEditingName(false) }}
-            disabled={saving}
-            className="mt-0.5 w-full rounded border border-blue-300 px-1 py-0.5 text-xs text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-400"
-          />
-        ) : (
-          <p
-            className="mt-0.5 truncate text-[10px] text-slate-300 cursor-pointer hover:text-blue-500 transition-colors"
-            title={`${doc.document_name || doc.filename} — click to rename`}
-            onClick={() => setEditingName(true)}
-          >
-            {doc.document_name || doc.filename}
-          </p>
-        )}
-        {/* Description — auto-generated summary, click to edit */}
-        {editingDescription ? (
-          <textarea
-            ref={descriptionRef}
-            value={descriptionValue}
-            onChange={(e) => setDescriptionValue(e.target.value)}
-            onBlur={() => void saveDescription()}
-            onKeyDown={(e) => { if (e.key === 'Escape') setEditingDescription(false) }}
-            disabled={saving}
-            rows={3}
-            placeholder="1-2 sentence summary injected into AI context…"
-            className="mt-1 w-full resize-none rounded border border-blue-300 px-2 py-1 text-xs text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-400"
-          />
-        ) : (
-          <p
-            className="mt-1 text-xs text-slate-400 cursor-pointer hover:text-blue-500 transition-colors line-clamp-2"
-            title="Click to edit summary"
-            onClick={() => setEditingDescription(true)}
-          >
-            {doc.description
-              ? doc.description
-              : <span className="text-slate-200">+ add summary</span>
-            }
-          </p>
-        )}
-      </div>
+        <div className="min-w-0 flex-1">
+          {/* Role label — click to edit; shown first as the primary descriptor */}
+          {editingRole ? (
+            <input
+              ref={roleInputRef}
+              value={roleValue}
+              onChange={(e) => setRoleValue(e.target.value)}
+              onBlur={() => void saveRole()}
+              onKeyDown={(e) => { if (e.key === 'Enter') void saveRole(); if (e.key === 'Escape') setEditingRole(false) }}
+              disabled={saving}
+              placeholder="Role label (e.g. Appendix A — Emissions Inventory)"
+              className="w-full rounded border border-blue-300 px-1 py-0.5 text-sm text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-400"
+            />
+          ) : (
+            <p
+              className="truncate text-base font-medium text-slate-700 italic cursor-pointer hover:text-blue-500 transition-colors"
+              title="Click to edit role label"
+              onClick={() => setEditingRole(true)}
+            >
+              {doc.role
+                ? <>{doc.role}<span className="ml-1 not-italic font-normal text-slate-400">({doc.page_count}p{label ? ` · ${label}` : ''})</span></>
+                : <span className="text-slate-300 not-italic">+ add role label</span>
+              }
+            </p>
+          )}
+          {!doc.role && (
+            <p className="text-xs text-slate-400">
+              {doc.page_count}p · {doc.chunk_count} chunks{label ? ` · ${label}` : ''}
+            </p>
+          )}
+          {/* Document name — click to edit; shown below as secondary info */}
+          {editingName ? (
+            <input
+              ref={nameInputRef}
+              value={nameValue}
+              onChange={(e) => setNameValue(e.target.value)}
+              onBlur={() => void saveName()}
+              onKeyDown={(e) => { if (e.key === 'Enter') void saveName(); if (e.key === 'Escape') setEditingName(false) }}
+              disabled={saving}
+              className="mt-0.5 w-full rounded border border-blue-300 px-1 py-0.5 text-xs text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-400"
+            />
+          ) : (
+            <p
+              className="mt-0.5 truncate text-[10px] text-slate-300 cursor-pointer hover:text-blue-500 transition-colors"
+              title={`${doc.document_name || doc.filename} — click to rename`}
+              onClick={() => setEditingName(true)}
+            >
+              {doc.document_name || doc.filename}
+            </p>
+          )}
+          {/* Description — auto-generated summary, click to edit */}
+          {editingDescription ? (
+            <textarea
+              ref={descriptionRef}
+              value={descriptionValue}
+              onChange={(e) => setDescriptionValue(e.target.value)}
+              onBlur={() => void saveDescription()}
+              onKeyDown={(e) => { if (e.key === 'Escape') setEditingDescription(false) }}
+              disabled={saving}
+              rows={3}
+              placeholder="1-2 sentence summary injected into AI context…"
+              className="mt-1 w-full resize-none rounded border border-blue-300 px-2 py-1 text-xs text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-400"
+            />
+          ) : (
+            <p
+              className="mt-1 text-xs text-slate-400 cursor-pointer hover:text-blue-500 transition-colors line-clamp-2"
+              title="Click to edit summary"
+              onClick={() => setEditingDescription(true)}
+            >
+              {doc.description
+                ? doc.description
+                : <span className="text-slate-200">+ add summary</span>
+              }
+            </p>
+          )}
+        </div>
 
-      <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-1 mt-0.5">
-        {!confirming ? (
-          <>
-            {showBundleActions && onRemoveFromBundle && (
-              <button
-                onClick={() => onRemoveFromBundle(doc.document_id)}
-                className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-slate-100 hover:text-amber-600 transition-colors"
-                title="Remove from bundle"
+        <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-1 mt-0.5">
+          {/* Quality signal badge */}
+          {hasAnySignals && onUpdateQualityNotes && (
+            allDismissed ? (
+              <span
+                className="text-[10px] text-slate-300 cursor-default select-none"
+                title="All quality signals reviewed"
               >
-                Ungroup
+                ✓
+              </span>
+            ) : (
+              <button
+                onClick={() => setShowSignals(v => !v)}
+                className="rounded px-1.5 py-0.5 text-xs text-amber-600 hover:bg-amber-50 transition-colors"
+                title={`${undismissedSignals.length} quality signal(s)`}
+              >
+                ⚠ {undismissedSignals.length}
               </button>
-            )}
-            <button
-              onClick={() => setConfirming(true)}
-              className="rounded p-1 text-slate-300 hover:text-red-400 transition-colors"
-              title="Delete document"
-            >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-              </svg>
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              onClick={() => onDelete(doc.document_id)}
-              className="rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
-            >
-              Delete
-            </button>
-            <button
-              onClick={() => setConfirming(false)}
-              className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-slate-100"
-            >
-              Cancel
-            </button>
-          </>
-        )}
+            )
+          )}
+          {!confirming ? (
+            <>
+              {showBundleActions && onRemoveFromBundle && (
+                <button
+                  onClick={() => onRemoveFromBundle(doc.document_id)}
+                  className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-slate-100 hover:text-amber-600 transition-colors"
+                  title="Remove from group"
+                >
+                  Ungroup
+                </button>
+              )}
+              <button
+                onClick={() => setConfirming(true)}
+                className="rounded p-1 text-slate-300 hover:text-red-400 transition-colors"
+                title="Delete document"
+              >
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => onDelete(doc.document_id)}
+                className="rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
+              >
+                Delete
+              </button>
+              <button
+                onClick={() => setConfirming(false)}
+                className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+            </>
+          )}
+        </div>
       </div>
+
+      {/* Quality signals panel */}
+      {showSignals && undismissedSignals.length > 0 && (
+        <div className="border-t border-amber-200 bg-amber-50/60 px-3 py-2.5 space-y-2">
+          <div className="flex items-center justify-between">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-700">
+              Ingestion Quality Signals
+            </p>
+            <button
+              onClick={() => void dismissAll()}
+              disabled={dismissingAll}
+              className="text-[10px] text-slate-500 hover:text-amber-700 disabled:opacity-50 transition-colors"
+            >
+              Dismiss all
+            </button>
+          </div>
+          {undismissedSignals.map(signal => (
+            <div key={signal.key} className="flex items-start gap-2">
+              <span className="shrink-0 text-xs leading-none mt-0.5">{SEVERITY_ICON[signal.severity]}</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-slate-700">{signal.label}</p>
+                <p className="text-[10px] text-slate-500">{signal.description}</p>
+              </div>
+              <button
+                onClick={() => void dismissSignal(signal.key)}
+                className="shrink-0 rounded px-1.5 py-0.5 text-[10px] text-slate-400 hover:bg-amber-100 hover:text-amber-700 transition-colors"
+                title="Mark as reviewed"
+              >
+                ✓ Dismiss
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -219,22 +397,49 @@ interface BundleSectionProps {
   onUpdate?: (id: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
   onUpdateBundleTitle?: (bundleId: string, title: string) => Promise<void>
   onRemoveFromBundle: (id: string) => void
+  onAssignToBundle?: (documentId: string, req: AssignDocumentRequest) => Promise<void>
+  onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
 }
 
 type DeleteMode = 'keep' | 'delete-all'
 
-function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, onUpdateBundleTitle, onRemoveFromBundle }: BundleSectionProps) {
-  const [expanded, setExpanded] = useState(true)
+interface PendingAssign {
+  documentId: string
+  docName: string
+  bundleRole: BundleRole
+  roleLabel: string
+  description: string
+}
+
+function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, onUpdateBundleTitle, onRemoveFromBundle, onAssignToBundle, onUpdateQualityNotes }: BundleSectionProps) {
+  const [expanded, setExpanded] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [deleteMode, setDeleteMode] = useState<DeleteMode>('keep')
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleValue, setTitleValue] = useState(bundle.title)
   const [savingTitle, setSavingTitle] = useState(false)
+  const [isDragOver, setIsDragOver] = useState(false)
+  const [pendingAssign, setPendingAssign] = useState<PendingAssign | null>(null)
+  const [assigning, setAssigning] = useState(false)
+  const [editingRoleFor, setEditingRoleFor] = useState<string | null>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
-  const memberDocs = documents.filter((d) => d.bundle_id === bundle.bundle_id)
+  const ROLE_ORDER: Record<string, number> = { master: 0, appendix: 1, supporting: 2 }
+  const memberDocs = documents
+    .filter((d) => d.bundle_id === bundle.bundle_id)
+    .sort((a, b) => {
+      const ro = (ROLE_ORDER[a.bundle_role ?? ''] ?? 2) - (ROLE_ORDER[b.bundle_role ?? ''] ?? 2)
+      if (ro !== 0) return ro
+      return (a.role || a.document_name || a.filename).localeCompare(b.role || b.document_name || b.filename)
+    })
 
   useEffect(() => { setTitleValue(bundle.title) }, [bundle.title])
   useEffect(() => { if (editingTitle) titleInputRef.current?.focus() }, [editingTitle])
+  useEffect(() => {
+    if (!editingRoleFor) return
+    function handleClick() { setEditingRoleFor(null) }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [editingRoleFor])
 
   async function saveTitle() {
     const trimmed = titleValue.trim()
@@ -245,7 +450,28 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
   }
 
   return (
-    <div className="rounded-xl border border-amber-200 bg-amber-50/40">
+    <div
+      className={cn(
+        'rounded-xl border bg-amber-50/40 transition-colors',
+        isDragOver ? 'border-amber-400 bg-amber-100/60 shadow-sm' : 'border-amber-200',
+      )}
+      onDragOver={e => { e.preventDefault(); setIsDragOver(true) }}
+      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setIsDragOver(false) }}
+      onDrop={e => {
+        e.preventDefault()
+        setIsDragOver(false)
+        const documentId = e.dataTransfer.getData('text/plain')
+        if (!documentId || !onAssignToBundle) return
+        const doc = documents.find(d => d.document_id === documentId)
+        setPendingAssign({
+          documentId,
+          docName: doc?.document_name || doc?.filename || documentId,
+          bundleRole: 'supporting',
+          roleLabel: doc?.role ?? '',
+          description: doc?.description ?? '',
+        })
+      }}
+    >
       {/* Bundle header */}
       <div className="flex items-center gap-2 px-3 py-2.5">
         <button
@@ -282,15 +508,20 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
             onClick={() => setEditingTitle(true)}
           >
             {bundle.title}
+            <span className="ml-1 font-normal text-slate-400">({memberDocs.length})</span>
           </span>
         )}
-        <span className="shrink-0 text-xs text-slate-400">{memberDocs.length} doc{memberDocs.length !== 1 ? 's' : ''}</span>
+        {isDragOver && (
+          <span className="shrink-0 rounded-md bg-amber-200 px-2 py-0.5 text-xs font-medium text-amber-700">
+            Drop to add
+          </span>
+        )}
 
         <button
           onClick={() => { setConfirmingDelete(true); setDeleteMode('keep') }}
           className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-50 hover:text-red-600 transition-colors"
         >
-          Delete bundle
+          Delete group
         </button>
       </div>
 
@@ -298,23 +529,61 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
       {expanded && (
         <div className="border-t border-amber-200 px-3 py-2 space-y-1.5">
           {memberDocs.length === 0 ? (
-            <p className="py-1 text-xs text-slate-400 italic">No documents assigned to this bundle.</p>
+            <p className="py-1 text-xs text-slate-400 italic">No documents in this group yet.</p>
           ) : (
             memberDocs.map((doc) => {
               const roleBadge = doc.bundle_role ? BUNDLE_ROLE_BADGES[doc.bundle_role] : null
               const roleColor = doc.bundle_role ? BUNDLE_ROLE_COLORS[doc.bundle_role] : ''
+              const isEditingRole = editingRoleFor === doc.document_id
               return (
                 <div key={doc.document_id}>
                   {roleBadge && (
-                    <span className={`mb-0.5 inline-block rounded px-1 py-0.5 text-[9px] font-bold tracking-wide ${roleColor}`}>
-                      {roleBadge}
-                    </span>
+                    <div className="relative mb-0.5 inline-block">
+                      <button
+                        onClick={() => setEditingRoleFor(isEditingRole ? null : doc.document_id)}
+                        className={cn(
+                          'rounded px-1 py-0.5 text-[9px] font-bold tracking-wide transition-opacity hover:opacity-75',
+                          roleColor,
+                        )}
+                        title="Click to change role"
+                      >
+                        {roleBadge} ▾
+                      </button>
+                      {isEditingRole && (
+                        <div className="absolute left-0 top-full z-20 mt-1 flex flex-col gap-0.5 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+                          {(['master', 'appendix', 'supporting'] as const).map(r => (
+                            <button
+                              key={r}
+                              onClick={async () => {
+                                setEditingRoleFor(null)
+                                if (r === doc.bundle_role || !onAssignToBundle) return
+                                await onAssignToBundle(doc.document_id, {
+                                  bundle_id: bundle.bundle_id,
+                                  bundle_role: r,
+                                  role: doc.role ?? null,
+                                  description: doc.description ?? null,
+                                })
+                              }}
+                              className={cn(
+                                'rounded px-2 py-1 text-left text-[9px] font-bold tracking-wide capitalize transition-colors',
+                                r === doc.bundle_role
+                                  ? BUNDLE_ROLE_COLORS[r] + ' opacity-50 cursor-default'
+                                  : 'text-slate-500 hover:' + BUNDLE_ROLE_COLORS[r],
+                              )}
+                            >
+                              {BUNDLE_ROLE_BADGES[r]}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
                   <DocumentRow
                     doc={doc}
                     onDelete={onDelete}
                     onUpdate={onUpdate}
                     onRemoveFromBundle={onRemoveFromBundle}
+                    onUpdateQualityNotes={onUpdateQualityNotes}
                     showBundleActions
                   />
                 </div>
@@ -328,7 +597,7 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
       {confirmingDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
-            <h3 className="mb-1 text-base font-semibold text-slate-800">Delete bundle?</h3>
+            <h3 className="mb-1 text-base font-semibold text-slate-800">Delete document group?</h3>
             <p className="mb-4 text-sm text-slate-600">
               <strong>{bundle.title}</strong> has {memberDocs.length} document{memberDocs.length !== 1 ? 's' : ''}. What should happen to them?
             </p>
@@ -343,7 +612,7 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
               <label className="flex items-start gap-2 cursor-pointer">
                 <input type="radio" name="deleteMode" value="delete-all" checked={deleteMode === 'delete-all'} onChange={() => setDeleteMode('delete-all')} className="mt-0.5" />
                 <div>
-                  <p className="text-sm font-medium text-red-600">Delete bundle + all documents</p>
+                  <p className="text-sm font-medium text-red-600">Delete group + all documents</p>
                   <p className="text-xs text-slate-500">All documents are permanently removed.</p>
                 </div>
               </label>
@@ -355,6 +624,86 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
               </button>
               <button onClick={() => setConfirmingDelete(false)}
                 className="flex-1 rounded-lg border border-slate-200 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50">
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Assign to group modal */}
+      {pendingAssign && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
+            <h3 className="mb-1 text-base font-semibold text-slate-800">Add to "{bundle.title}"</h3>
+            <p className="mb-4 text-sm text-slate-500 truncate">{pendingAssign.docName}</p>
+
+            {/* Role (bundle_role) */}
+            <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">Role</p>
+            <div className="mb-4 flex gap-2">
+              {(['master', 'appendix', 'supporting'] as const).map(r => (
+                <button
+                  key={r}
+                  onClick={() => setPendingAssign(p => p ? { ...p, bundleRole: r } : p)}
+                  className={cn(
+                    'flex-1 rounded-lg border py-1.5 text-xs font-semibold capitalize transition-colors',
+                    pendingAssign.bundleRole === r
+                      ? r === 'master'   ? 'border-amber-400 bg-amber-100 text-amber-700'
+                      : r === 'appendix' ? 'border-teal-400 bg-teal-100 text-teal-700'
+                      :                   'border-purple-400 bg-purple-100 text-purple-700'
+                      : 'border-slate-200 text-slate-500 hover:border-slate-300 hover:bg-slate-50',
+                  )}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+
+            {/* Role label */}
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-400">Role label <span className="normal-case font-normal text-slate-400">(optional)</span></p>
+            <input
+              value={pendingAssign.roleLabel}
+              onChange={e => setPendingAssign(p => p ? { ...p, roleLabel: e.target.value } : p)}
+              placeholder="e.g. Appendix A — Emissions Inventory"
+              className="mb-4 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400"
+            />
+
+            {/* Description */}
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-400">Description <span className="normal-case font-normal text-slate-400">(optional)</span></p>
+            <textarea
+              value={pendingAssign.description}
+              onChange={e => setPendingAssign(p => p ? { ...p, description: e.target.value } : p)}
+              placeholder="1-2 sentence summary injected into AI context…"
+              rows={3}
+              className="mb-4 w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400"
+            />
+
+            <div className="flex gap-2">
+              <button
+                disabled={assigning}
+                onClick={async () => {
+                  if (!onAssignToBundle) return
+                  setAssigning(true)
+                  try {
+                    await onAssignToBundle(pendingAssign.documentId, {
+                      bundle_id: bundle.bundle_id,
+                      bundle_role: pendingAssign.bundleRole,
+                      role: pendingAssign.roleLabel || null,
+                      description: pendingAssign.description || null,
+                    })
+                  } finally {
+                    setAssigning(false)
+                    setPendingAssign(null)
+                  }
+                }}
+                className="flex-1 rounded-lg bg-amber-500 py-2 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-50 transition-colors"
+              >
+                {assigning ? 'Adding…' : 'Add to group'}
+              </button>
+              <button
+                onClick={() => setPendingAssign(null)}
+                className="flex-1 rounded-lg border border-slate-200 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+              >
                 Cancel
               </button>
             </div>
@@ -375,8 +724,12 @@ interface DocumentListProps {
   onDeleteBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
   onUpdateDocument?: (id: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
   onUpdateBundleTitle?: (bundleId: string, title: string) => Promise<void>
+  onAssignToBundle?: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   onRemoveFromBundle: (id: string) => void
+  onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
 }
+
+const PAGE_SIZE = 5
 
 export function DocumentList({
   documents,
@@ -386,9 +739,21 @@ export function DocumentList({
   onDeleteBundle,
   onUpdateDocument,
   onUpdateBundleTitle,
+  onAssignToBundle,
   onRemoveFromBundle,
+  onUpdateQualityNotes,
 }: DocumentListProps) {
-  const ungrouped = documents.filter((d) => !d.bundle_id)
+  const [page, setPage] = useState(0)
+
+  // Bundles sorted A-Z for the left column.
+  const sortedBundles = useMemo(
+    () => [...bundles].sort((a, b) => a.title.localeCompare(b.title)),
+    [bundles],
+  )
+
+  const totalPages = Math.ceil(sortedBundles.length / PAGE_SIZE)
+  const safePage = Math.min(page, Math.max(0, totalPages - 1))
+  const pageBundles = sortedBundles.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE)
 
   // BundleSection encodes deleteMode in the bundleId string with a suffix —
   // unpack it here to call the real onDeleteBundle callback.
@@ -416,33 +781,45 @@ export function DocumentList({
 
   return (
     <div className="space-y-3">
-      {/* Bundles */}
-      {bundles.map((bundle) => (
-        <BundleSection
-          key={bundle.bundle_id}
-          bundle={bundle}
-          documents={documents}
-          onDeleteBundle={handleBundleDelete}
-          onDelete={onDelete}
-          onUpdate={onUpdateDocument}
-          onUpdateBundleTitle={onUpdateBundleTitle}
-          onRemoveFromBundle={onRemoveFromBundle}
-        />
-      ))}
-
-      {/* Ungrouped documents */}
-      {ungrouped.length > 0 && (
-        <div>
-          {bundles.length > 0 && (
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Ungrouped documents
-            </p>
-          )}
-          <div className="space-y-1.5">
-            {ungrouped.map((doc) => (
-              <DocumentRow key={doc.document_id} doc={doc} onDelete={onDelete} onUpdate={onUpdateDocument} />
-            ))}
-          </div>
+      <div className="space-y-3">
+        {pageBundles.map(bundle => (
+          <BundleSection
+            key={bundle.bundle_id}
+            bundle={bundle}
+            documents={documents}
+            onDeleteBundle={handleBundleDelete}
+            onDelete={onDelete}
+            onUpdate={onUpdateDocument}
+            onUpdateBundleTitle={onUpdateBundleTitle}
+            onRemoveFromBundle={onRemoveFromBundle}
+            onAssignToBundle={onAssignToBundle}
+            onUpdateQualityNotes={onUpdateQualityNotes}
+          />
+        ))}
+      </div>
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between pt-1">
+          <button
+            onClick={() => setPage(p => Math.max(0, p - 1))}
+            disabled={safePage === 0}
+            className="flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-500 hover:border-slate-300 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+            </svg>
+            Prev
+          </button>
+          <span className="text-xs text-slate-400">{safePage + 1} / {totalPages}</span>
+          <button
+            onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
+            disabled={safePage === totalPages - 1}
+            className="flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-500 hover:border-slate-300 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            Next
+            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
         </div>
       )}
     </div>

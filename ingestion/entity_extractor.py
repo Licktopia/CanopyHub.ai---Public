@@ -26,6 +26,8 @@ Failure policy: per-chunk LLM failures are logged and skipped. Ingestion is neve
 import json
 import logging
 import os
+import random
+import time
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -66,6 +68,11 @@ logger = logging.getLogger(__name__)
 # past 4096 tokens (e.g. after significant taxonomy expansion), but for
 # now all entity extraction calls will be uncached.
 _CACHE_CONTROL_5M: dict = {"type": "ephemeral"}
+
+# Retry settings for rate limit errors — same values as figure_extractor.py.
+# Exponential backoff with jitter: ~5s, ~10s, ~20s on attempts 1-3.
+_MAX_RETRIES = 3
+_RETRY_BASE_DELAY = 5.0  # seconds
 
 # ── Taxonomy loading ───────────────────────────────────────────────────────────
 
@@ -324,7 +331,19 @@ class EntityExtractor:
                 ),
             },
         ]
-        response = litellm.completion(model=self._model, messages=messages)
+        for attempt in range(_MAX_RETRIES):
+            try:
+                response = litellm.completion(model=self._model, messages=messages)
+                break
+            except litellm.RateLimitError:
+                if attempt == _MAX_RETRIES - 1:
+                    raise
+                delay = _RETRY_BASE_DELAY * (2 ** attempt) + random.uniform(0, 2)
+                logger.warning(
+                    "EntityExtractor: rate limit on chunk %s (attempt %d/%d), retrying in %.1fs",
+                    chunk.metadata.chunk_id, attempt + 1, _MAX_RETRIES, delay,
+                )
+                time.sleep(delay)
         if response.usage:
             cost_tracker.record(
                 response.usage,

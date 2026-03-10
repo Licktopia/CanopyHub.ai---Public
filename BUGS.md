@@ -4,6 +4,22 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-026 — BM25 keyword index has race condition and stale-index problem under concurrent ingestion
+**Status:** Fixed
+**Discovered:** Architecture review during ingestion UI overhaul planning (March 2026)
+
+**Symptom (race condition):** When two Celery workers ingest documents concurrently, each worker loads the pickle, appends its chunks, and saves. The last writer wins, silently discarding the other worker's additions. The keyword index ends up missing chunks from all but one of the concurrent jobs.
+
+**Symptom (stale index):** The query service rebuilds BM25 from PostgreSQL only at startup. Any document ingested while the query service is running is invisible to keyword search until the service restarts.
+
+**Root cause:** The keyword index (`BM25Index`, `rank_bm25` + pickle) lived outside the database. It was a file on disk that multiple processes read-modify-wrote without locking. There was no mechanism to notify the query service of new ingestion events without a restart.
+
+**Fix:** Replaced `BM25Index` entirely with PostgreSQL full-text search (`tsvector` generated column + GIN index + `ts_rank_cd`). A `GENERATED ALWAYS AS (to_tsvector('english', text)) STORED` column is maintained automatically by PostgreSQL on every INSERT/UPDATE — no application code, no file, no race condition possible. Results are always in sync. Added `fts_search()` to `PGVectorStore`; swapped the `bm25_index.search()` call in `HybridRetriever` for `vector_store.fts_search()`.
+
+Files changed: `shared/db/bm25_index.py` (deleted), `shared/db/vector_store.py`, `query/retriever.py`, `query/main.py`, `ingestion/ingestion_service.py`, `ingestion/tasks.py`, `ingestion/main.py`, plus all test files that mocked `BM25Index`. New Alembic migration: `alembic/versions/20260310_d1e2f3a4b5c6_add_fts_to_chunks.py`.
+
+---
+
 ## BUG-025 — Redis idle connections drop after long inactivity, breaking uploads and task dispatch
 **Status:** Fixed
 **Discovered:** Sentry alert + 504 errors during production ingestion (March 2026)

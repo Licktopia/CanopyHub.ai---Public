@@ -330,9 +330,10 @@ class TestExtractFigures:
 
         extractor = FigureExtractor()
         with patch("ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
-            result = extractor.extract_figures(pdf, doc)
+            chunks, error_count = extractor.extract_figures(pdf, doc)
 
-        assert result == []
+        assert chunks == []
+        assert error_count == 0
         mock_sdk.assert_not_called()
 
     def test_skips_pages_on_api_failure(self, tmp_path):
@@ -351,10 +352,11 @@ class TestExtractFigures:
         extractor = FigureExtractor()
         with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    side_effect=Exception("API error")):
-            result = extractor.extract_figures(pdf, doc)
+            chunks, error_count = extractor.extract_figures(pdf, doc)
 
-        # Should return empty rather than raising
-        assert result == []
+        # Should return empty rather than raising; error counted
+        assert chunks == []
+        assert error_count == 1
 
     def test_skips_non_data_bearing_pages(self, tmp_path):
         """Pages where Vision returns [] produce no chunks."""
@@ -371,9 +373,10 @@ class TestExtractFigures:
         extractor = FigureExtractor()
         with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    return_value=self._sdk_return("[]")):
-            result = extractor.extract_figures(pdf, doc)
+            chunks, error_count = extractor.extract_figures(pdf, doc)
 
-        assert result == []
+        assert chunks == []
+        assert error_count == 0
 
     def test_produces_one_chunk_per_figure(self, tmp_path):
         """Two figures on one page should produce two chunks."""
@@ -394,13 +397,14 @@ class TestExtractFigures:
         extractor = FigureExtractor()
         with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    return_value=self._sdk_return(two_figures_json)):
-            result = extractor.extract_figures(pdf, doc)
+            chunks, error_count = extractor.extract_figures(pdf, doc)
 
-        assert len(result) == 2
-        assert result[0].metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION
-        assert result[1].metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION
-        assert "Bar chart" in result[0].text
-        assert "Map of area" in result[1].text
+        assert len(chunks) == 2
+        assert error_count == 0
+        assert chunks[0].metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION
+        assert chunks[1].metadata.chunk_type == ChunkType.FIGURE_DESCRIPTION
+        assert "Bar chart" in chunks[0].text
+        assert "Map of area" in chunks[1].text
 
     def test_progress_callback_called(self, tmp_path):
         """on_progress should be called once per image page."""
@@ -641,9 +645,10 @@ class TestExtractComplexTables:
 
         extractor = FigureExtractor()
         with patch("ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
-            result = extractor.extract_complex_tables(pdf, doc)
+            chunks, error_count = extractor.extract_complex_tables(pdf, doc)
 
-        assert result == []
+        assert chunks == []
+        assert error_count == 0
         mock_sdk.assert_not_called()
 
     def test_skips_pages_on_api_failure(self, tmp_path):
@@ -661,9 +666,10 @@ class TestExtractComplexTables:
         extractor = FigureExtractor()
         with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    side_effect=Exception("API error")):
-            result = extractor.extract_complex_tables(pdf, doc)
+            chunks, error_count = extractor.extract_complex_tables(pdf, doc)
 
-        assert result == []
+        assert chunks == []
+        assert error_count == 1
 
     def test_produces_one_chunk_per_table(self, tmp_path):
         """Two tables on one page should produce two TABLE_DESCRIPTION chunks."""
@@ -684,13 +690,14 @@ class TestExtractComplexTables:
         extractor = FigureExtractor()
         with patch("ingestion.figure_extractor._call_anthropic_vision_direct",
                    return_value=self._sdk_return(two_tables_json)):
-            result = extractor.extract_complex_tables(pdf, doc)
+            chunks, error_count = extractor.extract_complex_tables(pdf, doc)
 
-        assert len(result) == 2
-        assert result[0].metadata.chunk_type == ChunkType.TABLE_DESCRIPTION
-        assert result[1].metadata.chunk_type == ChunkType.TABLE_DESCRIPTION
-        assert "Plant A" in result[0].text
-        assert "Plant B" in result[1].text
+        assert len(chunks) == 2
+        assert error_count == 0
+        assert chunks[0].metadata.chunk_type == ChunkType.TABLE_DESCRIPTION
+        assert chunks[1].metadata.chunk_type == ChunkType.TABLE_DESCRIPTION
+        assert "Plant A" in chunks[0].text
+        assert "Plant B" in chunks[1].text
 
     def test_only_processes_complex_table_pages(self, tmp_path):
         """Simple table blocks (is_complex_table=False) must not trigger a Vision call."""
@@ -703,9 +710,10 @@ class TestExtractComplexTables:
 
         extractor = FigureExtractor()
         with patch("ingestion.figure_extractor._call_anthropic_vision_direct") as mock_sdk:
-            result = extractor.extract_complex_tables(pdf, doc)
+            chunks, error_count = extractor.extract_complex_tables(pdf, doc)
 
-        assert result == []
+        assert chunks == []
+        assert error_count == 0
         mock_sdk.assert_not_called()
 
     def test_progress_callback_called(self, tmp_path):
