@@ -40,4 +40,3 @@ services:
       - worker
       - --loglevel=info
       - --concurrency=2
-      - --autoreload  # Restart worker on .py file changes (requires watchdog)
