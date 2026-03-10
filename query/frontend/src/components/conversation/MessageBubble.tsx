@@ -474,7 +474,7 @@ function FeedbackBar({
   containerRef,
 }: {
   message: Message
-  containerRef: RefObject<HTMLDivElement>
+  containerRef: RefObject<HTMLDivElement | null>
 }) {
   const [rating, setRating] = useState<'up' | 'down' | null>(null)
   const [flaggedAnswer, setFlaggedAnswer] = useState<string | null>(null)
