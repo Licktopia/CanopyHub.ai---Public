@@ -917,6 +917,14 @@ class AgentService:
 
         # Filter to only the excerpts Claude actually cited
         used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        logger.info(
+            "DIAG retrieval_rank pre-call: tool_call_ranges=%d all_sources=%d used_sources=%d enabled=%s sink=%s",
+            len(self._query_tool_ranges),
+            len(self._all_sources),
+            len(used_sources),
+            settings.retrieval_rank_log_enabled,
+            settings.retrieval_rank_log_sink,
+        )
         log_retrieval_ranks(
             query_preview=request.query,
             document_id=request.document_id,
@@ -925,6 +933,7 @@ class AgentService:
             all_sources=self._all_sources,
             used_sources=used_sources,
         )
+        logger.info("DIAG retrieval_rank post-call: complete")
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 
@@ -962,6 +971,12 @@ class AgentService:
 
         # Filter to only the excerpts Claude actually cited
         used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        logger.info(
+            "DIAG _sse_final_answer retrieval_rank pre-call: tool_call_ranges=%d all_sources=%d used_sources=%d",
+            len(self._query_tool_ranges),
+            len(self._all_sources),
+            len(used_sources),
+        )
         log_retrieval_ranks(
             query_preview=request.query,
             document_id=request.document_id,
@@ -970,6 +985,7 @@ class AgentService:
             all_sources=self._all_sources,
             used_sources=used_sources,
         )
+        logger.info("DIAG _sse_final_answer retrieval_rank post-call: complete")
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 
