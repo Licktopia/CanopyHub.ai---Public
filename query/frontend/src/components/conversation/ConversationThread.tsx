@@ -70,19 +70,17 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
 
       {/* Empty state */}
       {messages.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
-          <div className="rounded-full bg-slate-100 p-4">
-            <svg className="h-8 w-8 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6M5 8h14M5 16h14M3 20l1.35-4.05A7.963 7.963 0 013 12a9 9 0 1118 0 9 9 0 01-4.35 6.05L18 20H3z" />
-            </svg>
-          </div>
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center px-6">
+          <img src="/acorn.png" alt="Acorn" className="h-20 w-20 object-contain opacity-50 mix-blend-multiply translate-y-3" />
           <div>
-            <p className="text-sm font-medium text-slate-600">SIP Document Analyzer</p>
-            <p className="mt-1 text-xs text-slate-400">Ask a question to get started.</p>
+            <p className="font-lora text-lg font-semibold text-slate-700">SIP Squirrel</p>
+            <p className="mt-1.5 text-sm text-slate-400 leading-relaxed max-w-xs">
+              Select a document or document group, then ask questions — answers come with exact page citations.
+            </p>
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4 custom-scrollbar">
           {/* Zero-height spacer: gap-4 turns it into 1rem breathing room at top
               without adding padding-top to the scroll container, so sticky top-0
               on ThinkingSection sticks flush with the visible edge. */}
@@ -91,6 +89,7 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
             <div
               key={message.id}
               ref={i === messages.length - 1 ? lastMessageRef : undefined}
+              className="animate-message-in"
             >
               <MessageBubble message={message} />
             </div>

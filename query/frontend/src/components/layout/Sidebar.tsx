@@ -25,12 +25,12 @@ export function Sidebar({
   onStartTutorial,
 }: SidebarProps) {
   return (
-    <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-white overflow-hidden">
+    <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-[#faf8f4] overflow-hidden">
       {/* App header */}
-      <div className="border-b border-slate-200 px-4 py-4 flex items-center gap-3">
-        <img src="/logo.png" alt="SIP Squirrel logo" className="h-20 w-20 object-contain flex-shrink-0" />
+      <div className="border-b border-slate-200/70 px-4 py-4 flex items-center gap-3">
+        <img src="/logo.png" alt="SIP Squirrel logo" className="h-20 w-20 object-contain flex-shrink-0 mix-blend-multiply" />
         <div className="flex-1 min-w-0">
-          <h1 className="text-xl font-extrabold leading-tight tracking-tight">
+          <h1 className="font-lora text-xl font-bold leading-tight">
             <span className="text-[#6B7A2A]">SIP</span>
             <span className="text-[#3D1C02]"> Squirrel</span>
           </h1>

@@ -125,7 +125,8 @@ uv run alembic revision -m "add summary column to documents"
 ```
 
 > **Every PR that changes the database schema must include an Alembic migration.**
-> Add the migration in the same commit as the schema change.
+> Add the migration in
+> the same commit as the schema change.
 
 ---
 

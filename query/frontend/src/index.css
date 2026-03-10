@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;0,700;1,400&display=swap');
 
 @keyframes indeterminate {
   0%   { transform: translateX(-100%); }
@@ -8,6 +9,30 @@
 @keyframes equalize {
   0%, 100% { transform: scaleY(0.3); }
   50%       { transform: scaleY(1); }
+}
+
+/* Fade-up animation for new messages entering the conversation */
+@keyframes message-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.animate-message-in {
+  animation: message-in 0.18s ease-out both;
+}
+
+/* Thin custom scrollbar for the conversation thread */
+.custom-scrollbar::-webkit-scrollbar { width: 4px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+/* Serif utility used for headings and brand copy */
+.font-lora {
+  font-family: 'Lora', Georgia, 'Times New Roman', serif;
 }
 
 :root {

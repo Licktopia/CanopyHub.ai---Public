@@ -368,7 +368,7 @@ export function QueryBar({
               </div>
 
             {/* Textarea wrapper — overlay provides @mention highlighting */}
-            <div className="relative h-full flex-1 rounded-xl bg-slate-50 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-100">
+            <div className="relative h-full flex-1 rounded-xl bg-slate-50 focus-within:bg-white focus-within:ring-2 focus-within:ring-[#6B7A2A]/15">
               {/* Highlight overlay: mirrors textarea layout, pointer-events disabled */}
               <div
                 ref={overlayRef}
@@ -391,7 +391,7 @@ export function QueryBar({
                 }}
                 disabled={isQuerying}
                 placeholder="Ask a question… type @ to mention a document"
-                className="relative h-full w-full resize-none rounded-xl border border-slate-200 bg-transparent px-3 py-2 text-sm text-transparent caret-slate-800 placeholder-slate-400 focus:border-blue-400 focus:outline-none disabled:opacity-50"
+                className="relative h-full w-full resize-none rounded-xl border border-slate-200 bg-transparent px-3 py-2 text-sm text-transparent caret-slate-800 placeholder-slate-400 focus:border-[#6B7A2A]/50 focus:outline-none disabled:opacity-50"
               />
             </div>
             </div>{/* end scope badge + textarea column */}
@@ -411,7 +411,7 @@ export function QueryBar({
                   data-tutorial-id="send-button"
                   onClick={handleSend}
                   disabled={!canSend}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#6B7A2A] text-white transition-colors hover:bg-[#5a6622] disabled:bg-slate-200 disabled:text-slate-400"
                   title="Send (Enter)"
                 >
                   <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
