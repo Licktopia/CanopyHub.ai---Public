@@ -71,11 +71,11 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
       {/* Empty state */}
       {messages.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center px-6">
-          <img src="/logo.png" alt="SIP Squirrel" className="h-20 w-20 object-contain opacity-80 mix-blend-multiply" />
+          <img src="/acorn.png" alt="Acorn" className="h-20 w-20 object-contain opacity-50 mix-blend-multiply translate-y-3" />
           <div>
             <p className="font-lora text-lg font-semibold text-slate-700">SIP Squirrel</p>
             <p className="mt-1.5 text-sm text-slate-400 leading-relaxed max-w-xs">
-              Select a document or bundle, then ask questions — answers come with exact page citations.
+              Select a document or document group, then ask questions — answers come with exact page citations.
             </p>
           </div>
         </div>
