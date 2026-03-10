@@ -12,6 +12,38 @@ A RAG-powered document analysis tool for environmental lawyers working with Stat
 
 ## Local development setup
 
+There are two ways to run the backend locally: **Docker Compose** (simpler, all-in-one) or **manual setup** (more control, useful for active backend development).
+
+---
+
+### Option A: Docker Compose (recommended)
+
+Runs all services — PostgreSQL, Redis, query API, ingestion API, and Celery worker — in a single command.
+
+**Prerequisites:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) must be installed and running.
+
+```bash
+# 1. Configure environment
+cp .env.example .env
+# Fill in ANTHROPIC_API_KEY, VOYAGE_API_KEY (DATABASE_URL and REDIS_URL are pre-set for Docker)
+
+# 2. Build and start all backend services
+# (docker-compose.dev.yml is an override — both files are required)
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+Services will be available at:
+- Query API: http://localhost:8000
+- Ingestion API: http://localhost:8001
+
+Then start the frontends separately (steps 8–9 below), or skip them if you only need the APIs.
+
+To stop: `Ctrl+C`, then `docker compose -f docker-compose.dev.yml down`.
+
+---
+
+### Option B: Manual setup
+
 ### 1. Configure environment
 
 ```bash

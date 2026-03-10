@@ -71,7 +71,9 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
       {/* Empty state */}
       {messages.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center px-6">
-          <img src="/acorn.png" alt="Acorn" className="h-14 w-14 object-contain opacity-50 mix-blend-multiply translate-y-3" />
+          <svg className="h-14 w-14 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
           <div>
             <p className="font-lora text-lg font-semibold text-slate-700">SIP Squirrel</p>
             <p className="mt-1.5 text-sm text-slate-400 leading-relaxed max-w-xs">
