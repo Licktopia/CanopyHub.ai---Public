@@ -412,6 +412,25 @@ class UpdateBundleRequest(BaseModel):
     title: str
 
 
+# ── Feedback Schemas ───────────────────────────────────────────────────────────
+
+class FeedbackRequest(BaseModel):
+    """
+    Lawyer feedback on a single query response.
+
+    Submitted from the query frontend after the response completes.
+    Stored in the feedback table for iterative improvement of prompts,
+    retrieval configuration, and chunking — not model fine-tuning.
+    """
+    query: str
+    response: str
+    rating: str                         # "up" | "down"
+    document_id: str | None = None
+    bundle_id: str | None = None
+    flagged_answer: str | None = None   # Text the lawyer selected as the actual answer
+    model: str | None = None            # Model that generated the response
+
+
 # ── Entity Extraction Schemas ─────────────────────────────────────────────────
 
 class EntityMention(BaseModel):

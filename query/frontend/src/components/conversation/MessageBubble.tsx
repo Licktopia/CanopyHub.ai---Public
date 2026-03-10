@@ -12,13 +12,15 @@
  * message.allSources (the original retrieval order) so excerpt numbers stay
  * valid even after the displayed sources are filtered.
  */
-import { useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useMemo, useState, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message, ToolStep } from '@/hooks/useConversation'
 import { usePdfViewer } from '@/context/PdfViewerContext'
+import { useConfig } from '@/context/ConfigContext'
 import { SourcePanel } from '@/components/sources/SourcePanel'
 import { preprocessAnswer } from '@/lib/citationPreprocess'
+import { submitFeedback } from '@/api/feedback'
 
 /** Truncate a string to maxLen, appending … if cut. */
 function truncate(s: string, maxLen: number): string {
@@ -455,9 +457,190 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
 
 // preprocessAnswer and buildExcerptLink are imported from @/lib/citationPreprocess
 
+/**
+ * Thumbs up/down rating buttons and flag-answer text-selection popover.
+ *
+ * Rendered below each completed assistant response when ENABLE_FEEDBACK=true.
+ * Each interaction immediately submits a feedback record — fire-and-forget.
+ *
+ * Flag-answer flow:
+ *   1. User selects text within the `containerRef` div.
+ *   2. A small popover appears above the selection.
+ *   3. Clicking "Flag as Answer" submits feedback with the selected text,
+ *      using the current thumb rating (defaulting to 'up' if none set).
+ */
+function FeedbackBar({
+  message,
+  containerRef,
+}: {
+  message: Message
+  containerRef: RefObject<HTMLDivElement>
+}) {
+  const [rating, setRating] = useState<'up' | 'down' | null>(null)
+  const [flaggedAnswer, setFlaggedAnswer] = useState<string | null>(null)
+  const [selectionText, setSelectionText] = useState<string | null>(null)
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    function handleMouseUp(e: MouseEvent) {
+      // Clicking the popover itself must not dismiss it
+      if (popoverRef.current?.contains(e.target as Node)) return
+
+      const selection = window.getSelection()
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+        setSelectionText(null)
+        setPopoverPos(null)
+        return
+      }
+
+      const text = selection.toString().trim()
+      if (!text || !containerRef.current) {
+        setSelectionText(null)
+        setPopoverPos(null)
+        return
+      }
+
+      const range = selection.getRangeAt(0)
+      if (!containerRef.current.contains(range.commonAncestorContainer)) {
+        setSelectionText(null)
+        setPopoverPos(null)
+        return
+      }
+
+      const rect = range.getBoundingClientRect()
+      setSelectionText(text)
+      setPopoverPos({
+        top: Math.max(8, rect.top - 40),
+        left: rect.left + rect.width / 2,
+      })
+    }
+
+    function handleMouseDown(e: MouseEvent) {
+      if (popoverRef.current?.contains(e.target as Node)) return
+      setSelectionText(null)
+      setPopoverPos(null)
+    }
+
+    document.addEventListener('mouseup', handleMouseUp)
+    document.addEventListener('mousedown', handleMouseDown)
+    return () => {
+      document.removeEventListener('mouseup', handleMouseUp)
+      document.removeEventListener('mousedown', handleMouseDown)
+    }
+  }, [containerRef])
+
+  async function handleThumb(newRating: 'up' | 'down') {
+    // Toggle: clicking the active thumb deselects without re-submitting
+    if (rating === newRating) {
+      setRating(null)
+      return
+    }
+    setRating(newRating)
+    try {
+      await submitFeedback({
+        query: message.query ?? '',
+        response: message.answer ?? '',
+        document_id: message.documentId ?? null,
+        bundle_id: message.bundleId ?? null,
+        rating: newRating,
+        flagged_answer: flaggedAnswer,
+      })
+    } catch {
+      // Fire-and-forget — don't surface feedback errors to the lawyer
+    }
+  }
+
+  async function handleFlagAnswer() {
+    if (!selectionText) return
+    const text = selectionText
+    const effectiveRating = rating ?? 'up'
+    setFlaggedAnswer(text)
+    setSelectionText(null)
+    setPopoverPos(null)
+    window.getSelection()?.removeAllRanges()
+    if (rating === null) setRating(effectiveRating)
+    try {
+      await submitFeedback({
+        query: message.query ?? '',
+        response: message.answer ?? '',
+        document_id: message.documentId ?? null,
+        bundle_id: message.bundleId ?? null,
+        rating: effectiveRating,
+        flagged_answer: text,
+      })
+    } catch {
+      // Fire-and-forget
+    }
+  }
+
+  return (
+    <>
+      {/* Flag-answer selection popover — appears above the selected text */}
+      {selectionText && popoverPos && (
+        <div
+          ref={popoverRef}
+          style={{ position: 'fixed', top: popoverPos.top, left: popoverPos.left, transform: 'translateX(-50%)', zIndex: 50 }}
+          className="rounded-md bg-slate-800 px-2.5 py-1.5 shadow-lg"
+        >
+          <button
+            onMouseDown={(e) => e.preventDefault()} // keep selection intact
+            onClick={handleFlagAnswer}
+            className="flex items-center gap-1.5 text-xs text-white hover:text-emerald-300 transition-colors"
+          >
+            <svg className="h-3 w-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9" />
+            </svg>
+            Flag as Answer
+          </button>
+        </div>
+      )}
+
+      {/* Feedback bar — thumbs + flagged indicator */}
+      <div className="mt-1 flex items-center px-1">
+        {flaggedAnswer && (
+          <span className="flex items-center gap-1 text-xs text-emerald-600 select-none">
+            <svg className="h-3 w-3 shrink-0" fill="currentColor" viewBox="0 0 16 16">
+              <path d="M14.778.085A.5.5 0 0115 .5V8a.5.5 0 01-.314.464L14.5 8l.186.464-.003.001-.006.003-.023.009a12.435 12.435 0 01-.397.15c-.264.095-.631.223-1.047.35-.816.252-1.879.523-2.71.523-.847 0-1.548-.28-2.158-.525l-.028-.01C7.68 8.71 7.14 8.5 6.5 8.5c-.7 0-1.638.23-2.437.477A19.626 19.626 0 013 9.342V15.5a.5.5 0 01-1 0V.5a.5.5 0 011 0v.282c.226-.079.496-.17.79-.26C4.606.272 5.67 0 6.5 0c.84 0 1.524.277 2.121.519l.043.018C9.286.788 9.828 1 10.5 1c.7 0 1.638-.23 2.437-.477a19.587 19.587 0 001.349-.476l.019-.007.004-.002h.001"/>
+            </svg>
+            Answer flagged
+          </span>
+        )}
+        <div className="ml-auto flex items-center gap-0.5">
+          <button
+            onClick={() => handleThumb('up')}
+            className={`rounded p-1 transition-colors ${
+              rating === 'up' ? 'text-emerald-600' : 'text-slate-300 hover:text-slate-500'
+            }`}
+            title="Helpful — answer is in the response"
+          >
+            <svg className="h-4 w-4" fill={rating === 'up' ? 'currentColor' : 'none'} viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M14 10h4.764a2 2 0 011.789 2.894l-3.5 7A2 2 0 0115.263 21h-4.017c-.163 0-.326-.02-.485-.06L7 20m7-10V5a2 2 0 00-2-2h-.095c-.5 0-.905.405-.905.905 0 .714-.211 1.412-.608 2.006L7 11v9m7-10h-2M7 20H5a2 2 0 01-2-2v-6a2 2 0 012-2h2.5" />
+            </svg>
+          </button>
+          <button
+            onClick={() => handleThumb('down')}
+            className={`rounded p-1 transition-colors ${
+              rating === 'down' ? 'text-red-500' : 'text-slate-300 hover:text-slate-500'
+            }`}
+            title="Not helpful — answer is not in the response"
+          >
+            <svg className="h-4 w-4" fill={rating === 'down' ? 'currentColor' : 'none'} viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10 14H5.236a2 2 0 01-1.789-2.894l3.5-7A2 2 0 018.736 3h4.018a2 2 0 01.485.06l3.76.94m-7 10v5a2 2 0 002 2h.095c.5 0 .905-.405.905-.905 0-.714.211-1.412.608-2.006L17 13V4m-7 10h2m5-10h2a2 2 0 012 2v6a2 2 0 01-2 2h-2.5" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </>
+  )
+}
+
 export function MessageBubble({ message }: MessageBubbleProps) {
   const { openViewer } = usePdfViewer()
+  const { feedbackEnabled } = useConfig()
   const allSources = message.allSources ?? []
+  // Ref passed to FeedbackBar so it can detect text selections within the response
+  const responseContentRef = useRef<HTMLDivElement>(null)
 
   const processedAnswer = useMemo(
     () => preprocessAnswer(message.answer ?? '', allSources),
@@ -550,7 +733,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
           ) : (
             <>
               {message.answer ? (
-                <div className="prose prose-sm max-w-none text-slate-800
+                <div ref={responseContentRef} className="prose prose-sm max-w-none text-slate-800
                   [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0.5
                   [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm
                   [&_strong]:font-semibold [&_code]:bg-slate-100 [&_code]:px-1 [&_code]:rounded
@@ -590,6 +773,11 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         {/* Sources shown below the answer card — only after streaming completes */}
         {!message.isStreaming && (message.sources?.length ?? 0) > 0 && (
           <SourcePanel sources={message.sources!} allSources={message.allSources ?? []} />
+        )}
+
+        {/* Feedback bar — thumbs + flag-answer — shown when ENABLE_FEEDBACK=true */}
+        {feedbackEnabled && !message.isStreaming && !message.error && !!message.answer && (
+          <FeedbackBar message={message} containerRef={responseContentRef} />
         )}
       </div>
     </div>

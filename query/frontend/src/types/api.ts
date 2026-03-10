@@ -264,6 +264,23 @@ export interface AgentResponse {
   usage?: UsageInfo | null
 }
 
+// ── Feedback ─────────────────────────────────────────────────────────────────
+
+export interface FeedbackRequest {
+  query: string
+  response: string
+  rating: 'up' | 'down'
+  document_id?: string | null
+  bundle_id?: string | null
+  flagged_answer?: string | null
+  model?: string | null
+}
+
+/** Runtime config returned by GET /api/config. */
+export interface AppConfig {
+  enable_feedback: boolean
+}
+
 // ── Errors ───────────────────────────────────────────────────────────────────
 
 export interface ErrorResponse {

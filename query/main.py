@@ -34,7 +34,7 @@ if settings.sentry_dsn:
         traces_sample_rate=0.1,
     )
 
-from query.api import agent_api, auth_api, queries_api
+from query.api import agent_api, auth_api, feedback_api, queries_api
 from shared.auth import require_auth
 from shared.db.bm25_index import BM25Index
 from shared.db.vector_store import PGVectorStore
@@ -143,9 +143,23 @@ app.include_router(auth_api.router, prefix="/api")
 _auth = [Depends(require_auth)]
 app.include_router(queries_api.router, prefix="/api", dependencies=_auth)
 app.include_router(agent_api.router, prefix="/api", dependencies=_auth)
+app.include_router(feedback_api.router, prefix="/api", dependencies=_auth)
 
 
 @app.get("/health")
 async def health_check():
     """Basic health check endpoint."""
     return {"status": "ok"}
+
+
+@app.get("/api/config")
+async def get_config():
+    """
+    Runtime configuration for the query frontend.
+
+    Public endpoint — no auth required. Returns feature flags that the
+    frontend needs to decide which UI elements to render. Currently only
+    exposes enable_feedback so the frontend can show/hide the feedback bar
+    without a container rebuild.
+    """
+    return {"enable_feedback": settings.enable_feedback}

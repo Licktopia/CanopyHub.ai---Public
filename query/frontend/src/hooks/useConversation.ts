@@ -177,6 +177,9 @@ export function useConversation(): UseConversation {
       const assistantMessage: Message = {
         id: assistantId,
         role: 'assistant',
+        query: queryText,      // stored so feedback can include the original query
+        documentId,            // stored so feedback can identify the scoped document
+        bundleId,              // stored so feedback can identify the scoped bundle
         answer: '',
         sources: [],
         isStreaming: true,

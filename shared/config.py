@@ -124,6 +124,12 @@ class Settings(BaseSettings):
     # Leave empty to disable CloudWatch cost logging (local dev default).
     cloudwatch_cost_log_group: str = ""
 
+    # ── Feedback ──────────────────────────────────────────────────────────────
+    # When true, the query frontend renders thumbs-up/down + flag-answer UI and
+    # the POST /api/feedback endpoint is active. Set false to hide all feedback
+    # UI without a frontend rebuild — the endpoint returns 404 when disabled.
+    enable_feedback: bool = False
+
     # ── Tutorial ──────────────────────────────────────────────────────────────
     # Comma-separated bundle UUIDs protected from deletion — used to lock the
     # tutorial demo bundle (Hawaii Regional Haze SIP) so it can't be accidentally

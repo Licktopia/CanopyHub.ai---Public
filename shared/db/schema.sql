@@ -105,3 +105,29 @@ CREATE INDEX IF NOT EXISTS idx_chunks_bundle_id
 CREATE INDEX IF NOT EXISTS idx_chunks_embedding
     ON chunks USING hnsw (embedding vector_cosine_ops)
     WITH (m = 16, ef_construction = 64);
+
+-- ── Feedback ──────────────────────────────────────────────────────────────────
+-- One row per feedback submission from the query frontend.
+-- rating 'up' = answer is in the response; 'down' = answer is not.
+-- flagged_answer = exact text selection the lawyer identified as the answer
+--   (only present when rating='up' and the answer was buried rather than leading).
+-- Rows survive document/bundle deletion (ON DELETE SET NULL) so the feedback
+-- history remains useful even after a document is removed.
+
+CREATE TABLE IF NOT EXISTS feedback (
+    id             UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    ts             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    query          TEXT        NOT NULL,
+    response       TEXT        NOT NULL,
+    rating         VARCHAR(4)  NOT NULL CHECK (rating IN ('up', 'down')),
+    flagged_answer TEXT,                   -- NULL = not flagged
+    document_id    TEXT        REFERENCES documents(document_id) ON DELETE SET NULL,
+    bundle_id      TEXT        REFERENCES bundles(bundle_id)     ON DELETE SET NULL,
+    model          TEXT                    -- which model generated the response
+);
+
+CREATE INDEX IF NOT EXISTS idx_feedback_ts
+    ON feedback (ts DESC);
+
+CREATE INDEX IF NOT EXISTS idx_feedback_rating
+    ON feedback (rating);
