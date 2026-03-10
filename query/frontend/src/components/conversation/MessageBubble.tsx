@@ -525,26 +525,41 @@ function buildExcerptLink(numStr: string, allSources: SourceChunk[]): string {
 function preprocessAnswer(answer: string, allSources: SourceChunk[]): string {
   // Pass 1: normalize markdown links the model emits with a #source-N href,
   //   e.g. [p. 385 · TSD for CSP No. 0235-01-C](#source-1)
-  // These are structurally correct Excerpt citations but use the anchor-link
-  // form instead of [Excerpt N]. Converting them here avoids relying on the
-  // markdown renderer to produce an <a> that the custom renderer intercepts —
-  // which breaks whenever nested brackets confuse the markdown parser.
-  let result = answer.replace(/\[([^\]]*)\]\(#source-(\d+)\)/g, (_match, _label, numStr: string) =>
+  // Also handles the double-bracket form [label]](#source-N) — an extra ]
+  // before ( that the model sometimes emits when it writes both a display label
+  // and an anchor in the same token, confusing the markdown parser.
+  // Converting them here avoids relying on the markdown renderer to produce an
+  // <a> that the custom renderer intercepts — which breaks whenever nested
+  // brackets confuse the markdown parser.
+  let result = answer.replace(/\[([^\]]*)\]\]?\(#source-(\d+)\)/g, (_match, _label, numStr: string) =>
     buildExcerptLink(numStr, allSources),
   )
 
   // Pass 2: match canonical [Excerpt N] and deviant forms the LLM occasionally produces:
-  //   [Excerpts N, M, P]   — plural with multiple comma-separated numbers
+  //   [Excerpts N, M, P]     — plural with multiple comma-separated numbers
   //   [Excerpt N, Pages X-Y] — single with trailing page info
-  //   [Excerpt N, O]       — comma-separated numbers without "Excerpts" plural
-  // Strategy: capture the leading digit/comma/space run after "Excerpt(s) ",
-  // then skip anything else before the closing ]. Extract all numbers and
-  // render one clickable badge per excerpt.
-  result = result.replace(/\[Excerpts?\s+([\d,\s]+)[^\]]*\]/gi, (_match, numsStr: string) => {
-    const nums = numsStr.match(/\d+/g) ?? []
+  //   [Excerpt N, O]         — comma-separated numbers without "Excerpts" plural
+  //   [Excerpts N and M]     — "and"-separated numbers
+  //   [Excerpt N/M]          — slash-separated numbers
+  // Strategy: capture ALL content inside the brackets after "Excerpt(s) ",
+  // extract every digit sequence, filter to valid 1-based excerpt indices,
+  // and render one clickable badge per excerpt.
+  result = result.replace(/\[Excerpts?\s+([^\]]+)\]/gi, (_match, bracketContent: string) => {
+    const nums = (bracketContent.match(/\d+/g) ?? []).filter(n => {
+      const idx = parseInt(n, 10) - 1
+      return idx >= 0 && idx < allSources.length
+    })
     if (nums.length === 0) return _match
     return nums.map((n) => buildExcerptLink(n, allSources)).join(' ')
   })
+
+  // Pass 3: convert any remaining standalone (#source-N) anchors that are NOT
+  // immediately preceded by ] (which would mean they're already part of a
+  // [label](#source-N) link and handled above). The model occasionally emits
+  // bare (#source-N) references without a label bracket.
+  result = result.replace(/(?<!\])\(#source-(\d+)\)/g, (_match, numStr: string) =>
+    buildExcerptLink(numStr, allSources),
+  )
 
   return result
 }

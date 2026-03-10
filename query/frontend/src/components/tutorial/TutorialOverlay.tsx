@@ -72,7 +72,7 @@ const STEPS: Record<NonNullable<TutorialStep>, StepConfig> = {
     // Dynamically extended with 'send-button' once typing completes — see component.
     targetId: ['document-sidebar', 'query-input', 'send-button'],
     title: 'Ask a question',
-    body: "I've entered a real query for you — the kind of question you might ask about a facility in this SIP. Press Enter or click the send button to run it.",
+    body: "I've entered a real query for you — the kind of complex question you might ask about a facility in this SIP. Press Enter or click the send button to run it.",
     nextLabel: null,
   },
   5: {

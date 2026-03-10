@@ -32,8 +32,7 @@ export const TUTORIAL_QUERY =
   `non-air quality environmental impacts, remaining useful life)?\n` +
   `4. Which measures, if any, were determined to be reasonable and necessary to make ` +
   `reasonable progress?\n` +
-  `5. What emission limits or controls were ultimately proposed or required?\n` +
-  `Cite the exact page and passage for each finding.`
+  `5. What emission limits or controls were ultimately proposed or required?`
 
 interface TutorialContextValue {
   step: TutorialStep

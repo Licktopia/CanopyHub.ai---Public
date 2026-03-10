@@ -925,15 +925,18 @@ class AgentService:
             settings.retrieval_rank_log_enabled,
             settings.retrieval_rank_log_sink,
         )
-        log_retrieval_ranks(
-            query_preview=request.query,
-            document_id=request.document_id,
-            bundle_id=request.bundle_id,
-            tool_call_ranges=self._query_tool_ranges,
-            all_sources=self._all_sources,
-            used_sources=used_sources,
-        )
-        logger.info("DIAG retrieval_rank post-call: complete")
+        try:
+            log_retrieval_ranks(
+                query_preview=request.query,
+                document_id=request.document_id,
+                bundle_id=request.bundle_id,
+                tool_call_ranges=self._query_tool_ranges,
+                all_sources=self._all_sources,
+                used_sources=used_sources,
+            )
+            logger.info("DIAG retrieval_rank post-call: complete")
+        except Exception as exc:
+            logger.error("DIAG retrieval_rank CRASHED: %s", exc, exc_info=True)
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 
