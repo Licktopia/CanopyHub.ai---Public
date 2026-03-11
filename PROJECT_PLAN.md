@@ -43,7 +43,7 @@ Example real-world queries:
 | Vector Database | PostgreSQL + pgvector | ✅ Alembic migrations; cosine HNSW index; `chunks`, `documents`, `bundles` tables |
 | LLM | Claude via LiteLLM | ✅ Haiku for tools/extraction; Sonnet for main answers |
 | LLM Abstraction | LiteLLM | ✅ Swap Claude/GPT/Gemini by changing `MODEL_HEAVY`/`MODEL_LIGHT` env vars |
-| Search | Hybrid: semantic (pgvector) + keyword (BM25 via rank_bm25) | ✅ RRF merge (k=60), optional rerank layer |
+| Search | Hybrid: semantic (pgvector) + keyword (PostgreSQL FTS) | ✅ RRF merge (k=60), optional rerank layer |
 | Task Queue | Celery + Redis | ✅ Background ingestion jobs; job_id polling via `/api/documents/jobs/{job_id}` |
 | Auth | JWT Bearer tokens | ✅ Password-gated; `POST /api/token`; all endpoints protected |
 | Migrations | Alembic | ✅ `alembic upgrade head` applied at service startup |
@@ -61,7 +61,6 @@ voyageai                          # Legal-specific embeddings (voyage-law-2) + r
 litellm                           # LLM provider abstraction — unified interface for Claude, OpenAI, Gemini, etc.
 PyMuPDF (fitz)
 pdfplumber
-rank_bm25
 python-multipart
 pydantic
 psycopg2-binary
@@ -95,7 +94,7 @@ mcp                               # MCP server SDK (future)
 │  POST /api/agent         │  │   GET/DELETE /api/documents              │
 │                         │  │   POST/GET/PATCH /api/bundles             │
 │  1. Embed query          │  │         │                                │
-│  2. pgvector + BM25      │  │         ▼                                │
+│  2. pgvector + FTS       │  │         ▼                                │
 │  3. RRF merge            │  │   ┌──────────────────────────────────┐   │
 │  4. Rerank (Voyage)      │  │   │  Celery Worker (Redis queue)     │   │
 │  5. Build prompt         │  │   │  1. PDF parse (PyMuPDF+plumber)  │   │
@@ -112,9 +111,9 @@ mcp                               # MCP server SDK (future)
          ┌───────────────────────────────────────┐
          │  shared/                              │
          │  ┌──────────────┐  ┌───────────────┐  │
-         │  │  PGVectorStore│  │  BM25Index    │  │
-         │  │  PostgreSQL   │  │  (rank_bm25   │  │
-         │  │  + pgvector   │  │  + pickle)    │  │
+         │  │  PGVectorStore│  │  PostgreSQL   │  │
+         │  │  PostgreSQL   │  │  FTS (tsvector│  │
+         │  │  + pgvector   │  │  + GIN index) │  │
          │  └──────────────┘  └───────────────┘  │
          │  ┌──────────────┐  ┌───────────────┐  │
          │  │  VoyageEmbedder│ │  CostTracker  │  │
@@ -502,22 +501,32 @@ The migration risk (staging schema changes affecting prod) means pointing stagin
 
 ---
 
-### Ingestion UI Overhaul
+### Ingestion UI Overhaul ✅ Complete
 
-The ingestion UI is the org admin's primary tool for managing the document library. It needs to be polished enough for a non-technical admin to use confidently.
+The ingestion UI is the org admin's primary tool for managing the document library.
 
-**Current pain point:** Documents and bundles are displayed as a flat list with no filtering or search. This becomes unmanageable as the library grows.
-
-**Target experience:**
-- Filter and search by state, document type (SIP, EPA proposal, RTC, etc.), date ingested, and free-text name search
-- Bundles remain the top-level organizing unit with better navigation
-- Upload queue supporting multiple simultaneous uploads (sensible concurrent limit, e.g. 5)
-- Persistent job state — admin can close the page, return later, and see progress for all in-flight and completed jobs (Celery already supports this)
-- Ingestion quality signals — flag documents where ingestion looks suspicious (unusually low chunk count for page count, zero tables from a table-heavy document, high figure extraction failure rate). This is a developer-facing quality signal, not an admin action item, but surfaces in the UI so issues are visible
+**Completed (March 2026):**
+- **Multi-file upload queue** — drag-and-drop or browse, up to 5 concurrent uploads, per-file progress bars
+- **Persistent job state** — close the page and return; all in-flight and completed jobs are visible via Celery AsyncResult polling
+- **Filter and search** — combo selector + free-text search filtering by state, document type, date, and name
+- **Bundle management** — drag-and-drop document assignment to bundles; working group picker for assigning documents to bundles inline
+- **Ingestion quality signals** — 8 per-document signals (missing TOC, low table extraction, short chunks, low section coverage, no vision chunks, vision errors, no entities, low entity density) surfaced as inline amber ⚠ badges; per-signal and "dismiss all" dismissal with notes stored in `quality_notes` jsonb column
 
 **Who uses it:** Org admins manage their private document library here. The shared public library (see Tenancy below) is managed separately by the platform operator.
 
-*Not actively being worked on.*
+---
+
+### Lawyer Feedback Loop ✅ Complete
+
+The query UI needed a lightweight mechanism for the lawyer to flag answers that were wrong or unhelpful, so quality issues could be identified and addressed.
+
+**Completed (March 2026):**
+- **BLUF prompt** — query UI shows the most recent answer at the top in a compact "bottom line up front" summary format before the detailed response
+- **Thumbs up/down** — per-answer feedback button pair in the query frontend; records `positive` / `negative` sentiment
+- **Flag answer** — separate flag button for marking a response as seriously wrong or misleading; recorded as `flagged` type
+- **`POST /api/feedback`** — query service endpoint that stores feedback in a PostgreSQL `feedback` table (query, answer, sentiment, document/bundle scope, timestamp)
+- **`ENABLE_FEEDBACK` env var** — feature flag to disable the feedback UI and endpoint if not needed
+- Feedback data is stored for future offline analysis (answer quality trends, common failure modes)
 
 ---
 
@@ -600,10 +609,9 @@ The thin-context case (on-topic query, insufficient retrieved evidence) is alrea
 
 ## Infrastructure Scaling
 
-These items were intentionally deferred — the current EFS + BM25 pickle approach is sufficient at current scale. Revisit when document volume or user load makes them necessary.
+These items were intentionally deferred — the current architecture is sufficient at current scale. Revisit when document volume or user load makes them necessary.
 
 - **S3 document storage**: Replace the EFS upload volume with an S3 bucket. EFS is more expensive, harder to manage, and doesn't support pre-signed URLs for direct browser downloads. S3 is the natural fit for blob storage at scale.
-- **OpenSearch for BM25**: Replace the in-memory BM25 pickle with AWS OpenSearch Service. The pickle requires a full rebuild on every query-service restart and can't be shared across multiple query instances. OpenSearch handles distributed keyword search natively and eliminates the restart cost.
 - **Auth0 or AWS Cognito**: Replace the shared-password JWT scheme with a proper identity provider when multi-user or multi-tenant access is needed. The current single-password approach is intentional for the single-lawyer use case; this is the upgrade path when that changes.
 
 ---
@@ -626,8 +634,7 @@ sip-document-analyzer/
 │   ├── models/
 │   │   └── schemas.py           # All Pydantic models (480+ lines)
 │   ├── db/
-│   │   ├── vector_store.py      # PGVectorStore (PostgreSQL + pgvector)
-│   │   ├── bm25_index.py        # BM25 keyword index (rank_bm25 + pickle)
+│   │   ├── vector_store.py      # PGVectorStore (PostgreSQL + pgvector + FTS)
 │   │   └── schema.sql           # PostgreSQL DDL (reference)
 │   ├── embedder/
 │   │   └── embedder.py          # BaseEmbedder + VoyageEmbedder (voyage-law-2)
@@ -638,7 +645,7 @@ sip-document-analyzer/
 ├── query/                       # Query service (FastAPI, port 8000)
 │   ├── main.py                  # App entry point + lifespan
 │   ├── llm.py                   # LiteLLM wrapper (BaseLLM, LiteLLMClient, chat())
-│   ├── retriever.py             # HybridRetriever: pgvector + BM25 + RRF + rerank
+│   ├── retriever.py             # HybridRetriever: pgvector + FTS + RRF + rerank
 │   ├── reranker.py              # BaseReranker + VoyageReranker
 │   ├── query_service.py         # Query orchestration (retrieve → prompt → LLM)
 │   ├── agent_service.py         # Agentic query loop (tool-calling, max 20 turns)

@@ -49,6 +49,33 @@ Add the entry even for bugs that were minor or self-evident — the log is most 
 - Environment variables for all configuration (never hardcode API keys)
 - Use `logging` module, not print statements
 
+## Database Migration Rules
+
+**Never write an Alembic migration that rewrites every row in a large table.** These operations hold an exclusive table lock for minutes and will exceed ECS health check timeouts, causing the task to be killed and the transaction rolled back (see BUG-013):
+
+- ❌ `ADD COLUMN ... GENERATED ALWAYS AS (...) STORED` — full table rewrite
+- ❌ `ADD COLUMN ... NOT NULL` with no server-side default — full table rewrite
+- ❌ `ALTER COLUMN ... TYPE ...` — full table rewrite
+- ❌ `ADD CONSTRAINT ... NOT NULL` on existing rows without a prior backfill
+
+**Safe pattern for adding a column with computed data:**
+1. `ADD COLUMN col TYPE` — nullable, no default, no expression. O(1).
+2. Add a `BEFORE INSERT OR UPDATE` trigger to populate the column for new writes.
+3. Create the index on the (initially null) column — fast.
+4. Backfill existing rows in batches *outside* the migration, after deployment:
+   ```sql
+   UPDATE table SET col = expr
+   WHERE id IN (SELECT id FROM table WHERE col IS NULL LIMIT 500);
+   -- repeat until 0 rows updated
+   ```
+
+**Safe DDL (no row rewrites):**
+- `ADD COLUMN col TYPE` (nullable, no default) — catalog update only
+- `ADD COLUMN col TYPE DEFAULT <literal>` in PostgreSQL 11+ — catalog update only for non-volatile defaults
+- `CREATE INDEX` / `CREATE INDEX CONCURRENTLY`
+- `ADD CONSTRAINT ... CHECK` (without `NOT VALID` validation on existing rows)
+- `CREATE TABLE`, `DROP TABLE`, `DROP COLUMN`
+
 ## Project Structure
 
 ```
@@ -240,7 +267,7 @@ cp .env.example .env
 # Fill in: ANTHROPIC_API_KEY, VOYAGE_API_KEY, DATABASE_URL, REDIS_URL, APP_PASSWORD, SECRET_KEY
 
 # Start all services (PostgreSQL, Redis, query, ingestion, worker)
-docker compose -f docker-compose.dev.yml up
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
 # Query frontend: http://localhost:5173
 # Ingestion frontend: http://localhost:5174
@@ -291,12 +318,25 @@ uv run pytest -m "not slow"  # skip slow integration tests
 - [x] Phase 5: Cloud Deployment
   - [x] Microservices refactor: query service + ingestion service + Celery worker
   - [x] PostgreSQL + pgvector (migrated from ChromaDB)
+  - [x] PostgreSQL FTS (replaced BM25/rank_bm25; `tsvector` generated column + GIN index)
   - [x] Alembic migrations
   - [x] Celery + Redis background jobs
   - [x] Docker (3 Dockerfiles + 3 docker-compose files)
   - [x] AWS ECS deployment (3 services)
   - [x] GitHub Actions CI/CD (test + deploy-query + deploy-ingestion + version-check)
   - [x] Dual frontends (query app @ 5173, ingestion app @ 5174)
+- [x] Ingestion UI Overhaul
+  - [x] Multi-file upload queue with per-file progress bars
+  - [x] Persistent job state (close and return later)
+  - [x] Filter/search by state, document type, date, free-text name
+  - [x] Drag-drop bundle assignment + working group picker
+  - [x] Ingestion quality signals (8 signals, inline dismissal panel, `quality_notes` jsonb)
+  - [x] `PATCH /api/documents/{id}/quality` endpoint for per-signal dismissals
+- [x] Lawyer Feedback Loop
+  - [x] Thumbs up/down + flag-answer UI in query frontend
+  - [x] `POST /api/feedback` endpoint (query service)
+  - [x] `feedback` PostgreSQL table
+  - [x] `ENABLE_FEEDBACK` env var feature flag
 
 ### Backlog
 - [ ] Phase 4: Evaluation harness — complete scoring pipeline (`query/eval/evaluator.py` exists; need more test cases + automated scoring)
@@ -445,7 +485,7 @@ Examples:
 ```
 feat/prompt-caching-cost-control
 fix/vision-api-rate-limit
-refactor/bm25-hybrid-merge
+refactor/hybrid-retriever-fts
 test/figure-extractor-coverage
 chore/update-litellm-dependency
 ```

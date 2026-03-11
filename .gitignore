@@ -17,13 +17,11 @@ __pycache__/
 dist/
 build/
 
-# Data (PDFs and vector DB are not committed; .gitkeep preserves empty dirs)
+# Data (PDFs and logs are not committed; .gitkeep preserves empty dirs)
 data/documents/*
-data/chroma/*
 data/logs/*
 data/*.pkl
 !data/documents/.gitkeep
-!data/chroma/.gitkeep
 !data/logs/.gitkeep
 tests/test_documents/*
 !tests/test_documents/.gitkeep

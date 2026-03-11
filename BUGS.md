@@ -409,3 +409,23 @@ through static analysis alone.
 - `app/query/agent_service.py`: Both `query()` and `stream_query()` now inject `request.conversation_history` into `messages` between the system prompt and the current user query (if provided).
 - `frontend/src/types/api.ts`: Added `conversation_history` field to `AgentRequest` interface.
 - `frontend/src/hooks/useConversation.ts`: Added `messagesRef` (mirrors `isQueryingRef` pattern) to read current messages without a stale closure. Before each agent query, builds conversation history from the last 6 completed messages (3 Q&A pairs) and passes it to `streamAgentQuery`.
+
+
+---
+
+## BUG-013 — FTS migration caused production outage: GENERATED ALWAYS AS STORED rewrites entire table
+**Status:** Fixed
+**Discovered:** Production deployment of `feat/ingestion-ui-overhaul` PR (March 2026).
+
+**Symptom:** After merging to main and deploying, the ingestion UI showed no documents and the API returned `UndefinedColumn: column "has_toc" does not exist` on every `/api/documents` and `/api/bundles` request. All subsequent queries in the same connection failed with `InFailedSqlTransaction`.
+
+**Root cause:** The FTS migration (`d1e2f3a4b5c6`) used `ALTER TABLE chunks ADD COLUMN fts_vector tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED`. PostgreSQL executes this as a full table rewrite — it computes and stores the tsvector for every existing row in a single blocking transaction, holding an exclusive lock for the duration. On a large corpus this takes 10+ minutes. The ECS health check timeout fired before the migration completed, ECS killed the task, and PostgreSQL rolled back the transaction. The service cycled repeatedly without ever finishing the migration, so the DB remained at the pre-FTS revision (`c4a1b2d3e5f6`). The newly deployed application code expected the quality signals columns (`has_toc` etc.) added by the next migration in the chain — but that migration could never run because the FTS migration never committed.
+
+**Fix (`alembic/versions/20260310_d1e2f3a4b5c6_add_fts_to_chunks.py`):** Replaced `GENERATED ALWAYS AS STORED` with:
+1. Plain nullable `ALTER TABLE chunks ADD COLUMN fts_vector tsvector` — O(1), no table rewrite, no lock.
+2. A `BEFORE INSERT OR UPDATE` trigger (`chunks_fts_trigger`) that populates `fts_vector` on every write — same ongoing-sync guarantee as GENERATED, zero startup cost.
+3. GIN index created on the (initially null) column — instantaneous.
+
+Existing chunks have `fts_vector = NULL` until re-ingested or until the backfill SQL is run manually (documented in the migration docstring). They remain searchable via vector similarity in the interim.
+
+**Lesson:** Never use DDL that rewrites every row (GENERATED ALWAYS AS STORED, NOT NULL without a default, column type changes) in an Alembic migration against a large production table. Always add nullable columns first, then populate with a trigger or a separate out-of-transaction backfill script.
