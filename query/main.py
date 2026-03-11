@@ -153,9 +153,17 @@ async def get_config():
     exposes enable_feedback so the frontend can show/hide the feedback bar
     without a container rebuild.
     """
-    from importlib.metadata import version
+    import tomllib
+    from pathlib import Path
+
+    version = "0.0.0"
+    for candidate in [Path("pyproject.toml"), Path(__file__).resolve().parents[1] / "pyproject.toml"]:
+        if candidate.exists():
+            with open(candidate, "rb") as f:
+                version = tomllib.load(f)["project"]["version"]
+            break
 
     return {
         "enable_feedback": settings.enable_feedback,
-        "version": version("sip-document-analyzer"),
+        "version": version,
     }

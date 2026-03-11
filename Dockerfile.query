@@ -29,6 +29,7 @@ COPY --from=builder /app/.venv /app/.venv
 
 # Shared library code and query service source.
 # query/frontend/ is excluded via .dockerignore — not served by this container.
+COPY pyproject.toml ./
 COPY shared/ ./shared/
 COPY query/ ./query/
 COPY scripts/ ./scripts/
