@@ -306,3 +306,147 @@ class TestStreamQuery:
             assert line.startswith("data: ")
             json_part = line[len("data: "):].strip()
             json.loads(json_part)  # Should not raise
+
+
+# ── Citation parsing tests ────────────────────────────────────────────────────
+
+from query.query_service import (
+    _parse_cited_excerpts,
+    _strip_citations_block,
+    _parse_citation_quotes,
+)
+
+
+class TestStripCitationsBlock:
+    def test_strips_block_from_answer(self):
+        answer = 'The answer is X [Excerpt 1].\n\n<citations>\n[Excerpt 1]: "some quote"\n</citations>'
+        clean, raw = _strip_citations_block(answer)
+        assert "<citations>" not in clean
+        assert "some quote" in (raw or "")
+        assert clean.strip() == "The answer is X [Excerpt 1]."
+
+    def test_no_block_returns_original(self):
+        answer = "No citations block here."
+        clean, raw = _strip_citations_block(answer)
+        assert clean == answer
+        assert raw is None
+
+    def test_strips_trailing_whitespace(self):
+        answer = "Answer.\n\n<citations>\n[Excerpt 1]: \"q\"\n</citations>\n\n"
+        clean, _ = _strip_citations_block(answer)
+        assert not clean.endswith("\n\n")
+
+
+class TestParseCitationQuotes:
+    def test_parses_valid_quotes(self):
+        sources = [
+            _make_source_chunk(chunk_id="c1", text="The state conducted a Four-Factor Analysis for AES Hawaii."),
+            _make_source_chunk(chunk_id="c2", text="EPA approved the SIP revision on March 5."),
+        ]
+        raw = '[Excerpt 1]: "The state conducted a Four-Factor Analysis for AES Hawaii."\n[Excerpt 2]: "EPA approved the SIP revision on March 5."'
+        quotes = _parse_citation_quotes(raw, sources)
+        assert 0 in quotes
+        assert 1 in quotes
+        assert "Four-Factor" in quotes[0]
+
+    def test_discards_hallucinated_quote(self):
+        sources = [
+            _make_source_chunk(chunk_id="c1", text="The state conducted a Four-Factor Analysis."),
+        ]
+        raw = '[Excerpt 1]: "Completely fabricated nonsense about unrelated topics and galaxies."'
+        quotes = _parse_citation_quotes(raw, sources)
+        assert len(quotes) == 0
+
+    def test_out_of_bounds_excerpt_skipped(self):
+        sources = [_make_source_chunk(chunk_id="c1")]
+        raw = '[Excerpt 5]: "some quote"'
+        quotes = _parse_citation_quotes(raw, sources)
+        assert len(quotes) == 0
+
+    def test_none_block_returns_empty(self):
+        assert _parse_citation_quotes(None, []) == {}
+
+    def test_whitespace_normalized_for_validation(self):
+        sources = [
+            _make_source_chunk(chunk_id="c1", text="The  state\nconducted   a   test."),
+        ]
+        raw = '[Excerpt 1]: "The state conducted a test."'
+        quotes = _parse_citation_quotes(raw, sources)
+        assert 0 in quotes
+
+
+class TestParseCitedExcerpts:
+    def test_returns_clean_answer_and_cited_sources(self):
+        sources = [
+            _make_source_chunk(chunk_id="c1", text="First chunk about emissions."),
+            _make_source_chunk(chunk_id="c2", text="Second chunk about compliance."),
+            _make_source_chunk(chunk_id="c3", text="Third chunk about monitoring."),
+        ]
+        answer = (
+            'Emissions were high [Excerpt 1]. Compliance was met [Excerpt 3].\n\n'
+            '<citations>\n'
+            '[Excerpt 1]: "First chunk about emissions."\n'
+            '[Excerpt 3]: "Third chunk about monitoring."\n'
+            '</citations>'
+        )
+        clean, used = _parse_cited_excerpts(answer, sources)
+        assert "<citations>" not in clean
+        assert len(used) == 2
+        assert used[0].chunk_id == "c1"
+        assert used[1].chunk_id == "c3"
+
+    def test_quoted_text_attached_to_sources(self):
+        sources = [
+            _make_source_chunk(chunk_id="c1", text="The cost was estimated at $45 per ton."),
+        ]
+        answer = (
+            'The cost was $45/ton [Excerpt 1].\n\n'
+            '<citations>\n'
+            '[Excerpt 1]: "The cost was estimated at $45 per ton."\n'
+            '</citations>'
+        )
+        _, used = _parse_cited_excerpts(answer, sources)
+        assert len(used) == 1
+        assert used[0].quoted_text == "The cost was estimated at $45 per ton."
+
+    def test_no_citations_block_still_works(self):
+        sources = [_make_source_chunk(chunk_id="c1")]
+        answer = "The answer is X [Excerpt 1]."
+        clean, used = _parse_cited_excerpts(answer, sources)
+        assert clean == answer
+        assert len(used) == 1
+        assert used[0].quoted_text is None
+
+    def test_no_excerpt_markers_returns_all_sources(self):
+        sources = [_make_source_chunk(chunk_id="c1"), _make_source_chunk(chunk_id="c2")]
+        answer = "No specific citations here."
+        clean, used = _parse_cited_excerpts(answer, sources)
+        assert len(used) == 2
+
+    def test_hallucinated_quote_not_attached(self):
+        sources = [
+            _make_source_chunk(chunk_id="c1", text="Real chunk text about the SIP."),
+        ]
+        answer = (
+            'The SIP was approved [Excerpt 1].\n\n'
+            '<citations>\n'
+            '[Excerpt 1]: "Completely fabricated nonsense about unrelated galaxies and quantum physics."\n'
+            '</citations>'
+        )
+        _, used = _parse_cited_excerpts(answer, sources)
+        assert len(used) == 1
+        assert used[0].quoted_text is None
+
+    def test_slightly_rephrased_quote_accepted(self):
+        sources = [
+            _make_source_chunk(chunk_id="c1", text="The state conducted a comprehensive Four-Factor Analysis for AES Hawaii in 2024."),
+        ]
+        answer = (
+            'Analysis was done [Excerpt 1].\n\n'
+            '<citations>\n'
+            '[Excerpt 1]: "The state conducted a comprehensive Four-Factor Analysis for AES Hawaii"\n'
+            '</citations>'
+        )
+        _, used = _parse_cited_excerpts(answer, sources)
+        assert len(used) == 1
+        assert used[0].quoted_text is not None

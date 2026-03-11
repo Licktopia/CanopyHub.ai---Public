@@ -63,6 +63,8 @@ export interface Message {
   usage?: UsageInfo | null
   /** True when the user explicitly stopped streaming before it completed. */
   stopped?: boolean
+  /** True between answer completion and sources_filter arrival (citations being parsed). */
+  isLoadingCitations?: boolean
 }
 
 export interface UseConversation {
@@ -201,22 +203,51 @@ export function useConversation(): UseConversation {
         },
         onSourcesFilter(sources: SourceChunk[]) {
           setMessages((prev) =>
-            prev.map((m) => (m.id === assistantId ? { ...m, sources } : m)),
+            prev.map((m) => {
+              if (m.id !== assistantId) return m
+              // Merge quoted_text from filtered sources back into allSources
+              // so that inline badge clicks (which use allSources) also get
+              // the focused quote for PDF highlighting.
+              const quoteMap = new Map(
+                sources.filter((s) => s.quoted_text).map((s) => [s.chunk_id, s.quoted_text]),
+              )
+              const allSources = (m.allSources ?? []).map((s) =>
+                quoteMap.has(s.chunk_id) ? { ...s, quoted_text: quoteMap.get(s.chunk_id) } : s,
+              )
+              return { ...m, sources, allSources, isLoadingCitations: false }
+            }),
           )
         },
         onToken(content: string) {
           setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantId
-                ? { ...m, answer: (m.answer ?? '') + content }
-                : m,
-            ),
+            prev.map((m) => {
+              if (m.id !== assistantId) return m
+              // Once we've entered citation-loading mode, ignore further tokens
+              // (they're the <citations> block being streamed as metadata).
+              if (m.isLoadingCitations) return m
+              const newAnswer = (m.answer ?? '') + content
+              // Once <citations> starts streaming, the visible answer is complete.
+              // Transition to citation-loading state: answer stops updating, the
+              // streaming indicator switches to a citations-loading indicator, and
+              // inline badges are disabled until sources_filter arrives.
+              if (newAnswer.includes('<citations>')) {
+                const cleanAnswer = newAnswer.replace(/<citations>[\s\S]*$/gi, '').trimEnd()
+                return {
+                  ...m,
+                  answer: cleanAnswer,
+                  isStreaming: false,
+                  isSynthesizing: false,
+                  isLoadingCitations: true,
+                }
+              }
+              return { ...m, answer: newAnswer }
+            }),
           )
         },
         onDone() {
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === assistantId ? { ...m, isStreaming: false } : m,
+              m.id === assistantId ? { ...m, isStreaming: false, isLoadingCitations: false } : m,
             ),
           )
           setIsQuerying(false)

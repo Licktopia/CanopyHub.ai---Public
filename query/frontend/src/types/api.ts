@@ -120,6 +120,8 @@ export interface SourceChunk {
   chunk_type: ChunkType
   /** 'pdf' for PDF documents, 'excel' for spreadsheet sources. Defaults to 'pdf'. */
   file_format?: 'pdf' | 'excel'
+  /** Verbatim quote from the LLM — the 1–3 sentences that support the cited claim. */
+  quoted_text?: string | null
 }
 
 export interface QueryRequest {

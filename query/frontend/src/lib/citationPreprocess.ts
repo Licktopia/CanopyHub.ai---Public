@@ -53,7 +53,9 @@ export function buildExcerptLink(numStr: string, allSources: SourceChunk[]): str
   // Excel: use the sheet name as the location label; PDF: use page number.
   const pagePart = source.file_format === 'excel'
     ? (source.doc_page_numbers?.[0] ?? '')
-    : (source.page_numbers?.length ? `p. ${source.page_numbers[0]}` : '')
+    : (source.page_numbers?.length
+      ? `p. ${source.page_numbers[0]}${source.page_numbers.length > 1 ? `–${source.page_numbers[source.page_numbers.length - 1]}` : ''}`
+      : '')
 
   let sectionPart: string
   if (source.chunk_type === 'table' || source.chunk_type === 'table_description') {
@@ -94,6 +96,13 @@ export function buildExcerptLink(numStr: string, allSources: SourceChunk[]): str
  *            that survived all previous passes (e.g. due to unusual nesting).
  */
 export function preprocessAnswer(answer: string, allSources: SourceChunk[]): string {
+  // Pass -1: Strip the <citations> block emitted after the answer.
+  // In streaming mode, tokens arrive before backend parsing runs, so the block
+  // may be visible in the raw answer text. Strip it client-side as well.
+  answer = answer.replace(/<citations>[\s\S]*?<\/citations>\s*/gi, '').trimEnd()
+  // Also strip a partial <citations> block that is still streaming in.
+  answer = answer.replace(/<citations>[\s\S]*$/gi, '').trimEnd()
+
   // Pass 0: Normalize double-bracket forms.
   // The model sometimes emits [label]](#source-N) — an extra `]` before `(`.
   // CommonMark does NOT parse this as a link (confirmed via micromark), so it

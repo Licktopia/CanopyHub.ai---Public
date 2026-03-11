@@ -2621,7 +2621,7 @@ wheels = [
 
 [[package]]
 name = "sip-document-analyzer"
-version = "0.4.3"
+version = "0.5.5"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

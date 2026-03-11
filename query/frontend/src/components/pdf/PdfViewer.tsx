@@ -30,7 +30,7 @@ const PAGE_GAP = 12
 
 export function PdfViewer() {
   const { viewerState, closeViewer } = usePdfViewer()
-  const { documentId, documentName, pageNumber, instanceKey, highlightText } = viewerState
+  const { documentId, documentName, pageNumber, pageNumbers, instanceKey, highlightText } = viewerState
 
   const [numPages, setNumPages] = useState(0)
   const [pageInput, setPageInput] = useState(String(pageNumber))
@@ -161,16 +161,35 @@ export function PdfViewer() {
   // ── Citation highlight ──────────────────────────────────────────────────────
 
   /**
-   * Returns a stateful customTextRenderer that highlights the full chunk passage.
+   * Normalize text for fuzzy matching between chunk text and PDF text layer.
+   *
+   * The chunker normalizes whitespace at ingestion time, but the PDF text layer
+   * delivers raw text with embedded newlines, smart quotes, and encoding
+   * artifacts. This function brings both sides to a common form.
+   */
+  function normalizeForMatch(s: string): string {
+    return s
+      .replace(/[\u2018\u2019\u201A\u2039\u203A]/g, "'")   // smart single quotes → straight
+      .replace(/[\u201C\u201D\u201E\u00AB\u00BB]/g, '"')    // smart double quotes → straight
+      .replace(/[\u2013\u2014\u2015]/g, '-')                 // en-dash, em-dash → hyphen
+      .replace(/\u2026/g, '...')                             // ellipsis → three dots
+      .replace(/\s+/g, ' ')                                  // collapse whitespace
+      .trim()
+      .toLowerCase()
+  }
+
+  /**
+   * Returns a stateful customTextRenderer that highlights the cited passage.
    *
    * PDF text layers deliver text as many small items (often word-by-word or even
    * character-by-character). A single-item approach only highlights the first
    * matched word. Instead we use mutable closure state that persists across all
    * text-item calls in one render sequence:
    *
-   *   1. Scan items until we find the start of the passage (first 30 chars match).
+   *   1. Accumulate normalized PDF text and scan for a sliding-window word match
+   *      against the start of the highlight text.
    *   2. Once found, mark every subsequent item until we have covered
-   *      fullText.length characters.
+   *      highlightText.length characters.
    *
    * useMemo with [instanceKey] guarantees a fresh closure (reset state) on every
    * new citation click, while reusing the same function within a single render.
@@ -178,45 +197,67 @@ export function PdfViewer() {
   const textHighlighter = useMemo(() => {
     if (!highlightText) return undefined
 
-    const fullText = highlightText.trim().replace(/\s+/g, ' ')
-    const fullTextLower = fullText.toLowerCase()
-    const searchLen = Math.min(fullTextLower.length, 30)
+    const fullText = normalizeForMatch(highlightText)
+    // Build a search target from the first ~5 words (more robust than a char prefix).
+    const searchWords = fullText.split(' ').slice(0, 5).join(' ')
     const MARK = (s: string) =>
       `<mark style="background:#fef08a;border-radius:2px;padding:0 1px;">${s}</mark>`
 
     // Mutable state — safe because useMemo creates a new closure per citation click.
     let charsHighlighted = 0
     let isHighlighting = false
+    let isDone = false
+    // Accumulate normalized text from PDF items to find the passage start across
+    // item boundaries (e.g. the passage start spans two text items).
+    let accumulatedText = ''
 
     return ({ str }: { str: string }): string => {
       if (!str.trim()) return str
+      // Once we've finished highlighting the passage, skip all further items.
+      if (isDone) return str
 
       const trimmed = str.trim()
-      const strLower = str.toLowerCase()
 
       // ── Active: we're inside the passage ────────────────────────────────────
-      // When charsHighlighted is depleted it means we finished a previous render
-      // pass of this page (page remounted, text layer refreshed, etc.).
-      // Fall through to the "find start" logic below so re-renders stay correct.
-      if (isHighlighting && charsHighlighted < fullText.length) {
+      if (isHighlighting) {
         charsHighlighted += trimmed.length
+        if (charsHighlighted >= fullText.length) {
+          // This is the last item in the passage. Mark it and stop.
+          isDone = true
+        }
         return MARK(str)
       }
 
-      // ── Find start: either first render or after a depleted re-render ────────
-      // Case 1: the start of the passage falls inside this text item.
-      const idx = strLower.indexOf(fullTextLower.slice(0, searchLen))
-      if (idx !== -1) {
+      // ── Find start: scan accumulated text for the word-based search target ──
+      const normalizedItem = normalizeForMatch(str)
+      accumulatedText += (accumulatedText ? ' ' : '') + normalizedItem
+
+      // Check if the search words appear in the accumulated text.
+      const matchIdx = accumulatedText.indexOf(searchWords)
+      if (matchIdx !== -1) {
         isHighlighting = true
-        charsHighlighted = trimmed.length - idx
-        return str.slice(0, idx) + MARK(str.slice(idx))
+        // The match may have started in a previous text item. Calculate how
+        // much of the current item falls within the match.
+        const preMatchLen = accumulatedText.length - normalizedItem.length
+        if (matchIdx >= preMatchLen) {
+          // Match starts within this item.
+          const offsetInItem = matchIdx - preMatchLen
+          const approxOffset = Math.min(offsetInItem, str.length)
+          charsHighlighted = trimmed.length - approxOffset
+          if (charsHighlighted >= fullText.length) isDone = true
+          return str.slice(0, approxOffset) + MARK(str.slice(approxOffset))
+        } else {
+          // Match started in a prior item — this entire item is inside the passage.
+          charsHighlighted = trimmed.length
+          if (charsHighlighted >= fullText.length) isDone = true
+          return MARK(str)
+        }
       }
 
-      // Case 2: this item is a leading fragment of the passage (≥3 chars).
-      if (trimmed.length >= 3 && fullTextLower.startsWith(trimmed.toLowerCase())) {
-        isHighlighting = true
-        charsHighlighted = trimmed.length
-        return MARK(str)
+      // Keep the accumulated buffer from growing unboundedly — only retain
+      // enough trailing text to detect a match that spans items.
+      if (accumulatedText.length > searchWords.length * 3) {
+        accumulatedText = accumulatedText.slice(-searchWords.length * 2)
       }
 
       return str
@@ -369,7 +410,7 @@ export function PdfViewer() {
                         renderAnnotationLayer={false}
                         renderTextLayer
                         customTextRenderer={
-                          pageNum === pageNumber ? textHighlighter : undefined
+                          pageNumbers.includes(pageNum) ? textHighlighter : undefined
                         }
                       />
                     )}

@@ -59,31 +59,105 @@ logger = logging.getLogger(__name__)
 _EXCERPT_BRACKET_RE = re.compile(r'\[Excerpts?\s+([^\]]+)\]', re.IGNORECASE)
 _SOURCE_ANCHOR_RE = re.compile(r'\(#source-(\d+)\)', re.IGNORECASE)
 
+# Matches the <citations>...</citations> block emitted after the answer.
+_CITATIONS_BLOCK_RE = re.compile(
+    r'\s*<citations>\s*(.*?)\s*</citations>\s*',
+    re.DOTALL | re.IGNORECASE,
+)
+# Matches a single line inside the <citations> block: [Excerpt N]: "quoted text"
+_CITATION_LINE_RE = re.compile(
+    r'\[Excerpt\s+(\d+)\]\s*:\s*"(.+?)"',
+    re.IGNORECASE,
+)
+
+
+def _strip_citations_block(answer: str) -> tuple[str, str | None]:
+    """Strip the <citations> block from the answer, returning (clean_answer, raw_block)."""
+    m = _CITATIONS_BLOCK_RE.search(answer)
+    if not m:
+        return answer, None
+    clean = answer[:m.start()] + answer[m.end():]
+    return clean.rstrip(), m.group(1)
+
+
+def _parse_citation_quotes(
+    raw_block: str | None,
+    sources: list[SourceChunk],
+) -> dict[int, str]:
+    """
+    Parse the <citations> block content into {0-indexed source index: quoted_text}.
+
+    Validates each quote against the chunk's text using word overlap. At least 75%
+    of the quote's words must appear in the chunk to pass validation. This catches
+    hallucinated quotes while tolerating minor rephrasing, punctuation differences,
+    or word order changes that Claude sometimes introduces even when instructed to
+    copy verbatim.
+    """
+    if not raw_block:
+        return {}
+
+    quotes: dict[int, str] = {}
+    for line_match in _CITATION_LINE_RE.finditer(raw_block):
+        excerpt_num = int(line_match.group(1))
+        quoted_text = line_match.group(2).strip()
+        idx = excerpt_num - 1  # Convert 1-indexed to 0-indexed
+
+        if idx < 0 or idx >= len(sources):
+            logger.debug(
+                "_parse_citation_quotes: excerpt %d out of bounds (have %d sources), skipping",
+                excerpt_num, len(sources),
+            )
+            continue
+
+        # Validate: at least 75% of the quote's words must appear in the chunk.
+        chunk_words = set(re.findall(r'\w+', sources[idx].text.lower()))
+        quote_words = re.findall(r'\w+', quoted_text.lower())
+        if not quote_words:
+            continue
+        overlap = sum(1 for w in quote_words if w in chunk_words)
+        ratio = overlap / len(quote_words)
+        if ratio < 0.75:
+            logger.debug(
+                "_parse_citation_quotes: quote for excerpt %d has only %.0f%% word overlap, discarding",
+                excerpt_num, ratio * 100,
+            )
+            continue
+
+        quotes[idx] = quoted_text
+
+    logger.info("_parse_citation_quotes: validated %d/%d quotes",
+                len(quotes), len(list(_CITATION_LINE_RE.finditer(raw_block))))
+    return quotes
+
 
 def _parse_cited_excerpts(
     answer: str,
     sources: list[SourceChunk],
-) -> list[SourceChunk]:
+) -> tuple[str, list[SourceChunk]]:
     """
-    Return only the source chunks that Claude cited in its answer.
+    Parse citations from the answer: strip the <citations> block, extract
+    verbatim quotes, filter to only cited sources, and attach quoted_text.
 
-    Parses every [Excerpt N] / [Excerpts N, M] / (#source-N) marker from the
-    answer text and maps the 1-indexed excerpt number back to the corresponding
-    SourceChunk. Sources are returned in their original retrieval order
-    (most-relevant first) so the UI ordering is stable.
+    Returns (clean_answer, used_sources) where clean_answer has the <citations>
+    block removed and each used source has quoted_text populated when available.
 
     Safe fallback: if no citations are found — either because Claude didn't
     follow the format or the answer is a "no information found" reply — all
     sources are returned so the lawyer always has access to the full evidence set.
     """
+    # Strip and parse the <citations> block.
+    clean_answer, raw_block = _strip_citations_block(answer)
+    quotes = _parse_citation_quotes(raw_block, sources)
+
+    # Extract cited excerpt numbers from the answer text.
     matches: list[str] = []
 
     # Stage A: extract all digit sequences from every [Excerpt(s) ...] bracket.
-    for bracket_match in _EXCERPT_BRACKET_RE.finditer(answer):
+    for bracket_match in _EXCERPT_BRACKET_RE.finditer(clean_answer):
         matches.extend(re.findall(r'\d+', bracket_match.group(1)))
 
     # Stage B: bare (#source-N) anchors.
-    for anchor_match in _SOURCE_ANCHOR_RE.finditer(answer):
+    for anchor_match in _SOURCE_ANCHOR_RE.finditer(clean_answer):
         matches.append(anchor_match.group(1))
 
     if not matches:
@@ -91,12 +165,17 @@ def _parse_cited_excerpts(
             "_parse_cited_excerpts: no citation markers in answer; returning all %d sources",
             len(sources),
         )
-        return sources
+        return clean_answer, sources
 
     # Convert 1-indexed excerpt numbers to 0-indexed positions; deduplicate.
     cited_indices = {int(n) - 1 for n in matches}
 
-    used = [s for i, s in enumerate(sources) if i in cited_indices]
+    used: list[SourceChunk] = []
+    for i, s in enumerate(sources):
+        if i in cited_indices:
+            if i in quotes:
+                s = s.model_copy(update={"quoted_text": quotes[i]})
+            used.append(s)
 
     if not used:
         logger.warning(
@@ -105,14 +184,15 @@ def _parse_cited_excerpts(
             cited_indices,
             len(sources),
         )
-        return sources
+        return clean_answer, sources
 
     logger.info(
-        "_parse_cited_excerpts: %d/%d sources cited",
+        "_parse_cited_excerpts: %d/%d sources cited, %d with quotes",
         len(used),
         len(sources),
+        sum(1 for s in used if s.quoted_text),
     )
-    return used
+    return clean_answer, used
 
 
 def _build_bundle_context(
@@ -298,7 +378,7 @@ class QueryService:
         system_prompt, user_message = self._prepare(request, sources)
         answer = self._llm_client.query(system_prompt, user_message)
 
-        used_sources = _parse_cited_excerpts(answer, sources)
+        answer, used_sources = _parse_cited_excerpts(answer, sources)
 
         usage_info: UsageInfo | None = None
         if settings.show_cost_in_ui:
@@ -394,7 +474,7 @@ class QueryService:
         # Parse which excerpts Claude actually cited and emit a filter event.
         # The frontend updates the source panel from the full list to just these.
         full_answer = "".join(accumulated)
-        used_sources = _parse_cited_excerpts(full_answer, sources)
+        full_answer, used_sources = _parse_cited_excerpts(full_answer, sources)
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 

@@ -32,6 +32,7 @@ import {
   isQuote,
   STATUS_LOG_PHRASES,
   SYNTHESIZING_PHRASES,
+  CITATION_LOADING_PHRASES,
   COMPLETION_PHRASES,
   INTERRUPTION_PHRASES,
   buildToolCallSequence,
@@ -259,14 +260,14 @@ function PhraseIcon({ type }: { type: PhraseType }) {
 }
 
 /** Collapsible "Thinking" section showing the agent's tool-calling trace. */
-function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: ToolStep[]; isStreaming: boolean; hasAnswer: boolean; stopped: boolean }) {
+function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCitations }: { steps: ToolStep[]; isStreaming: boolean; hasAnswer: boolean; stopped: boolean; isLoadingCitations: boolean }) {
   // Expanded while streaming (live progress), collapsed by default once done.
   const [open, setOpen] = useState(isStreaming)
 
-  // Sync open state when streaming ends
+  // Sync open state when fully done (not streaming AND not loading citations)
   useMemo(() => {
-    if (!isStreaming) setOpen(false)
-  }, [isStreaming]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!isStreaming && !isLoadingCitations) setOpen(false)
+  }, [isStreaming, isLoadingCitations]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Current phrase shown in header (plain string or Quote)
   const [phrase, setPhrase] = useState<EngagementPhrase>(() => pickRandom(STATUS_LOG_PHRASES))
@@ -325,6 +326,17 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
       setSynthesisActive(true)
     }
   }, [hasAnswer, synthesisActive])
+
+  // Switch to a citation loading phrase when entering the citation-loading phase.
+  useEffect(() => {
+    if (!isLoadingCitations) return
+    setFading(true)
+    setTimeout(() => {
+      setPhrase(pickRandom(CITATION_LOADING_PHRASES))
+      setPhraseType('citation_loading')
+      setFading(false)
+    }, 250)
+  }, [isLoadingCitations])
 
   // Single interval tied only to isStreaming. isSynthesizing is read via ref
   // so phase changes are visible immediately without restarting the interval.
@@ -388,11 +400,12 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
 
   if (steps.length === 0) return null
 
-  const currentPhrase = isStreaming ? phrase : (stopped ? interruptionPhrase : completionPhrase)
-  const currentPhraseType: PhraseType = isStreaming ? phraseType : (stopped ? 'interruption' : 'completion')
+  const isActive = isStreaming || isLoadingCitations
+  const currentPhrase = isActive ? phrase : (stopped ? interruptionPhrase : completionPhrase)
+  const currentPhraseType: PhraseType = isActive ? phraseType : (stopped ? 'interruption' : 'completion')
 
   return (
-    <div className={`mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs${isStreaming ? ' sticky top-0 z-10 shadow-sm' : ''}`}>
+    <div className={`mb-2 rounded-lg border border-slate-200 bg-slate-50 text-xs${isActive ? ' sticky top-0 z-10 shadow-sm' : ''}`}>
       <button
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-slate-500 hover:text-slate-700"
@@ -417,10 +430,16 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
             <span className="inline-block w-0.5 h-3 origin-bottom rounded-full bg-emerald-500 [animation:equalize_0.8s_ease-in-out_infinite] [animation-delay:400ms]" />
           </span>
         )}
+        {isLoadingCitations && !isStreaming && (
+          <svg className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-500" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+          </svg>
+        )}
 
         {/* Phrase + flanking icons fade together */}
         <span className={`flex flex-1 min-w-0 items-center gap-1.5 transition-opacity duration-500 ${fading ? 'opacity-0' : 'opacity-100'}`}>
-          {!isStreaming && (currentPhraseType === 'completion' || currentPhraseType === 'interruption') && (
+          {!isActive && (currentPhraseType === 'completion' || currentPhraseType === 'interruption') && (
             <PhraseIcon type={currentPhraseType} />
           )}
 
@@ -442,10 +461,10 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped }: { steps: To
       </button>
       {open && (
         <div className="border-t border-slate-200 px-3 py-2 space-y-1.5">
-          {(isStreaming ? steps.slice(-3) : steps).map((step, i) => {
-            // During streaming: show last 3 steps; offset so numbers reflect absolute position.
+          {(isActive ? steps.slice(-3) : steps).map((step, i) => {
+            // During streaming/loading: show last 3 steps; offset so numbers reflect absolute position.
             // After completion: show all steps from the beginning.
-            const stepOffset = isStreaming ? steps.length - Math.min(steps.length, 3) : 0
+            const stepOffset = isActive ? steps.length - Math.min(steps.length, 3) : 0
             const stepNum = stepOffset + i + 1
             return (
               <div key={i} className="flex items-start gap-2">
@@ -672,6 +691,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
     [message.answer, allSources],
   )
 
+  const badgesDisabled = (message.isStreaming ?? false) || (message.isLoadingCitations ?? false)
   const mdComponents = useMemo(
     () => ({
       // Intercept links whose href is #source-N and render an inline badge
@@ -696,12 +716,13 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         return (
           <button
             type="button"
+            disabled={badgesDisabled}
             onClick={() => isExcel
               ? void downloadExcelFile(source.document_id, source.document_name)
               : openViewer(source)
             }
-            className={`inline-flex items-center px-1.5 py-0.5 text-xs font-medium border rounded cursor-pointer whitespace-nowrap align-middle mx-0.5 transition-colors ${colorCls}`}
-            title={isExcel ? `Download spreadsheet — ${source.document_name}` : `Open in PDF viewer — ${source.document_name}`}
+            className={`inline-flex items-center px-1.5 py-0.5 text-xs font-medium border rounded whitespace-nowrap align-middle mx-0.5 transition-colors ${colorCls} ${badgesDisabled ? 'opacity-50 cursor-wait' : 'cursor-pointer'}`}
+            title={badgesDisabled ? 'Loading citations…' : isExcel ? `Download spreadsheet — ${source.document_name}` : `Open in PDF viewer — ${source.document_name}`}
           >
             <ChunkTypeIcon type={source.chunk_type} isExcel={isExcel} />
             {children}
@@ -709,7 +730,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         )
       },
     }),
-    [allSources, openViewer],
+    [allSources, openViewer, badgesDisabled],
   )
 
   if (message.role === 'user') {
@@ -750,6 +771,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             isStreaming={message.isStreaming ?? false}
             hasAnswer={(message.answer?.length ?? 0) > 0}
             stopped={message.stopped ?? false}
+            isLoadingCitations={message.isLoadingCitations ?? false}
           />
         )}
 
@@ -785,7 +807,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         </div>
 
         {/* Usage badge — cost + token counts, shown when SHOW_COST_IN_UI=true */}
-        {!message.isStreaming && message.usage != null && (
+        {!message.isStreaming && !message.isLoadingCitations && message.usage != null && (
           <p className="text-xs text-slate-400 font-mono select-none px-1">
             ${message.usage.cost_usd.toFixed(6)}
             {' · '}
@@ -798,13 +820,13 @@ export function MessageBubble({ message }: MessageBubbleProps) {
           </p>
         )}
 
-        {/* Sources shown below the answer card — only after streaming completes */}
-        {!message.isStreaming && (message.sources?.length ?? 0) > 0 && (
+        {/* Sources shown below the answer card — after streaming completes (including during citation loading) */}
+        {!message.isStreaming && !message.isLoadingCitations && (message.sources?.length ?? 0) > 0 && (
           <SourcePanel sources={message.sources!} allSources={message.allSources ?? []} />
         )}
 
         {/* Feedback bar — thumbs + flag-answer — shown when ENABLE_FEEDBACK=true */}
-        {feedbackEnabled && !message.isStreaming && !message.error && !!message.answer && (
+        {feedbackEnabled && !message.isStreaming && !message.isLoadingCitations && !message.error && !!message.answer && (
           <FeedbackBar message={message} containerRef={responseContentRef} />
         )}
       </div>

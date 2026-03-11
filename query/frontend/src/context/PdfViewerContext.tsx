@@ -18,6 +18,8 @@ interface ViewerState {
   documentName: string | null
   /** PDF page number (1-indexed) — used in the #page=N URL fragment. */
   pageNumber: number
+  /** All PDF page numbers for this citation (for multi-page highlighting). */
+  pageNumbers: number[]
   /**
    * Incremented every time openViewer() is called so that the iframe key
    * changes, forcing a reload even when viewing the same document at a
@@ -25,15 +27,15 @@ interface ViewerState {
    */
   instanceKey: number
   /**
-   * First ~8 words of the cited passage, used to highlight the passage start
-   * in the PDF text layer so the user can quickly locate it on the page.
+   * Text to highlight in the PDF — either the focused verbatim quote (preferred)
+   * or the full chunk text (fallback). Used by the textHighlighter in PdfViewer.
    */
   highlightText: string | null
 }
 
 interface PdfViewerContextValue {
   viewerState: ViewerState
-  openViewer: (source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type'>) => void
+  openViewer: (source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type' | 'quoted_text'>) => void
   closeViewer: () => void
 }
 
@@ -45,27 +47,32 @@ export function PdfViewerProvider({ children }: { children: ReactNode }) {
     documentId: null,
     documentName: null,
     pageNumber: 1,
+    pageNumbers: [],
     instanceKey: 0,
     highlightText: null,
   })
   const { notifyCitationClicked } = useTutorial()
 
   function openViewer(
-    source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type'>,
+    source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type' | 'quoted_text'>,
   ) {
     notifyCitationClicked()
     // Only highlight for plain text chunks. Table text is markdown pipe syntax
     // and figure text is AI-generated — neither will match the PDF text layer.
-    const highlightText = source.chunk_type === 'text'
-      ? (source.text.trim().replace(/\s+/g, ' ') || null)
+    // Prefer quoted_text (focused 1–3 sentence quote) over the full chunk text.
+    const rawHighlight = source.chunk_type === 'text'
+      ? (source.quoted_text ?? source.text)
+      : null
+    const highlightText = rawHighlight
+      ? (rawHighlight.trim().replace(/\s+/g, ' ') || null)
       : null
 
     setViewerState((prev) => ({
       isOpen: true,
       documentId: source.document_id,
       documentName: source.document_name,
-      // page_numbers[0] is the PDF page number; fall back to 1 for safety.
       pageNumber: source.page_numbers[0] ?? 1,
+      pageNumbers: source.page_numbers ?? [],
       instanceKey: prev.instanceKey + 1,
       highlightText,
     }))

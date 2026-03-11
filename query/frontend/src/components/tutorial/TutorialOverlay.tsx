@@ -159,10 +159,13 @@ export function TutorialOverlay() {
   }, [config, step, pendingInject])
 
   // Track bounding rects on every animation frame so spotlights follow layout shifts.
+  // Self-referencing rAF loop — the function reference is stable within the closure.
+  /* eslint-disable react-hooks/immutability */
   const updateRects = useCallback(() => {
     setRects(getSpotRects(effectiveIds()))
     rafRef.current = requestAnimationFrame(updateRects)
   }, [effectiveIds])
+  /* eslint-enable react-hooks/immutability */
 
   useEffect(() => {
     if (!step) { setRects([]); return }

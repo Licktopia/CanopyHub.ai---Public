@@ -155,6 +155,26 @@ export const PERSONALITY_PHRASES: string[] = [
 ]
 
 // ---------------------------------------------------------------------------
+// Citation loading pool — shown while the <citations> block is being parsed
+// and attached to sources. Typically 5–10 seconds.
+// ---------------------------------------------------------------------------
+
+export const CITATION_LOADING_PHRASES: string[] = [
+  'Pinning quotes to their sources',
+  'Matching citations to the record',
+  'Verifying verbatim quotes',
+  'Linking excerpts to page numbers',
+  'Cross-referencing the citations',
+  'Locking in the source text',
+  'Attaching quotes to the evidence',
+  'Indexing the cited passages',
+  'Almost done — just the citations',
+  'Dotting the i\'s and citing the sources',
+  'Making sure the receipts are in order',
+  'No citation left behind',
+]
+
+// ---------------------------------------------------------------------------
 // Completion pool — drawn once when streaming ends naturally
 // ---------------------------------------------------------------------------
 
@@ -352,6 +372,7 @@ const ALL_THEMES: EngagementPhrase[][] = [
 export type PhraseType =
   | 'status'
   | 'synthesizing'
+  | 'citation_loading'
   | 'educational'
   | 'personality'
   | 'theme_tr'
@@ -372,6 +393,7 @@ export function getPhraseType(phrase: EngagementPhrase): PhraseType {
   if (typeof phrase === 'string') {
     if (STATUS_LOG_PHRASES.includes(phrase)) return 'status'
     if (SYNTHESIZING_PHRASES.includes(phrase)) return 'synthesizing'
+    if (CITATION_LOADING_PHRASES.includes(phrase)) return 'citation_loading'
     if (PERSONALITY_PHRASES.includes(phrase)) return 'personality'
     if (INTERRUPTION_PHRASES.includes(phrase)) return 'interruption'
   }

@@ -188,10 +188,12 @@ export function SourceCard({ source, index }: SourceCardProps) {
   const isSimpleTable = source.chunk_type === 'table'
   const isTableDescription = source.chunk_type === 'table_description'
 
+  // When a focused quote is available, the full chunk text goes behind a disclosure.
+  const hasQuote = !!source.quoted_text
   // Excel chunks: always show full text — the key:value block is the artifact.
   // Simple markdown tables: always shown in full — truncating mid-table is not useful.
   // AI-generated table descriptions: prose, can be truncated normally.
-  const isLong = !isExcel && !isSimpleTable && source.text.length > PREVIEW_LENGTH
+  const isLong = !isExcel && !isSimpleTable && !hasQuote && source.text.length > PREVIEW_LENGTH
   const displayText = expanded || !isLong ? source.text : source.text.slice(0, PREVIEW_LENGTH) + '…'
 
   // Excel: show sheet name; PDF: show page number(s).
@@ -257,6 +259,23 @@ export function SourceCard({ source, index }: SourceCardProps) {
         </pre>
       ) : isSimpleTable ? (
         <TableDisplay text={source.text} />
+      ) : hasQuote ? (
+        <>
+          <blockquote className="rounded border-l-2 border-yellow-400 bg-yellow-50 py-1 pl-3 pr-2 text-xs leading-relaxed text-slate-700 italic">
+            &ldquo;{source.quoted_text}&rdquo;
+          </blockquote>
+          {expanded && (
+            <blockquote className="mt-2 border-l-2 border-slate-200 pl-3 text-xs leading-relaxed text-slate-500 italic">
+              {source.text}
+            </blockquote>
+          )}
+          <button
+            onClick={() => setExpanded(!expanded)}
+            className="mt-1 text-xs text-blue-600 hover:underline"
+          >
+            {expanded ? 'Hide full context' : 'Show full context'}
+          </button>
+        </>
       ) : (
         <>
           <blockquote className="border-l-2 border-slate-200 pl-3 text-xs leading-relaxed text-slate-600 italic">

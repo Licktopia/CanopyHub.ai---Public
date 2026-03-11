@@ -520,7 +520,7 @@ class AgentService:
                 # cannot comply because tool_choice=none blocks tool calls — returning
                 # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
                 answer = result.content or ""
-                used_sources = _parse_cited_excerpts(answer, self._all_sources)
+                answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
                 log_retrieval_ranks(
                     query_preview=request.query,
                     document_id=request.document_id,
@@ -577,7 +577,7 @@ class AgentService:
                 )
                 self._total_usage += final_result.usage
                 answer = final_result.content or ""
-                used_sources = _parse_cited_excerpts(answer, self._all_sources)
+                answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
                 log_retrieval_ranks(
                     query_preview=request.query,
                     document_id=request.document_id,
@@ -636,7 +636,7 @@ class AgentService:
         )
         self._total_usage += final_result.usage
         answer = final_result.content or ""
-        used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
         log_retrieval_ranks(
             query_preview=request.query,
             document_id=request.document_id,
@@ -916,7 +916,7 @@ class AgentService:
         answer = "".join(answer_parts)
 
         # Filter to only the excerpts Claude actually cited
-        used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
         logger.info(
             "DIAG retrieval_rank pre-call: tool_call_ranges=%d all_sources=%d used_sources=%d enabled=%s sink=%s",
             len(self._query_tool_ranges),
@@ -973,7 +973,7 @@ class AgentService:
             yield f"data: {json.dumps({'type': 'token', 'content': answer})}\n\n"
 
         # Filter to only the excerpts Claude actually cited
-        used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
         logger.info(
             "DIAG _sse_final_answer retrieval_rank pre-call: tool_call_ranges=%d all_sources=%d used_sources=%d",
             len(self._query_tool_ranges),
