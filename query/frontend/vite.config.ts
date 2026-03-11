@@ -6,9 +6,14 @@ import path from 'path'
 import fs from 'fs'
 
 function readProjectVersion(): string {
-  const pyproject = fs.readFileSync(path.resolve(__dirname, '../../pyproject.toml'), 'utf-8')
-  const match = pyproject.match(/^version\s*=\s*"([^"]+)"/m)
-  return match ? match[1] : '0.0.0'
+  try {
+    const pyproject = fs.readFileSync(path.resolve(__dirname, '../../pyproject.toml'), 'utf-8')
+    const match = pyproject.match(/^version\s*=\s*"([^"]+)"/m)
+    return match ? match[1] : '0.0.0'
+  } catch {
+    // pyproject.toml not available (e.g. Vercel deploys only the frontend dir)
+    return process.env.VITE_APP_VERSION ?? '0.0.0'
+  }
 }
 
 // https://vite.dev/config/
