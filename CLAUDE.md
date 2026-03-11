@@ -6,7 +6,7 @@ This is a RAG-powered document analysis tool for environmental lawyers who work 
 
 **Primary use case: Document digestion and information extraction.** The lawyer needs to quickly understand what a 300-page SIP or EPA action says about specific facilities, analyses, and requirements. The tool helps the lawyer digest document content efficiently — surfacing relevant factual information with citations so the lawyer can then apply their own legal expertise to develop arguments. The lawyer does the legal reasoning; the tool does the reading.
 
-**Document scope:** SIPs (particularly Regional Haze SIPs), EPA proposals to act on state SIPs, EPA final rules and final actions, and EPA response to comments (RTC) documents.
+**Document scope:** SIPs (particularly Regional Haze SIPs), EPA proposals to act on state SIPs, EPA final rules and final actions, EPA response to comments (RTC) documents, and Excel spreadsheets (.xlsx) that accompany SIP dockets (e.g., analytical workbooks, emissions inventories).
 
 **See `PROJECT_PLAN.md` for the full detailed plan, architecture, and phased implementation guide.**
 
@@ -16,7 +16,7 @@ This is a RAG-powered document analysis tool for environmental lawyers who work 
 
 - **Backend**: Python 3.11+, FastAPI (microservices: query + ingestion + worker)
 - **Frontend**: Two React + TypeScript apps (query frontend, ingestion frontend) via Vite + Tailwind CSS 4
-- **PDF Processing**: PyMuPDF (fitz) + pdfplumber; vision pipeline (Claude) for figures & complex tables
+- **Document Processing**: PyMuPDF (fitz) + pdfplumber for PDFs; openpyxl for Excel (.xlsx); vision pipeline (Claude) for figures & complex tables; LLM-powered TOC and abbreviation extraction (Haiku) with heuristic fallback
 - **Embeddings**: `voyage-law-2` via Voyage AI API — legal-specific, 16K context, tops legal retrieval benchmarks
 - **Reranker**: Voyage `rerank-2.5` — cross-encoder reranking for precision
 - **Vector DB**: PostgreSQL + pgvector (migrated from ChromaDB)
@@ -128,11 +128,12 @@ ingestion/                   # Ingestion service (FastAPI, port 8001)
 ├── main.py                  # App entry + lifespan initialization
 ├── celery_app.py            # Celery configuration (Redis broker)
 ├── tasks.py                 # Celery task: ingest_document_task
-├── pdf_parser.py            # PDF parsing (PyMuPDF + pdfplumber)
+├── pdf_parser.py            # PDF parsing (PyMuPDF + pdfplumber + LLM TOC/abbreviation extraction)
+├── excel_parser.py          # Excel parsing (openpyxl, two-tier heuristic + Claude layout detection)
 ├── chunker.py               # Section-aware chunking
 ├── figure_extractor.py      # Vision pipeline (Claude) for figures/complex tables
 ├── entity_extractor.py      # Named entity extraction & indexing
-├── ingestion_service.py     # Orchestration: parse→chunk→extract→embed→store
+├── ingestion_service.py     # Orchestration: parse→chunk→extract→embed→store (PDF + Excel)
 ├── api/
 │   ├── documents_api.py     # POST/GET/DELETE /api/documents, job polling
 │   ├── bundles_api.py       # POST/GET/PATCH /api/bundles
@@ -149,8 +150,10 @@ alembic/                     # PostgreSQL schema migrations
 └── versions/
     └── 20260308_*.py        # Initial schema (chunks, documents, bundles)
 
+plans/                       # Feature planning documents (excel-ingestion.md, etc.)
+
 data/
-├── documents/               # Uploaded PDFs
+├── documents/               # Uploaded documents (PDFs + Excel files)
 ├── eval/
 │   └── test_cases.yaml      # Evaluation test cases (lawyer-maintainable)
 └── logs/
@@ -172,14 +175,15 @@ docker-compose.gpu.yml       # GPU-enabled compose (RTX 4090)
 - Section-aware chunking that respects document structure (don't split mid-section)
 - Target: ~600 tokens per chunk with ~100 token overlap
 - Tables and images are kept as complete units (never split)
-- Every chunk carries metadata: page_number(s), doc_page_numbers, section_title, document_id, chunk_id, entity_mentions
+- Every chunk carries metadata: page_number(s), doc_page_numbers, section_title, document_id, chunk_id, entity_mentions, file_format
 - Complex tables (merged cells) are flagged for vision extraction rather than text extraction
+- Excel chunks use sheet index as `page_number` and sheet name as `doc_page_numbers`; `file_format="excel"` tells the frontend to render the spreadsheet viewer instead of the PDF viewer
 
 ### Citation Requirements
 - This is for lawyers — accuracy is non-negotiable
 - Every answer must reference specific page numbers
 - Source text must be quoted so the lawyer can verify
-- `page_numbers` = PDF page numbers (for PDF.js navigation); `doc_page_numbers` = printed page numbers (what the lawyer cites)
+- `page_numbers` = PDF page numbers (for PDF.js navigation); `doc_page_numbers` = printed page numbers (what the lawyer cites). For Excel: `page_numbers` = sheet index, `doc_page_numbers` = sheet name
 - If the retrieved context is insufficient, say so rather than guessing
 
 ### Domain Awareness (Regulatory Knowledge)
@@ -239,11 +243,12 @@ A **bundle** is a named group of related PDFs that together constitute a single 
 - Max turns guard: forced synthesis + warning SSE event if limit hit
 
 ### Background Ingestion
-- Upload endpoint returns `job_id` immediately (202 Accepted)
+- Upload endpoint returns `job_id` immediately (202 Accepted); accepts `.pdf` and `.xlsx` files
 - Celery + Redis queue processes ingestion in background worker
 - Job status polled via `GET /api/documents/jobs/{job_id}` (Celery AsyncResult)
 - Worker instantiates fresh service dependencies per task (no shared state)
 - Progress callback updates Celery PROGRESS state (7 steps with entity extraction, 6 without)
+- Excel files skip vision pipeline steps (figures/complex tables) — no images in spreadsheets
 
 ### Cost Control
 - Prompt caching: 5-min TTL for entity extraction; 1-hour for query/agent system prompts
@@ -337,6 +342,16 @@ uv run pytest -m "not slow"  # skip slow integration tests
   - [x] `POST /api/feedback` endpoint (query service)
   - [x] `feedback` PostgreSQL table
   - [x] `ENABLE_FEEDBACK` env var feature flag
+- [x] Excel Ingestion
+  - [x] `ExcelParser` with two-tier heuristic + Claude layout detection (`ingestion/excel_parser.py`)
+  - [x] `file_format` column on `chunks` table (Alembic migration) — propagated through vector store, retriever, and `SourceChunk` to frontend
+  - [x] Ingestion service routes `.xlsx` → `ExcelParser`, skips vision pipeline
+  - [x] API + both frontends accept `.xlsx` uploads; query frontend renders Excel-specific source cards
+- [x] LLM-Powered PDF Parsing Improvements
+  - [x] LLM-based TOC extraction with coverage threshold (fixes documents with useless embedded TOCs)
+  - [x] LLM-based abbreviation extraction via Haiku with heuristic fallback
+  - [x] Enhanced doc page number extraction for "Page N" and "- N -" footer formats
+- [x] Version display in query frontend sidebar (reads from `pyproject.toml` at build time via Vite `define`)
 
 ### Backlog
 - [ ] Phase 4: Evaluation harness — complete scoring pipeline (`query/eval/evaluator.py` exists; need more test cases + automated scoring)
@@ -348,17 +363,18 @@ uv run pytest -m "not slow"  # skip slow integration tests
 When starting work on this project:
 1. `PROJECT_PLAN.md` — Full architecture and implementation details
 2. `shared/config.py` — All configuration settings and env vars
-3. `ingestion/pdf_parser.py` — How PDFs are processed
-4. `ingestion/chunker.py` — How text is split into retrievable chunks
-5. `query/prompts/system_prompt.txt` — System prompt enforcing citation behavior
-6. `query/domain_context.py` — Environmental law glossary injected into prompts
-7. `query/templates.py` — Specialized analysis templates (BART, four-factor, etc.)
-8. `query/retriever.py` — The hybrid search pipeline
-9. `query/domain/glossary.yaml` — Environmental law term definitions
-10. `ingestion/domain/entity_taxonomy.yaml` — Named entity types with extraction prompts
-11. `ingestion/entity_extractor.py` — Ingestion-time entity extraction
-12. `query/agent_service.py` — Agentic query loop with tool-calling
-13. `shared/db/vector_store.py` — PGVectorStore (PostgreSQL + pgvector)
+3. `ingestion/pdf_parser.py` — How PDFs are processed (includes LLM-powered TOC and abbreviation extraction)
+4. `ingestion/excel_parser.py` — How Excel files are processed (two-tier heuristic + Claude layout detection)
+5. `ingestion/chunker.py` — How text is split into retrievable chunks
+6. `query/prompts/system_prompt.txt` — System prompt enforcing citation behavior
+7. `query/domain_context.py` — Environmental law glossary injected into prompts
+8. `query/templates.py` — Specialized analysis templates (BART, four-factor, etc.)
+9. `query/retriever.py` — The hybrid search pipeline
+10. `query/domain/glossary.yaml` — Environmental law term definitions
+11. `ingestion/domain/entity_taxonomy.yaml` — Named entity types with extraction prompts
+12. `ingestion/entity_extractor.py` — Ingestion-time entity extraction
+13. `query/agent_service.py` — Agentic query loop with tool-calling
+14. `shared/db/vector_store.py` — PGVectorStore (PostgreSQL + pgvector)
 
 ## Testing
 
@@ -458,7 +474,7 @@ The current system is single-tenant by design. Keep the following in mind for a 
 
 The two services share code via `shared/` but deploy independently. This means:
 - `query/` — retrieval + LLM generation; serves the lawyer's query UI
-- `ingestion/` — PDF processing + job queue; serves the document management UI
+- `ingestion/` — PDF + Excel processing + job queue; serves the document management UI
 - `shared/` — config, models, DB layer, embedder, cost tracking; compiled into both containers
 - Both services have their own React frontend in `*/frontend/`
 - New services (e.g., an MCP server) can import from `shared/` and the service modules without duplicating logic

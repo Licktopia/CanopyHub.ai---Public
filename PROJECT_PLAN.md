@@ -36,7 +36,7 @@ Example real-world queries:
 |-----------|-----------|--------|
 | Backend | Python 3.11+ + FastAPI | ✅ Microservices: query (port 8000) + ingestion (port 8001) + Celery worker |
 | Frontend | React + TypeScript + Vite + Tailwind CSS 4 | ✅ Two apps: query frontend (5173) + ingestion frontend (5174) |
-| PDF Processing | PyMuPDF (fitz) + pdfplumber | ✅ Tables via pdfplumber, figures via vision pipeline |
+| Document Processing | PyMuPDF (fitz) + pdfplumber + openpyxl | ✅ PDF: tables via pdfplumber, figures via vision pipeline, LLM-powered TOC/abbreviation extraction; Excel: two-tier heuristic + Claude layout detection |
 | Vision Pipeline | Claude Haiku (via LiteLLM) | ✅ Figure descriptions + complex table extraction at ingestion time |
 | Embeddings | `voyage-law-2` via Voyage AI API | ✅ Legal-specific, 16K context, asymmetric (document vs query input type) |
 | Reranker | Voyage `rerank-2.5` | ✅ Cross-encoder reranking, broad fetch → narrow rerank pattern |
@@ -61,6 +61,7 @@ voyageai                          # Legal-specific embeddings (voyage-law-2) + r
 litellm                           # LLM provider abstraction — unified interface for Claude, OpenAI, Gemini, etc.
 PyMuPDF (fitz)
 pdfplumber
+openpyxl                          # Excel (.xlsx) parsing for spreadsheet ingestion
 python-multipart
 pydantic
 psycopg2-binary
@@ -97,7 +98,7 @@ mcp                               # MCP server SDK (future)
 │  2. pgvector + FTS       │  │         ▼                                │
 │  3. RRF merge            │  │   ┌──────────────────────────────────┐   │
 │  4. Rerank (Voyage)      │  │   │  Celery Worker (Redis queue)     │   │
-│  5. Build prompt         │  │   │  1. PDF parse (PyMuPDF+plumber)  │   │
+│  5. Build prompt         │  │   │  1. Parse (PDF or Excel)         │   │
 │  6. Claude via LiteLLM   │  │   │  2. Section-aware chunking       │   │
 │  7. Return cited answer  │  │   │  3. Figure extraction (vision)   │   │
 │                         │  │   │  4. Entity extraction (Haiku)    │   │
@@ -139,7 +140,7 @@ created_at: datetime
 master_document_id: UUID
 ```
 
-**Document** — a single ingested PDF with an optional pointer to its bundle:
+**Document** — a single ingested file (PDF or Excel) with an optional pointer to its bundle:
 ```
 document_id: UUID
 bundle_id: UUID | None    # None = standalone / unassigned
