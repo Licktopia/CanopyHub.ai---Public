@@ -22,15 +22,26 @@ Why dynamic font thresholds?
   modal (most frequent) size, and headers are anything meaningfully larger and bold.
 """
 
+import json
 import logging
+import os
+import random
 import re
+import time
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
 import fitz  # PyMuPDF
+import litellm
 import pdfplumber
 
+from shared.config import settings
+from shared.cost import cost_tracker
+from shared.cost.tracker import (
+    CALL_TYPE_ABBREVIATION_EXTRACTION,
+    CALL_TYPE_TOC_EXTRACTION,
+)
 from shared.models.schemas import DocumentType, ParsedBlock, ParsedDocument
 
 logger = logging.getLogger(__name__)
@@ -52,6 +63,64 @@ FONT_SAMPLE_PAGES = 20
 # Blocks under these entries are assigned section_title=None and handled by the flat path.
 MEANINGLESS_TOC_TITLES: frozenset[str] = frozenset({"blank page"})
 
+# Minimum fraction of pages that must have embedded TOC entries for the TOC to be
+# considered useful. A PDF with 2 entries for 55 pages (3.6%) has a useless TOC that
+# suppresses in-page header detection and produces wrong section titles throughout.
+# See BUG-031.
+MIN_TOC_COVERAGE = 0.10
+
+# LLM retry settings (same pattern as EntityExtractor / FigureExtractor).
+_MAX_RETRIES = 3
+_RETRY_BASE_DELAY = 5.0
+_CACHE_CONTROL_5M: dict = {"type": "ephemeral"}
+
+# ── LLM prompts for TOC and abbreviation extraction ──────────────────────────
+
+_TOC_EXTRACTION_PROMPT = """\
+You are a document structure extractor. Given the text of a Table of Contents \
+from a government regulatory document, extract every section entry as structured JSON.
+
+Rules:
+- Extract the section title and its page number
+- Page numbers are the document's printed page numbers (as shown in the TOC), \
+not PDF page numbers
+- Include all levels of headings (chapters, sections, subsections)
+- Preserve the exact title text as printed (including section numbers like \
+"1." or "3.1" or "Chapter 4")
+- Skip entries that are just "List of Tables", "List of Figures", \
+"List of Appendices", "Table of Contents" themselves, or "Blank Page"
+- If a page number is missing or unclear for an entry, omit that entry
+- Return ONLY a valid JSON array — no explanation text
+
+Return format:
+[
+  {"title": "Executive Summary", "page_number": 3},
+  {"title": "1. Visibility", "page_number": 5}
+]"""
+
+_ABBREVIATION_EXTRACTION_PROMPT = """\
+You are a document abbreviation extractor for government regulatory documents.
+
+Given text from an abbreviation or acronym section, extract every abbreviation \
+and its definition as structured JSON.
+
+Rules:
+- Extract the abbreviation/acronym exactly as written (preserve case: "SO2", \
+"NOx", "PM2.5", "BART")
+- Extract the full definition/expansion
+- Skip column headers like "Abbreviation", "Definition", "Term", "Meaning"
+- Skip entries that are clearly not abbreviations (full sentences, page numbers, \
+section references)
+- If the text is in table format, extract from both columns
+- If the text is in a list format (one per line), extract each line
+- Return ONLY a valid JSON array — no explanation text
+
+Return format:
+[
+  {"abbreviation": "BART", "definition": "Best Available Retrofit Technology"},
+  {"abbreviation": "SO2", "definition": "Sulfur Dioxide"}
+]"""
+
 # pdfplumber table detection settings.
 # "lines" strategy works well for PDFs with explicit ruling lines in tables,
 # which is standard in regulatory documents.
@@ -69,6 +138,13 @@ class PDFParser:
         parser = PDFParser()
         doc = parser.parse(Path("file.pdf"), document_id="abc123", document_name="Appendix C")
     """
+
+    def __init__(self) -> None:
+        self._model = settings.model_light
+        # LiteLLM reads ANTHROPIC_API_KEY from os.environ. pydantic-settings
+        # loads .env into Python attributes but does NOT export to os.environ.
+        if settings.anthropic_api_key:
+            os.environ["ANTHROPIC_API_KEY"] = settings.anthropic_api_key
 
     def parse(
         self,
@@ -102,12 +178,34 @@ class PDFParser:
             page_count = fitz_doc.page_count
             logger.info("PDF opened: %d pages", page_count)
 
-            # Determine section structure from TOC if available
+            # Determine section structure from embedded PDF TOC if available.
+            # If the embedded TOC is missing or has too few entries to be useful
+            # (< 10% page coverage, see BUG-031), try LLM-based extraction from
+            # the text-based "Table of Contents" page instead.
             section_map = self._build_section_map(fitz_doc)
-            use_toc = len(section_map) > 0
-            logger.info(
-                f"TOC: {'yes, ' + str(len(section_map)) + ' entries' if use_toc else 'not found — using font detection'}"
-            )
+            toc_coverage = len(section_map) / page_count if page_count > 0 else 0
+            use_toc = toc_coverage >= MIN_TOC_COVERAGE
+
+            if not use_toc and section_map:
+                logger.info(
+                    "Embedded TOC has only %d entries for %d pages (%.1f%% coverage) "
+                    "— too sparse, attempting LLM TOC extraction",
+                    len(section_map), page_count, toc_coverage * 100,
+                )
+                section_map = {}  # discard useless TOC
+
+            if not use_toc:
+                llm_section_map = self._extract_toc_with_llm(fitz_doc)
+                if llm_section_map:
+                    section_map = llm_section_map
+                    use_toc = True
+                    logger.info("LLM TOC extraction succeeded: %d entries", len(section_map))
+                else:
+                    logger.info("No TOC available — falling back to font-based header detection")
+
+            if use_toc:
+                logger.info("TOC: %d entries", len(section_map))
+
 
             # Compute body text size from font distribution (used for header detection)
             body_text_size = self._detect_body_text_size(fitz_doc)
@@ -193,43 +291,143 @@ class PDFParser:
 
     # ── Abbreviation extraction ───────────────────────────────────────────────
 
+    # Matches a standalone abbreviation section heading within a space-joined block.
+    # _extract_block_text always returns text with lines joined by spaces (no newlines),
+    # so we search for the heading as a phrase followed by at least one space rather
+    # than as a newline-delimited section. Used by _extract_abbreviations to find
+    # abbreviation content embedded mid-block (e.g. when a two-column PDF layout
+    # collapses the list-of-figures column and the abbreviation column into one fitz
+    # text block, so the heading appears mid-block rather than at the start).
+    _ABBREV_HEADING_RE = re.compile(
+        r"\b(Acronyms?(?:\s+and\s+Abbreviations?)?|Abbreviations?\s+and\s+Acronyms?|List\s+of\s+Acronyms?)\s+",
+        re.IGNORECASE,
+    )
+
     def _extract_abbreviations(self, blocks: list[ParsedBlock]) -> dict[str, str]:
         """
         Extract document-specific abbreviations from front-matter sections.
 
-        Scans all blocks where the content looks like an abbreviation list —
-        either by section_title (TOC-driven) or by the block's own first line
-        (handles SIPs where the abbreviation table embeds its title as the
-        first cell, and TOC-based section tracking doesn't reach front matter).
+        Primary path: identify candidate blocks containing abbreviation content,
+        send their text to Haiku for structured extraction.
 
-        Table blocks (markdown from pdfplumber) use a column splitter; plain
-        text blocks use a regex for "ABBR – Definition" patterns.
-
-        Returns a merged dict of abbreviation → definition for all matching
-        blocks. Returns an empty dict when no abbreviation section is found.
+        Fallback: if the LLM is unavailable or returns no results, fall back
+        to the heuristic strategies (separator-based, leading-number, etc.).
         """
-        result: dict[str, str] = {}
+        candidate_blocks = self._find_abbreviation_blocks(blocks)
+        if not candidate_blocks:
+            return {}
+
+        # Primary path: LLM extraction
+        candidate_text = self._prepare_abbreviation_text(candidate_blocks)
+        llm_result = self._extract_abbreviations_with_llm(candidate_text)
+        if llm_result:
+            logger.info("LLM abbreviation extraction: %d entries", len(llm_result))
+            return llm_result
+
+        # Fallback: heuristic extraction
+        logger.info("Falling back to heuristic abbreviation extraction")
+        return self._extract_abbreviations_heuristic(candidate_blocks)
+
+    def _find_abbreviation_blocks(self, blocks: list[ParsedBlock]) -> list[ParsedBlock]:
+        """
+        Identify blocks that contain abbreviation/acronym content.
+
+        Uses three detection paths:
+        1. section_title contains "abbreviation" or "acronym"
+        2. TABLE block first line contains the keyword
+        3. TEXT block has a standalone abbreviation heading (mid-block)
+        """
+        candidates: list[ParsedBlock] = []
         for block in blocks:
             title = (block.section_title or "").lower()
-            # For TABLE blocks only: also check the first row of the table text.
-            # pdfplumber embeds the section heading as the first cell when the PDF
-            # uses a merged header row rather than a standalone text heading
-            # (e.g. Hawaii SIP — the abbreviation table has no TOC entry, so
-            # section_title is None, but the first markdown row is
-            # "| List of Acronyms and Definitions |  |").
-            # We restrict this fallback to TABLE blocks to avoid false positives
-            # from body text paragraphs that merely mention "abbreviations".
             first_line = block.text.split("\n")[0].lower() if block.block_type == "table" else ""
             is_abbrev_block = (
                 "abbreviation" in title or "acronym" in title
                 or "abbreviation" in first_line or "acronym" in first_line
             )
-            if not is_abbrev_block:
-                continue
+
+            if not is_abbrev_block and block.block_type == "text":
+                if self._ABBREV_HEADING_RE.search(block.text):
+                    is_abbrev_block = True
+
+            if is_abbrev_block:
+                candidates.append(block)
+        return candidates
+
+    @staticmethod
+    def _prepare_abbreviation_text(blocks: list[ParsedBlock]) -> str:
+        """Concatenate candidate abbreviation blocks with page markers for LLM."""
+        parts: list[str] = []
+        for block in blocks:
+            parts.append(f"[Page {block.page_number}]\n{block.text}")
+        return "\n\n".join(parts)
+
+    def _extract_abbreviations_with_llm(self, text: str) -> dict[str, str]:
+        """
+        Send abbreviation section text to Haiku for structured extraction.
+
+        Returns dict of abbreviation → definition, or empty dict on failure.
+        """
+        if not text.strip():
+            return {}
+
+        messages = [
+            {
+                "role": "system",
+                "content": [{
+                    "type": "text",
+                    "text": _ABBREVIATION_EXTRACTION_PROMPT,
+                    "cache_control": _CACHE_CONTROL_5M,
+                }],
+            },
+            {
+                "role": "user",
+                "content": f"Extract abbreviations from this text:\n\n{text}",
+            },
+        ]
+
+        try:
+            response = self._call_llm_with_retry(messages, max_tokens=4000)
+        except Exception as exc:
+            logger.warning("LLM abbreviation extraction failed: %s: %s", type(exc).__name__, exc)
+            return {}
+
+        if response.usage:
+            cost_tracker.record(
+                response.usage,
+                model=self._model,
+                call_type=CALL_TYPE_ABBREVIATION_EXTRACTION,
+            )
+
+        content = response.choices[0].message.content or ""
+        entries = self._parse_json_array(content, "abbreviations")
+
+        result: dict[str, str] = {}
+        for entry in entries:
+            abbrev = entry.get("abbreviation", "").strip()
+            defn = entry.get("definition", "").strip()
+            if abbrev and defn:
+                result[abbrev] = defn
+        return result
+
+    def _extract_abbreviations_heuristic(
+        self, candidate_blocks: list[ParsedBlock]
+    ) -> dict[str, str]:
+        """
+        Heuristic abbreviation extraction — fallback when LLM is unavailable.
+
+        Preserves the original multi-strategy parsing logic.
+        """
+        result: dict[str, str] = {}
+        for block in candidate_blocks:
             if block.block_type == "table":
                 self._parse_table_abbreviations(block.text, result)
             else:
-                self._parse_text_abbreviations(block.text, result)
+                heading_match = self._ABBREV_HEADING_RE.search(block.text)
+                if heading_match:
+                    self._parse_text_abbreviations(block.text[heading_match.end():], result)
+                else:
+                    self._parse_text_abbreviations(block.text, result)
         return result
 
     @staticmethod
@@ -267,7 +465,7 @@ class PDFParser:
         """
         Parse abbreviation key-value pairs from a plain text block.
 
-        Three formats are handled, tried in order:
+        Four formats are handled, tried in order:
 
         Strategy 1 — separator-based (Hawaii-style, multi-entry block):
             HRS – Hawaii Revised Statutes
@@ -285,6 +483,14 @@ class PDFParser:
                 "AQCB Albuquerque – Bernalillo County Air Quality Control Board 7"
                 "2SLB RICE Two-Stroke Lean Burn Reciprocating Internal Combustion Engine 2"
             Applied only to single-line blocks; uses _parse_single_entry().
+
+        Strategy 4 — alternating-line format (Oklahoma RH SIP PP2 style):
+            PyMuPDF collapses a two-column abbreviation table into alternating lines
+            in a single block — abbreviation on line N, definition on line N+1:
+                "AOI\nArea-of-influence\nCenSARA\nCentral States Air Resources Agencies\n..."
+            Identified by pairing consecutive non-blank lines where the first is short
+            (≤ 20 chars, ≤ 3 words, not a sentence opener) and the second is longer
+            and contains lowercase letters.
 
         Mutates result in place.
         """
@@ -330,14 +536,77 @@ class PDFParser:
         if found_any:
             return
 
-        # Strategy 3: single-entry block with trailing line number.
-        # Only applied to single-line blocks (multi-line blocks would be misread
-        # as one giant entry). Each text block from the NM SIP is one line.
-        if "\n" not in text.strip():
+        # Strategies 3 & 4 share the same abbreviation token pattern. Count matches on
+        # the raw text first to decide which strategy to use. Subscript preprocessing
+        # is applied only inside Strategy 4 — applying it before Strategy 3 would corrupt
+        # trailing line numbers ("Engine 2" → "Engine2") and connector-style abbreviations
+        # ("CAA or Act" → "CAAor Act") that Strategy 3's _parse_single_entry handles.
+        _ABBREV_TOKEN_RE = re.compile(
+            r"^(?:"
+            r"[A-Z][A-Z0-9\-]{1,14}"           # all-caps: AOI, CSAPR, IMPROVE, SO2
+            r"|[A-Z][a-z]{0,3}[A-Z][A-Za-z0-9\-]{0,10}"  # internal-caps: CenSARA, MIDs, NOx
+            r"|[A-Z][a-z]{0,3}\-\d+"            # unit-style: Mm-1
+            r")$"
+        )
+        abbrev_count = sum(1 for t in text.split() if _ABBREV_TOKEN_RE.match(t))
+
+        # Strategy 3: single-entry block (abbreviation + definition ± trailing line number).
+        # _extract_block_text always produces space-joined text with no newlines, so
+        # in production "\n" not in text is always True. We use abbrev_count ≤ 1 as the
+        # discriminator: a genuine single-entry block has exactly one abbreviation token
+        # (possibly zero if the abbreviation is all-lowercase like "dv"). Multi-entry
+        # blocks (e.g. Oklahoma two-column collapse: "AOI Area-of-influence CenSARA ...")
+        # always have ≥ 2 abbreviation tokens and fall through to Strategy 4.
+        if "\n" not in text.strip() and abbrev_count <= 1:
             parsed = PDFParser._parse_single_entry(text.strip())
             if parsed:
                 abbrev, definition = parsed
                 result[abbrev] = definition
+            return
+
+        # Strategy 4: token-scanning for space-joined multi-entry two-column collapse.
+        # Some PDFs (e.g. Oklahoma RH SIP PP2) lay out the abbreviation section as two
+        # columns (abbreviation left, definition right). PyMuPDF collapses both columns
+        # into a single block and _extract_block_text joins all lines with spaces,
+        # producing one long string: "AOI Area-of-influence CenSARA Central States...".
+        # Strategies 1–3 require separators, leading numbers, or single-entry text —
+        # none of which this format has.
+        #
+        # Pre-process: merge subscript/superscript tokens that _extract_block_text
+        # separates with spaces. Chemical/unit notation like "NOx", "SO2", "Mm-1"
+        # is often stored across two font spans (e.g. "NO" + "x" at a smaller size).
+        # _extract_block_text joins spans in the same line with spaces, producing
+        # "NO x" or "SO 2". We re-merge any short (1–3 char) lowercase/digit/dash
+        # token that immediately follows an uppercase-ish token and is itself
+        # followed by an uppercase word or end of string (the next abbreviation entry).
+        # The lookahead prevents merging inside definition phrases where lowercase
+        # words run together.
+        text = re.sub(
+            r"\b([A-Z][A-Za-z0-9]{0,6})\b\s+([a-z0-9\-]{1,3})(?=\s+[A-Z]|\s*$)",
+            r"\1\2",
+            text,
+        )
+        # Strategy 4 identifies abbreviation/definition boundaries by scanning for
+        # tokens that look like acronyms (the start of a new entry). Everything between
+        # two consecutive abbreviation tokens is the definition.
+        tokens = text.split()
+        found_any = False
+        i = 0
+        while i < len(tokens):
+            if _ABBREV_TOKEN_RE.match(tokens[i]):
+                abbrev = tokens[i]
+                j = i + 1
+                while j < len(tokens) and not _ABBREV_TOKEN_RE.match(tokens[j]):
+                    j += 1
+                defn = " ".join(tokens[i + 1 : j]).strip()
+                if defn:
+                    result[abbrev] = defn
+                    found_any = True
+                i = j
+            else:
+                i += 1
+        if found_any:
+            return
 
     @staticmethod
     def _parse_single_entry(text: str) -> tuple[str, str] | None:
@@ -421,6 +690,214 @@ class PDFParser:
             page_to_title[page] = title
 
         return page_to_title
+
+    # ── LLM-based TOC extraction ─────────────────────────────────────────────
+
+    def _extract_toc_with_llm(self, fitz_doc: fitz.Document) -> dict[int, str]:
+        """
+        Extract a table of contents using Haiku when the embedded TOC is missing
+        or has low page coverage.
+
+        Flow:
+        1. Find pages containing "Table of Contents" text
+        2. Send those pages' text to Haiku for structured extraction
+        3. Map document page numbers to PDF page numbers
+        4. Return a section_map compatible with _build_section_map output
+
+        Returns empty dict on failure (no TOC pages found, API error, etc.).
+        """
+        toc_pages = self._find_toc_pages(fitz_doc)
+        if not toc_pages:
+            logger.info("No 'Table of Contents' text found in first pages — skipping LLM TOC")
+            return {}
+
+        # Gather text from TOC pages
+        toc_text_parts: list[str] = []
+        for page_num in toc_pages:
+            page_text = fitz_doc[page_num - 1].get_text("text")
+            toc_text_parts.append(f"--- Page {page_num} ---\n{page_text}")
+        toc_text = "\n\n".join(toc_text_parts)
+
+        # Call Haiku for structured extraction
+        messages = [
+            {
+                "role": "system",
+                "content": [{
+                    "type": "text",
+                    "text": _TOC_EXTRACTION_PROMPT,
+                    "cache_control": _CACHE_CONTROL_5M,
+                }],
+            },
+            {
+                "role": "user",
+                "content": f"Extract the table of contents from this text:\n\n{toc_text}",
+            },
+        ]
+
+        try:
+            response = self._call_llm_with_retry(messages, max_tokens=4000)
+        except Exception as exc:
+            logger.warning("LLM TOC extraction failed: %s: %s", type(exc).__name__, exc)
+            return {}
+
+        if response.usage:
+            cost_tracker.record(
+                response.usage,
+                model=self._model,
+                call_type=CALL_TYPE_TOC_EXTRACTION,
+            )
+
+        content = response.choices[0].message.content or ""
+        entries = self._parse_json_array(content, "TOC")
+        if not entries:
+            return {}
+
+        # Build doc → PDF page map for number translation
+        doc_to_pdf = self._build_doc_to_pdf_page_map(fitz_doc)
+
+        section_map: dict[int, str] = {}
+        unmapped = 0
+        for entry in entries:
+            title = entry.get("title", "").strip()
+            doc_page = entry.get("page_number")
+            if not title or doc_page is None:
+                continue
+            try:
+                doc_page = int(doc_page)
+            except (ValueError, TypeError):
+                continue
+
+            pdf_page = doc_to_pdf.get(doc_page)
+            if pdf_page is None:
+                unmapped += 1
+                continue
+
+            title = re.sub(r"\s+", " ", title)
+            if title.lower() not in MEANINGLESS_TOC_TITLES:
+                section_map[pdf_page] = title
+
+        if unmapped > 0:
+            logger.warning(
+                "LLM TOC: %d entries could not be mapped to PDF pages "
+                "(doc→PDF map has %d entries)",
+                unmapped, len(doc_to_pdf),
+            )
+
+        return section_map
+
+    @staticmethod
+    def _find_toc_pages(fitz_doc: fitz.Document) -> list[int]:
+        """
+        Scan the first pages of the document for a "Table of Contents" section.
+
+        Returns 1-indexed page numbers containing TOC content. Scans up to 10
+        pages (15 for large documents) — TOCs always appear in front matter.
+        """
+        max_scan = min(15 if fitz_doc.page_count > 200 else 10, fitz_doc.page_count)
+        toc_pages: list[int] = []
+        toc_re = re.compile(r"table\s+of\s+contents", re.IGNORECASE)
+
+        for page_idx in range(max_scan):
+            text = fitz_doc[page_idx].get_text("text")
+            if toc_re.search(text):
+                toc_pages.append(page_idx + 1)
+
+        # Include continuation pages (TOCs often span 2-3 pages)
+        if toc_pages:
+            last_toc = toc_pages[-1]
+            for page_idx in range(last_toc, min(last_toc + 3, fitz_doc.page_count)):
+                page_num = page_idx + 1
+                if page_num not in toc_pages:
+                    text = fitz_doc[page_idx].get_text("text")
+                    # Continuation has dot leaders or many short page-number references
+                    if re.search(r"\.{3,}\s*\d+", text):
+                        toc_pages.append(page_num)
+
+        return sorted(toc_pages)
+
+    def _build_doc_to_pdf_page_map(self, fitz_doc: fitz.Document) -> dict[int, int]:
+        """
+        Build a mapping of printed document page number → PDF page number.
+
+        Scans footer areas of all pages using the same logic as
+        _extract_doc_page_number (extended for "Page N" format).
+
+        Returns a dict where keys are printed page numbers (int) and values
+        are 1-indexed PDF page numbers.
+        """
+        doc_to_pdf: dict[int, int] = {}
+
+        for page_idx in range(fitz_doc.page_count):
+            page = fitz_doc[page_idx]
+            page_height = page.rect.height
+            raw_blocks = page.get_text(
+                "dict", flags=fitz.TEXT_PRESERVE_WHITESPACE
+            )["blocks"]
+
+            doc_page_str = self._extract_doc_page_number(raw_blocks, page_height)
+            if doc_page_str is not None and doc_page_str.isdigit():
+                doc_to_pdf[int(doc_page_str)] = page_idx + 1
+
+        return doc_to_pdf
+
+    # ── Shared LLM helpers ───────────────────────────────────────────────────
+
+    def _call_llm_with_retry(self, messages: list[dict], max_tokens: int = 2000):
+        """
+        Call the Light model with retry on rate limit errors.
+
+        Same retry pattern as EntityExtractor and FigureExtractor: exponential
+        backoff with jitter. Returns the litellm completion response.
+        """
+        response = None
+        for attempt in range(_MAX_RETRIES):
+            try:
+                response = litellm.completion(
+                    model=self._model, messages=messages, max_tokens=max_tokens,
+                )
+                break
+            except litellm.RateLimitError:
+                if attempt == _MAX_RETRIES - 1:
+                    raise
+                delay = _RETRY_BASE_DELAY * (2 ** attempt) + random.uniform(0, 2)
+                logger.warning(
+                    "PDFParser LLM: rate limit (attempt %d/%d), retrying in %.1fs",
+                    attempt + 1, _MAX_RETRIES, delay,
+                )
+                time.sleep(delay)
+        return response
+
+    @staticmethod
+    def _parse_json_array(raw: str, context: str) -> list[dict]:
+        """
+        Parse a JSON array from an LLM response, handling markdown fences.
+
+        Returns an empty list on parse failure — callers fall back gracefully.
+        """
+        text = raw.strip()
+        # Strip markdown code fences
+        if text.startswith("```"):
+            text = "\n".join(
+                line for line in text.splitlines()
+                if not line.startswith("```")
+            ).strip()
+
+        start = text.find("[")
+        end = text.rfind("]")
+        if start != -1 and end != -1 and end > start:
+            text = text[start:end + 1]
+
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            logger.warning("PDFParser %s: JSON parse error (%s)", context, exc)
+            return []
+
+        if not isinstance(parsed, list):
+            logger.warning("PDFParser %s: response was not a JSON array", context)
+            return []
+
+        return [item for item in parsed if isinstance(item, dict)]
 
     # ── Font analysis ─────────────────────────────────────────────────────────
 
@@ -625,9 +1102,17 @@ class PDFParser:
                 line_text = " ".join(
                     span["text"] for span in line.get("spans", [])
                 ).strip()
-                # A standalone integer = printed page number
-                if re.match(r"^\d+$", line_text):
-                    return line_text
+                # Printed page number in one of three common footer formats:
+                #   "45"       — standalone integer (Hawaii SIP style)
+                #   "Page 45"  — "Page N" prefix (Oklahoma SIP style)
+                #   "- 45 -"   — dash-delimited (some EPA actions)
+                page_match = re.match(
+                    r"^(?:Page\s+)?(\d+)$|^-\s*(\d+)\s*-$",
+                    line_text,
+                    re.IGNORECASE,
+                )
+                if page_match:
+                    return page_match.group(1) or page_match.group(2)
 
         return None
 

@@ -58,7 +58,7 @@ export function Sidebar({
 
       {/* Footer: version */}
       <div className="border-t border-slate-100 px-3 py-2 flex items-center justify-end">
-        <span className="text-[9px] text-slate-300 select-none">v0.0.0</span>
+        <span className="text-[9px] text-slate-300 select-none">v{__APP_VERSION__}</span>
       </div>
     </aside>
   )

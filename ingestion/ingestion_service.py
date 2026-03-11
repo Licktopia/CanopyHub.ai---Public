@@ -2,10 +2,15 @@
 Ingestion service — orchestrates the full document processing pipeline.
 
 This is the service layer: it coordinates the repository layer (VectorStore)
-with the processing modules (PDFParser, Chunker, FigureExtractor,
-EntityExtractor, Embedder) to ingest a PDF from upload to searchable storage.
+with the processing modules (PDFParser, ExcelParser, Chunker, FigureExtractor,
+EntityExtractor, Embedder) to ingest a document from upload to searchable storage.
 
-Pipeline:
+Supported file types:
+  .pdf  — PDFParser (PyMuPDF + pdfplumber) → full pipeline including vision extraction
+  .xlsx — ExcelParser (openpyxl, two-tier heuristic + Claude layout detection) →
+          skips figure/table vision steps (no images in spreadsheets)
+
+PDF pipeline:
   PDF file
     → PDFParser       → ParsedDocument (list of ParsedBlocks with metadata)
     → Chunker         → list[DocumentChunk] (section-aware, token-counted chunks;
@@ -20,6 +25,14 @@ Pipeline:
     → VectorStore.add_chunks()        (stores vectors + text + metadata in PostgreSQL)
     → VectorStore.register_document() (records document-level info in registry)
     → VectorStore.store_entity_index() (stores entity index in registry; skipped if not extracted)
+
+Excel pipeline (steps 3 & 4 skipped):
+  .xlsx file
+    → ExcelParser     → ParsedDocument (one ParsedBlock per logical table section)
+    → Chunker         → list[DocumentChunk]
+    → EntityExtractor → (optional, same as PDF)
+    → Embedder        → list[EmbeddedChunk]
+    → VectorStore.*   → (same storage steps as PDF)
 
 Full-text search (BM25 replacement):
   The chunks table has a tsvector generated column (fts_vector) with a GIN index.
@@ -44,6 +57,7 @@ from ingestion.chunker import Chunker
 from shared.embedder.embedder import BaseEmbedder
 from ingestion.entity_extractor import EntityExtractor
 from ingestion.figure_extractor import FigureExtractor
+from ingestion.excel_parser import ExcelParser
 from ingestion.pdf_parser import PDFParser
 from shared.models.schemas import (
     BundleRecord,
@@ -142,7 +156,7 @@ class IngestionService:
         """
         file_path = Path(file_path)
         if not file_path.exists():
-            raise FileNotFoundError(f"PDF file not found: {file_path}")
+            raise FileNotFoundError(f"File not found: {file_path}")
 
         if document_id is None:
             document_id = str(uuid.uuid4())
@@ -150,6 +164,8 @@ class IngestionService:
 
         if document_name is None:
             document_name = file_path.stem
+
+        is_excel = file_path.suffix.lower() == ".xlsx"
 
         def report(status: str, label: str, progress: int = 0, total: int = 0) -> None:
             if on_progress:
@@ -163,15 +179,25 @@ class IngestionService:
         _total_steps = 7 if self._entity_extractor is not None else 6
 
         # ── Step 1: Parse ──────────────────────────────────────────────────────
-        logger.info("[1/%d] Parsing PDF: %s", _total_steps, filename)
-        report("parsing", "Opening and reading PDF…")
-        parsed_doc = self._parser.parse(
-            pdf_path=file_path,
-            document_id=document_id,
-            document_name=document_name,
-            document_type=document_type,
-            on_page_progress=lambda p, t: report("parsing", f"Parsing page {p:,} / {t:,}", p, t),
-        )
+        if is_excel:
+            logger.info("[1/%d] Parsing Excel: %s", _total_steps, filename)
+            report("parsing", "Reading spreadsheet…")
+            excel_parser = ExcelParser()
+            parsed_doc = excel_parser.parse(
+                file_path=file_path,
+                document_id=document_id,
+                document_name=document_name,
+            )
+        else:
+            logger.info("[1/%d] Parsing PDF: %s", _total_steps, filename)
+            report("parsing", "Opening and reading PDF…")
+            parsed_doc = self._parser.parse(
+                pdf_path=file_path,
+                document_id=document_id,
+                document_name=document_name,
+                document_type=document_type,
+                on_page_progress=lambda p, t: report("parsing", f"Parsing page {p:,} / {t:,}", p, t),
+            )
         logger.info(
             "[1/%d] Parsed %d blocks from %d pages",
             _total_steps, len(parsed_doc.blocks), parsed_doc.page_count,
@@ -183,62 +209,72 @@ class IngestionService:
         chunks = self._chunker.chunk(parsed_doc)
         logger.info("[2/%d] Created %d chunks", _total_steps, len(chunks))
 
+        # Tag Excel chunks so the frontend renders the spreadsheet viewer.
+        if is_excel:
+            for c in chunks:
+                c.metadata.file_format = "excel"
+
         # Auto-generate a summary from the first text chunks when not overridden.
         if description is None and settings.summary_generation_enabled:
             report("summarising", "Generating document summary…")
             description = self._generate_summary(chunks, document_name)
 
-        # ── Step 3: Extract figures ────────────────────────────────────────────
-        # The chunker produces placeholder FIGURE_DESCRIPTION chunks with text
-        # like "[Figure, page 17]" — these have no retrieval value. Filter them
-        # out and replace with vision-generated descriptions from FigureExtractor.
-        text_and_table_chunks = [
-            c for c in chunks
-            if c.metadata.chunk_type != ChunkType.FIGURE_DESCRIPTION
-        ]
-        filtered_count = len(chunks) - len(text_and_table_chunks)
-        if filtered_count:
-            logger.info("[3/6] Filtered %d placeholder image chunks", filtered_count)
+        # ── Steps 3 & 4: Extract figures and complex tables (PDF only) ────────
+        # Excel documents have no images or complex PDF tables — skip the vision
+        # pipeline entirely and proceed directly with the chunker output.
+        if is_excel:
+            all_chunks = chunks
+            vision_chunk_count = 0
+            figure_extraction_error_count = 0
+            logger.info("[3–4/%d] Skipping vision pipeline for Excel document", _total_steps)
+        else:
+            # The chunker produces placeholder FIGURE_DESCRIPTION chunks with text
+            # like "[Figure, page 17]" — these have no retrieval value. Filter them
+            # out and replace with vision-generated descriptions from FigureExtractor.
+            text_and_table_chunks = [
+                c for c in chunks
+                if c.metadata.chunk_type != ChunkType.FIGURE_DESCRIPTION
+            ]
+            filtered_count = len(chunks) - len(text_and_table_chunks)
+            if filtered_count:
+                logger.info("[3/6] Filtered %d placeholder image chunks", filtered_count)
 
-        image_page_count = len({
-            b.page_number for b in parsed_doc.blocks if b.block_type == "image"
-        })
-        logger.info("[3/%d] Extracting figures from %d image pages", _total_steps, image_page_count)
-        report("extracting_figures", f"Extracting figures from {image_page_count} pages…")
-        figure_chunks, figure_error_count = self._figure_extractor.extract_figures(
-            pdf_path=file_path,
-            parsed_doc=parsed_doc,
-            on_progress=lambda p, t: report(
-                "extracting_figures", f"Extracting figures: page {p} / {t}", p, t
-            ),
-        )
-        logger.info("[3/%d] Extracted %d figure chunks (%d errors)", _total_steps, len(figure_chunks), figure_error_count)
+            image_page_count = len({
+                b.page_number for b in parsed_doc.blocks if b.block_type == "image"
+            })
+            logger.info("[3/%d] Extracting figures from %d image pages", _total_steps, image_page_count)
+            report("extracting_figures", f"Extracting figures from {image_page_count} pages…")
+            figure_chunks, figure_error_count = self._figure_extractor.extract_figures(
+                pdf_path=file_path,
+                parsed_doc=parsed_doc,
+                on_progress=lambda p, t: report(
+                    "extracting_figures", f"Extracting figures: page {p} / {t}", p, t
+                ),
+            )
+            logger.info("[3/%d] Extracted %d figure chunks (%d errors)", _total_steps, len(figure_chunks), figure_error_count)
 
-        # ── Step 4: Extract complex tables ────────────────────────────────────
-        # Tables with merged/spanned cells were excluded from the Chunker (their
-        # is_complex_table flag is True). Re-process those pages through Claude
-        # Vision to get accurate structured descriptions that preserve column
-        # relationships and multi-level header context.
-        complex_table_page_count = len({
-            b.page_number for b in parsed_doc.blocks
-            if b.block_type == "table" and b.is_complex_table
-        })
-        logger.info("[4/%d] Extracting complex tables from %d pages", _total_steps, complex_table_page_count)
-        report("extracting_tables", f"Extracting {complex_table_page_count} complex table pages…")
-        table_description_chunks, table_error_count = self._figure_extractor.extract_complex_tables(
-            pdf_path=file_path,
-            parsed_doc=parsed_doc,
-            on_progress=lambda p, t: report(
-                "extracting_tables", f"Extracting tables: page {p} / {t}", p, t
-            ),
-        )
-        logger.info("[4/%d] Extracted %d table description chunks (%d errors)", _total_steps, len(table_description_chunks), table_error_count)
+            # Tables with merged/spanned cells were excluded from the Chunker (their
+            # is_complex_table flag is True). Re-process those pages through Claude
+            # Vision to get accurate structured descriptions that preserve column
+            # relationships and multi-level header context.
+            complex_table_page_count = len({
+                b.page_number for b in parsed_doc.blocks
+                if b.block_type == "table" and b.is_complex_table
+            })
+            logger.info("[4/%d] Extracting complex tables from %d pages", _total_steps, complex_table_page_count)
+            report("extracting_tables", f"Extracting {complex_table_page_count} complex table pages…")
+            table_description_chunks, table_error_count = self._figure_extractor.extract_complex_tables(
+                pdf_path=file_path,
+                parsed_doc=parsed_doc,
+                on_progress=lambda p, t: report(
+                    "extracting_tables", f"Extracting tables: page {p} / {t}", p, t
+                ),
+            )
+            logger.info("[4/%d] Extracted %d table description chunks (%d errors)", _total_steps, len(table_description_chunks), table_error_count)
 
-        # Combined vision error count for quality signals.
-        vision_chunk_count = len(figure_chunks) + len(table_description_chunks)
-        figure_extraction_error_count = figure_error_count + table_error_count
-
-        all_chunks = text_and_table_chunks + figure_chunks + table_description_chunks
+            vision_chunk_count = len(figure_chunks) + len(table_description_chunks)
+            figure_extraction_error_count = figure_error_count + table_error_count
+            all_chunks = text_and_table_chunks + figure_chunks + table_description_chunks
 
         # ── Step 5: Extract entities (optional) ───────────────────────────────
         # Annotates each chunk's metadata.entity_mentions and produces a
@@ -339,9 +375,9 @@ class IngestionService:
         entity_entry_count = len(entity_index.entities) if entity_index is not None else 0
         logger.info(
             "Ingestion complete: %s — %d pages, %d chunks stored "
-            "(%d figure chunks, %d table description chunks, %d entity index entries)",
+            "(%d vision chunks, %d entity index entries)",
             filename, parsed_doc.page_count, len(all_chunks),
-            len(figure_chunks), len(table_description_chunks), entity_entry_count,
+            vision_chunk_count, entity_entry_count,
         )
 
         return DocumentUploadResponse(

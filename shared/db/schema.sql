@@ -95,6 +95,9 @@ CREATE TABLE IF NOT EXISTS chunks (
     has_figure       BOOLEAN   NOT NULL DEFAULT FALSE,
     figure_caption   TEXT,
     entity_mentions  JSONB,
+    -- 'pdf' for PDF documents, 'excel' for spreadsheet sources.
+    -- Propagated to SourceChunk so the frontend renders the correct viewer.
+    file_format      TEXT      NOT NULL DEFAULT 'pdf',
     -- NULL means not in a bundle; non-null mirrors documents.bundle_id.
     bundle_id        TEXT      DEFAULT NULL,
 

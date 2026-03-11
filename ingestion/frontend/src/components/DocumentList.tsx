@@ -233,7 +233,15 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
               onClick={() => setEditingRole(true)}
             >
               {doc.role
-                ? <>{doc.role}<span className="ml-1 not-italic font-normal text-slate-400">({doc.page_count}p{label ? ` · ${label}` : ''})</span></>
+                ? <span className="inline-flex items-center gap-1.5">
+                    {doc.role}
+                    {doc.filename.toLowerCase().endsWith('.xlsx') && (
+                      <svg className="h-3 w-3 shrink-0 text-emerald-500" viewBox="0 0 16 16" fill="currentColor">
+                        <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
+                      </svg>
+                    )}
+                    <span className="not-italic font-normal text-slate-400">({doc.page_count}p{label ? ` · ${label}` : ''})</span>
+                  </span>
                 : <span className="text-slate-300 not-italic">+ add role label</span>
               }
             </p>
@@ -538,7 +546,7 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
               return (
                 <div key={doc.document_id}>
                   {roleBadge && (
-                    <div className="relative mb-0.5 inline-block">
+                    <div className="relative mb-0.5 inline-flex items-center gap-1">
                       <button
                         onClick={() => setEditingRoleFor(isEditingRole ? null : doc.document_id)}
                         className={cn(
@@ -549,6 +557,11 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
                       >
                         {roleBadge} ▾
                       </button>
+                      {doc.filename.toLowerCase().endsWith('.xlsx') && (
+                        <svg className="h-3 w-3 shrink-0 text-emerald-500" viewBox="0 0 16 16" fill="currentColor">
+                          <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
+                        </svg>
+                      )}
                       {isEditingRole && (
                         <div className="absolute left-0 top-full z-20 mt-1 flex flex-col gap-0.5 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
                           {(['master', 'appendix', 'supporting'] as const).map(r => (
@@ -774,7 +787,7 @@ export function DocumentList({
   if (!isLoading && documents.length === 0) {
     return (
       <p className="py-8 text-center text-sm text-slate-400">
-        No documents yet. Upload a PDF above to get started.
+        No documents yet. Upload a PDF or Excel file above to get started.
       </p>
     )
   }

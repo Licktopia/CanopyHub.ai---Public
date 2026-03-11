@@ -60,8 +60,30 @@ const CHUNK_TYPE_STYLE: Record<string, string> = {
   figure_description: 'bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100 active:bg-purple-200',
 }
 
+const EXCEL_BADGE_STYLE = 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 active:bg-emerald-200'
+
+/** Download an Excel document via the authenticated API client and trigger a save dialog. */
+async function downloadExcelFile(documentId: string, documentName: string) {
+  const { default: client } = await import('@/api/client')
+  const res = await client.get(`/documents/${documentId}/file`, { responseType: 'blob' })
+  const url = URL.createObjectURL(res.data as Blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = documentName.endsWith('.xlsx') ? documentName : `${documentName}.xlsx`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 /** Inline SVG icon representing the chunk type. Sized to sit neatly in the badge. */
-function ChunkTypeIcon({ type }: { type: string }) {
+function ChunkTypeIcon({ type, isExcel }: { type: string; isExcel?: boolean }) {
+  if (isExcel) {
+    // Spreadsheet / file icon
+    return (
+      <svg className="mr-1 h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="currentColor">
+        <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
+      </svg>
+    )
+  }
   if (type === 'table' || type === 'table_description') {
     // Grid / table icon
     return (
@@ -667,15 +689,21 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         if (idx < 0 || idx >= allSources.length) return <>{children}</>
 
         const source = allSources[idx]
-        const colorCls = CHUNK_TYPE_STYLE[source.chunk_type] ?? CHUNK_TYPE_STYLE.text
+        const isExcel = source.file_format === 'excel'
+        const colorCls = isExcel
+          ? EXCEL_BADGE_STYLE
+          : (CHUNK_TYPE_STYLE[source.chunk_type] ?? CHUNK_TYPE_STYLE.text)
         return (
           <button
             type="button"
-            onClick={() => openViewer(source)}
+            onClick={() => isExcel
+              ? void downloadExcelFile(source.document_id, source.document_name)
+              : openViewer(source)
+            }
             className={`inline-flex items-center px-1.5 py-0.5 text-xs font-medium border rounded cursor-pointer whitespace-nowrap align-middle mx-0.5 transition-colors ${colorCls}`}
-            title={`Open in PDF viewer — ${source.document_name}`}
+            title={isExcel ? `Download spreadsheet — ${source.document_name}` : `Open in PDF viewer — ${source.document_name}`}
           >
-            <ChunkTypeIcon type={source.chunk_type} />
+            <ChunkTypeIcon type={source.chunk_type} isExcel={isExcel} />
             {children}
           </button>
         )

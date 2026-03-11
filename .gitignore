@@ -2,6 +2,9 @@
 .env
 .env.local
 
+# Local owner notes (private infra details, not shared)
+README.local.md
+
 # Claude Code local settings (personal approved-commands list, not shared)
 .claude/settings.local.json
 

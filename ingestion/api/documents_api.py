@@ -235,11 +235,12 @@ async def upload_document(
     description: str | None = Form(None),
     service: IngestionService = Depends(_get_service),
 ) -> UploadAcceptedResponse:
-    """Save the PDF and dispatch a Celery ingestion task, optionally into a bundle."""
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
+    """Save the file and dispatch a Celery ingestion task, optionally into a bundle."""
+    _ALLOWED_EXTENSIONS = (".pdf", ".xlsx")
+    if not file.filename or not any(file.filename.lower().endswith(ext) for ext in _ALLOWED_EXTENSIONS):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Only PDF files are accepted.",
+            detail="Only PDF (.pdf) and Excel (.xlsx) files are accepted.",
         )
 
     if bundle_id and not bundle_role:
@@ -353,13 +354,18 @@ async def get_document_file(
     if not file_path.exists():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"PDF file for document {document_id!r} not found on disk.",
+            detail=f"File for document {document_id!r} not found on disk.",
         )
-    # PDFs are immutable once uploaded — tell the browser to cache for 1 hour.
+    media_type = (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        if file_path.suffix.lower() == ".xlsx"
+        else "application/pdf"
+    )
+    # Files are immutable once uploaded — tell the browser to cache for 1 hour.
     # "private" ensures CDN/proxy nodes don't cache JWT-gated responses.
     return FileResponse(
         path=str(file_path),
-        media_type="application/pdf",
+        media_type=media_type,
         headers={"Cache-Control": "private, max-age=3600, immutable"},
     )
 

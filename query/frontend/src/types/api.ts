@@ -118,6 +118,8 @@ export interface SourceChunk {
   section_title: string | null
   text: string
   chunk_type: ChunkType
+  /** 'pdf' for PDF documents, 'excel' for spreadsheet sources. Defaults to 'pdf'. */
+  file_format?: 'pdf' | 'excel'
 }
 
 export interface QueryRequest {

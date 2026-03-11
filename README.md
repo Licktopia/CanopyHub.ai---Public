@@ -267,6 +267,72 @@ To update an environment variable on a deployed service without a full redeploy:
 
 ---
 
+## Database access for collaborators
+
+The RDS database is in a private subnet and is accessed via a bastion EC2 host using an SSH tunnel. Each collaborator gets their own SSH key — access can be granted or revoked individually.
+
+**Bastion host:** `44.203.230.126` (instance `i-024ad9b1c477cdfef`, `sip-bastion-sg`)
+**RDS host:** `sip-postgres.colsi2g2m4z0.us-east-1.rds.amazonaws.com:5432`
+**Database:** `sip_analyzer`
+
+### Granting access to a new collaborator
+
+**Collaborator steps:**
+
+1. Generate an SSH key pair (skip if you already have one):
+   ```bash
+   ssh-keygen -t ed25519 -C "your-email@example.com"
+   # Key saved to ~/.ssh/id_ed25519 and ~/.ssh/id_ed25519.pub
+   ```
+2. Send the contents of `~/.ssh/id_ed25519.pub` to the project owner.
+
+**Project owner steps:**
+
+1. Get the collaborator's public IP:
+   ```bash
+   # Ask them to visit https://checkip.amazonaws.com
+   ```
+2. Allow their IP on the bastion security group:
+   ```bash
+   aws ec2 authorize-security-group-ingress --group-id sg-07b85243532f037e5 --protocol tcp --port 22 --cidr <THEIR-IP>/32
+   ```
+3. SSH into the bastion and add their public key:
+   ```bash
+   ssh -i ~/.ssh/sip-bastion-key.pem ec2-user@44.203.230.126
+   echo "<their-public-key>" >> ~/.ssh/authorized_keys
+   ```
+
+### Revoking access
+
+SSH into the bastion and remove their public key from `~/.ssh/authorized_keys`, then remove their IP from the bastion security group:
+
+```bash
+aws ec2 revoke-security-group-ingress --group-id sg-07b85243532f037e5 --protocol tcp --port 22 --cidr <THEIR-IP>/32
+```
+
+### Connecting via PyCharm
+
+1. Open the Database tool window → add a PostgreSQL data source
+2. **General tab:**
+   | Field | Value |
+   |-------|-------|
+   | Host | `sip-postgres.colsi2g2m4z0.us-east-1.rds.amazonaws.com` |
+   | Port | `5432` |
+   | Database | `sip_analyzer` |
+   | User | `sipapp` |
+   | Password | *(get from project owner)* |
+3. **SSH/SSL tab:** check **Use SSH tunnel**
+   | Field | Value |
+   |-------|-------|
+   | Host | `44.203.230.126` |
+   | Port | `22` |
+   | Username | `ec2-user` |
+   | Auth type | Key pair |
+   | Private key | `~/.ssh/id_ed25519` (your own key, once added by project owner) |
+4. Click **Test Connection**.
+
+---
+
 ## Key documents
 
 - `PROJECT_PLAN.md` — full architecture and phased implementation plan

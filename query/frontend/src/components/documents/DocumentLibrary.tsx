@@ -399,10 +399,15 @@ function BundleSection({
                 >
                   {roleBadge && (
                     <span
-                      className={`ml-6 inline-block max-w-[calc(100%-1.5rem)] truncate rounded px-1 py-0.5 text-[9px] font-bold tracking-wide transition-opacity cursor-pointer hover:opacity-70 ${roleColor}`}
+                      className={`ml-6 inline-flex items-center gap-1 max-w-[calc(100%-1.5rem)] truncate rounded px-1 py-0.5 text-[9px] font-bold tracking-wide transition-opacity cursor-pointer hover:opacity-70 ${roleColor}`}
                       title={doc.description || undefined}
                     >
                       {roleBadge}
+                      {doc.filename.toLowerCase().endsWith('.xlsx') && (
+                        <svg className="h-2.5 w-2.5 shrink-0 text-emerald-500" viewBox="0 0 16 16" fill="currentColor">
+                          <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
+                        </svg>
+                      )}
                     </span>
                   )}
                   <div className="group flex items-center gap-0.5">

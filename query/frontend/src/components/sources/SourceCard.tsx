@@ -9,6 +9,17 @@
 import { useState } from 'react'
 import type { SourceChunk } from '@/types/api'
 import { usePdfViewer } from '@/context/PdfViewerContext'
+import client from '@/api/client'
+
+async function downloadExcelFile(documentId: string, documentName: string) {
+  const res = await client.get(`/documents/${documentId}/file`, { responseType: 'blob' })
+  const url = URL.createObjectURL(res.data as Blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = documentName.endsWith('.xlsx') ? documentName : `${documentName}.xlsx`
+  a.click()
+  URL.revokeObjectURL(url)
+}
 
 const PREVIEW_LENGTH = 280
 
@@ -163,26 +174,39 @@ interface SourceCardProps {
   index: number
 }
 
+const ExcelBadgeIcon = () => (
+  <svg className="mr-1 h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="currentColor">
+    <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
+  </svg>
+)
+
 export function SourceCard({ source, index }: SourceCardProps) {
   const [expanded, setExpanded] = useState(false)
   const { openViewer } = usePdfViewer()
 
+  const isExcel = source.file_format === 'excel'
   const isSimpleTable = source.chunk_type === 'table'
   const isTableDescription = source.chunk_type === 'table_description'
-  // Simple markdown tables are always shown in full — truncating mid-table is not useful.
-  // AI-generated table descriptions are prose and can be truncated normally.
-  const isLong = !isSimpleTable && source.text.length > PREVIEW_LENGTH
+
+  // Excel chunks: always show full text — the key:value block is the artifact.
+  // Simple markdown tables: always shown in full — truncating mid-table is not useful.
+  // AI-generated table descriptions: prose, can be truncated normally.
+  const isLong = !isExcel && !isSimpleTable && source.text.length > PREVIEW_LENGTH
   const displayText = expanded || !isLong ? source.text : source.text.slice(0, PREVIEW_LENGTH) + '…'
 
-  const pageLabel = `p. ${source.page_numbers.join('–')}`
+  // Excel: show sheet name; PDF: show page number(s).
+  const pageLabel = isExcel
+    ? (source.doc_page_numbers?.[0] ? `Sheet: ${source.doc_page_numbers[0]}` : 'Spreadsheet')
+    : `p. ${source.page_numbers.join('–')}`
 
-  // Left border color communicates chunk type at a glance.
-  const borderAccent =
-    source.chunk_type === 'table' || source.chunk_type === 'table_description'
-      ? 'border-l-amber-400'
-      : source.chunk_type === 'figure_description'
-      ? 'border-l-purple-400'
-      : 'border-l-[#6B7A2A]/50'
+  // Left border color communicates source type at a glance.
+  const borderAccent = isExcel
+    ? 'border-l-emerald-500'
+    : source.chunk_type === 'table' || source.chunk_type === 'table_description'
+    ? 'border-l-amber-400'
+    : source.chunk_type === 'figure_description'
+    ? 'border-l-purple-400'
+    : 'border-l-[#6B7A2A]/50'
 
   return (
     <div className={`rounded-lg border border-slate-200 border-l-[3px] ${borderAccent} bg-white p-3 text-sm shadow-sm`}>
@@ -197,29 +221,41 @@ export function SourceCard({ source, index }: SourceCardProps) {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {(isSimpleTable || isTableDescription) && (
+          {isExcel && (
+            <span className="inline-flex items-center rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-700">
+              <ExcelBadgeIcon />EXCEL
+            </span>
+          )}
+          {!isExcel && (isSimpleTable || isTableDescription) && (
             <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700">
               <TableIcon />TABLE
             </span>
           )}
-          {source.chunk_type === 'figure_description' && (
+          {!isExcel && source.chunk_type === 'figure_description' && (
             <span className="inline-flex items-center rounded bg-purple-100 px-1.5 py-0.5 text-xs font-medium text-purple-700">
               <FigureIcon />FIGURE
             </span>
           )}
           <button
             data-tutorial-id="citation-view-btn"
-            onClick={() => openViewer(source)}
-            title="Open citation in PDF viewer"
+            onClick={() => isExcel
+              ? void downloadExcelFile(source.document_id, source.document_name)
+              : openViewer(source)
+            }
+            title={isExcel ? 'Download spreadsheet' : 'Open citation in PDF viewer'}
             className="rounded px-1.5 py-0.5 text-xs font-medium text-[#6B7A2A] hover:bg-[#6B7A2A]/8"
           >
-            View
+            {isExcel ? 'Download' : 'View'}
           </button>
         </div>
       </div>
 
-      {/* Quoted text — simple tables render as HTML table, prose/descriptions as blockquote */}
-      {isSimpleTable ? (
+      {/* Body — Excel: pre-formatted monospace block; PDF tables: HTML table; prose: blockquote */}
+      {isExcel ? (
+        <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-600">
+          {source.text}
+        </pre>
+      ) : isSimpleTable ? (
         <TableDisplay text={source.text} />
       ) : (
         <>

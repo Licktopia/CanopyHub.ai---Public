@@ -50,9 +50,10 @@ export function buildExcerptLink(numStr: string, allSources: SourceChunk[]): str
 
   const source = allSources[idx]
 
-  const pagePart = source.page_numbers?.length
-    ? `p. ${source.page_numbers[0]}`
-    : ''
+  // Excel: use the sheet name as the location label; PDF: use page number.
+  const pagePart = source.file_format === 'excel'
+    ? (source.doc_page_numbers?.[0] ?? '')
+    : (source.page_numbers?.length ? `p. ${source.page_numbers[0]}` : '')
 
   let sectionPart: string
   if (source.chunk_type === 'table' || source.chunk_type === 'table_description') {

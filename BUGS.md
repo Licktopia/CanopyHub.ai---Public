@@ -4,6 +4,54 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-030 — Abbreviations not extracted from two-column-layout PDFs (Oklahoma RH SIP PP2)
+**Status:** Fixed
+**Discovered:** March 2026, manual inspection of EPA-R06-OAR-2022-0736-0002 document
+
+**Symptom:** `abbreviations` field was empty after ingesting the Oklahoma Regional Haze SIP Planning Period 2 document, despite a clearly visible "Acronyms and Abbreviations" section on pages 2–3.
+
+**Root cause:** Three compounding failures in `ingestion/pdf_parser.py`:
+
+1. **Detection — useless embedded TOC.** The PDF's embedded TOC has only 2 entries (`"Oklahoma Regional Haze..."` → page 1, `"RH_PP2"` → page 2). This sets `use_toc=True`, so `current_section` stays `"RH_PP2"` for all 55 pages. No block ever gets `section_title` containing `"abbreviation"` or `"acronym"`.
+
+2. **Detection — abbreviation section embedded mid-block.** The abbreviation list is in a two-column layout (left column: list of tables/figures, right column: acronym list). PyMuPDF collapses both columns into a single fitz text block. The block's first line is "Figure 3-2: IMPROVE Daily Light Extinction…", not "Acronyms and Abbreviations". Neither the `section_title` check nor the first-line check fires.
+
+3. **Parsing — unhandled alternating-line / space-joined format.** `_extract_block_text` joins all lines with spaces (no newlines in `block.text`). The two-column collapse produces space-joined alternating token pairs — `"AOI Area-of-influence CenSARA Central States..."` — with no separator characters (–, -, :) and no leading line numbers. None of Strategies 1–3 handled this format. Additionally, subscript/superscript notation (`NOx`, `SO2`, `Mm-1`) was split into separate font spans by PyMuPDF and joined with spaces (`"NO x"`, `"SO 2"`, `"Mm -1"`), preventing correct abbreviation boundary detection.
+
+**Fix:** `ingestion/pdf_parser.py`
+- **Detection Path 3:** Added `_ABBREV_HEADING_RE` — a regex that scans TEXT block content for a standalone abbreviation heading phrase (e.g. "Acronyms and Abbreviations") and extracts the tail after it. Handles the mid-block case where the heading appears after unrelated content.
+- **Strategy 4:** Token-scanning approach for space-joined multi-entry blocks. Identifies abbreviation boundaries by scanning for acronym-shaped tokens (all-caps, internal-caps like `CenSARA`/`MIDs`/`NOx`, or unit-style like `Mm-1`). Everything between two consecutive abbreviation tokens is the definition.
+- **Subscript merge:** Pre-processing step in Strategy 4 merges short (1–3 char) lowercase/digit tokens that were split from their parent abbreviation token by PyMuPDF's span boundaries, guarded by a word-boundary regex and an upstream length limit of 7 chars to avoid merging real definition words like "Department of".
+- **Strategy 3 guard:** Added `len(text.strip()) <= 150` condition alongside the existing `"\n" not in text` check so that long multi-entry space-joined texts fall through to Strategy 4 instead of being misparsed as a single entry.
+
+**Result:** 15 of 17 abbreviations extracted (URP, WMWA, WRAP remain on page 4 in a block mixed with Executive Summary body text — see BUG-031 for the section-title issue that affects that block's classification).
+
+**Files changed:** `ingestion/pdf_parser.py`, `tests/test_pdf_parser.py`
+
+---
+
+## BUG-031 — Section titles wrong throughout documents with non-bold section headers
+**Status:** Fixed
+**Discovered:** March 2026, inspection of EPA-R06-OAR-2022-0736-0002 during BUG-030 investigation
+
+**Symptom:** All chunks in the Oklahoma RH SIP PP2 document have `section_title = "RH_PP2"` (from a useless TOC entry at page 2). Section headers like "Executive Summary", "1. Visibility — Clean Air Act Goals", etc. are not detected. The agent's `get_document_sections` tool returns essentially one section covering the entire document.
+
+**Root cause:** The document's section headers use 12pt non-bold font against 11pt body text (ratio 1.09×). `_is_header` in `pdf_parser.py` requires **both** `size >= header_min_size` (body × 1.15 = 12.65pt) **and** the bold flag. 12pt < 12.65pt threshold → every section header in this document is missed. Additionally, `use_toc=True` (the embedded TOC has 2 entries, even though they cover only pages 1–2 of 55) suppresses the in-page header detection path entirely — when `use_toc=True`, `_is_header` still runs but detected headers do not update `current_section` (line 573: `if not use_toc:`).
+
+**Fix:** Replaced brittle heuristic-only TOC and abbreviation extraction with LLM-powered extraction using Haiku (`model_light`), keeping heuristics as fallback:
+
+1. **TOC coverage threshold** (`MIN_TOC_COVERAGE = 0.10`): embedded PDF TOC must cover ≥10% of pages to be used. 2/55 = 3.6% → `use_toc=False` for this document, so the embedded TOC no longer suppresses header detection.
+
+2. **LLM-based text TOC extraction**: when the embedded TOC fails the coverage check, `_extract_toc_with_llm()` scans the first 10 pages for a "Table of Contents" heading, sends the page text to Haiku, and parses the structured JSON response into a section map. The doc page numbers from the TOC are mapped to PDF page numbers via a footer pre-scan (`_build_doc_to_pdf_page_map()`).
+
+3. **LLM-based abbreviation extraction**: Haiku is now the primary path for abbreviation extraction. `_find_abbreviation_blocks()` identifies candidate blocks (same 3 detection paths as before), `_extract_abbreviations_with_llm()` sends them to Haiku, and the heuristic strategies remain as fallback when the LLM is unavailable.
+
+4. **Enhanced `_extract_doc_page_number`**: now handles "Page N" and "- N -" footer formats in addition to standalone integers. This fixes doc page number extraction for this document (was returning `None` for all pages).
+
+**Files changed:** `ingestion/pdf_parser.py`, `shared/cost/tracker.py`, `tests/test_pdf_parser.py`
+
+---
+
 ## BUG-026 — BM25 keyword index has race condition and stale-index problem under concurrent ingestion
 **Status:** Fixed
 **Discovered:** Architecture review during ingestion UI overhaul planning (March 2026)

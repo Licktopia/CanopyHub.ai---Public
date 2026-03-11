@@ -32,12 +32,20 @@ export function DocumentMentionPopover({
 }: DocumentMentionPopoverProps) {
   const listRef = useRef<HTMLDivElement>(null)
 
-  const filtered = documents.filter((doc) => {
-    const label = (doc.role || doc.document_name || doc.filename).toLowerCase()
-    const filename = doc.filename.toLowerCase()
-    const q = filter.toLowerCase()
-    return label.includes(q) || filename.includes(q)
-  })
+  const ROLE_ORDER: Record<string, number> = { master: 0, appendix: 1, supporting: 2 }
+
+  const filtered = documents
+    .filter((doc) => {
+      const label = (doc.role || doc.document_name || doc.filename).toLowerCase()
+      const filename = doc.filename.toLowerCase()
+      const q = filter.toLowerCase()
+      return label.includes(q) || filename.includes(q)
+    })
+    .sort((a, b) => {
+      const ro = (ROLE_ORDER[a.bundle_role ?? ''] ?? 3) - (ROLE_ORDER[b.bundle_role ?? ''] ?? 3)
+      if (ro !== 0) return ro
+      return (a.role || a.document_name || a.filename).localeCompare(b.role || b.document_name || b.filename)
+    })
 
   // Scroll selected item into view
   useEffect(() => {

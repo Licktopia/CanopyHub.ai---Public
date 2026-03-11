@@ -4,6 +4,8 @@
  * Using a context avoids prop-drilling from App → ConversationThread →
  * MessageBubble → SourcePanel → SourceCard. Any component can call
  * openViewer() to open the PDF at a specific page.
+ *
+ * Excel sources are handled separately (download) and never open this panel.
  */
 import { createContext, useContext, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -54,7 +56,6 @@ export function PdfViewerProvider({ children }: { children: ReactNode }) {
     notifyCitationClicked()
     // Only highlight for plain text chunks. Table text is markdown pipe syntax
     // and figure text is AI-generated — neither will match the PDF text layer.
-    // Pass the full chunk text so the viewer can highlight the entire passage.
     const highlightText = source.chunk_type === 'text'
       ? (source.text.trim().replace(/\s+/g, ' ') || null)
       : null

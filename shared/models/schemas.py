@@ -165,6 +165,10 @@ class ChunkMetadata(BaseModel):
     # Serialised as a JSON string in ChromaDB metadata.
     entity_mentions: dict[str, list[str]] | None = None
 
+    # Source file format — 'pdf' for PDF documents, 'excel' for spreadsheets.
+    # Propagated to SourceChunk so the frontend can render the correct viewer.
+    file_format: str = "pdf"
+
 
 class DocumentChunk(BaseModel):
     """
@@ -303,6 +307,9 @@ class SourceChunk(BaseModel):
     section_title: str | None
     text: str
     chunk_type: ChunkType
+    # 'pdf' for PDF documents, 'excel' for spreadsheets.
+    # Tells the frontend which viewer to open when the citation is clicked.
+    file_format: str = "pdf"
 
 
 class QueryRequest(BaseModel):

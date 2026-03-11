@@ -168,15 +168,18 @@ export function DocumentUpload({ onUpload, jobs, onDismiss, activeJobCount }: Do
 
   function handleFiles(files: FileList | null) {
     if (!files || files.length === 0) return
-    const pdfs = [...files].filter(f => f.name.toLowerCase().endsWith('.pdf'))
-    if (pdfs.length === 0) {
-      alert('Only PDF files are accepted.')
+    const accepted = [...files].filter(f => {
+      const name = f.name.toLowerCase()
+      return name.endsWith('.pdf') || name.endsWith('.xlsx')
+    })
+    if (accepted.length === 0) {
+      alert('Only PDF (.pdf) and Excel (.xlsx) files are accepted.')
       return
     }
-    if (pdfs.length !== files.length) {
-      alert(`${files.length - pdfs.length} non-PDF file(s) skipped.`)
+    if (accepted.length !== files.length) {
+      alert(`${files.length - accepted.length} unsupported file(s) skipped.`)
     }
-    for (const file of pdfs) {
+    for (const file of accepted) {
       onUpload(file)
     }
     // Reset input so the same file can be re-selected if needed
@@ -195,7 +198,7 @@ export function DocumentUpload({ onUpload, jobs, onDismiss, activeJobCount }: Do
       <input
         ref={inputRef}
         type="file"
-        accept=".pdf,application/pdf"
+        accept=".pdf,application/pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         multiple
         className="hidden"
         onChange={e => handleFiles(e.target.files)}
@@ -231,9 +234,9 @@ export function DocumentUpload({ onUpload, jobs, onDismiss, activeJobCount }: Do
             <svg className="h-7 w-7 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 4v12m0 0l-3-3m3 3l3-3M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
             </svg>
-            <span className="text-sm font-medium text-slate-600">Upload PDF{activeJobCount > 0 ? 's' : ''}</span>
+            <span className="text-sm font-medium text-slate-600">Upload {activeJobCount > 0 ? 'files' : 'PDF or Excel'}</span>
             <span className="text-xs text-slate-400">
-              Click or drag &amp; drop · multiple files OK
+              Click or drag &amp; drop · PDF or .xlsx · multiple files OK
               {activeJobCount > 0 && (
                 <span className="ml-1 text-slate-400">· {activeJobCount}/{MAX_ACTIVE_JOBS} slots used</span>
               )}

@@ -92,6 +92,7 @@ def _row_to_chunk(row: dict) -> DocumentChunk:
         has_figure=bool(row["has_figure"]),
         figure_caption=row["figure_caption"],
         entity_mentions=row.get("entity_mentions"),
+        file_format=row.get("file_format", "pdf"),
     )
     return DocumentChunk(text=row["text"], metadata=meta)
 
@@ -215,7 +216,7 @@ class PGVectorStore:
                     chunk_id, document_id, document_name, text, embedding,
                     page_numbers, doc_page_numbers, section_title,
                     chunk_type, token_count, page_bboxes,
-                    has_figure, figure_caption, entity_mentions, bundle_id
+                    has_figure, figure_caption, entity_mentions, file_format, bundle_id
                 ) VALUES %s
                 ON CONFLICT (chunk_id) DO UPDATE SET
                     text            = EXCLUDED.text,
@@ -229,6 +230,7 @@ class PGVectorStore:
                     has_figure      = EXCLUDED.has_figure,
                     figure_caption  = EXCLUDED.figure_caption,
                     entity_mentions = EXCLUDED.entity_mentions,
+                    file_format     = EXCLUDED.file_format,
                     bundle_id       = EXCLUDED.bundle_id
                 """,
                 [
@@ -249,12 +251,13 @@ class PGVectorStore:
                         ec.chunk.metadata.figure_caption,
                         psycopg2.extras.Json(ec.chunk.metadata.entity_mentions)
                         if ec.chunk.metadata.entity_mentions is not None else None,
+                        ec.chunk.metadata.file_format,
                         bundle_id,
                     )
                     for ec in embedded_chunks
                 ],
                 # %s::vector casts the string literal '[1.0,2.0,...]' to pgvector type
-                template="(%s, %s, %s, %s, %s::vector, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                template="(%s, %s, %s, %s, %s::vector, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             )
         self._db.commit()
         logger.debug("Stored %d chunks in PostgreSQL", len(embedded_chunks))
@@ -591,7 +594,7 @@ class PGVectorStore:
             SELECT chunk_id, document_id, document_name, text,
                    page_numbers, doc_page_numbers, section_title,
                    chunk_type, token_count, page_bboxes,
-                   has_figure, figure_caption, entity_mentions
+                   has_figure, figure_caption, entity_mentions, file_format
             FROM chunks
             {where}
             ORDER BY embedding <=> %s::vector
@@ -615,7 +618,7 @@ class PGVectorStore:
                 SELECT chunk_id, document_id, document_name, text,
                        page_numbers, doc_page_numbers, section_title,
                        chunk_type, token_count, page_bboxes,
-                       has_figure, figure_caption, entity_mentions
+                       has_figure, figure_caption, entity_mentions, file_format
                 FROM chunks
                 WHERE document_id = %s
                 """,
@@ -687,7 +690,7 @@ class PGVectorStore:
             SELECT chunk_id, document_id, document_name, text,
                    page_numbers, doc_page_numbers, section_title,
                    chunk_type, token_count, page_bboxes,
-                   has_figure, figure_caption, entity_mentions,
+                   has_figure, figure_caption, entity_mentions, file_format,
                    ts_rank_cd(fts_vector, plainto_tsquery('english', %s), 1) AS score
             FROM chunks
             {where}
@@ -713,7 +716,7 @@ class PGVectorStore:
                 SELECT chunk_id, document_id, document_name, text,
                        page_numbers, doc_page_numbers, section_title,
                        chunk_type, token_count, page_bboxes,
-                       has_figure, figure_caption, entity_mentions
+                       has_figure, figure_caption, entity_mentions, file_format
                 FROM chunks
                 """
             )
@@ -737,7 +740,7 @@ class PGVectorStore:
                 SELECT chunk_id, document_id, document_name, text,
                        page_numbers, doc_page_numbers, section_title,
                        chunk_type, token_count, page_bboxes,
-                       has_figure, figure_caption, entity_mentions
+                       has_figure, figure_caption, entity_mentions, file_format
                 FROM chunks
                 WHERE chunk_id = ANY(%s)
                 """,
@@ -773,7 +776,7 @@ class PGVectorStore:
                 SELECT chunk_id, document_id, document_name, text,
                        page_numbers, doc_page_numbers, section_title,
                        chunk_type, token_count, page_bboxes,
-                       has_figure, figure_caption, entity_mentions
+                       has_figure, figure_caption, entity_mentions, file_format
                 FROM chunks
                 WHERE document_id = %s AND %s = ANY(page_numbers)
                 ORDER BY page_numbers[1] ASC, chunk_id ASC
@@ -804,7 +807,7 @@ class PGVectorStore:
                 SELECT chunk_id, document_id, document_name, text,
                        page_numbers, doc_page_numbers, section_title,
                        chunk_type, token_count, page_bboxes,
-                       has_figure, figure_caption, entity_mentions
+                       has_figure, figure_caption, entity_mentions, file_format
                 FROM chunks
                 WHERE document_id = %s AND %s = ANY(doc_page_numbers)
                 ORDER BY page_numbers[1] ASC, chunk_id ASC
@@ -829,7 +832,7 @@ class PGVectorStore:
                 SELECT chunk_id, document_id, document_name, text,
                        page_numbers, doc_page_numbers, section_title,
                        chunk_type, token_count, page_bboxes,
-                       has_figure, figure_caption, entity_mentions
+                       has_figure, figure_caption, entity_mentions, file_format
                 FROM chunks
                 WHERE document_id = %s
                 ORDER BY page_numbers[1] ASC NULLS LAST

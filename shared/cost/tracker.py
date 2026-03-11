@@ -147,6 +147,8 @@ CALL_TYPE_AGENT_SYNTHESIS = "agent_synthesis"
 CALL_TYPE_FIGURE_EXTRACTION = "figure_extraction"
 CALL_TYPE_TABLE_EXTRACTION = "table_extraction"
 CALL_TYPE_ENTITY_EXTRACTION = "entity_extraction"
+CALL_TYPE_TOC_EXTRACTION = "toc_extraction"
+CALL_TYPE_ABBREVIATION_EXTRACTION = "abbreviation_extraction"
 
 
 # ── CostTracker ────────────────────────────────────────────────────────────────
