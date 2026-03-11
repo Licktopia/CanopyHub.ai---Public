@@ -153,4 +153,9 @@ async def get_config():
     exposes enable_feedback so the frontend can show/hide the feedback bar
     without a container rebuild.
     """
-    return {"enable_feedback": settings.enable_feedback}
+    from importlib.metadata import version
+
+    return {
+        "enable_feedback": settings.enable_feedback,
+        "version": version("sip-document-analyzer"),
+    }

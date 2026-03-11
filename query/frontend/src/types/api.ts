@@ -281,6 +281,7 @@ export interface FeedbackRequest {
 /** Runtime config returned by GET /api/config. */
 export interface AppConfig {
   enable_feedback: boolean
+  version: string
 }
 
 // ── Errors ───────────────────────────────────────────────────────────────────

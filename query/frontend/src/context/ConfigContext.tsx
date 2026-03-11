@@ -14,18 +14,21 @@ import axios from 'axios'
 
 interface ConfigContextValue {
   feedbackEnabled: boolean
+  version: string
 }
 
-const ConfigContext = createContext<ConfigContextValue>({ feedbackEnabled: false })
+const ConfigContext = createContext<ConfigContextValue>({ feedbackEnabled: false, version: '' })
 
 export function ConfigProvider({ children }: { children: React.ReactNode }) {
   const [feedbackEnabled, setFeedbackEnabled] = useState(false)
+  const [version, setVersion] = useState('')
 
   useEffect(() => {
     axios
       .get<AppConfig>('/api/config')
       .then((res) => {
         setFeedbackEnabled(res.data.enable_feedback)
+        setVersion(res.data.version)
       })
       .catch(() => {
         // Config fetch failed — keep defaults (all features disabled).
@@ -33,12 +36,13 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   return (
-    <ConfigContext.Provider value={{ feedbackEnabled }}>
+    <ConfigContext.Provider value={{ feedbackEnabled, version }}>
       {children}
     </ConfigContext.Provider>
   )
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useConfig(): ConfigContextValue {
   return useContext(ConfigContext)
 }

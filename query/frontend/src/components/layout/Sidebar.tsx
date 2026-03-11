@@ -6,6 +6,7 @@
  */
 import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
 import { DocumentLibrary } from '@/components/documents/DocumentLibrary'
+import { useConfig } from '@/context/ConfigContext'
 
 interface SidebarProps {
   documents: DocumentRecord[]
@@ -24,6 +25,7 @@ export function Sidebar({
   onScopeChange,
   onStartTutorial,
 }: SidebarProps) {
+  const { version } = useConfig()
   return (
     <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-[#faf8f4] overflow-hidden">
       {/* App header */}
@@ -58,7 +60,7 @@ export function Sidebar({
 
       {/* Footer: version */}
       <div className="border-t border-slate-100 px-3 py-2 flex items-center justify-end">
-        <span className="text-[9px] text-slate-300 select-none">v{__APP_VERSION__}</span>
+        <span className="text-[9px] text-slate-300 select-none">{version ? `v${version}` : ''}</span>
       </div>
     </aside>
   )
