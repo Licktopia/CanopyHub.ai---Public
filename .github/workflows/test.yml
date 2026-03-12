@@ -2,8 +2,9 @@
 # test.yml -- CI checks on every push and pull request.
 #
 # Jobs:
-#   test          — pytest fast suite (Python 3.11 + 3.12)
-#   frontend-build — tsc + vite build for both React frontends
+#   test            — pytest fast suite (Python 3.11 + 3.12)
+#   frontend-build  — tsc + vite build for both React frontends
+#   alembic-heads   — fail if multiple migration heads exist (merge conflict)
 #
 # Only fast (non-slow) tests run here — the slow tests require a live database,
 # real API keys, and actual PDF fixtures and are not suited for CI. They are
@@ -85,3 +86,53 @@ jobs:
       - name: Type-check and build
         working-directory: ${{ matrix.app }}
         run: npm run build
+
+  alembic-heads:
+    name: Check for Alembic migration conflicts
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Fail if multiple migration heads exist
+        # Uses the Alembic Python API to inspect the migrations directory
+        # without connecting to a database — env.py is never invoked here.
+        # Multiple heads mean two branches of migrations were created in
+        # parallel and must be resolved with `alembic merge heads` before
+        # the PR can be merged.
+        run: |
+          uv run python - <<'EOF'
+          import sys
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+
+          cfg = Config("alembic.ini")
+          script = ScriptDirectory.from_config(cfg)
+          heads = script.get_heads()
+
+          if len(heads) > 1:
+              print(f"❌  Multiple migration heads detected: {heads}")
+              print("")
+              print("Two migration branches exist and must be merged before this PR")
+              print("can be merged to main. Resolve by running:")
+              print("")
+              print("  uv run alembic merge heads -m 'merge <description>'")
+              print("")
+              print("Then commit the generated merge migration file.")
+              sys.exit(1)
+
+          head = heads[0] if heads else "(none)"
+          print(f"✅  Single migration head: {head}")
+          EOF

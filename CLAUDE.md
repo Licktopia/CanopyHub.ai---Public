@@ -76,6 +76,14 @@ Add the entry even for bugs that were minor or self-evident — the log is most 
 - `ADD CONSTRAINT ... CHECK` (without `NOT VALID` validation on existing rows)
 - `CREATE TABLE`, `DROP TABLE`, `DROP COLUMN`
 
+**Migration file naming:** Files are named `YYYYMMDDHHmmss_<rev>_<slug>.py` (configured in `alembic.ini` via `file_template`). Never rename existing migration files — Alembic uses the `revision` variable inside each file, not the filename, to build the chain.
+
+**Migration heads CI check:** A GitHub Actions job in `test.yml` runs on every push and PR. It uses the Alembic Python API to inspect the `alembic/versions/` directory without connecting to a database. If two migration branches exist simultaneously (i.e., two files both claim to be the head), the build fails. Resolve by running:
+```bash
+uv run alembic merge heads -m "merge <description>"
+```
+Then commit the generated merge migration before opening the PR.
+
 ## Project Structure
 
 ```
