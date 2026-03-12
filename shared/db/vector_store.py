@@ -181,6 +181,15 @@ class PGVectorStore:
             self._db = psycopg2.connect(settings.database_url)
             self._db.autocommit = False
             logger.info("Database reconnected successfully")
+        except psycopg2.DatabaseError:
+            # Connection is alive but stuck in a failed transaction (e.g. after
+            # an aborted migration or a prior query error).  Roll back to clear
+            # the aborted state so subsequent queries can proceed normally.
+            logger.warning("Database connection in failed transaction state — rolling back")
+            try:
+                self._db.rollback()
+            except Exception:
+                pass
 
     def _cur(self) -> "psycopg2.extras.RealDictCursor":
         """Return a RealDictCursor so column names are accessible by name."""

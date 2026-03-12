@@ -122,10 +122,16 @@ query/                       # Query service (FastAPI, port 8000)
 ├── domain/
 │   ├── glossary.yaml        # Environmental law term definitions
 │   └── templates.yaml       # Query template definitions
+├── tier_config.py           # Quality/cost tier definitions (Deep/Focused/Quick)
 ├── prompts/
-│   ├── system_prompt.txt    # Base system prompt (lawyer-editable)
-│   ├── agent_system_prompt.txt  # Agent tool-use system prompt
-│   └── prompt_sections.yaml # Reusable prompt components
+│   ├── system_prompt.txt                # Base system prompt (lawyer-editable)
+│   ├── agent_system_prompt_deep.txt     # Agent prompt: exhaustive research (up to 15 turns)
+│   ├── agent_system_prompt_focused.txt  # Agent prompt: efficient research (3–5 tool calls)
+│   ├── agent_system_prompt_quick.txt    # Agent prompt: single search + answer
+│   ├── prompt_sections.yaml             # Reusable prompt components (glossary, abbreviations)
+│   ├── nudge.txt                        # Finish-research nudge (Focused tier)
+│   ├── forced_synthesis.txt             # Forced synthesis when max_turns exhausted
+│   └── synthesis_condensed_instruction.txt  # Instruction for condensed synthesis
 ├── eval/
 │   ├── evaluator.py         # Evaluation harness
 │   └── retrieval_rank_log.py # Rank logging for retrieval eval
@@ -168,7 +174,7 @@ data/
     ├── usage.jsonl          # LLM cost tracking log
     └── retrieval_rank.jsonl  # Retrieval ranking evaluation log
 
-tests/                       # pytest test suite (714+ tests)
+tests/                       # pytest test suite (870+ tests)
 Dockerfile.query             # Query service container
 Dockerfile.ingestion         # Ingestion service container
 Dockerfile.worker            # Celery worker container
@@ -243,12 +249,34 @@ A **bundle** is a named group of related PDFs that together constitute a single 
 - The master document's abbreviations apply to all documents in the bundle
 
 ### Agentic Query Loop
-- `AgentService` with multi-turn tool-calling loop (max 20 turns)
-- 6 tools: `query_documents`, `list_entities`, `get_document_sections`, `get_document_abbreviations`, `list_documents`, `finish_research`
+- `AgentService` with multi-turn tool-calling loop
+- 8 tools: `query_documents`, `list_entities`, `get_document_sections`, `get_document_abbreviations`, `list_documents`, `get_page`, `get_surrounding_context`, `finish_research`
 - `finish_research` must be the last tool (required for cache_control positioning)
 - Conversation history trimmed to 15K token budget (oldest Q&A pairs removed first)
 - Global excerpt deduplication by chunk_id; continuous numbering across tool calls
-- Max turns guard: forced synthesis + warning SSE event if limit hit
+- `get_page` and `get_surrounding_context` results appended to `_all_sources` as `SourceChunk` objects for citation at synthesis
+- Max turns guard: forced synthesis + warning SSE event if limit hit (suppressed for Quick tier)
+
+### Quality/Cost Tiers
+Three user-selectable tiers control how thorough (and expensive) each query is. All tiers route through `/api/agent` — the tier controls parameters, not the endpoint.
+
+| | **Deep** | **Focused** (default) | **Quick** |
+|---|---|---|---|
+| System prompt | `agent_system_prompt_deep.txt` | `agent_system_prompt_focused.txt` | `agent_system_prompt_quick.txt` |
+| Synthesis model | Sonnet | Sonnet | Haiku |
+| Max turns | 15 | 8 | 1 |
+| Default excerpts per tool call | 10 | 5 | 10 |
+| top_k_rerank | 15 | 12 | 10 |
+| History condensing | No | After turn 3 | N/A |
+| Synthesis condensing | No | Yes | N/A |
+| Finish nudge | No | At turn 3 | N/A |
+| Conversation history | Yes | Yes | No |
+| Est. cost/query | ~$0.20–0.35 | ~$0.08–0.15 | ~$0.01–0.03 |
+
+- **Synthesis condensing** (Focused): rebuilds Sonnet synthesis as clean `[system, user]` from `_all_sources` instead of full multi-turn conversation (~35% fewer input tokens)
+- **History condensing** (Focused): replaces older tool results with compact summaries during Haiku routing loop
+- **Tier config**: `query/tier_config.py` — `TierConfig` frozen dataclass with all per-tier parameters, resolved via `resolve_tier(QualityTier)`
+- **Frontend**: `TierSelector` component in query bar with localStorage persistence
 
 ### Background Ingestion
 - Upload endpoint returns `job_id` immediately (202 Accepted); accepts `.pdf` and `.xlsx` files
@@ -259,10 +287,12 @@ A **bundle** is a named group of related PDFs that together constitute a single 
 - Excel files skip vision pipeline steps (figures/complex tables) — no images in spreadsheets
 
 ### Cost Control
+- **Quality tiers**: Deep/Focused/Quick — user trades thoroughness for speed and cost (see Quality/Cost Tiers above)
 - Prompt caching: 5-min TTL for entity extraction; 1-hour for query/agent system prompts
 - Two model tiers: `model_light` (Haiku, ~20x cheaper) for tool calls; `model_heavy` (Sonnet) for answers
 - Per-call token usage logging to `data/logs/usage.jsonl` and optionally CloudWatch
 - `SHOW_COST_IN_UI=true` displays cost in the frontend after each response
+- Retrieval rank log (`data/logs/retrieval_rank.jsonl`) records `quality_tier` per excerpt for per-tier tuning
 
 ### Authentication
 - JWT Bearer tokens; password-gated via `APP_PASSWORD` env var
@@ -360,6 +390,20 @@ uv run pytest -m "not slow"  # skip slow integration tests
   - [x] LLM-based abbreviation extraction via Haiku with heuristic fallback
   - [x] Enhanced doc page number extraction for "Page N" and "- N -" footer formats
 - [x] Version display in query frontend sidebar (reads from `pyproject.toml` at build time via Vite `define`)
+- [x] Quality/Cost Tiers
+  - [x] `QualityTier` enum (deep/focused/quick) and `TierConfig` dataclass (`query/tier_config.py`)
+  - [x] Per-tier agent system prompts with tailored research strategy (`query/prompts/agent_system_prompt_{deep,focused,quick}.txt`)
+  - [x] Synthesis condensing (Focused): clean `[system, user]` rebuild from `_all_sources`
+  - [x] History condensing (Focused): compact summaries replace older tool results after turn 3
+  - [x] Finish-research nudge at turn 3 (Focused)
+  - [x] `get_page`/`get_surrounding_context` → `_all_sources` for citation at synthesis
+  - [x] Frontend `TierSelector` component with localStorage persistence
+  - [x] Quick tier: no conversation history, no max-turns warning, Haiku synthesis
+  - [x] Retrieval rank log records `quality_tier` for per-tier analysis
+- [x] TOC Viewer
+  - [x] Hierarchical TOC display in both query and ingestion frontends
+  - [x] `has_toc` flag on document metadata for labeling
+  - [x] Excel sheet-name TOC support
 
 ### Backlog
 - [ ] Phase 4: Evaluation harness — complete scoring pipeline (`query/eval/evaluator.py` exists; need more test cases + automated scoring)
@@ -382,7 +426,8 @@ When starting work on this project:
 11. `ingestion/domain/entity_taxonomy.yaml` — Named entity types with extraction prompts
 12. `ingestion/entity_extractor.py` — Ingestion-time entity extraction
 13. `query/agent_service.py` — Agentic query loop with tool-calling
-14. `shared/db/vector_store.py` — PGVectorStore (PostgreSQL + pgvector)
+14. `query/tier_config.py` — Quality/cost tier definitions and resolution
+15. `shared/db/vector_store.py` — PGVectorStore (PostgreSQL + pgvector)
 
 ## Testing
 
@@ -408,6 +453,7 @@ All test files live in `tests/`:
 - `tests/test_templates.py`
 - `tests/test_tool_definitions.py`
 - `tests/test_tool_implementations.py`
+- `tests/test_tier_config.py`
 - `tests/test_api_endpoints.py`
 - `tests/test_cost_tracker.py`
 - `tests/test_auth.py`

@@ -10,7 +10,10 @@ Run with: uvicorn ingestion.main:app --reload --port 8001
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
 import sentry_sdk
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -53,6 +56,11 @@ async def lifespan(app: FastAPI):
       4. IngestionService — wired together
     """
     logger.info("Ingestion service starting up")
+
+    # Run any pending Alembic migrations before touching the DB.
+    _alembic_cfg = AlembicConfig(str(Path(__file__).parent.parent / "alembic.ini"))
+    alembic_command.upgrade(_alembic_cfg, "head")
+    logger.info("Database migrations applied")
 
     vector_store = PGVectorStore()
     embedder = get_embedder()

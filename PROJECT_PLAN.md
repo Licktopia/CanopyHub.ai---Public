@@ -173,41 +173,34 @@ Bundles are stored in a `bundles` PostgreSQL table (`bundle_id`, `title`, `maste
 
 ## Active Backlog
 
-### Cost Investigation and Optimisation ⬅ highest priority
+### Quality/Cost Tiers ✅ Complete
 
-A complex agent query currently costs ~$0.20. The architecture is already well-optimised in some areas — Haiku handles all tool-calling turns, Sonnet only runs the final synthesis. The cost driver is likely elsewhere.
+User-controlled quality/cost tiers reduce per-query costs by letting lawyers trade thoroughness for speed. All tiers route through `/api/agent` — the tier controls parameters, not the endpoint.
 
-**Suspected culprits (investigate in this order):**
+| | **Deep** | **Focused** (default) | **Quick** |
+|---|---|---|---|
+| System prompt | `agent_system_prompt_deep.txt` | `agent_system_prompt_focused.txt` | `agent_system_prompt_quick.txt` |
+| Synthesis model | Sonnet | Sonnet | Haiku |
+| Max turns | 15 | 8 | 1 |
+| Default excerpts per tool call | 10 | 5 | 10 |
+| top_k_rerank | 15 | 12 | 10 |
+| History condensing | No | After turn 3 | N/A |
+| Synthesis condensing | No | Yes | N/A |
+| Finish nudge | No | At turn 3 | N/A |
+| Conversation history | Yes | Yes | No |
+| Est. cost/query | ~$0.20–0.35 | ~$0.08–0.15 | ~$0.01–0.03 |
 
-1. **Accumulated context in the final Sonnet call** — by the time `finish_research` is called, the conversation history contains every tool call result. If the agent fired 3–4 `query_documents` calls each returning 15 chunks (~600 tokens each), that's 27,000–36,000 tokens of context Sonnet reads in one go. This is probably the dominant cost.
+**Implemented optimisations:**
+- **Synthesis condensing** (Focused): rebuilds Sonnet synthesis as clean `[system, user]` from `_all_sources` — strips Haiku planning text, dedup notices, entity/section results (~35% fewer Sonnet input tokens)
+- **History condensing** (Focused): replaces older tool results with compact one-line-per-excerpt summaries after turn 3, reducing Haiku input tokens on later turns
+- **Finish nudge** (Focused): injects "consider finishing" message at turn 3 to push agent toward `finish_research`
+- **Per-tier agent system prompts**: each tier gets its own prompt file with tailored research strategy, efficiency rules, and tool guidance — no shared placeholders
+- **Quick tier**: skips conversation history, suppresses max-turns warning, uses Haiku for synthesis
 
-2. **Cache hit rate** — the system prompt should be cached with a 1h TTL, making subsequent turns within a session cheaper. Check `usage.jsonl` for `cache_read_tokens` vs `cache_write_1h_tokens` on the tutorial query. If cache misses are high, that's recoverable.
+**Key files:** `query/tier_config.py` (TierConfig dataclass), `query/prompts/agent_system_prompt_{deep,focused,quick}.txt`, `query/frontend/src/components/query/TierSelector.tsx`
 
-3. **TOP_K_RERANK=15 per tool call** — 15 chunks per `query_documents` call may be more than necessary for most questions. Reducing to 8–10 would cut context size significantly with likely minimal quality impact.
-
-**Investigation steps:**
-- Run the tutorial query and examine the `usage.jsonl` entry — break down prompt tokens, completion tokens, cache read tokens, and cache write tokens across all turns
-- Identify which turn is most expensive (the Haiku tool-calling turns vs. the final Sonnet synthesis)
-- Check how many tool calls the tutorial query actually fires and what `query_documents` returns each time
-
-**Likely optimisations once root cause is confirmed:**
-- Reduce chunk count returned per `query_documents` tool call (currently 15 — try 8)
-- Trim tool call results in conversation history (pass summarised results rather than full chunk text to Haiku; full chunks only go into the final Sonnet synthesis prompt)
-- Tune `AGENT_MAX_TURNS` down from 20 — most good answers complete in 3–5 turns
-
-**User-controlled quality/cost tiers** — once the baseline is understood, expose a simple mode selector in the UI:
-
-| Mode | Pipeline | Chunks | Model | When to use |
-|------|----------|--------|-------|-------------|
-| Quick | Single-turn query | 5 | Sonnet | Simple factual lookups |
-| Standard | Single-turn query | 10 | Sonnet | Most queries |
-| Deep | Agent mode | 10 per call | Haiku (tools) + Sonnet (final) | Complex multi-part research |
-
-**Developer cost dashboard** — a dev-only tool for understanding cost in detail, not exposed to users:
-- Fed from `usage.jsonl`
-- Shows per-query breakdown: prompt tokens, completion tokens, cache read/write tokens, cost in USD
-- Breakdown by query mode, turn count, and model tier so it's easy to spot which query types are expensive
-- Goal is to make cost investigation fast without manually parsing JSONL files
+**Remaining cost investigation work:**
+- Developer cost dashboard (fed from `usage.jsonl`, per-query breakdown by tier/turn/model) — not yet built
 
 
 
@@ -227,11 +220,11 @@ A complex agent query currently costs ~$0.20. The architecture is already well-o
 
 ### Retrieval Rank Tuning
 
-`RETRIEVAL_RANK_LOG_ENABLED=true` appends a record to `data/logs/retrieval_rank.jsonl` for every query, logging which rank each cited chunk appeared at before and after reranking. Process:
+`RETRIEVAL_RANK_LOG_ENABLED=true` appends a record to `data/logs/retrieval_rank.jsonl` for every query, logging which rank each cited chunk appeared at before and after reranking. Each record now includes `quality_tier` so analysis can be segmented by tier (each tier has different `default_n_results` and `top_k_rerank`). Process:
 
-1. Enable the flag and run 20–30 representative queries
-2. Analyze which retrieval ranks actually get cited in final answers
-3. Use this to tune `TOP_K_RETRIEVAL`, `TOP_K_RERANK`, and the RRF `k` constant
+1. Enable the flag and run 20–30 representative queries across all three tiers
+2. Analyze which retrieval ranks actually get cited in final answers, segmented by tier
+3. Use this to tune `TOP_K_RETRIEVAL`, `TOP_K_RERANK`, and the RRF `k` constant per tier
 4. Document findings — the right values depend on document characteristics (length, structure density)
 
 ---
@@ -649,10 +642,11 @@ sip-document-analyzer/
 │   ├── retriever.py             # HybridRetriever: pgvector + FTS + RRF + rerank
 │   ├── reranker.py              # BaseReranker + VoyageReranker
 │   ├── query_service.py         # Query orchestration (retrieve → prompt → LLM)
-│   ├── agent_service.py         # Agentic query loop (tool-calling, max 20 turns)
+│   ├── agent_service.py         # Agentic query loop (tool-calling, tier-aware)
+│   ├── tier_config.py           # Quality/cost tier definitions (Deep/Focused/Quick)
 │   ├── domain_context.py        # Glossary & abbreviations for prompt injection
 │   ├── templates.py             # Pre-built extraction templates
-│   ├── prompts.py               # Prompt building & chunk formatting
+│   ├── prompts.py               # Prompt building, chunk formatting, tier prompt loading
 │   ├── api/
 │   │   ├── queries_api.py       # POST /api/query (+ ?stream=true SSE)
 │   │   ├── agent_api.py         # POST /api/agent (+ ?stream=true SSE)
@@ -664,9 +658,14 @@ sip-document-analyzer/
 │   │   ├── glossary.yaml        # Environmental law term definitions
 │   │   └── templates.yaml       # Query template definitions
 │   ├── prompts/
-│   │   ├── system_prompt.txt    # Base system prompt (lawyer-editable)
-│   │   ├── agent_system_prompt.txt  # Agent tool-use instructions
-│   │   └── prompt_sections.yaml # Reusable prompt components
+│   │   ├── system_prompt.txt                # Base system prompt (lawyer-editable)
+│   │   ├── agent_system_prompt_deep.txt     # Agent prompt: exhaustive research
+│   │   ├── agent_system_prompt_focused.txt  # Agent prompt: efficient research
+│   │   ├── agent_system_prompt_quick.txt    # Agent prompt: single search + answer
+│   │   ├── prompt_sections.yaml             # Reusable prompt components
+│   │   ├── nudge.txt                        # Finish-research nudge
+│   │   ├── forced_synthesis.txt             # Forced synthesis instruction
+│   │   └── synthesis_condensed_instruction.txt  # Condensed synthesis instruction
 │   ├── eval/
 │   │   ├── evaluator.py         # Evaluation harness
 │   │   └── retrieval_rank_log.py # Rank logging for retrieval eval
