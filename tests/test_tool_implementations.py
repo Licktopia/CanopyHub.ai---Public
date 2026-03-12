@@ -656,7 +656,7 @@ def test_tool_get_page_returns_text_when_found():
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = [_make_document_chunk(text="Page 10 content.")]
     vs.get_chunks_by_doc_page.return_value = []
-    result = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
+    result, _ = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
     assert "Page 10 content." in result
     vs.get_chunks_by_page.assert_called_once_with("doc-abc", 10)
     vs.get_chunks_by_doc_page.assert_called_once_with("doc-abc", "10")
@@ -667,7 +667,7 @@ def test_tool_get_page_includes_page_number_in_header():
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = [_make_document_chunk(page_numbers=[42])]
     vs.get_chunks_by_doc_page.return_value = []
-    result = tool_get_page(document_id="doc-abc", page_number=42, vector_store=vs)
+    result, _ = tool_get_page(document_id="doc-abc", page_number=42, vector_store=vs)
     assert "PDF Page 42" in result
 
 
@@ -675,7 +675,7 @@ def test_tool_get_page_includes_document_name_in_header():
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = [_make_document_chunk(document_name="Hawaii SIP")]
     vs.get_chunks_by_doc_page.return_value = []
-    result = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
+    result, _ = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
     assert "Hawaii SIP" in result
 
 
@@ -683,7 +683,7 @@ def test_tool_get_page_not_found_returns_notice():
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = []
     vs.get_chunks_by_doc_page.return_value = []
-    result = tool_get_page(document_id="doc-abc", page_number=999, vector_store=vs)
+    result, _ = tool_get_page(document_id="doc-abc", page_number=999, vector_store=vs)
     assert "No content found" in result
     assert "999" in result
 
@@ -694,7 +694,7 @@ def test_tool_get_page_deduplicates_chunks_with_same_id():
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = [chunk, chunk]
     vs.get_chunks_by_doc_page.return_value = []
-    result = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
+    result, _ = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
     assert result.count("Deduplicated text.") == 1
 
 
@@ -705,7 +705,7 @@ def test_tool_get_page_concatenates_multiple_chunks():
         _make_document_chunk(chunk_id="doc-abc_0011", text="Second chunk."),
     ]
     vs.get_chunks_by_doc_page.return_value = []
-    result = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
+    result, _ = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
     assert "First chunk." in result
     assert "Second chunk." in result
 
@@ -716,7 +716,7 @@ def test_tool_get_page_same_page_shows_single_block():
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = [chunk]
     vs.get_chunks_by_doc_page.return_value = [chunk]
-    result = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
+    result, _ = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
     assert result.count("Same content.") == 1
     assert "---" not in result  # no separator between blocks
     assert "Page 10" in result
@@ -729,7 +729,7 @@ def test_tool_get_page_different_pages_shows_two_blocks():
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = [pdf_chunk]
     vs.get_chunks_by_doc_page.return_value = [doc_chunk]
-    result = tool_get_page(document_id="doc-abc", page_number=43, vector_store=vs)
+    result, _ = tool_get_page(document_id="doc-abc", page_number=43, vector_store=vs)
     assert "PDF page content." in result
     assert "Document page content." in result
     assert "PDF Page 43" in result
@@ -743,7 +743,7 @@ def test_tool_get_page_only_doc_page_match():
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = []
     vs.get_chunks_by_doc_page.return_value = [doc_chunk]
-    result = tool_get_page(document_id="doc-abc", page_number=43, vector_store=vs)
+    result, _ = tool_get_page(document_id="doc-abc", page_number=43, vector_store=vs)
     assert "Doc page content." in result
     assert "Document Page 43" in result
     assert "PDF Page 47" in result  # header shows the corresponding PDF page
@@ -755,7 +755,7 @@ def test_tool_get_page_only_doc_page_match():
 
 def test_tool_get_surrounding_context_invalid_excerpt_number():
     vs = MagicMock()
-    result = tool_get_surrounding_context(
+    result, _ = tool_get_surrounding_context(
         excerpt_number=5, all_sources=[], vector_store=vs
     )
     assert "does not exist" in result
@@ -764,7 +764,7 @@ def test_tool_get_surrounding_context_invalid_excerpt_number():
 
 def test_tool_get_surrounding_context_zero_excerpt_number():
     vs = MagicMock()
-    result = tool_get_surrounding_context(
+    result, _ = tool_get_surrounding_context(
         excerpt_number=0, all_sources=[_make_chunk()], vector_store=vs
     )
     assert "does not exist" in result
@@ -782,7 +782,7 @@ def test_tool_get_surrounding_context_no_page_metadata():
         chunk_type=ChunkType.TEXT,
     )
     vs = MagicMock()
-    result = tool_get_surrounding_context(
+    result, _ = tool_get_surrounding_context(
         excerpt_number=1, all_sources=[source], vector_store=vs
     )
     assert "no page number metadata" in result
@@ -802,7 +802,7 @@ def test_tool_get_surrounding_context_returns_all_three_zones():
         6: [next_chunk],
     }.get(page, [])
 
-    result = tool_get_surrounding_context(
+    result, _ = tool_get_surrounding_context(
         excerpt_number=1, all_sources=[source], vector_store=vs
     )
     assert "Prev page text." in result
@@ -822,7 +822,7 @@ def test_tool_get_surrounding_context_excludes_source_chunk_from_same_page():
         5: [source_as_doc_chunk],
     }.get(page, [])
 
-    result = tool_get_surrounding_context(
+    result, _ = tool_get_surrounding_context(
         excerpt_number=1, all_sources=[source], vector_store=vs
     )
     # Only the source chunk is on page 5, so same-page zone is empty
@@ -836,7 +836,7 @@ def test_tool_get_surrounding_context_no_preceding_on_first_page():
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = []
 
-    result = tool_get_surrounding_context(
+    result, _ = tool_get_surrounding_context(
         excerpt_number=1, all_sources=[source], vector_store=vs
     )
     # Should not attempt to fetch page 0
@@ -848,7 +848,7 @@ def test_tool_get_surrounding_context_no_context_returns_notice():
     source = _make_chunk(chunk_id="doc-abc_0010", page_numbers=[5])
     vs = MagicMock()
     vs.get_chunks_by_page.return_value = []
-    result = tool_get_surrounding_context(
+    result, _ = tool_get_surrounding_context(
         excerpt_number=1, all_sources=[source], vector_store=vs
     )
     assert "No surrounding context found" in result
@@ -861,7 +861,7 @@ def test_tool_get_surrounding_context_header_includes_excerpt_number_and_doc():
         [_make_document_chunk(chunk_id="doc-abc_0009", text="Adj text.", page_numbers=[4])]
         if page == 4 else []
     )
-    result = tool_get_surrounding_context(
+    result, _ = tool_get_surrounding_context(
         excerpt_number=1, all_sources=[source], vector_store=vs
     )
     assert "Excerpt 1" in result
@@ -880,7 +880,70 @@ def test_tool_get_surrounding_context_deduplicates_same_page_chunks():
         6: [shared_chunk],
     }.get(page, [])
 
-    result = tool_get_surrounding_context(
+    result, _ = tool_get_surrounding_context(
         excerpt_number=1, all_sources=[source], vector_store=vs
     )
     assert result.count("Shared chunk.") == 1
+
+
+# ── get_page / get_surrounding_context → SourceChunk return ──────────────────
+
+
+def test_tool_get_page_returns_source_chunks():
+    """get_page should return SourceChunk objects for all unique chunks found."""
+    chunk1 = _make_document_chunk(chunk_id="doc-abc_0010", text="Chunk 1.", page_numbers=[10])
+    chunk2 = _make_document_chunk(chunk_id="doc-abc_0011", text="Chunk 2.", page_numbers=[10])
+    vs = MagicMock()
+    vs.get_chunks_by_page.return_value = [chunk1, chunk2]
+    vs.get_chunks_by_doc_page.return_value = []
+    _, source_chunks = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
+    assert len(source_chunks) == 2
+    assert source_chunks[0].chunk_id == "doc-abc_0010"
+    assert source_chunks[1].chunk_id == "doc-abc_0011"
+    assert source_chunks[0].text == "Chunk 1."
+
+
+def test_tool_get_page_returns_empty_chunks_when_not_found():
+    vs = MagicMock()
+    vs.get_chunks_by_page.return_value = []
+    vs.get_chunks_by_doc_page.return_value = []
+    _, source_chunks = tool_get_page(document_id="doc-abc", page_number=999, vector_store=vs)
+    assert source_chunks == []
+
+
+def test_tool_get_page_deduplicates_source_chunks_across_lookups():
+    """When PDF and doc lookups return the same chunk, it appears once in source_chunks."""
+    chunk = _make_document_chunk(chunk_id="doc-abc_0010", text="Same.")
+    vs = MagicMock()
+    vs.get_chunks_by_page.return_value = [chunk]
+    vs.get_chunks_by_doc_page.return_value = [chunk]
+    _, source_chunks = tool_get_page(document_id="doc-abc", page_number=10, vector_store=vs)
+    assert len(source_chunks) == 1
+
+
+def test_tool_get_surrounding_context_returns_source_chunks():
+    """get_surrounding_context returns SourceChunks for surrounding chunks (not the source itself)."""
+    source = _make_chunk(chunk_id="doc-abc_0010", page_numbers=[5])
+    prev_chunk = _make_document_chunk(chunk_id="doc-abc_0008", text="Prev.", page_numbers=[4])
+    next_chunk = _make_document_chunk(chunk_id="doc-abc_0012", text="Next.", page_numbers=[6])
+    vs = MagicMock()
+    vs.get_chunks_by_page.side_effect = lambda doc_id, page: {
+        4: [prev_chunk],
+        5: [],
+        6: [next_chunk],
+    }.get(page, [])
+    _, source_chunks = tool_get_surrounding_context(
+        excerpt_number=1, all_sources=[source], vector_store=vs
+    )
+    chunk_ids = [c.chunk_id for c in source_chunks]
+    assert "doc-abc_0008" in chunk_ids
+    assert "doc-abc_0012" in chunk_ids
+    # Source chunk itself should NOT be in the returned chunks
+    assert "doc-abc_0010" not in chunk_ids
+
+
+def test_tool_get_surrounding_context_returns_empty_on_error():
+    """Error cases (invalid excerpt, no pages) return empty chunk list."""
+    vs = MagicMock()
+    _, chunks = tool_get_surrounding_context(excerpt_number=99, all_sources=[], vector_store=vs)
+    assert chunks == []

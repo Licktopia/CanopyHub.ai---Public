@@ -1,0 +1,95 @@
+"""
+Quality/cost tier configuration for agent queries.
+
+Each tier defines a set of parameters that control how thorough (and expensive)
+the agent's research loop is. The user selects a tier in the frontend; the
+agent service resolves it to a TierConfig and uses those values throughout
+the request lifecycle.
+
+Three tiers:
+  - deep:     Exhaustive research. More turns, full context at synthesis,
+              Sonnet for the final answer. For complex multi-document questions
+              where missing information is unacceptable.
+  - focused:  Targeted research for most queries. Fewer turns, condensed
+              history and synthesis context, Sonnet for the final answer.
+              Nudges the agent to finish research around turn 4–5.
+  - quick:    Fast lookups. Single retrieval turn, Haiku synthesis. For
+              simple factual questions ("what's the compliance deadline?").
+"""
+
+from dataclasses import dataclass
+
+from shared.models.schemas import QualityTier
+
+
+@dataclass(frozen=True)
+class TierConfig:
+    """
+    Resolved parameters for a single quality tier.
+
+    All fields have concrete values — no Nones. The agent service reads these
+    directly instead of consulting settings for per-request parameters.
+    """
+    # Agent loop
+    max_turns: int
+    nudge_turn: int | None          # Inject "consider finishing" message after this turn; None = no nudge
+    default_n_results: int          # Default excerpts per query_documents call
+
+    # Retrieval
+    top_k_rerank: int               # Chunks kept after cross-encoder reranking
+
+    # Context
+    include_conversation_history: bool  # Send prior Q&A pairs for follow-up awareness
+
+    # Synthesis
+    synthesis_model_tier: str       # "heavy" (Sonnet) or "light" (Haiku)
+    synthesis_condensing: bool      # Rebuild synthesis as clean [system, user] from _all_sources
+    history_condensing: bool        # Condense older tool results after condense_after_turn
+    condense_after_turn: int | None # Turn number after which to condense; None = never
+
+
+_TIER_CONFIGS: dict[QualityTier, TierConfig] = {
+    QualityTier.DEEP: TierConfig(
+        max_turns=15,
+        nudge_turn=None,
+        default_n_results=10,
+        top_k_rerank=15,
+        include_conversation_history=True,
+        synthesis_model_tier="heavy",
+        synthesis_condensing=False,
+        history_condensing=False,
+        condense_after_turn=None,
+    ),
+    QualityTier.FOCUSED: TierConfig(
+        max_turns=8,
+        nudge_turn=3,
+        default_n_results=5,
+        top_k_rerank=12,
+        include_conversation_history=True,
+        synthesis_model_tier="heavy",
+        synthesis_condensing=True,
+        history_condensing=True,
+        condense_after_turn=3,
+    ),
+    QualityTier.QUICK: TierConfig(
+        max_turns=1,
+        nudge_turn=None,
+        default_n_results=10,
+        top_k_rerank=10,
+        include_conversation_history=False,
+        synthesis_model_tier="light",
+        synthesis_condensing=False,
+        history_condensing=False,
+        condense_after_turn=None,
+    ),
+}
+
+
+def resolve_tier(tier: QualityTier) -> TierConfig:
+    """
+    Return the TierConfig for a quality tier.
+
+    Raises KeyError if the tier is not recognised (should never happen with
+    the enum, but guards against future additions without config).
+    """
+    return _TIER_CONFIGS[tier]

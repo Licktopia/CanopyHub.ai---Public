@@ -72,6 +72,7 @@ class HybridRetriever:
         document_id: str | None = None,
         bundle_id: str | None = None,
         document_ids: list[str] | None = None,
+        top_k_rerank: int | None = None,
     ) -> list[SourceChunk]:
         """
         Run hybrid retrieval and return the top-n results as SourceChunk objects.
@@ -95,6 +96,9 @@ class HybridRetriever:
             document_ids: Restrict both searches to this explicit list of document IDs.
                           Used for multi-doc scope selections. Mutually exclusive
                           with document_id and bundle_id.
+            top_k_rerank: Override for settings.top_k_rerank. When set, the reranker
+                          returns this many chunks instead of the global default.
+                          Used by tier config to control retrieval breadth per tier.
 
         Returns:
             List of SourceChunk objects, most relevant first.
@@ -198,7 +202,8 @@ class HybridRetriever:
 
         # ── 6. Optional reranking ──────────────────────────────────────────────
         if self._reranker:
-            rerank_top_k = min(n_results, settings.top_k_rerank)
+            effective_top_k_rerank = top_k_rerank if top_k_rerank is not None else settings.top_k_rerank
+            rerank_top_k = min(n_results, effective_top_k_rerank)
             sources = self._reranker.rerank(
                 query=query,
                 chunks=rrf_sources,

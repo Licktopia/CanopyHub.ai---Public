@@ -17,9 +17,10 @@
  * Always runs in agent mode — the Query/Template UI is hidden for now.
  */
 import { useState, useRef, useEffect } from 'react'
-import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
+import type { BundleRecord, DocumentRecord, QualityTier, QueryScope } from '@/types/api'
 import { useTutorial } from '@/context/TutorialContext'
 import { DocumentMentionPopover } from './DocumentMentionPopover'
+import { TierSelector } from './TierSelector'
 
 interface QueryBarProps {
   documents: DocumentRecord[]
@@ -292,6 +293,15 @@ export function QueryBar({
     return parts
   }
 
+  // Quality tier — persisted in localStorage so useConversation can read it.
+  const [qualityTier, setQualityTier] = useState<QualityTier>(() => {
+    return (localStorage.getItem('sip-quality-tier') as QualityTier) || 'focused'
+  })
+  function handleTierChange(tier: QualityTier) {
+    setQualityTier(tier)
+    localStorage.setItem('sip-quality-tier', tier)
+  }
+
   const canSend = !!query.trim() && !isQuerying && scope !== null
   const isBundleScope = scope?.type === 'bundle'
   const isDocumentsScope = scope?.type === 'documents'
@@ -337,34 +347,37 @@ export function QueryBar({
             )}
 
             {/* Scope badge + textarea in a shared column so they have identical width */}
-            <div className="flex h-full min-h-0 flex-1 flex-col">
-              {/* Scope badge */}
-              <div className={`mb-2 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 ${scopeBadgeStyle}`}>
-                {isBundleScope ? (
-                  <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-                  </svg>
-                ) : isDocumentsScope ? (
-                  <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-                  </svg>
-                ) : (
-                  <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                  </svg>
-                )}
-                <span className={`flex-1 truncate text-xs font-medium ${scopeTextColor}`}>
-                  {scopeLabel(scope, documents, bundles)}
-                </span>
-                <button
-                  onClick={() => onScopeChange(null)}
-                  title="Clear scope"
-                  className={`shrink-0 rounded p-0.5 transition-colors ${scopeClearColor}`}
-                >
-                  <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
+            <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+              {/* Scope badge + tier selector — same row */}
+              <div className="mb-2 flex min-w-0 items-center gap-2">
+                <div className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-lg border px-2.5 py-1.5 ${scopeBadgeStyle}`}>
+                  {isBundleScope ? (
+                    <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+                    </svg>
+                  ) : isDocumentsScope ? (
+                    <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                    </svg>
+                  ) : (
+                    <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                  )}
+                  <span className={`flex-1 truncate text-xs font-medium ${scopeTextColor}`}>
+                    {scopeLabel(scope, documents, bundles)}
+                  </span>
+                  <button
+                    onClick={() => onScopeChange(null)}
+                    title="Clear scope"
+                    className={`shrink-0 rounded p-0.5 transition-colors ${scopeClearColor}`}
+                  >
+                    <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
+                <TierSelector value={qualityTier} onChange={handleTierChange} disabled={isQuerying} />
               </div>
 
             {/* Textarea wrapper — overlay provides @mention highlighting */}

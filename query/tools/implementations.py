@@ -12,10 +12,28 @@ mutated in-place to keep the calling code in AgentService._execute_tool clean.
 
 from typing import TYPE_CHECKING
 
+from shared.models.schemas import ChunkType, SourceChunk
+
 if TYPE_CHECKING:
     from shared.db.vector_store import PGVectorStore
-    from shared.models.schemas import SourceChunk
+    from shared.models.schemas import DocumentChunk
     from query.retriever import HybridRetriever
+
+
+def _doc_chunk_to_source(chunk: "DocumentChunk") -> SourceChunk:
+    """Convert a DocumentChunk (from vector store page lookup) to a SourceChunk."""
+    m = chunk.metadata
+    return SourceChunk(
+        chunk_id=m.chunk_id,
+        document_id=m.document_id,
+        document_name=m.document_name,
+        page_numbers=m.page_numbers,
+        doc_page_numbers=m.doc_page_numbers,
+        section_title=m.section_title,
+        text=chunk.text,
+        chunk_type=ChunkType(m.chunk_type),
+        file_format=m.file_format,
+    )
 
 
 def format_page_info(chunk: "SourceChunk") -> str:
@@ -104,6 +122,7 @@ def tool_query_documents(
     all_sources: "list[SourceChunk]",
     queries_run: list[str],
     document_ids: list[str] | None = None,
+    top_k_rerank: int | None = None,
 ) -> tuple[str, int]:
     """
     Run hybrid retrieval and return globally-numbered excerpts.
@@ -138,6 +157,7 @@ def tool_query_documents(
         document_id=document_id,
         bundle_id=bundle_id,
         document_ids=document_ids,
+        top_k_rerank=top_k_rerank,
     )
 
     # Deduplicate: only add chunks not already in all_sources
@@ -309,7 +329,7 @@ def tool_get_page(
     document_id: str,
     page_number: int,
     vector_store: "PGVectorStore",
-) -> str:
+) -> tuple[str, list[SourceChunk]]:
     """
     Return text for a page number interpreted two ways: as a PDF page index and
     as the document's printed page number.
@@ -327,7 +347,8 @@ def tool_get_page(
         vector_store: Repository for chunk lookups.
 
     Returns:
-        One or two labeled blocks of page text, or a not-found notice.
+        (text, source_chunks) — text for the LLM tool result, and SourceChunks
+        to append to _all_sources for citation tracking.
     """
     pdf_chunks = vector_store.get_chunks_by_page(document_id, page_number)
     doc_chunks = vector_store.get_chunks_by_doc_page(document_id, str(page_number))
@@ -339,34 +360,50 @@ def tool_get_page(
         return (
             f"No content found for page {page_number} of document {document_id!r}. "
             "The page may not exist or the document may not be indexed. "
-            "Check the document's page count via list_documents."
+            "Check the document's page count via list_documents.",
+            [],
         )
 
     doc_name = (pdf_chunks or doc_chunks)[0].metadata.document_name
     sections: list[str] = []
 
+    # Collect all unique DocumentChunks for conversion to SourceChunks
+    all_doc_chunks: list = []
+    seen_chunk_ids: set[str] = set()
+
     if pdf_ids == doc_ids:
-        # Both lookups return the same content — printed page equals PDF page index.
         header = f"[Page {page_number} — {doc_name}]"
         sections.append(header + "\n" + _chunks_to_text(pdf_chunks))
+        for c in pdf_chunks:
+            if c.metadata.chunk_id not in seen_chunk_ids:
+                seen_chunk_ids.add(c.metadata.chunk_id)
+                all_doc_chunks.append(c)
     else:
         if pdf_chunks:
             header = f"[PDF Page {page_number} — {doc_name}]"
             sections.append(header + "\n" + _chunks_to_text(pdf_chunks))
+            for c in pdf_chunks:
+                if c.metadata.chunk_id not in seen_chunk_ids:
+                    seen_chunk_ids.add(c.metadata.chunk_id)
+                    all_doc_chunks.append(c)
         if doc_chunks:
-            # Include the PDF page number so the caller knows where this actually lives.
             pdf_page = doc_chunks[0].metadata.page_numbers[0] if doc_chunks[0].metadata.page_numbers else "?"
             header = f"[Document Page {page_number} = PDF Page {pdf_page} — {doc_name}]"
             sections.append(header + "\n" + _chunks_to_text(doc_chunks))
+            for c in doc_chunks:
+                if c.metadata.chunk_id not in seen_chunk_ids:
+                    seen_chunk_ids.add(c.metadata.chunk_id)
+                    all_doc_chunks.append(c)
 
-    return "\n\n---\n\n".join(sections)
+    source_chunks = [_doc_chunk_to_source(c) for c in all_doc_chunks]
+    return "\n\n---\n\n".join(sections), source_chunks
 
 
 def tool_get_surrounding_context(
     excerpt_number: int,
-    all_sources: "list[SourceChunk]",
+    all_sources: list[SourceChunk],
     vector_store: "PGVectorStore",
-) -> str:
+) -> tuple[str, list[SourceChunk]]:
     """
     Return the full context window surrounding a previously retrieved excerpt.
 
@@ -387,12 +424,14 @@ def tool_get_surrounding_context(
         vector_store:   Repository for chunk lookups.
 
     Returns:
-        Formatted context grouped by page zone, or a descriptive error message.
+        (text, source_chunks) — text for the LLM tool result, and SourceChunks
+        to append to _all_sources for citation tracking.
     """
     if excerpt_number < 1 or excerpt_number > len(all_sources):
         return (
             f"Excerpt {excerpt_number} does not exist. "
-            f"Valid excerpt numbers are 1 to {len(all_sources)}."
+            f"Valid excerpt numbers are 1 to {len(all_sources)}.",
+            [],
         )
 
     source = all_sources[excerpt_number - 1]
@@ -402,21 +441,34 @@ def tool_get_surrounding_context(
     if not page_numbers:
         return (
             f"Excerpt {excerpt_number} has no page number metadata — "
-            "cannot retrieve surrounding context."
+            "cannot retrieve surrounding context.",
+            [],
         )
 
     min_page = min(page_numbers)
     max_page = max(page_numbers)
     source_chunk_id = source.chunk_id
 
+    # Track all retrieved DocumentChunks for conversion to SourceChunks
+    all_doc_chunks: list = []
+    seen_ids: set[str] = set()
+
+    def _collect(chunks: list) -> None:
+        """Collect unique chunks for _all_sources tracking."""
+        for c in chunks:
+            cid = c.metadata.chunk_id
+            if cid != source_chunk_id and cid not in seen_ids:
+                seen_ids.add(cid)
+                all_doc_chunks.append(c)
+
     # Zone 1: chunks on the page before the excerpt
     preceding_parts: list[str] = []
     if min_page > 1:
         prev_chunks = vector_store.get_chunks_by_page(document_id, min_page - 1)
         preceding_parts = [c.text for c in prev_chunks]
+        _collect(prev_chunks)
 
     # Zone 2: other chunks on the excerpt's own page(s), excluding the source chunk
-    # Collect from every page the source spans to handle multi-page excerpts.
     same_page_parts: list[str] = []
     seen_same: set[str] = set()
     for page in range(min_page, max_page + 1):
@@ -424,17 +476,21 @@ def tool_get_surrounding_context(
             if c.metadata.chunk_id != source_chunk_id and c.metadata.chunk_id not in seen_same:
                 seen_same.add(c.metadata.chunk_id)
                 same_page_parts.append(c.text)
+        # Collect all page chunks (including source chunk page — _collect dedupes)
+        _collect(vector_store.get_chunks_by_page(document_id, page))
 
     # Zone 3: chunks on the page after the excerpt
     next_chunks = vector_store.get_chunks_by_page(document_id, max_page + 1)
     following_parts: list[str] = [c.text for c in next_chunks]
+    _collect(next_chunks)
 
     if not preceding_parts and not same_page_parts and not following_parts:
         page_desc = f"page {min_page}" if min_page == max_page else f"pages {min_page}–{max_page}"
         return (
             f"No surrounding context found for Excerpt {excerpt_number} "
             f"({source.document_name}, PDF {page_desc}). "
-            "It may be at the start or end of the document."
+            "It may be at the start or end of the document.",
+            [],
         )
 
     page_desc = f"page {min_page}" if min_page == max_page else f"pages {min_page}–{max_page}"
@@ -456,7 +512,8 @@ def tool_get_surrounding_context(
         result_parts.append(f"\n[PDF page {max_page + 1} — following]")
         result_parts.append("\n\n".join(following_parts))
 
-    return "\n\n".join(result_parts)
+    source_chunks = [_doc_chunk_to_source(c) for c in all_doc_chunks]
+    return "\n\n".join(result_parts), source_chunks
 
 
 def tool_list_entities(

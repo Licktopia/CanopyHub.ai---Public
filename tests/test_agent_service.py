@@ -182,7 +182,7 @@ class TestToolQueryDocuments:
             retriever=mock_retriever, all_sources=all_sources, queries_run=[],
         )
         mock_retriever.retrieve.assert_called_once_with(
-            query="BART for AES", n_results=10, document_id=None, bundle_id=None, document_ids=None
+            query="BART for AES", n_results=10, document_id=None, bundle_id=None, document_ids=None, top_k_rerank=None
         )
         assert count == 1
 
@@ -280,7 +280,7 @@ class TestToolQueryDocuments:
             retriever=mock_retriever, all_sources=all_sources, queries_run=[],
         )
         mock_retriever.retrieve.assert_called_once_with(
-            query="q", n_results=10, document_id="doc-1", bundle_id="bundle-1", document_ids=None
+            query="q", n_results=10, document_id="doc-1", bundle_id="bundle-1", document_ids=None, top_k_rerank=None
         )
 
     def test_chunks_added_to_all_sources(self):
@@ -593,12 +593,12 @@ class TestAgentQuery:
         always_tool = ChatResult(content=None, tool_calls=[tool_call])
         forced_answer = ChatResult(content="Forced answer.", tool_calls=[])
 
-        service, mock_retriever, mock_llm, _ = _make_service(max_turns=2)
+        service, mock_retriever, mock_llm, _ = _make_service()
         mock_retriever.retrieve.return_value = [chunk]
         # 2 tool-call turns + 1 forced synthesis
         mock_llm.chat.side_effect = [always_tool, always_tool, forced_answer]
 
-        request = AgentRequest(query="Query")
+        request = AgentRequest(query="Query", max_turns=2)
         response = service.query(request)
 
         # max_turns=2 → 2 tool-call iterations + 1 forced synthesis = 3 calls
@@ -678,9 +678,9 @@ class TestAgentQuery:
         always_tool = ChatResult(content=None, tool_calls=[tool_call])
         forced = ChatResult(content="Forced.", tool_calls=[])
 
-        service, mock_retriever, mock_llm, _ = _make_service(max_turns=10)
+        service, mock_retriever, mock_llm, _ = _make_service()
         mock_retriever.retrieve.return_value = [_make_source_chunk()]
-        # Request overrides max_turns to 1 → 1 tool call + 1 forced synthesis
+        # Request overrides tier max_turns to 1 → 1 tool call + 1 forced synthesis
         mock_llm.chat.side_effect = [always_tool, forced]
 
         response = service.query(AgentRequest(query="q", max_turns=1))
@@ -800,11 +800,11 @@ class TestAgentStreamQuery:
         always_tool = ChatResult(content=None, tool_calls=[tool_call])
         forced = ChatResult(content="Forced answer.", tool_calls=[])
 
-        service, mock_retriever, mock_llm, _ = _make_service(max_turns=1)
+        service, mock_retriever, mock_llm, _ = _make_service()
         mock_retriever.retrieve.return_value = [_make_source_chunk()]
         mock_llm.chat.side_effect = [always_tool, forced]
 
-        events = self._collect_events(AgentRequest(query="q"), service)
+        events = self._collect_events(AgentRequest(query="q", max_turns=1), service)
         types = [e["type"] for e in events]
         assert "warning" in types
         warning_event = next(e for e in events if e["type"] == "warning")

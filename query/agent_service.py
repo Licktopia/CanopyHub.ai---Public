@@ -32,13 +32,21 @@ from shared.models.schemas import (
     AgentRequest,
     AgentResponse,
     AgentToolCall,
+    QualityTier,
     SourceChunk,
     UsageInfo,
 )
 from query.llm import CallUsage
 from query.domain_context import format_glossary
-from query.prompts import build_agent_system_prompt
+from query.prompts import (
+    build_agent_system_prompt,
+    format_chunks_for_prompt,
+    get_forced_synthesis_instruction,
+    get_nudge_prompt,
+    get_synthesis_condensed_instruction,
+)
 from query.query_service import _parse_cited_excerpts
+from query.tier_config import TierConfig, resolve_tier
 from query.tools.definitions import TOOL_DEFINITIONS
 from query.eval.retrieval_rank_log import log_retrieval_ranks
 from query.tools.implementations import (
@@ -94,6 +102,7 @@ class AgentService:
         self._all_sources: list[SourceChunk] = []
         self._queries_run: list[str] = []  # all query strings passed to query_documents
         self._sections_retrieved: set[str] = set()  # doc_ids already fetched via get_document_sections
+        self._tier: TierConfig | None = None  # resolved per request
 
     # ── Tool dispatch ─────────────────────────────────────────────────────────
 
@@ -143,8 +152,10 @@ class AgentService:
                 resolved_document_id = request_document_id
                 resolved_bundle_id = request_bundle_id
                 resolved_document_ids = request_document_ids
-            n_requested = int(arguments.get("n_results", 10))
+            tier_default_n = self._tier.default_n_results if self._tier else 10
+            n_requested = int(arguments.get("n_results", tier_default_n))
             pre_count = len(self._all_sources)
+            tier_top_k_rerank = self._tier.top_k_rerank if self._tier else None
             result_str, excerpt_count = tool_query_documents(
                 query=arguments["query"],
                 n_results=n_requested,
@@ -154,6 +165,7 @@ class AgentService:
                 all_sources=self._all_sources,
                 queries_run=self._queries_run,
                 document_ids=resolved_document_ids,
+                top_k_rerank=tier_top_k_rerank,
             )
             # Record range for retrieval rank logging — only when new chunks arrived.
             if excerpt_count > 0:
@@ -203,17 +215,31 @@ class AgentService:
         elif name == "get_page":
             # Resolve document_id: explicit tool arg takes priority over request scope.
             tool_document_id = arguments.get("document_id") or request_document_id
-            return tool_get_page(
+            result_str, page_chunks = tool_get_page(
                 document_id=tool_document_id or "",
                 page_number=int(arguments["page_number"]),
                 vector_store=self._vector_store,
-            ), 0
+            )
+            # Append page chunks to _all_sources for synthesis condensing.
+            existing_ids = {s.chunk_id for s in self._all_sources}
+            for chunk in page_chunks:
+                if chunk.chunk_id not in existing_ids:
+                    self._all_sources.append(chunk)
+                    existing_ids.add(chunk.chunk_id)
+            return result_str, 0
         elif name == "get_surrounding_context":
-            return tool_get_surrounding_context(
+            result_str, context_chunks = tool_get_surrounding_context(
                 excerpt_number=int(arguments["excerpt_number"]),
                 all_sources=self._all_sources,
                 vector_store=self._vector_store,
-            ), 0
+            )
+            # Append surrounding context chunks to _all_sources for synthesis condensing.
+            existing_ids = {s.chunk_id for s in self._all_sources}
+            for chunk in context_chunks:
+                if chunk.chunk_id not in existing_ids:
+                    self._all_sources.append(chunk)
+                    existing_ids.add(chunk.chunk_id)
+            return result_str, 0
         elif name == "finish_research":
             # finish_research is intercepted by the caller before reaching here.
             # This branch is a safety net in case it's passed through unexpectedly.
@@ -448,6 +474,152 @@ class AgentService:
             cache_write_5m_tokens=u.cache_write_5m_tokens,
         )
 
+    # ── Tier-aware helpers ────────────────────────────────────────────────────
+
+    def _condense_older_tool_results(
+        self,
+        messages: list[dict],
+        condense_after_turn: int,
+    ) -> list[dict]:
+        """
+        Replace older tool result messages with compact excerpt summaries.
+
+        After the agent has completed condense_after_turn turns, early tool
+        result messages contain raw excerpt text that Haiku no longer needs
+        to re-read verbatim — it only needs to know what was found and where.
+        The full text remains in self._all_sources for Sonnet at synthesis.
+
+        Walks the message list and replaces tool-role messages whose content
+        starts with "Found " (query_documents results) with a one-line-per-
+        excerpt summary. Non-query tool results (list_entities, sections, etc.)
+        are left as-is since they're already compact.
+
+        Only tool results from before the condense boundary are condensed.
+        Recent results are kept verbatim so Haiku has full context for its
+        current decision.
+
+        Args:
+            messages:            The mutable message list (modified in-place and returned).
+            condense_after_turn: Number of completed tool turns before condensing starts.
+
+        Returns:
+            The same message list, with older tool results condensed.
+        """
+        # Count tool turns (assistant messages with tool_calls) to find the boundary.
+        tool_turn_count = 0
+        condense_boundary_idx = len(messages)  # default: don't condense anything
+        for i, msg in enumerate(messages):
+            if msg.get("role") == "assistant" and msg.get("tool_calls"):
+                tool_turn_count += 1
+                if tool_turn_count == condense_after_turn:
+                    condense_boundary_idx = i
+                    break
+
+        if condense_boundary_idx >= len(messages):
+            return messages  # not enough turns yet
+
+        for i in range(condense_boundary_idx):
+            msg = messages[i]
+            if msg.get("role") != "tool":
+                continue
+            content = msg.get("content", "")
+            if not isinstance(content, str):
+                continue
+
+            # Condense query_documents results (start with "Found ")
+            if content.startswith("Found "):
+                summary_lines = ["[Previously retrieved excerpts — summaries only, full text available at synthesis]"]
+                for source in self._all_sources:
+                    page_info = ""
+                    if source.doc_page_numbers:
+                        page_info = f"Page {', '.join(source.doc_page_numbers)}"
+                    elif source.page_numbers:
+                        page_info = f"PDF p.{', '.join(str(p) for p in source.page_numbers)}"
+                    section_info = f", Section: {source.section_title}" if source.section_title else ""
+                    if source.text[:80] in content:
+                        summary_lines.append(
+                            f"  - {source.document_name} | {page_info}{section_info}"
+                        )
+                if len(summary_lines) > 1:
+                    messages[i] = {**msg, "content": "\n".join(summary_lines)}
+                continue
+
+            # Condense get_page results (start with "[Page " or "[PDF Page " or "[Document Page ")
+            if content.startswith("[Page ") or content.startswith("[PDF Page ") or content.startswith("[Document Page "):
+                # Extract just the header line(s) — drop the full text body
+                header_lines = [line for line in content.split("\n") if line.startswith("[")]
+                summary = "[Previously retrieved page — summary only, full text available at synthesis]\n" + "\n".join(header_lines)
+                messages[i] = {**msg, "content": summary}
+                continue
+
+            # Condense get_surrounding_context results
+            if content.startswith("[Surrounding context for Excerpt "):
+                header_line = content.split("\n")[0]
+                summary = "[Previously retrieved context — summary only, full text available at synthesis]\n" + header_line
+                messages[i] = {**msg, "content": summary}
+                continue
+
+        return messages
+
+    def _build_condensed_synthesis_messages(
+        self,
+        system_prompt: str,
+        original_query: str,
+    ) -> list[dict]:
+        """
+        Build a clean [system, user] message pair for synthesis.
+
+        Instead of forwarding the full multi-turn Haiku conversation to Sonnet,
+        rebuilds the messages as:
+          - System prompt (unchanged)
+          - User message: all excerpts from _all_sources + the original question
+
+        This strips Haiku's planning text, session query logs, dedup notices,
+        entity lists, and section outlines — none of which Sonnet needs for
+        citation-accurate synthesis.
+
+        The format matches what build_user_message() produces for simple queries,
+        ensuring Sonnet sees the same excerpt format it's optimised for.
+
+        Args:
+            system_prompt:  The full system prompt (with glossary, abbreviations).
+            original_query: The user's original question text.
+
+        Returns:
+            Two-element message list: [system_message, user_message].
+        """
+        chunks_block = format_chunks_for_prompt(self._all_sources)
+        user_content = (
+            f"DOCUMENT EXCERPTS:\n{chunks_block}\n\n"
+            f"USER QUERY:\n{original_query}\n\n"
+            f"{get_synthesis_condensed_instruction()}"
+        )
+
+        return [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ]
+
+    @staticmethod
+    def _build_nudge_message(turns_used: int, max_turns: int) -> dict:
+        """
+        Build a system-role nudge message encouraging the agent to finish.
+
+        Injected after nudge_turn to push the agent toward calling
+        finish_research rather than continuing to search.
+
+        Args:
+            turns_used: Number of tool turns completed so far.
+            max_turns:  Maximum turns allowed for this tier.
+
+        Returns:
+            A system-role message dict.
+        """
+        return {
+            "role": "user",
+            "content": get_nudge_prompt(turns_used, max_turns),
+        }
+
     # ── Non-streaming query ────────────────────────────────────────────────────
 
     def query(self, request: AgentRequest) -> AgentResponse:
@@ -477,21 +649,30 @@ class AgentService:
         self._total_usage = CallUsage()
         tool_call_log: list[AgentToolCall] = []
 
+        tier = resolve_tier(request.quality_tier)
+        self._tier = tier
         glossary_text = format_glossary()
-        system_prompt = build_agent_system_prompt(glossary_text)
+        system_prompt = build_agent_system_prompt(glossary_text, quality_tier=request.quality_tier)
         tools = TOOL_DEFINITIONS
-        max_turns = request.max_turns if request.max_turns is not None else self._max_turns
+        max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
 
         scope_context = self._build_scope_context(request)
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
-        if request.conversation_history:
+        if tier.include_conversation_history and request.conversation_history:
             messages.extend(self._trim_conversation_history(request.conversation_history))
         messages.append({"role": "user", "content": scope_context + request.query})
 
         turns_used = 0
         for _turn in range(max_turns):
-            # Point-3 diagnostic: log the role sequence so we can verify every tool
-            # result is present in context before the next chat() call.
+            # Apply history condensing for Focused tier after the threshold turn.
+            if tier.history_condensing and tier.condense_after_turn is not None:
+                if turns_used >= tier.condense_after_turn:
+                    self._condense_older_tool_results(messages, tier.condense_after_turn)
+
+            # Inject nudge message when the agent has used enough turns.
+            if tier.nudge_turn is not None and turns_used == tier.nudge_turn:
+                messages.append(self._build_nudge_message(turns_used, max_turns))
+
             logger.debug(
                 "AgentService.query turn %d: sending %d messages [%s]",
                 _turn,
@@ -502,7 +683,7 @@ class AgentService:
                 messages=messages,
                 tools=tools,
                 tool_choice="auto",
-                model_tier="light",  # Haiku decides which tools to call; Sonnet only writes the final answer
+                model_tier="light",
             )
             self._total_usage += result.usage
             logger.debug(
@@ -565,14 +746,21 @@ class AgentService:
                     "content": "Research complete. Compose your final cited answer now.",
                 })
                 logger.info(
-                    "AgentService.query: finish_research called after %d turns — synthesising",
-                    turns_used,
+                    "AgentService.query: finish_research called after %d turns — synthesising (tier=%s)",
+                    turns_used, request.quality_tier.value,
                 )
+                # Build synthesis messages: condensed or full conversation.
+                if tier.synthesis_condensing:
+                    synth_messages = self._build_condensed_synthesis_messages(
+                        system_prompt, request.query,
+                    )
+                else:
+                    synth_messages = messages
                 final_result = self._llm_client.chat(
-                    messages=messages,
+                    messages=synth_messages,
                     tools=TOOL_DEFINITIONS,
                     tool_choice="none",
-                    model_tier="heavy",
+                    model_tier=tier.synthesis_model_tier,
                     system_only_cache=True,
                 )
                 self._total_usage += final_result.usage
@@ -594,7 +782,7 @@ class AgentService:
                     answer=answer,
                     sources=used_sources,
                     tool_calls=tool_call_log,
-                    model=self._llm_client.get_model_name("heavy"),
+                    model=self._llm_client.get_model_name(tier.synthesis_model_tier),
                     query=request.query,
                     document_id=request.document_id,
                     bundle_id=request.bundle_id,
@@ -615,23 +803,20 @@ class AgentService:
             "AgentService.query: max_turns=%d reached without final answer; forcing synthesis",
             max_turns,
         )
-        messages.append({
-            "role": "user",
-            "content": (
-                "You have reached the maximum number of research steps. "
-                "Based on all the evidence gathered so far, write your complete final answer now "
-                "with specific citations and page numbers. Do not continue planning. "
-                "At the end of your answer, add a brief **Still needed** section listing any "
-                "specific information you were still searching for that would make the answer "
-                "more complete — phrased specifically enough that the user can ask a targeted "
-                "follow-up question to retrieve it."
-            ),
-        })
+        forced_instruction = get_forced_synthesis_instruction()
+        messages.append({"role": "user", "content": forced_instruction})
+        if tier.synthesis_condensing:
+            synth_messages = self._build_condensed_synthesis_messages(
+                system_prompt, request.query,
+            )
+            synth_messages.append({"role": "user", "content": forced_instruction})
+        else:
+            synth_messages = messages
         final_result = self._llm_client.chat(
-            messages=messages,
+            messages=synth_messages,
             tools=TOOL_DEFINITIONS,
             tool_choice="none",
-            model_tier="heavy",
+            model_tier=tier.synthesis_model_tier,
             system_only_cache=True,
         )
         self._total_usage += final_result.usage
@@ -653,7 +838,7 @@ class AgentService:
             answer=answer,
             sources=used_sources,
             tool_calls=tool_call_log,
-            model=self._llm_client.get_model_name("heavy"),
+            model=self._llm_client.get_model_name(tier.synthesis_model_tier),
             query=request.query,
             document_id=request.document_id,
             bundle_id=request.bundle_id,
@@ -692,20 +877,31 @@ class AgentService:
         self._total_usage = CallUsage()
         tool_call_log: list[AgentToolCall] = []
 
+        tier = resolve_tier(request.quality_tier)
+        self._tier = tier
         glossary_text = format_glossary()
-        system_prompt = build_agent_system_prompt(glossary_text)
+        system_prompt = build_agent_system_prompt(glossary_text, quality_tier=request.quality_tier)
         tools = TOOL_DEFINITIONS
-        max_turns = request.max_turns if request.max_turns is not None else self._max_turns
+        max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
 
         scope_context = self._build_scope_context(request)
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
-        if request.conversation_history:
+        if tier.include_conversation_history and request.conversation_history:
             messages.extend(self._trim_conversation_history(request.conversation_history))
         messages.append({"role": "user", "content": scope_context + request.query})
 
         turns_used = 0
         try:
             for _turn in range(max_turns):
+                # Apply history condensing after the threshold turn.
+                if tier.history_condensing and tier.condense_after_turn is not None:
+                    if turns_used >= tier.condense_after_turn:
+                        self._condense_older_tool_results(messages, tier.condense_after_turn)
+
+                # Inject nudge message when the agent has used enough turns.
+                if tier.nudge_turn is not None and turns_used == tier.nudge_turn:
+                    messages.append(self._build_nudge_message(turns_used, max_turns))
+
                 logger.debug(
                     "AgentService.stream_query turn %d: sending %d messages [%s]",
                     _turn,
@@ -723,7 +919,7 @@ class AgentService:
                     messages=messages,
                     tools=tools,
                     tool_choice="auto",
-                    model_tier="light",  # Haiku decides which tools to call; Sonnet only writes the final answer
+                    model_tier="light",
                 )
                 self._total_usage += result.usage
                 logger.debug(
@@ -766,10 +962,16 @@ class AgentService:
                         "content": "Research complete. Compose your final cited answer now.",
                     })
                     logger.info(
-                        "AgentService.stream_query: finish_research after %d turns — streaming synthesis",
-                        turns_used,
+                        "AgentService.stream_query: finish_research after %d turns — streaming synthesis (tier=%s)",
+                        turns_used, request.quality_tier.value,
                     )
-                    yield from self._sse_stream_final_answer(messages, request)
+                    if tier.synthesis_condensing:
+                        synth_messages = self._build_condensed_synthesis_messages(
+                            system_prompt, request.query,
+                        )
+                    else:
+                        synth_messages = messages
+                    yield from self._sse_stream_final_answer(synth_messages, request, tier)
                     return
 
                 # Execute all tool calls and emit SSE events for each.
@@ -826,38 +1028,35 @@ class AgentService:
             yield 'data: {"type": "done"}\n\n'
             return
 
-        # max_turns exhausted — warn and force streaming synthesis via Sonnet.
-        # Append an explicit instruction so Claude stops planning and composes the answer.
-        # (Without this, it continues outputting "Status/Next step" planning text rather
-        # than switching to answer mode — the same instruction finish_research uses.)
+        # max_turns exhausted — warn and force streaming synthesis.
         logger.warning(
             "AgentService.stream_query: max_turns=%d reached without final answer",
             max_turns,
         )
-        messages.append({
-            "role": "user",
-            "content": (
-                "You have reached the maximum number of research steps. "
-                "Based on all the evidence gathered so far, write your complete final answer now "
-                "with specific citations and page numbers. Do not continue planning. "
-                "At the end of your answer, add a brief **Still needed** section listing any "
-                "specific information you were still searching for that would make the answer "
-                "more complete — phrased specifically enough that the user can ask a targeted "
-                "follow-up question to retrieve it."
-            ),
-        })
-        warning_msg = (
-            "Agent reached the maximum number of reasoning steps — the answer below may be "
-            "incomplete. Consider raising AGENT_MAX_TURNS."
-        )
-        yield f"data: {json.dumps({'type': 'warning', 'message': warning_msg})}\n\n"
+        forced_instruction = get_forced_synthesis_instruction()
+        if tier.synthesis_condensing:
+            synth_messages = self._build_condensed_synthesis_messages(
+                system_prompt, request.query,
+            )
+            synth_messages.append({"role": "user", "content": forced_instruction})
+        else:
+            messages.append({"role": "user", "content": forced_instruction})
+            synth_messages = messages
+        # Quick tier always exhausts max_turns (1 turn by design) — no warning needed.
+        if request.quality_tier != QualityTier.QUICK:
+            warning_msg = (
+                "Agent reached the maximum number of reasoning steps — the answer below may be "
+                "incomplete. Consider switching to Deep mode for exhaustive research."
+            )
+            yield f"data: {json.dumps({'type': 'warning', 'message': warning_msg})}\n\n"
         yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
-        yield from self._sse_stream_final_answer(messages, request)
+        yield from self._sse_stream_final_answer(synth_messages, request, tier)
 
     def _sse_stream_final_answer(
         self,
         messages: list[dict],
         request: "AgentRequest",
+        tier: TierConfig | None = None,
     ) -> Iterator[str]:
         """
         Stream the final synthesis via stream_chat() and yield SSE events.
@@ -870,13 +1069,16 @@ class AgentService:
         emitted before done so the UI can surface the failure.
 
         Args:
-            messages: Full conversation history including the finish_research turn.
+            messages: Conversation history or condensed synthesis messages.
             request:  Original AgentRequest — used for retrieval rank logging scope.
+            tier:     TierConfig for model tier selection. Defaults to Deep if None
+                      (backwards compatibility with _sse_final_answer path).
 
         Yields:
             SSE-formatted event strings.
         """
-        logger.info("AgentService._sse_stream_final_answer: starting synthesis stream")
+        synthesis_model_tier = tier.synthesis_model_tier if tier else "heavy"
+        logger.info("AgentService._sse_stream_final_answer: starting synthesis stream (model_tier=%s)", synthesis_model_tier)
 
         # All accumulated sources first — UI can render the source panel immediately
         sources_data = [s.model_dump() for s in self._all_sources]
@@ -890,7 +1092,7 @@ class AgentService:
         try:
             for token in self._llm_client.stream_chat(
                 messages=messages,
-                model_tier="heavy",
+                model_tier=synthesis_model_tier,
                 tools=TOOL_DEFINITIONS,
                 tool_choice="none",
             ):

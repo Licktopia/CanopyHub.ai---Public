@@ -99,8 +99,8 @@ _PRICE_TABLE: dict[str, dict[str, float]] = {
         "cache_write_1h": 0.0,
         "cache_write_5m": 0.0,
     },
-    # rerank-2.5 is priced per query ($0.05/1K), not per token.
-    # Track reranker calls separately if per-query cost reporting is needed.
+    # rerank-2.5 is priced per token ($0.05/1M tokens). First 200M tokens free.
+    # Track reranker calls separately if per-call cost reporting is needed.
 }
 
 # Alias table: maps model ID variants to canonical price table keys.

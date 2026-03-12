@@ -14,6 +14,9 @@ export type DocumentType =
 
 export type ChunkType = 'text' | 'table' | 'table_description' | 'figure_description'
 
+/** User-selected quality/cost tier for agent queries. */
+export type QualityTier = 'deep' | 'focused' | 'quick'
+
 /** Structural position of a document within a bundle. */
 export type BundleRole = 'master' | 'appendix' | 'supporting'
 
@@ -254,6 +257,8 @@ export interface AgentRequest {
   mentioned_document_ids?: string[] | null
   max_turns?: number
   conversation_history?: Array<{ role: 'user' | 'assistant'; content: string }>
+  /** Quality/cost tier — controls thoroughness vs speed. Defaults to 'focused'. */
+  quality_tier?: QualityTier
 }
 
 export interface AgentResponse {

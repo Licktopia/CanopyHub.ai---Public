@@ -32,7 +32,7 @@ from pathlib import Path
 
 import yaml
 
-from shared.models.schemas import SourceChunk
+from shared.models.schemas import QualityTier, SourceChunk
 
 logger = logging.getLogger(__name__)
 
@@ -164,48 +164,60 @@ def build_system_prompt(
 
 # ── Agent system prompt ────────────────────────────────────────────────────────
 
-_AGENT_SYSTEM_PROMPT_PATH = (
-    Path(__file__).parent / "prompts" / "agent_system_prompt.txt"
-)
-_agent_system_prompt_base: str | None = None
+# Each quality tier has its own agent system prompt file with tailored procedure,
+# efficiency rules, and tool guidance. The role/expertise and citation rules are
+# the same across tiers; the research strategy differs.
+_AGENT_PROMPT_DIR = Path(__file__).parent / "prompts"
+_AGENT_PROMPT_FILES: dict[QualityTier, str] = {
+    QualityTier.DEEP: "agent_system_prompt_deep.txt",
+    QualityTier.FOCUSED: "agent_system_prompt_focused.txt",
+    QualityTier.QUICK: "agent_system_prompt_quick.txt",
+}
+_agent_system_prompts: dict[QualityTier, str] = {}
 
 
-def _load_agent_system_prompt() -> str:
+def _load_agent_system_prompt(tier: QualityTier) -> str:
     """
-    Load the agent system prompt from data/prompts/agent_system_prompt.txt.
+    Load the agent system prompt for the given quality tier.
 
-    Same caching pattern as _load_system_prompt(). The agent prompt describes
-    the tool-calling workflow and citation rules for multi-step document research.
+    Each tier has its own prompt file with tailored research strategy:
+      - deep:    exhaustive multi-turn research, full tool access
+      - focused: efficient targeted research, 3–5 tool calls
+      - quick:   single search + immediate answer
+
+    Cached at module level after first load per tier.
 
     Raises:
         RuntimeError: If the file is missing or unreadable.
     """
-    global _agent_system_prompt_base
-    if _agent_system_prompt_base is not None:
-        return _agent_system_prompt_base
+    if tier in _agent_system_prompts:
+        return _agent_system_prompts[tier]
 
-    if not _AGENT_SYSTEM_PROMPT_PATH.exists():
+    filename = _AGENT_PROMPT_FILES[tier]
+    path = _AGENT_PROMPT_DIR / filename
+    if not path.exists():
         raise RuntimeError(
-            f"Agent system prompt file not found: {_AGENT_SYSTEM_PROMPT_PATH}\n"
-            "Expected at data/prompts/agent_system_prompt.txt relative to the project root."
+            f"Agent system prompt file not found: {path}\n"
+            f"Expected at prompts/{filename} relative to the query package."
         )
 
-    _agent_system_prompt_base = _AGENT_SYSTEM_PROMPT_PATH.read_text(encoding="utf-8").strip()
-    logger.info("Loaded agent system prompt from %s", _AGENT_SYSTEM_PROMPT_PATH)
-    return _agent_system_prompt_base
+    _agent_system_prompts[tier] = path.read_text(encoding="utf-8").strip()
+    logger.info("Loaded agent system prompt for %s tier from %s", tier.value, path)
+    return _agent_system_prompts[tier]
 
 
 def build_agent_system_prompt(
     domain_glossary: str,
     document_abbreviations: str = "",
     bundle_context: str | None = None,
+    quality_tier: QualityTier = QualityTier.FOCUSED,
 ) -> str:
     """
-    Assemble the agent system prompt with domain context injected.
+    Assemble the agent system prompt with domain context for the given tier.
 
-    Same injection pattern as build_system_prompt() — the base text is loaded
-    from data/prompts/agent_system_prompt.txt (lawyer-editable), then the global
-    regulatory glossary and any document-specific abbreviations are appended.
+    Each tier has its own base prompt file with tailored research strategy.
+    The domain glossary, document abbreviations, and optional bundle context
+    are appended as dynamic sections.
 
     Args:
         domain_glossary:        Formatted global glossary text from format_glossary().
@@ -213,12 +225,14 @@ def build_agent_system_prompt(
                                 if no document scope is set for the query.
         bundle_context:         Optional supporting-document context block. Injected
                                 when the agent is scoped to a bundle.
+        quality_tier:           The quality tier for this request. Determines which
+                                base prompt file is loaded.
 
     Returns:
         Complete agent system prompt ready to pass as the first message.
     """
     sections = _load_prompt_sections()
-    base = _load_agent_system_prompt()
+    base = _load_agent_system_prompt(quality_tier)
 
     domain_section = sections["domain_reference"].format(
         domain_glossary=domain_glossary or "(none)"
@@ -235,6 +249,35 @@ def build_agent_system_prompt(
         bundle_section = sections["bundle_context"].format(bundle_context=bundle_context)
 
     return base + domain_section + abbrev_section + bundle_section
+
+
+# ── Agent tier prompts ────────────────────────────────────────────────────────
+
+_PROMPTS_DIR = Path(__file__).parent / "prompts"
+_prompt_cache: dict[str, str] = {}
+
+
+def _load_prompt(filename: str) -> str:
+    """Load and cache a prompt text file from the prompts directory."""
+    if filename not in _prompt_cache:
+        path = _PROMPTS_DIR / filename
+        _prompt_cache[filename] = path.read_text(encoding="utf-8").strip()
+    return _prompt_cache[filename]
+
+
+def get_nudge_prompt(turns_used: int, max_turns: int) -> str:
+    """Return the finish-research nudge with turn counts filled in."""
+    return _load_prompt("nudge.txt").format(turns_used=turns_used, max_turns=max_turns)
+
+
+def get_synthesis_condensed_instruction() -> str:
+    """Return the instruction appended to condensed synthesis messages."""
+    return _load_prompt("synthesis_condensed_instruction.txt")
+
+
+def get_forced_synthesis_instruction() -> str:
+    """Return the instruction used when max_turns is exhausted."""
+    return _load_prompt("forced_synthesis.txt")
 
 
 # ── Chunk formatting ───────────────────────────────────────────────────────────

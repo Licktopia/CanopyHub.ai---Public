@@ -31,6 +31,20 @@ from pydantic import BaseModel, Field
 BundleRole = Literal["master", "appendix", "supporting"]
 
 
+class QualityTier(str, Enum):
+    """
+    User-selected quality/cost tier for agent queries.
+
+    Controls how thorough (and expensive) the agent's research loop is:
+      - deep:     Exhaustive research — more turns, full context, Sonnet synthesis.
+      - focused:  Targeted research for most queries — fewer turns, condensed context.
+      - quick:    Fast lookups — single retrieval + Haiku synthesis.
+    """
+    DEEP = "deep"
+    FOCUSED = "focused"
+    QUICK = "quick"
+
+
 class DocumentType(str, Enum):
     """
     Classification of SIP-related document types.
@@ -365,8 +379,9 @@ class AgentRequest(BaseModel):
     # Used to inject a targeted retrieval hint into the agent scope context,
     # short-circuiting any ambiguity in natural-language document references.
     mentioned_document_ids: list[str] | None = None
-    max_turns: int | None = None        # Overrides settings.agent_max_turns when set
+    max_turns: int | None = None        # Overrides tier default when set
     conversation_history: list[dict] | None = None  # [{role, content}] from prior turns
+    quality_tier: QualityTier = QualityTier.FOCUSED
 
 
 class AgentToolCall(BaseModel):

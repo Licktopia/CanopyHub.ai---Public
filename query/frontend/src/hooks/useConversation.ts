@@ -22,7 +22,7 @@
  * the tab is closed or the user explicitly starts a new conversation.
  */
 import { useState, useCallback, useRef, useEffect } from 'react'
-import type { SourceChunk, UsageInfo } from '@/types/api'
+import type { QualityTier, SourceChunk, UsageInfo } from '@/types/api'
 import { streamAgentQuery, streamQuery } from '@/api/streaming'
 
 export interface ToolStep {
@@ -327,6 +327,9 @@ export function useConversation(): UseConversation {
           .filter((m) => m.content.length > 0)
           .slice(-40)
 
+        // Read quality tier from localStorage (written by TierSelector in QueryBar).
+        const qualityTier = (localStorage.getItem('sip-quality-tier') as QualityTier) || undefined
+
         streamAgentQuery(
           {
             query: queryText,
@@ -335,6 +338,7 @@ export function useConversation(): UseConversation {
             document_ids: documentIds ?? null,
             mentioned_document_ids: mentionedDocumentIds ?? null,
             conversation_history: conversationHistory.length > 0 ? conversationHistory : undefined,
+            quality_tier: qualityTier,
           },
           sharedCallbacks,
           abort.signal,
