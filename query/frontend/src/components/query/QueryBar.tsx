@@ -39,6 +39,8 @@ interface QueryBarProps {
   ) => void
   onStop: () => void
   isQuerying: boolean
+  /** When true, adjusts layout for the mobile single-column view. */
+  mobile?: boolean
 }
 
 /** Human-readable label for the active scope badge. */
@@ -147,6 +149,7 @@ export function QueryBar({
   onSend,
   onStop,
   isQuerying,
+  mobile = false,
 }: QueryBarProps) {
   const [query, setQuery] = useState('')
   const [mentionState, setMentionState] = useState<{ start: number; filter: string; selectedIndex: number; pos: { x: number; y: number } } | null>(null)
@@ -348,8 +351,8 @@ export function QueryBar({
 
             {/* Scope badge + textarea in a shared column so they have identical width */}
             <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-              {/* Scope badge + tier selector — same row */}
-              <div className="mb-2 flex min-w-0 items-center gap-2">
+              {/* Scope badge + tier selector — stacked on mobile, side-by-side on desktop */}
+              <div className={`mb-2 flex min-w-0 gap-2 ${mobile ? 'flex-col items-stretch' : 'flex-row items-center'}`}>
                 <div className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-lg border px-2.5 py-1.5 ${scopeBadgeStyle}`}>
                   {isBundleScope ? (
                     <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -377,7 +380,7 @@ export function QueryBar({
                     </svg>
                   </button>
                 </div>
-                <TierSelector value={qualityTier} onChange={handleTierChange} disabled={isQuerying} />
+                <TierSelector value={qualityTier} onChange={handleTierChange} disabled={isQuerying} fullWidth={mobile} />
               </div>
 
             {/* Textarea wrapper — overlay provides @mention highlighting */}
@@ -432,9 +435,11 @@ export function QueryBar({
                   </svg>
                 </button>
               )}
-              <p className="text-xs text-slate-400 whitespace-nowrap">
-                {isQuerying ? 'Esc to stop' : '⏎ send · ⇧⏎ newline'}
-              </p>
+              {!mobile && (
+                <p className="text-xs text-slate-400 whitespace-nowrap">
+                  {isQuerying ? 'Esc to stop' : '⏎ send · ⇧⏎ newline'}
+                </p>
+              )}
             </div>
           </div>
         </>

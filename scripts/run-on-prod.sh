@@ -35,6 +35,7 @@ POLL_INTERVAL=10
 # Args
 # ---------------------------------------------------------------------------
 SERVICE="query"   # default
+PYTHON=$(command -v python3 2>/dev/null || command -v python)
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: $0 [--service query|ingestion] <script_path> [script_args...]" >&2
@@ -72,13 +73,13 @@ shift
 SCRIPT_ARGS=("$@")
 
 # Build the command array JSON for --overrides
-CMD_JSON=$(python3 -c "
+CMD_JSON=$("$PYTHON" -c "
 import json, sys
 cmd = ['python', sys.argv[1]] + sys.argv[2:]
 print(json.dumps(cmd))
 " "$SCRIPT_PATH" "${SCRIPT_ARGS[@]+"${SCRIPT_ARGS[@]}"}")
 
-OVERRIDES=$(python3 -c "
+OVERRIDES=$("$PYTHON" -c "
 import json, sys
 cmd = json.loads(sys.argv[1])
 print(json.dumps({'containerOverrides': [{'name': '$CONTAINER', 'command': cmd}]}))

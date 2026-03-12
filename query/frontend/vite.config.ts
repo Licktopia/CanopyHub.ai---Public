@@ -16,6 +16,8 @@ export default defineConfig({
     globals: true,
   },
   server: {
+    host: true, // bind to 0.0.0.0 so phones on the same network can reach the dev server
+    allowedHosts: true, // allow ngrok and similar tunnels
     proxy: {
       // Documents and bundles are served by the ingestion service (port 8001).
       // These rules must come before the catch-all /api rule — Vite matches first-wins.

@@ -35,7 +35,7 @@ Example real-world queries:
 | Component | Technology | Status |
 |-----------|-----------|--------|
 | Backend | Python 3.11+ + FastAPI | ✅ Microservices: query (port 8000) + ingestion (port 8001) + Celery worker |
-| Frontend | React + TypeScript + Vite + Tailwind CSS 4 | ✅ Two apps: query frontend (5173) + ingestion frontend (5174) |
+| Frontend | React + TypeScript + Vite + Tailwind CSS 4 | ✅ Two apps: query frontend (5173) + ingestion frontend (5174); query frontend is mobile-responsive |
 | Document Processing | PyMuPDF (fitz) + pdfplumber + openpyxl | ✅ PDF: tables via pdfplumber, figures via vision pipeline, LLM-powered TOC/abbreviation extraction; Excel: two-tier heuristic + Claude layout detection |
 | Vision Pipeline | Claude Haiku (via LiteLLM) | ✅ Figure descriptions + complex table extraction at ingestion time |
 | Embeddings | `voyage-law-2` via Voyage AI API | ✅ Legal-specific, 16K context, asymmetric (document vs query input type) |

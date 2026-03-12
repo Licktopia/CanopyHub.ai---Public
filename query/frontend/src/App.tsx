@@ -1,8 +1,14 @@
 /**
- * Root component: wires state hooks to the resizable two-panel layout.
+ * Root component: wires shared state to either the desktop or mobile layout.
  *
- * Uses react-resizable-panels v4 (exports: Group, Panel, Separator, usePanelRef).
- * The sidebar Panel is collapsible; the resize handle shows a collapse toggle on hover.
+ * Desktop (≥768px): three-pane resizable layout via react-resizable-panels —
+ *   sidebar | conversation + query bar | optional PDF viewer.
+ *
+ * Mobile (<768px): single-column layout with a slide-out drawer for the
+ *   sidebar and a full-screen overlay for the PDF viewer.
+ *
+ * The two layouts are completely separate component trees so neither can
+ * accidentally affect the other's behaviour or styling.
  */
 import { useEffect, useRef, useState } from 'react'
 import type { QueryScope } from '@/types/api'
@@ -10,14 +16,19 @@ import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import { useDocuments } from '@/hooks/useDocuments'
 import { useConversation } from '@/hooks/useConversation'
 import { useAuth } from '@/hooks/useAuth'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { MainArea } from '@/components/layout/MainArea'
+import { ConversationThread } from '@/components/conversation/ConversationThread'
+import { QueryBar } from '@/components/query/QueryBar'
 import { PdfViewer } from '@/components/pdf/PdfViewer'
 import { LoginPage } from '@/components/LoginPage'
 import { usePdfViewer } from '@/context/PdfViewerContext'
 import { useTutorial } from '@/context/TutorialContext'
 import { TutorialOverlay } from '@/components/tutorial/TutorialOverlay'
 import { TutorialWelcomeModal } from '@/components/tutorial/TutorialWelcomeModal'
+import type { Message } from '@/hooks/useConversation'
+import type { BundleRecord, DocumentRecord } from '@/types/api'
 
 export default function App() {
   const { isAuthenticated, login, error: authError, isLoading: authLoading } = useAuth()
@@ -25,15 +36,40 @@ export default function App() {
   return <AuthenticatedApp />
 }
 
+// ─── Shared props passed to both layout components ───────────────────────────
+
+interface LayoutProps {
+  documents: DocumentRecord[]
+  bundles: BundleRecord[]
+  isLoadingDocuments: boolean
+  messages: Message[]
+  isQuerying: boolean
+  scope: QueryScope | null
+  onScopeChange: (scope: QueryScope | null) => void
+  onSend: (
+    query: string,
+    templateKey?: string,
+    templateParams?: Record<string, string>,
+    documentId?: string | null,
+    bundleId?: string | null,
+    agentMode?: boolean,
+    documentIds?: string[] | null,
+    mentionedDocumentIds?: string[] | null,
+  ) => void
+  onStop: () => void
+  onClear: () => void
+  tutorial: ReturnType<typeof useTutorial>
+}
+
+// ─── Shared state ─────────────────────────────────────────────────────────────
+
 function AuthenticatedApp() {
-  const { viewerState } = usePdfViewer()
+  const isMobile = useMediaQuery('(max-width: 768px)')
   const tutorial = useTutorial()
 
   const { documents, bundles, isLoading: isLoadingDocuments, fetchDocuments, fetchBundles } = useDocuments()
   const { messages, isQuerying, sendMessage, stopQuery, clearConversation } = useConversation()
 
-  const sidebarRef = usePanelRef()
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [scope, setScope] = useState<QueryScope | null>(null)
 
   // Track isQuerying transitions to fire notifyAnswerComplete when streaming ends.
@@ -49,22 +85,9 @@ function AuthenticatedApp() {
     void Promise.all([fetchDocuments(), fetchBundles()])
   }, [fetchDocuments, fetchBundles])
 
-  function toggleSidebar() {
-    const panel = sidebarRef.current
-    if (!panel) return
-    if (panel.isCollapsed()) {
-      panel.expand()
-      setSidebarCollapsed(false)
-    } else {
-      panel.collapse()
-      setSidebarCollapsed(true)
-    }
-  }
-
   function handleScopeChange(newScope: QueryScope | null) {
     setScope(newScope)
     if (!newScope) return
-    // Step 3 gate: only advance if the user selected the bundle itself or its master document.
     const isValidTutorialScope =
       newScope.type === 'bundle' ||
       (newScope.type === 'document' &&
@@ -86,6 +109,60 @@ function AuthenticatedApp() {
     sendMessage(query, templateKey, templateParams, documentId, bundleId, agentMode, documentIds, mentionedDocumentIds)
   }
 
+  const layoutProps: LayoutProps = {
+    documents,
+    bundles,
+    isLoadingDocuments,
+    messages,
+    isQuerying,
+    scope,
+    onScopeChange: handleScopeChange,
+    onSend: handleSend,
+    onStop: stopQuery,
+    onClear: clearConversation,
+    tutorial,
+  }
+
+  return (
+    <>
+      {isMobile ? <MobileLayout {...layoutProps} /> : <DesktopLayout {...layoutProps} />}
+      {!isMobile && <TutorialOverlay />}
+      {!isMobile && tutorial.showWelcomeModal && <TutorialWelcomeModal />}
+    </>
+  )
+}
+
+// ─── Desktop layout (unchanged) ───────────────────────────────────────────────
+
+function DesktopLayout({
+  documents,
+  bundles,
+  isLoadingDocuments,
+  messages,
+  isQuerying,
+  scope,
+  onScopeChange,
+  onSend,
+  onStop,
+  onClear,
+  tutorial,
+}: LayoutProps) {
+  const { viewerState } = usePdfViewer()
+  const sidebarRef = usePanelRef()
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+
+  function toggleSidebar() {
+    const panel = sidebarRef.current
+    if (!panel) return
+    if (panel.isCollapsed()) {
+      panel.expand()
+      setSidebarCollapsed(false)
+    } else {
+      panel.collapse()
+      setSidebarCollapsed(true)
+    }
+  }
+
   return (
     <div className="h-screen overflow-hidden bg-slate-50">
       <Group orientation="horizontal" className="h-full">
@@ -104,7 +181,7 @@ function AuthenticatedApp() {
             bundles={bundles}
             isLoadingDocuments={isLoadingDocuments}
             scope={scope}
-            onScopeChange={handleScopeChange}
+            onScopeChange={onScopeChange}
             onStartTutorial={tutorial.start}
           />
         </Panel>
@@ -135,10 +212,10 @@ function AuthenticatedApp() {
             bundles={bundles}
             isQuerying={isQuerying}
             scope={scope}
-            onScopeChange={setScope}
-            onSend={handleSend}
-            onStop={stopQuery}
-            onClear={clearConversation}
+            onScopeChange={onScopeChange}
+            onSend={onSend}
+            onStop={onStop}
+            onClear={onClear}
           />
         </Panel>
 
@@ -153,10 +230,123 @@ function AuthenticatedApp() {
         )}
 
       </Group>
+    </div>
+  )
+}
 
-      {/* Tutorial UI — rendered above everything else */}
-      <TutorialOverlay />
-      {tutorial.showWelcomeModal && <TutorialWelcomeModal />}
+// ─── Mobile layout ────────────────────────────────────────────────────────────
+
+function MobileLayout({
+  documents,
+  bundles,
+  isLoadingDocuments,
+  messages,
+  isQuerying,
+  scope,
+  onScopeChange,
+  onSend,
+  onStop,
+  onClear,
+  tutorial,
+}: LayoutProps) {
+  const { viewerState, closeViewer } = usePdfViewer()
+  const [drawerOpen, setDrawerOpen] = useState(false)
+
+  // Integrate the PDF overlay with browser history so the system back gesture
+  // (Android edge swipe, browser back button) closes the viewer instead of
+  // navigating away from the app and losing conversation state.
+  useEffect(() => {
+    if (!viewerState.isOpen) return
+    history.pushState({ pdfOpen: true }, '')
+    const handlePop = () => closeViewer()
+    window.addEventListener('popstate', handlePop)
+    return () => {
+      window.removeEventListener('popstate', handlePop)
+      // If the viewer was closed via the ✕ button (not a back gesture), pop
+      // the history entry we pushed so the browser stack stays clean.
+      if (history.state?.pdfOpen) history.back()
+    }
+  }, [viewerState.isOpen, closeViewer])
+
+  // Close the drawer automatically when the user picks a scope.
+  function handleScopeChange(newScope: QueryScope | null) {
+    onScopeChange(newScope)
+    if (newScope) setDrawerOpen(false)
+  }
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-slate-50">
+
+      {/* ── Top navigation bar ─────────────────────────────────── */}
+      <div className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 py-3">
+        <button
+          onClick={() => setDrawerOpen(true)}
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 active:bg-slate-200"
+          aria-label="Open document library"
+        >
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <img src="/logo.png" alt="" className="h-7 w-7 object-contain mix-blend-multiply" />
+        <h1 className="font-lora text-lg font-bold leading-none">
+          <span className="text-[#6B7A2A]">SIP</span>
+          <span className="text-[#3D1C02]"> Squirrel</span>
+        </h1>
+      </div>
+
+      {/* ── Conversation (fills remaining space) ───────────────── */}
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <ConversationThread messages={messages} onClear={onClear} />
+      </div>
+
+      {/* ── Query bar (fixed height at bottom) ─────────────────── */}
+      <div className="h-44 shrink-0">
+        <QueryBar
+          documents={documents}
+          bundles={bundles}
+          scope={scope}
+          onScopeChange={handleScopeChange}
+          onSend={onSend}
+          onStop={onStop}
+          isQuerying={isQuerying}
+          mobile
+        />
+      </div>
+
+      {/* ── Drawer backdrop ────────────────────────────────────── */}
+      <div
+        className={`fixed inset-0 z-40 bg-black/40 transition-opacity duration-300 ${
+          drawerOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        onClick={() => setDrawerOpen(false)}
+      />
+
+      {/* ── Sidebar drawer ─────────────────────────────────────── */}
+      <div
+        className={`fixed inset-y-0 left-0 z-50 flex w-[min(288px,85vw)] flex-col bg-[#faf8f4] shadow-xl transition-transform duration-300 ${
+          drawerOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <Sidebar
+          documents={documents}
+          bundles={bundles}
+          isLoadingDocuments={isLoadingDocuments}
+          scope={scope}
+          onScopeChange={handleScopeChange}
+          onStartTutorial={tutorial.start}
+          onClose={() => setDrawerOpen(false)}
+        />
+      </div>
+
+      {/* ── PDF viewer (full-screen overlay) ───────────────────── */}
+      {/* Closed by the ✕ button or the system back gesture (handled via History API above). */}
+      {viewerState.isOpen && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-white">
+          <PdfViewer />
+        </div>
+      )}
+
     </div>
   )
 }

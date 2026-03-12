@@ -15,6 +15,8 @@ interface SidebarProps {
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope | null) => void
   onStartTutorial: () => void
+  /** When provided (mobile drawer), renders a close button in the header. */
+  onClose?: () => void
 }
 
 export function Sidebar({
@@ -24,6 +26,7 @@ export function Sidebar({
   scope,
   onScopeChange,
   onStartTutorial,
+  onClose,
 }: SidebarProps) {
   const { version } = useConfig()
   return (
@@ -40,13 +43,26 @@ export function Sidebar({
             Environmental Law Research Assistant
           </p>
         </div>
-        <button
-          onClick={onStartTutorial}
-          title="Start tutorial"
-          className="shrink-0 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-xs font-bold text-slate-400 hover:border-blue-400 hover:text-blue-500 transition-colors"
-        >
-          ?
-        </button>
+        {onClose ? (
+          <button
+            onClick={onClose}
+            title="Close"
+            className="shrink-0 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-slate-400 hover:border-slate-400 hover:text-slate-600 transition-colors"
+            aria-label="Close document library"
+          >
+            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        ) : (
+          <button
+            onClick={onStartTutorial}
+            title="Start tutorial"
+            className="shrink-0 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-xs font-bold text-slate-400 hover:border-blue-400 hover:text-blue-500 transition-colors"
+          >
+            ?
+          </button>
+        )}
       </div>
 
       {/* Document library (scrollable, read-only scope selector) */}

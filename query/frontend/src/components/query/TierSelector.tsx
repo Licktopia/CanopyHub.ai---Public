@@ -14,6 +14,8 @@ interface TierSelectorProps {
   value: QualityTier
   onChange: (tier: QualityTier) => void
   disabled?: boolean
+  /** Stretches the selector to fill its container (used in mobile stacked layout). */
+  fullWidth?: boolean
 }
 
 const TIERS: {
@@ -28,7 +30,7 @@ const TIERS: {
     key: 'quick',
     label: 'Quick',
     title: 'Single-turn answer — fastest and cheapest',
-    description: 'Fast single-search answer - best for simple factual lookups at the lowest cost.',
+    description: 'Fast single-turn answer - best for simple factual lookups at the lowest cost.',
     icon: '↯',
     activeClasses: 'bg-orange-100 text-orange-800 ring-1 ring-orange-300',
   },
@@ -36,7 +38,7 @@ const TIERS: {
     key: 'focused',
     label: 'Focused',
     title: 'Brief multi-turn research — affordable follow-ups (default)',
-    description: 'Efficient multi-turn research. Good for focused questions and follow-ups.',
+    description: 'Efficient multi-turn research - good for focused questions and follow-ups.',
     icon: '◉',
     activeClasses: 'bg-cyan-100 text-cyan-800 ring-1 ring-cyan-300',
   },
@@ -113,29 +115,33 @@ function InfoPopover({ anchorRef, onClose }: { anchorRef: React.RefObject<HTMLBu
   )
 }
 
-export function TierSelector({ value, onChange, disabled }: TierSelectorProps) {
+export function TierSelector({ value, onChange, disabled, fullWidth = false }: TierSelectorProps) {
   const [showInfo, setShowInfo] = useState(false)
   const btnRef = useRef<HTMLButtonElement>(null)
   const handleClose = useCallback(() => setShowInfo(false), [])
 
   return (
-    <div className="flex shrink-0 items-center gap-1">
-      <div className="flex gap-0.5 rounded-lg border border-slate-200 bg-slate-100/60 p-0.5">
-        {TIERS.map(({ key, label, title, icon, activeClasses }) => (
-          <button
-            key={key}
-            title={title}
-            disabled={disabled}
-            onClick={() => onChange(key)}
-            className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-all ${
-              value === key
-                ? `${activeClasses} shadow-sm`
-                : 'text-slate-400 hover:bg-slate-50 hover:text-slate-500'
-            } disabled:cursor-not-allowed disabled:opacity-50`}
-          >
-            <span className={`text-[10px]${key === 'analytical' ? ' inline-block -scale-x-100' : ''}`}>{icon}</span>
-            {label}
-          </button>
+    <div className={`flex items-center gap-1 ${fullWidth ? 'w-full' : 'shrink-0'}`}>
+      <div className={`flex gap-0.5 rounded-lg border border-slate-200 bg-slate-100/60 p-0.5 ${fullWidth ? 'flex-1' : ''}`}>
+        {TIERS.map(({ key, label, title, icon, activeClasses }, index) => (
+          <>
+            {/* Thin divider after Quick — visually separates the single-turn mode from the multi-turn ones */}
+            {index === 1 && <div key="divider" className="mx-0.5 w-px self-stretch bg-slate-300/70" />}
+            <button
+              key={key}
+              title={title}
+              disabled={disabled}
+              onClick={() => onChange(key)}
+              className={`flex items-center justify-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-all ${fullWidth ? 'flex-1' : ''} ${
+                value === key
+                  ? `${activeClasses} shadow-sm`
+                  : 'text-slate-400 hover:bg-slate-50 hover:text-slate-500'
+              } disabled:cursor-not-allowed disabled:opacity-50`}
+            >
+              <span className={`text-[10px]${key === 'analytical' ? ' inline-block -scale-x-100' : ''}`}>{icon}</span>
+              {label}
+            </button>
+          </>
         ))}
       </div>
       <button

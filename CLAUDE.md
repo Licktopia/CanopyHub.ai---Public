@@ -49,6 +49,21 @@ Add the entry even for bugs that were minor or self-evident — the log is most 
 - Environment variables for all configuration (never hardcode API keys)
 - Use `logging` module, not print statements
 
+## Frontend — Mobile Compatibility
+
+The query frontend (`query/frontend`) supports both desktop and mobile. **When making any change to the query frontend, you must keep the mobile layout working.**
+
+**How it works:** `App.tsx` branches on `useMediaQuery('(max-width: 768px)')`:
+- `DesktopLayout` — the three-pane resizable layout (sidebar | conversation | PDF viewer)
+- `MobileLayout` — single-column layout with slide-out drawer sidebar, fixed-height query bar, full-screen PDF overlay
+
+**Rules:**
+- Any new component added to the desktop layout that needs to appear on mobile must also be wired into `MobileLayout`
+- Any state or props added to `LayoutProps` must be passed to both layouts
+- The `QueryBar` `mobile` prop adjusts internal layout (stacked scope badge + tier selector, no keyboard hints) — if you add new elements to `QueryBar`, check how they look in both modes
+- The PDF viewer uses the History API (`pushState`/`popstate`) on mobile so back gestures close it rather than exiting the app — don't break this
+- The tutorial is disabled on mobile (`!isMobile` gates in `AuthenticatedApp`) — it uses `data-tutorial-id` attributes that assume the desktop layout
+
 ## Database Migration Rules
 
 **Never write an Alembic migration that rewrites every row in a large table.** These operations hold an exclusive table lock for minutes and will exceed ECS health check timeouts, causing the task to be killed and the transaction rolled back (see BUG-013):
