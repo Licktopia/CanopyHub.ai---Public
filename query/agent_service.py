@@ -664,7 +664,7 @@ class AgentService:
 
         turns_used = 0
         for _turn in range(max_turns):
-            # Apply history condensing for Focused tier after the threshold turn.
+            # Apply history condensing for Analytical tier after the threshold turn.
             if tier.history_condensing and tier.condense_after_turn is not None:
                 if turns_used >= tier.condense_after_turn:
                     self._condense_older_tool_results(messages, tier.condense_after_turn)

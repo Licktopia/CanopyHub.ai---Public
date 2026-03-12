@@ -177,27 +177,28 @@ Bundles are stored in a `bundles` PostgreSQL table (`bundle_id`, `title`, `maste
 
 User-controlled quality/cost tiers reduce per-query costs by letting lawyers trade thoroughness for speed. All tiers route through `/api/agent` — the tier controls parameters, not the endpoint.
 
-| | **Deep** | **Focused** (default) | **Quick** |
-|---|---|---|---|
-| System prompt | `agent_system_prompt_deep.txt` | `agent_system_prompt_focused.txt` | `agent_system_prompt_quick.txt` |
-| Synthesis model | Sonnet | Sonnet | Haiku |
-| Max turns | 15 | 8 | 1 |
-| Default excerpts per tool call | 10 | 5 | 10 |
-| top_k_rerank | 15 | 12 | 10 |
-| History condensing | No | After turn 3 | N/A |
-| Synthesis condensing | No | Yes | N/A |
-| Finish nudge | No | At turn 3 | N/A |
-| Conversation history | Yes | Yes | No |
-| Est. cost/query | ~$0.20–0.35 | ~$0.08–0.15 | ~$0.01–0.03 |
+| | **Deep** | **Analytical** | **Focused** (default) | **Quick** |
+|---|---|---|---|---|
+| System prompt | `agent_system_prompt_deep.txt` | `agent_system_prompt_analytical.txt` | `agent_system_prompt_focused.txt` | `agent_system_prompt_quick.txt` |
+| Synthesis model | Sonnet | Sonnet | Haiku | Haiku |
+| Max turns | 15 | 8 | 3 | 1 |
+| Default excerpts per tool call | 10 | 5 | 8 | 10 |
+| top_k_rerank | 15 | 12 | 10 | 10 |
+| History condensing | No | After turn 3 | No | N/A |
+| Synthesis condensing | No | Yes | Yes | No |
+| Finish nudge | No | At turn 4 | At turn 2 | N/A |
+| Conversation history | Yes | Yes | Yes | No |
+| Est. cost/query | ~$0.20–0.35 | ~$0.08–0.15 | ~$0.03–0.06 | ~$0.01–0.03 |
 
 **Implemented optimisations:**
-- **Synthesis condensing** (Focused): rebuilds Sonnet synthesis as clean `[system, user]` from `_all_sources` — strips Haiku planning text, dedup notices, entity/section results (~35% fewer Sonnet input tokens)
-- **History condensing** (Focused): replaces older tool results with compact one-line-per-excerpt summaries after turn 3, reducing Haiku input tokens on later turns
-- **Finish nudge** (Focused): injects "consider finishing" message at turn 3 to push agent toward `finish_research`
+- **Synthesis condensing** (Analytical, Focused): rebuilds synthesis as clean `[system, user]` from `_all_sources` — strips Haiku planning text, dedup notices, entity/section results (~35% fewer input tokens)
+- **History condensing** (Analytical): replaces older tool results with compact one-line-per-excerpt summaries after turn 3, reducing Haiku input tokens on later turns
+- **Finish nudge** (Analytical at turn 3, Focused at turn 2): injects "consider finishing" message to push agent toward `finish_research`
 - **Per-tier agent system prompts**: each tier gets its own prompt file with tailored research strategy, efficiency rules, and tool guidance — no shared placeholders
 - **Quick tier**: skips conversation history, suppresses max-turns warning, uses Haiku for synthesis
+- **Focused tier**: 3 turns with Haiku synthesis, conversation history for follow-ups, affordable middle ground
 
-**Key files:** `query/tier_config.py` (TierConfig dataclass), `query/prompts/agent_system_prompt_{deep,focused,quick}.txt`, `query/frontend/src/components/query/TierSelector.tsx`
+**Key files:** `query/tier_config.py` (TierConfig dataclass), `query/prompts/agent_system_prompt_{deep,analytical,focused,quick}.txt`, `query/frontend/src/components/query/TierSelector.tsx`
 
 **Remaining cost investigation work:**
 - Developer cost dashboard (fed from `usage.jsonl`, per-query breakdown by tier/turn/model) — not yet built
@@ -222,7 +223,7 @@ User-controlled quality/cost tiers reduce per-query costs by letting lawyers tra
 
 `RETRIEVAL_RANK_LOG_ENABLED=true` appends a record to `data/logs/retrieval_rank.jsonl` for every query, logging which rank each cited chunk appeared at before and after reranking. Each record now includes `quality_tier` so analysis can be segmented by tier (each tier has different `default_n_results` and `top_k_rerank`). Process:
 
-1. Enable the flag and run 20–30 representative queries across all three tiers
+1. Enable the flag and run 20–30 representative queries across all four tiers
 2. Analyze which retrieval ranks actually get cited in final answers, segmented by tier
 3. Use this to tune `TOP_K_RETRIEVAL`, `TOP_K_RERANK`, and the RRF `k` constant per tier
 4. Document findings — the right values depend on document characteristics (length, structure density)
@@ -643,7 +644,7 @@ sip-document-analyzer/
 │   ├── reranker.py              # BaseReranker + VoyageReranker
 │   ├── query_service.py         # Query orchestration (retrieve → prompt → LLM)
 │   ├── agent_service.py         # Agentic query loop (tool-calling, tier-aware)
-│   ├── tier_config.py           # Quality/cost tier definitions (Deep/Focused/Quick)
+│   ├── tier_config.py           # Quality/cost tier definitions (Deep/Analytical/Focused/Quick)
 │   ├── domain_context.py        # Glossary & abbreviations for prompt injection
 │   ├── templates.py             # Pre-built extraction templates
 │   ├── prompts.py               # Prompt building, chunk formatting, tier prompt loading
@@ -659,9 +660,10 @@ sip-document-analyzer/
 │   │   └── templates.yaml       # Query template definitions
 │   ├── prompts/
 │   │   ├── system_prompt.txt                # Base system prompt (lawyer-editable)
-│   │   ├── agent_system_prompt_deep.txt     # Agent prompt: exhaustive research
-│   │   ├── agent_system_prompt_focused.txt  # Agent prompt: efficient research
-│   │   ├── agent_system_prompt_quick.txt    # Agent prompt: single search + answer
+│   │   ├── agent_system_prompt_deep.txt         # Agent prompt: exhaustive research
+│   │   ├── agent_system_prompt_analytical.txt   # Agent prompt: thorough research (Sonnet)
+│   │   ├── agent_system_prompt_focused.txt      # Agent prompt: brief multi-turn (Haiku)
+│   │   ├── agent_system_prompt_quick.txt        # Agent prompt: single search + answer
 │   │   ├── prompt_sections.yaml             # Reusable prompt components
 │   │   ├── nudge.txt                        # Finish-research nudge
 │   │   ├── forced_synthesis.txt             # Forced synthesis instruction

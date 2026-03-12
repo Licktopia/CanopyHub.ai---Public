@@ -36,11 +36,13 @@ class QualityTier(str, Enum):
     User-selected quality/cost tier for agent queries.
 
     Controls how thorough (and expensive) the agent's research loop is:
-      - deep:     Exhaustive research — more turns, full context, Sonnet synthesis.
-      - focused:  Targeted research for most queries — fewer turns, condensed context.
-      - quick:    Fast lookups — single retrieval + Haiku synthesis.
+      - deep:       Exhaustive research — more turns, full context, Sonnet synthesis.
+      - analytical: Thorough research with condensed context — Sonnet synthesis.
+      - focused:    Brief multi-turn research — Haiku synthesis. Good follow-up support.
+      - quick:      Fast lookups — single retrieval + Haiku synthesis.
     """
     DEEP = "deep"
+    ANALYTICAL = "analytical"
     FOCUSED = "focused"
     QUICK = "quick"
 

@@ -15,7 +15,7 @@ export type DocumentType =
 export type ChunkType = 'text' | 'table' | 'table_description' | 'figure_description'
 
 /** User-selected quality/cost tier for agent queries. */
-export type QualityTier = 'deep' | 'focused' | 'quick'
+export type QualityTier = 'deep' | 'analytical' | 'focused' | 'quick'
 
 /** Structural position of a document within a bundle. */
 export type BundleRole = 'master' | 'appendix' | 'supporting'

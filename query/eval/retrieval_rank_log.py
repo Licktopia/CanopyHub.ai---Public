@@ -80,7 +80,7 @@ def log_retrieval_ranks(
                           global excerpt order (index 0 = Excerpt 1).
         used_sources:     SourceChunks that were cited in the final answer,
                           as returned by _parse_cited_excerpts.
-        quality_tier:     The quality tier used for this query (deep/focused/quick).
+        quality_tier:     The quality tier used for this query (deep/analytical/focused/quick).
     """
     if not settings.retrieval_rank_log_enabled:
         return

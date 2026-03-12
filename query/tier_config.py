@@ -6,15 +6,17 @@ the agent's research loop is. The user selects a tier in the frontend; the
 agent service resolves it to a TierConfig and uses those values throughout
 the request lifecycle.
 
-Three tiers:
-  - deep:     Exhaustive research. More turns, full context at synthesis,
-              Sonnet for the final answer. For complex multi-document questions
-              where missing information is unacceptable.
-  - focused:  Targeted research for most queries. Fewer turns, condensed
-              history and synthesis context, Sonnet for the final answer.
-              Nudges the agent to finish research around turn 4–5.
-  - quick:    Fast lookups. Single retrieval turn, Haiku synthesis. For
-              simple factual questions ("what's the compliance deadline?").
+Four tiers:
+  - deep:       Exhaustive research. More turns, full context at synthesis,
+                Sonnet for the final answer. For complex multi-document questions
+                where missing information is unacceptable.
+  - analytical: Thorough research for most queries. Fewer turns, condensed
+                history and synthesis context, Sonnet for the final answer.
+                Nudges the agent to finish research around turn 4–5.
+  - focused:    Brief multi-turn research with Haiku synthesis. Supports
+                follow-up questions. Good balance of cost and capability.
+  - quick:      Fast lookups. Single retrieval turn, Haiku synthesis. For
+                simple factual questions ("what's the compliance deadline?").
 """
 
 from dataclasses import dataclass
@@ -60,9 +62,9 @@ _TIER_CONFIGS: dict[QualityTier, TierConfig] = {
         history_condensing=False,
         condense_after_turn=None,
     ),
-    QualityTier.FOCUSED: TierConfig(
+    QualityTier.ANALYTICAL: TierConfig(
         max_turns=8,
-        nudge_turn=3,
+        nudge_turn=4,
         default_n_results=5,
         top_k_rerank=12,
         include_conversation_history=True,
@@ -70,6 +72,17 @@ _TIER_CONFIGS: dict[QualityTier, TierConfig] = {
         synthesis_condensing=True,
         history_condensing=True,
         condense_after_turn=3,
+    ),
+    QualityTier.FOCUSED: TierConfig(
+        max_turns=3,
+        nudge_turn=2,
+        default_n_results=8,
+        top_k_rerank=10,
+        include_conversation_history=True,
+        synthesis_model_tier="light",
+        synthesis_condensing=True,
+        history_condensing=False,
+        condense_after_turn=None,
     ),
     QualityTier.QUICK: TierConfig(
         max_turns=1,

@@ -122,15 +122,16 @@ query/                       # Query service (FastAPI, port 8000)
 ├── domain/
 │   ├── glossary.yaml        # Environmental law term definitions
 │   └── templates.yaml       # Query template definitions
-├── tier_config.py           # Quality/cost tier definitions (Deep/Focused/Quick)
+├── tier_config.py           # Quality/cost tier definitions (Deep/Analytical/Focused/Quick)
 ├── prompts/
-│   ├── system_prompt.txt                # Base system prompt (lawyer-editable)
-│   ├── agent_system_prompt_deep.txt     # Agent prompt: exhaustive research (up to 15 turns)
-│   ├── agent_system_prompt_focused.txt  # Agent prompt: efficient research (3–5 tool calls)
-│   ├── agent_system_prompt_quick.txt    # Agent prompt: single search + answer
-│   ├── prompt_sections.yaml             # Reusable prompt components (glossary, abbreviations)
-│   ├── nudge.txt                        # Finish-research nudge (Focused tier)
-│   ├── forced_synthesis.txt             # Forced synthesis when max_turns exhausted
+│   ├── system_prompt.txt                    # Base system prompt (lawyer-editable)
+│   ├── agent_system_prompt_deep.txt         # Agent prompt: exhaustive research (up to 15 turns)
+│   ├── agent_system_prompt_analytical.txt   # Agent prompt: thorough research (3–5 tool calls, Sonnet)
+│   ├── agent_system_prompt_focused.txt      # Agent prompt: brief multi-turn research (2–3 tool calls, Haiku)
+│   ├── agent_system_prompt_quick.txt        # Agent prompt: single search + answer
+│   ├── prompt_sections.yaml                 # Reusable prompt components (glossary, abbreviations)
+│   ├── nudge.txt                            # Finish-research nudge (Analytical/Focused tiers)
+│   ├── forced_synthesis.txt                 # Forced synthesis when max_turns exhausted
 │   └── synthesis_condensed_instruction.txt  # Instruction for condensed synthesis
 ├── eval/
 │   ├── evaluator.py         # Evaluation harness
@@ -258,23 +259,23 @@ A **bundle** is a named group of related PDFs that together constitute a single 
 - Max turns guard: forced synthesis + warning SSE event if limit hit (suppressed for Quick tier)
 
 ### Quality/Cost Tiers
-Three user-selectable tiers control how thorough (and expensive) each query is. All tiers route through `/api/agent` — the tier controls parameters, not the endpoint.
+Four user-selectable tiers control how thorough (and expensive) each query is. All tiers route through `/api/agent` — the tier controls parameters, not the endpoint.
 
-| | **Deep** | **Focused** (default) | **Quick** |
-|---|---|---|---|
-| System prompt | `agent_system_prompt_deep.txt` | `agent_system_prompt_focused.txt` | `agent_system_prompt_quick.txt` |
-| Synthesis model | Sonnet | Sonnet | Haiku |
-| Max turns | 15 | 8 | 1 |
-| Default excerpts per tool call | 10 | 5 | 10 |
-| top_k_rerank | 15 | 12 | 10 |
-| History condensing | No | After turn 3 | N/A |
-| Synthesis condensing | No | Yes | N/A |
-| Finish nudge | No | At turn 3 | N/A |
-| Conversation history | Yes | Yes | No |
-| Est. cost/query | ~$0.20–0.35 | ~$0.08–0.15 | ~$0.01–0.03 |
+| | **Deep** | **Analytical** | **Focused** (default) | **Quick** |
+|---|---|---|---|---|
+| System prompt | `agent_system_prompt_deep.txt` | `agent_system_prompt_analytical.txt` | `agent_system_prompt_focused.txt` | `agent_system_prompt_quick.txt` |
+| Synthesis model | Sonnet | Sonnet | Haiku | Haiku |
+| Max turns | 15 | 8 | 3 | 1 |
+| Default excerpts per tool call | 10 | 5 | 8 | 10 |
+| top_k_rerank | 15 | 12 | 10 | 10 |
+| History condensing | No | After turn 3 | No | N/A |
+| Synthesis condensing | No | Yes | Yes | No |
+| Finish nudge | No | At turn 4 | At turn 2 | N/A |
+| Conversation history | Yes | Yes | Yes | No |
+| Est. cost/query | ~$0.20–0.35 | ~$0.08–0.15 | ~$0.03–0.06 | ~$0.01–0.03 |
 
-- **Synthesis condensing** (Focused): rebuilds Sonnet synthesis as clean `[system, user]` from `_all_sources` instead of full multi-turn conversation (~35% fewer input tokens)
-- **History condensing** (Focused): replaces older tool results with compact summaries during Haiku routing loop
+- **Synthesis condensing** (Analytical, Focused): rebuilds synthesis as clean `[system, user]` from `_all_sources` instead of full multi-turn conversation (~35% fewer input tokens)
+- **History condensing** (Analytical): replaces older tool results with compact summaries during Haiku routing loop
 - **Tier config**: `query/tier_config.py` — `TierConfig` frozen dataclass with all per-tier parameters, resolved via `resolve_tier(QualityTier)`
 - **Frontend**: `TierSelector` component in query bar with localStorage persistence
 
@@ -287,7 +288,7 @@ Three user-selectable tiers control how thorough (and expensive) each query is. 
 - Excel files skip vision pipeline steps (figures/complex tables) — no images in spreadsheets
 
 ### Cost Control
-- **Quality tiers**: Deep/Focused/Quick — user trades thoroughness for speed and cost (see Quality/Cost Tiers above)
+- **Quality tiers**: Deep/Analytical/Focused/Quick — user trades thoroughness for speed and cost (see Quality/Cost Tiers above)
 - Prompt caching: 5-min TTL for entity extraction; 1-hour for query/agent system prompts
 - Two model tiers: `model_light` (Haiku, ~20x cheaper) for tool calls; `model_heavy` (Sonnet) for answers
 - Per-call token usage logging to `data/logs/usage.jsonl` and optionally CloudWatch
@@ -391,14 +392,15 @@ uv run pytest -m "not slow"  # skip slow integration tests
   - [x] Enhanced doc page number extraction for "Page N" and "- N -" footer formats
 - [x] Version display in query frontend sidebar (reads from `pyproject.toml` at build time via Vite `define`)
 - [x] Quality/Cost Tiers
-  - [x] `QualityTier` enum (deep/focused/quick) and `TierConfig` dataclass (`query/tier_config.py`)
-  - [x] Per-tier agent system prompts with tailored research strategy (`query/prompts/agent_system_prompt_{deep,focused,quick}.txt`)
-  - [x] Synthesis condensing (Focused): clean `[system, user]` rebuild from `_all_sources`
-  - [x] History condensing (Focused): compact summaries replace older tool results after turn 3
-  - [x] Finish-research nudge at turn 3 (Focused)
+  - [x] `QualityTier` enum (deep/analytical/focused/quick) and `TierConfig` dataclass (`query/tier_config.py`)
+  - [x] Per-tier agent system prompts with tailored research strategy (`query/prompts/agent_system_prompt_{deep,analytical,focused,quick}.txt`)
+  - [x] Synthesis condensing (Analytical, Focused): clean `[system, user]` rebuild from `_all_sources`
+  - [x] History condensing (Analytical): compact summaries replace older tool results after turn 3
+  - [x] Finish-research nudge at turn 3 (Analytical) / turn 2 (Focused)
   - [x] `get_page`/`get_surrounding_context` → `_all_sources` for citation at synthesis
   - [x] Frontend `TierSelector` component with localStorage persistence
   - [x] Quick tier: no conversation history, no max-turns warning, Haiku synthesis
+  - [x] Focused tier: 3 turns, Haiku synthesis, conversation history, affordable follow-ups
   - [x] Retrieval rank log records `quality_tier` for per-tier analysis
 - [x] TOC Viewer
   - [x] Hierarchical TOC display in both query and ingestion frontends

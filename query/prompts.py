@@ -170,6 +170,7 @@ def build_system_prompt(
 _AGENT_PROMPT_DIR = Path(__file__).parent / "prompts"
 _AGENT_PROMPT_FILES: dict[QualityTier, str] = {
     QualityTier.DEEP: "agent_system_prompt_deep.txt",
+    QualityTier.ANALYTICAL: "agent_system_prompt_analytical.txt",
     QualityTier.FOCUSED: "agent_system_prompt_focused.txt",
     QualityTier.QUICK: "agent_system_prompt_quick.txt",
 }
@@ -181,9 +182,10 @@ def _load_agent_system_prompt(tier: QualityTier) -> str:
     Load the agent system prompt for the given quality tier.
 
     Each tier has its own prompt file with tailored research strategy:
-      - deep:    exhaustive multi-turn research, full tool access
-      - focused: efficient targeted research, 3–5 tool calls
-      - quick:   single search + immediate answer
+      - deep:       exhaustive multi-turn research, full tool access
+      - analytical: efficient targeted research, 3–5 tool calls, Sonnet synthesis
+      - focused:    brief multi-turn research, 2–3 tool calls, Haiku synthesis
+      - quick:      single search + immediate answer
 
     Cached at module level after first load per tier.
 
