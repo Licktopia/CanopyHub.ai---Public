@@ -256,7 +256,7 @@ export function TutorialOverlay() {
                 height={r.height}
                 rx={RADIUS}
                 fill="none"
-                stroke="rgba(96, 165, 250, 0.6)"
+                stroke="rgba(107, 122, 42, 0.6)"
                 strokeWidth={2}
               />
             ))}
@@ -288,7 +288,7 @@ export function TutorialOverlay() {
           </svg>
         </button>
 
-        <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-blue-500">
+        <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[#6B7A2A]">
           Step {step} of 9
         </p>
 
@@ -301,7 +301,7 @@ export function TutorialOverlay() {
         {config.nextLabel && (
           <button
             onClick={advance}
-            className="mt-4 w-full rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-700"
+            className="mt-4 w-full rounded-lg bg-[#6B7A2A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#5a6622]"
           >
             {config.nextLabel}
           </button>

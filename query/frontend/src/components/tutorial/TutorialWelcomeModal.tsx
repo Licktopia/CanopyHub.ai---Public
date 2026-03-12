@@ -26,7 +26,7 @@ export function TutorialWelcomeModal() {
         <div className="flex flex-col gap-3">
           <button
             onClick={start}
-            className="w-full rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-700"
+            className="w-full rounded-xl bg-[#6B7A2A] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#5a6622]"
           >
             Start Tutorial
           </button>
