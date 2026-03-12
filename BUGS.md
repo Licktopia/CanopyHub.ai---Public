@@ -4,6 +4,34 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-033 — psycopg2 connection stuck in failed transaction state after any query error
+**Status:** Fixed
+**Discovered:** March 2026, production outage after TOC viewer deployment
+
+**Symptom:** Both the query and ingestion services became permanently unable to serve document listing requests after a deployment. Requests returned HTTP 500 with `psycopg2.errors.InFailedSqlTransaction: current transaction is aborted, commands ignored until end of transaction block`. The services recovered briefly on container restart, then failed again within seconds.
+
+**Root cause:** `PGVectorStore._ensure_connection()` pings the database with `SELECT 1` to detect dead connections and reconnects on `psycopg2.OperationalError`. However, when any query fails (e.g. a write hitting an unexpected error), psycopg2 puts the connection into an aborted transaction state. Subsequent queries on that connection raise `InFailedSqlTransaction`, which is a `DatabaseError` — not an `OperationalError` — so the reconnect handler never fired. The connection stayed permanently broken until the container restarted.
+
+**Fix:** Added a `except psycopg2.DatabaseError` branch in `_ensure_connection()` that calls `self._db.rollback()` to clear the aborted transaction state, allowing subsequent queries to proceed normally.
+
+**Files changed:** `shared/db/vector_store.py`
+
+---
+
+## BUG-032 — Ingestion service did not run Alembic migrations on startup
+**Status:** Fixed
+**Discovered:** March 2026, production outage after TOC viewer deployment
+
+**Symptom:** After the TOC viewer PR added an Alembic migration (`ADD COLUMN toc JSONB`), the ingestion UI hung indefinitely on "loading documents". The query service deployed and worked, but the ingestion service did not.
+
+**Root cause:** `query/main.py` had always run `alembic upgrade head` in its lifespan since the PostgreSQL migration. `ingestion/main.py` never had this call — it was missed when the pattern was first established. The query service applied the migration on startup, so the `toc` column existed, but any ingestion service code that referenced the new column was already deployed and running against a schema that matched. The hang was caused by a cascading failure (see BUG-033) triggered by the schema mismatch during the rollout window.
+
+**Fix:** Added `alembic upgrade head` call at the top of `ingestion/main.py`'s lifespan, identical to the pattern in `query/main.py`. Both services now apply any pending migrations before initialising their DB connections.
+
+**Files changed:** `ingestion/main.py`
+
+---
+
 ## BUG-030 — Abbreviations not extracted from two-column-layout PDFs (Oklahoma RH SIP PP2)
 **Status:** Fixed
 **Discovered:** March 2026, manual inspection of EPA-R06-OAR-2022-0736-0002 document
