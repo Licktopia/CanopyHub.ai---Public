@@ -30,6 +30,8 @@ COPY --from=builder /app/.venv /app/.venv
 
 # Shared library code and ingestion service source.
 # ingestion/frontend/ is excluded via .dockerignore — not served by this container.
+COPY alembic.ini ./
+COPY alembic/ ./alembic/
 COPY shared/ ./shared/
 COPY ingestion/ ./ingestion/
 
