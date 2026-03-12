@@ -70,6 +70,16 @@ export interface DocumentRecord {
   quality_notes?: Record<string, QualitySignalDismissal>
 }
 
+export interface DocumentSection {
+  section_title: string
+  start_page: number
+  end_page: number
+  start_doc_page: string | null
+  end_doc_page: string | null
+  /** Hierarchy depth: 1 = top-level, 2 = subsection, etc. null = derived from chunks (no hierarchy). */
+  level: number | null
+}
+
 export interface UploadAcceptedResponse {
   job_id: string
   document_id: string

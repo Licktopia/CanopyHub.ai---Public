@@ -3,13 +3,22 @@
 # run-on-prod.sh — Run a Python script inside a one-off prod Fargate task
 # =============================================================================
 # Usage:
-#   ./scripts/run-on-prod.sh scripts/generate_summaries.py [--dry-run] [--force]
+#   ./scripts/run-on-prod.sh [--service query|ingestion] <script_path> [script_args...]
 #
-# The script must already exist inside the query Docker image (i.e. in scripts/).
+# --service  Which ECS service image to use (default: query).
+#            Use "ingestion" for scripts that import ingestion modules
+#            (e.g. ingestion/scripts/extract_toc.py, extract_entities.py).
+#
+# Examples:
+#   ./scripts/run-on-prod.sh scripts/generate_summaries.py [--dry-run] [--force]
+#   ./scripts/run-on-prod.sh --service ingestion ingestion/scripts/extract_toc.py [--force]
+#   ./scripts/run-on-prod.sh --service ingestion ingestion/scripts/extract_entities.py
+#
+# The script must already exist inside the chosen Docker image.
 # All extra arguments after the script path are forwarded to the script.
 #
 # The task uses the same task definition, network config, and secrets as the
-# live sip-query-service, so it has full access to RDS, Secrets Manager, etc.
+# live service, so it has full access to RDS, Secrets Manager, etc.
 #
 # Exit code mirrors the container's exit code (0 = success).
 # =============================================================================
@@ -17,19 +26,44 @@
 set -euo pipefail
 
 CLUSTER="sip-cluster"
-TASK_DEF="sip-query"          # latest active revision is used automatically
-CONTAINER="query"
 SUBNET="subnet-00601f81145fb9f9d"   # any private subnet in the VPC
 SG="sg-0f623200d7be0a99e"
-LOG_GROUP="/ecs/sip-query"
 REGION="us-east-1"
 POLL_INTERVAL=10
 
 # ---------------------------------------------------------------------------
 # Args
 # ---------------------------------------------------------------------------
+SERVICE="query"   # default
+
 if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 <script_path> [script_args...]" >&2
+  echo "Usage: $0 [--service query|ingestion] <script_path> [script_args...]" >&2
+  exit 1
+fi
+
+if [[ "${1:-}" == "--service" ]]; then
+  SERVICE="$2"
+  shift 2
+fi
+
+if [[ "$SERVICE" != "query" && "$SERVICE" != "ingestion" ]]; then
+  echo "Error: --service must be 'query' or 'ingestion'" >&2
+  exit 1
+fi
+
+# Resolve service-specific ECS config
+if [[ "$SERVICE" == "ingestion" ]]; then
+  TASK_DEF="sip-ingestion"
+  CONTAINER="ingestion"
+  LOG_GROUP="/ecs/sip-ingestion"
+else
+  TASK_DEF="sip-query"
+  CONTAINER="query"
+  LOG_GROUP="/ecs/sip-query"
+fi
+
+if [[ $# -lt 1 ]]; then
+  echo "Usage: $0 [--service query|ingestion] <script_path> [script_args...]" >&2
   exit 1
 fi
 

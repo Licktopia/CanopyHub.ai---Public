@@ -51,13 +51,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Two-stage citation extraction:
+# Multi-stage citation extraction:
 #   Stage A: match [Excerpt(s) ...] bracket and capture everything inside it so
 #            multi-number forms ("12, 13", "12 and 13", "12/13") are handled by
 #            extracting every \d+ from the captured bracket content.
 #   Stage B: match bare (#source-N) anchors the model occasionally emits.
+#   Stage C: match ]](#source-N) — markdown link variant where the model wraps
+#            a citation in [text](#source-N).
 _EXCERPT_BRACKET_RE = re.compile(r'\[Excerpts?\s+([^\]]+)\]', re.IGNORECASE)
 _SOURCE_ANCHOR_RE = re.compile(r'\(#source-(\d+)\)', re.IGNORECASE)
+_MARKDOWN_SOURCE_RE = re.compile(r'\]\(#source-(\d+)\)', re.IGNORECASE)
 
 # Matches the <citations>...</citations> block emitted after the answer.
 _CITATIONS_BLOCK_RE = re.compile(
@@ -159,6 +162,10 @@ def _parse_cited_excerpts(
     # Stage B: bare (#source-N) anchors.
     for anchor_match in _SOURCE_ANCHOR_RE.finditer(clean_answer):
         matches.append(anchor_match.group(1))
+
+    # Stage C: markdown link variant ]](#source-N).
+    for md_match in _MARKDOWN_SOURCE_RE.finditer(clean_answer):
+        matches.append(md_match.group(1))
 
     if not matches:
         logger.warning(

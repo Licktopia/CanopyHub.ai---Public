@@ -437,6 +437,22 @@ class TestParseCitedExcerpts:
         assert len(used) == 1
         assert used[0].quoted_text is None
 
+    def test_markdown_source_link_parsed(self):
+        """Catch ]](#source-N) markdown link citations that Haiku sometimes emits."""
+        sources = [
+            _make_source_chunk(chunk_id="c1"),
+            _make_source_chunk(chunk_id="c2"),
+            _make_source_chunk(chunk_id="c3"),
+        ]
+        answer = (
+            "The analysis was conducted [p. 376 · TSD]](#source-1) "
+            "and the cost was $5,800/ton [p. 384 · TSD]](#source-3)."
+        )
+        _, used = _parse_cited_excerpts(answer, sources)
+        assert len(used) == 2
+        assert used[0].chunk_id == "c1"
+        assert used[1].chunk_id == "c3"
+
     def test_slightly_rephrased_quote_accepted(self):
         sources = [
             _make_source_chunk(chunk_id="c1", text="The state conducted a comprehensive Four-Factor Analysis for AES Hawaii in 2024."),

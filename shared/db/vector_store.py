@@ -283,6 +283,7 @@ class PGVectorStore:
         vision_chunk_count: int | None = None,
         figure_extraction_error_count: int | None = None,
         entity_count: int | None = None,
+        toc: list[dict] | None = None,
     ) -> None:
         """
         Record document-level metadata in the documents table.
@@ -304,11 +305,11 @@ class PGVectorStore:
                     bundle_id, bundle_role, role, description,
                     has_toc, table_count, avg_chars_per_chunk,
                     section_title_coverage, vision_chunk_count,
-                    figure_extraction_error_count, entity_count
+                    figure_extraction_error_count, entity_count, toc
                 ) VALUES (
                     %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (document_id) DO UPDATE SET
                     filename                      = EXCLUDED.filename,
@@ -327,7 +328,8 @@ class PGVectorStore:
                     section_title_coverage        = EXCLUDED.section_title_coverage,
                     vision_chunk_count            = EXCLUDED.vision_chunk_count,
                     figure_extraction_error_count = EXCLUDED.figure_extraction_error_count,
-                    entity_count                  = EXCLUDED.entity_count
+                    entity_count                  = EXCLUDED.entity_count,
+                    toc                           = EXCLUDED.toc
                 """,
                 (
                     document_id, filename, document_name, document_type,
@@ -337,6 +339,7 @@ class PGVectorStore:
                     has_toc, table_count, avg_chars_per_chunk,
                     section_title_coverage, vision_chunk_count,
                     figure_extraction_error_count, entity_count,
+                    psycopg2.extras.Json(toc) if toc else None,
                 ),
             )
         self._db.commit()
@@ -373,6 +376,43 @@ class PGVectorStore:
                 raise ValueError(f"Document not found: {document_id}")
         self._db.commit()
         logger.info("Updated quality_notes for document %s: %s", document_id, list(signals))
+
+    def update_document_toc(self, document_id: str, toc: list[dict]) -> None:
+        """
+        Store (or replace) the structured TOC for a document.
+
+        Used by the backfill script to populate toc for documents ingested
+        before this column was added.
+
+        Args:
+            document_id: Target document.
+            toc:         List of {level, title, page} dicts.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "UPDATE documents SET toc = %s WHERE document_id = %s",
+                (psycopg2.extras.Json(toc), document_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"Document not found: {document_id}")
+        self._db.commit()
+        logger.info("Stored TOC for document %s (%d entries)", document_id, len(toc))
+
+    def get_document_toc(self, document_id: str) -> list[dict] | None:
+        """
+        Return the stored structured TOC for a document, or None if not set.
+
+        Each entry is {"level": int, "title": str, "page": int}.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT toc FROM documents WHERE document_id = %s",
+                (document_id,),
+            )
+            row = cur.fetchone()
+        if row is None or row["toc"] is None:
+            return None
+        return row["toc"]
 
     # ── Bundle Write Operations ────────────────────────────────────────────────
 
@@ -955,12 +995,84 @@ class PGVectorStore:
             return None
         return row["bundle_id"]
 
+    @staticmethod
+    def _clean_section_title(raw: str) -> str:
+        """
+        Normalize a section title for display.
+
+        - Replace Unicode replacement characters (U+FFFD) with § — PDF parsers
+          sometimes corrupt the § glyph when the font encoding is non-standard.
+        - Collapse runs of whitespace (catches mid-word spaces like "a nd").
+        - Truncate to 120 characters so a single long title doesn't blow up the UI.
+        """
+        title = raw.replace("\uFFFD", "§")
+        title = " ".join(title.split())
+        if len(title) > 120:
+            title = title[:117] + "…"
+        return title
+
     def get_document_sections(self, document_id: str) -> list[dict]:
         """
         Return the section outline for a document.
 
-        Fetches all chunks, deduplicates by section_title, and computes the PDF
-        page range per section. Used by the agent's get_document_sections tool.
+        When a structured TOC was stored at ingestion time (or backfilled via
+        extract_toc.py), return those entries directly — they include level info
+        for hierarchical display. Each entry has:
+            section_title, start_page, end_page, start_doc_page, end_doc_page, level
+
+        Falls back to reconstructing sections from chunk metadata when no stored
+        TOC is available (has_toc=False or legacy documents). Fallback entries
+        have level=None.
+
+        Used by the agent's get_document_sections tool and the TOC viewer in
+        both frontends.
+        """
+        stored_toc = self.get_document_toc(document_id)
+        if stored_toc:
+            return self._sections_from_stored_toc(stored_toc, document_id)
+        return self._sections_from_chunks(document_id)
+
+    def _sections_from_stored_toc(
+        self, toc: list[dict], document_id: str
+    ) -> list[dict]:
+        """
+        Build the section list from a stored TOC (with level info).
+
+        end_page for each section is the page before the next section starts,
+        or the document's page_count for the last section.
+        doc_page info is not available from the stored TOC, so it's null.
+        """
+        # Get page_count to compute end_page for the last entry
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT page_count FROM documents WHERE document_id = %s",
+                (document_id,),
+            )
+            row = cur.fetchone()
+        page_count = row["page_count"] if row else 0
+
+        sorted_toc = sorted(toc, key=lambda e: e["page"])
+        result = []
+        for i, entry in enumerate(sorted_toc):
+            title = self._clean_section_title(entry["title"])
+            start = entry["page"]
+            end = sorted_toc[i + 1]["page"] - 1 if i + 1 < len(sorted_toc) else page_count
+            result.append({
+                "section_title": title,
+                "start_page": start,
+                "end_page": max(start, end),
+                "start_doc_page": None,
+                "end_doc_page": None,
+                "level": entry.get("level", 1),
+            })
+        return result
+
+    def _sections_from_chunks(self, document_id: str) -> list[dict]:
+        """
+        Reconstruct the section outline from chunk section_title metadata.
+
+        Used as fallback when no stored TOC is available. Level is always None
+        since chunk metadata doesn't carry hierarchy depth.
         """
         chunks = self.get_document_chunks(document_id)
         if not chunks:
@@ -968,7 +1080,8 @@ class PGVectorStore:
 
         sections: dict[str, dict] = {}
         for chunk in chunks:
-            title = chunk.metadata.section_title or "Unnumbered / Preamble"
+            raw_title = chunk.metadata.section_title or "Unnumbered / Preamble"
+            title = self._clean_section_title(raw_title)
             page_nums = chunk.metadata.page_numbers
             doc_pages = chunk.metadata.doc_page_numbers or []
 
@@ -979,6 +1092,7 @@ class PGVectorStore:
                     "end_page": max(page_nums) if page_nums else 0,
                     "start_doc_page": doc_pages[0] if doc_pages else None,
                     "end_doc_page": doc_pages[-1] if doc_pages else None,
+                    "level": None,
                 }
             else:
                 sec = sections[title]

@@ -709,6 +709,7 @@ class AgentService:
                     tool_call_ranges=self._query_tool_ranges,
                     all_sources=self._all_sources,
                     used_sources=used_sources,
+                    quality_tier=request.quality_tier.value,
                 )
                 logger.info(
                     "AgentService.query: no tool calls on turn %d — direct answer, %d/%d sources cited",
@@ -773,6 +774,7 @@ class AgentService:
                     tool_call_ranges=self._query_tool_ranges,
                     all_sources=self._all_sources,
                     used_sources=used_sources,
+                    quality_tier=request.quality_tier.value,
                 )
                 logger.info(
                     "AgentService.query: %d/%d sources cited",
@@ -829,6 +831,7 @@ class AgentService:
             tool_call_ranges=self._query_tool_ranges,
             all_sources=self._all_sources,
             used_sources=used_sources,
+            quality_tier=request.quality_tier.value,
         )
         logger.info(
             "AgentService.query: forced synthesis after max turns — %d/%d sources cited",
@@ -1135,6 +1138,7 @@ class AgentService:
                 tool_call_ranges=self._query_tool_ranges,
                 all_sources=self._all_sources,
                 used_sources=used_sources,
+                quality_tier=request.quality_tier.value,
             )
             logger.info("DIAG retrieval_rank post-call: complete")
         except Exception as exc:
@@ -1189,6 +1193,7 @@ class AgentService:
             tool_call_ranges=self._query_tool_ranges,
             all_sources=self._all_sources,
             used_sources=used_sources,
+            quality_tier=request.quality_tier.value,
         )
         logger.info("DIAG _sse_final_answer retrieval_rank post-call: complete")
         used_data = [s.model_dump() for s in used_sources]

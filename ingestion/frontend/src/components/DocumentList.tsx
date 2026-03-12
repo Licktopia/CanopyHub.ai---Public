@@ -8,7 +8,8 @@
  */
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { cn } from '@/lib/utils'
-import type { AssignDocumentRequest, BundleRecord, BundleRole, DocumentRecord, QualitySignalDismissal } from '@/types/api'
+import type { AssignDocumentRequest, BundleRecord, BundleRole, DocumentRecord, DocumentSection, QualitySignalDismissal } from '@/types/api'
+import { getDocumentSections } from '@/api/documents'
 
 // ── Quality signal definitions ─────────────────────────────────────────────────
 
@@ -137,6 +138,9 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
   const [saving, setSaving] = useState(false)
   const [showSignals, setShowSignals] = useState(false)
   const [dismissingAll, setDismissingAll] = useState(false)
+  const [showToc, setShowToc] = useState(false)
+  const [tocSections, setTocSections] = useState<DocumentSection[] | null>(null)
+  const [tocLoading, setTocLoading] = useState(false)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const roleInputRef = useRef<HTMLInputElement>(null)
   const descriptionRef = useRef<HTMLTextAreaElement>(null)
@@ -163,6 +167,21 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
       setShowSignals(false)
     } finally {
       setDismissingAll(false)
+    }
+  }
+
+  async function handleTocToggle() {
+    if (showToc) { setShowToc(false); return }
+    setShowToc(true)
+    if (tocSections !== null) return  // already fetched
+    setTocLoading(true)
+    try {
+      const sections = await getDocumentSections(doc.document_id)
+      setTocSections(sections)
+    } catch {
+      setTocSections([])
+    } finally {
+      setTocLoading(false)
     }
   }
 
@@ -299,6 +318,22 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
         </div>
 
         <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-1 mt-0.5">
+          {/* TOC button */}
+          <button
+            onClick={() => void handleTocToggle()}
+            className={cn(
+              'flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors',
+              showToc
+                ? 'bg-slate-100 text-slate-600'
+                : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600',
+            )}
+            title="View table of contents"
+          >
+            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h10" />
+            </svg>
+            TOC
+          </button>
           {/* Quality signal badge */}
           {hasAnySignals && onUpdateQualityNotes && (
             allDismissed ? (
@@ -357,6 +392,70 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
           )}
         </div>
       </div>
+
+      {/* TOC panel */}
+      {showToc && (
+        <div className="border-t border-slate-200 bg-slate-50/60 px-3 py-2.5">
+          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            {doc.has_toc === true ? 'Table of Contents' : 'Detected Sections'}
+          </p>
+          {doc.has_toc !== true && (
+            <p className="mb-1.5 inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-inset ring-amber-200">
+              ⚠ No formal table of contents — sections inferred from document formatting
+            </p>
+          )}
+          {tocLoading ? (
+            <div className="flex items-center gap-2 py-1 text-xs text-slate-400">
+              <div className="h-3 w-3 animate-spin rounded-full border-2 border-slate-300 border-t-slate-500" />
+              Loading…
+            </div>
+          ) : tocSections && tocSections.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-[10px] text-slate-600">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[9px] uppercase tracking-wider text-slate-400">
+                    <th className="pb-1 pr-3 text-left font-semibold">Section</th>
+                    <th className="pb-1 pr-3 text-right font-semibold whitespace-nowrap">
+                      {doc.filename.endsWith('.xlsx') ? 'Sheet' : 'Doc Pages'}
+                    </th>
+                    {!doc.filename.endsWith('.xlsx') && (
+                      <th className="pb-1 text-right font-semibold whitespace-nowrap">PDF Pages</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {tocSections.map((sec, i) => {
+                    const docRange = sec.start_doc_page
+                      ? sec.start_doc_page === sec.end_doc_page
+                        ? sec.start_doc_page
+                        : `${sec.start_doc_page}–${sec.end_doc_page}`
+                      : '—'
+                    const pdfRange = sec.start_page === sec.end_page
+                      ? String(sec.start_page)
+                      : `${sec.start_page}–${sec.end_page}`
+                    return (
+                      <tr key={i} className="border-b border-slate-100 last:border-0">
+                        <td
+                          className="py-1 pr-3 text-left"
+                          style={{ paddingLeft: sec.level && sec.level > 1 ? `${(sec.level - 1) * 0.75}rem` : undefined }}
+                        >
+                          {sec.section_title}
+                        </td>
+                        <td className="py-1 pr-3 text-right tabular-nums text-slate-400 whitespace-nowrap">{docRange}</td>
+                        {!doc.filename.endsWith('.xlsx') && (
+                          <td className="py-1 text-right tabular-nums text-slate-400 whitespace-nowrap">{pdfRange}</td>
+                        )}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-xs italic text-slate-400">No sections detected.</p>
+          )}
+        </div>
+      )}
 
       {/* Quality signals panel */}
       {showSignals && undismissedSignals.length > 0 && (

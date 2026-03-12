@@ -7,6 +7,7 @@ import type {
   BundleRecord,
   CreateBundleRequest,
   DocumentRecord,
+  DocumentSection,
   DocumentType,
   IngestionJob,
   UploadAcceptedResponse,
@@ -72,6 +73,11 @@ export async function assignDocumentToBundle(
 /** Remove a document from its bundle (makes it standalone). */
 export async function removeDocumentFromBundle(documentId: string): Promise<DocumentRecord> {
   const res = await client.delete<DocumentRecord>(`/documents/${documentId}/bundle`)
+  return res.data
+}
+
+export async function getDocumentSections(documentId: string): Promise<DocumentSection[]> {
+  const res = await client.get<DocumentSection[]>(`/documents/${documentId}/sections`)
   return res.data
 }
 

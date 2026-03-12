@@ -56,6 +56,16 @@ export interface AssignDocumentRequest {
 
 // ── Document Records ─────────────────────────────────────────────────────────
 
+export interface DocumentSection {
+  section_title: string
+  start_page: number
+  end_page: number
+  start_doc_page: string | null
+  end_doc_page: string | null
+  /** Hierarchy depth: 1 = top-level, 2 = subsection, etc. null = derived from chunks (no hierarchy). */
+  level: number | null
+}
+
 export interface DocumentRecord {
   document_id: string
   filename: string
@@ -68,6 +78,7 @@ export interface DocumentRecord {
   bundle_role?: BundleRole | null
   role?: string | null
   description?: string | null
+  has_toc?: boolean | null
 }
 
 export interface UploadAcceptedResponse {

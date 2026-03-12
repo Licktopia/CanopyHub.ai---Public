@@ -133,6 +133,10 @@ class ParsedDocument(BaseModel):
     # ── Quality signal fields (populated by the parser) ───────────────────────
     has_toc: bool = False       # fitz TOC was non-empty → section-aware chunking active
     table_count: int = 0        # number of table blocks found in the PDF
+    # Full TOC extracted at parse time — list of {level, title, page} dicts.
+    # level=1 is top-level, level=2 subsection, etc. page is 1-based PDF page.
+    # Empty list when no TOC was found (has_toc=False).
+    toc: list[dict] = Field(default_factory=list)
 
 
 # ── Chunking Schemas ──────────────────────────────────────────────────────────

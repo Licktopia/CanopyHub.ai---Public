@@ -19,8 +19,10 @@
  * No delete or management buttons — those live in the ingestion app.
  */
 import { useState, useEffect, useRef, useMemo } from 'react'
-import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
+import type { BundleRecord, DocumentRecord, DocumentSection, QueryScope } from '@/types/api'
+import { getDocumentSections } from '@/api/documents'
 import { DocumentItem } from './DocumentItem'
+import { TocModal } from './TocModal'
 import { useTutorial } from '@/context/TutorialContext'
 
 // ── WorkingGroupPicker ─────────────────────────────────────────────────────────
@@ -188,6 +190,27 @@ function BundleSection({
   isDragOver,
 }: BundleSectionProps) {
   const [expanded, setExpanded] = useState(true)
+  const [tocDocumentId, setTocDocumentId] = useState<string | null>(null)
+  const [tocSections, setTocSections] = useState<DocumentSection[]>([])
+  const [tocLoading, setTocLoading] = useState(false)
+
+  async function handleShowToc(doc: DocumentRecord) {
+    setTocDocumentId(doc.document_id)
+    setTocSections([])
+    setTocLoading(true)
+    try {
+      const sections = await getDocumentSections(doc.document_id)
+      setTocSections(sections)
+    } catch {
+      setTocSections([])
+    } finally {
+      setTocLoading(false)
+    }
+  }
+
+  const tocDocument = tocDocumentId
+    ? documents.find((d) => d.document_id === tocDocumentId) ?? null
+    : null
 
   // Derive member docs from props sorted: Master → Appendix (A-Z) → Supporting (A-Z).
   const ROLE_ORDER: Record<string, number> = { master: 0, appendix: 1, supporting: 2 }
@@ -426,6 +449,7 @@ function BundleSection({
                         isChecked={isDocSelected}
                         onSelect={() => handleDocToggle(doc.document_id)}
                         onCheck={(_checked) => handleDocToggle(doc.document_id)}
+                        onShowToc={() => void handleShowToc(doc)}
                       />
                     </div>
                   </div>
@@ -434,6 +458,17 @@ function BundleSection({
             })
           )}
         </div>
+      )}
+
+      {tocDocument && (
+        <TocModal
+          documentName={tocDocument.role || tocDocument.document_name || tocDocument.filename}
+          sections={tocSections}
+          loading={tocLoading}
+          onClose={() => setTocDocumentId(null)}
+          hasToc={tocDocument.has_toc}
+          isExcel={tocDocument.filename.endsWith('.xlsx')}
+        />
       )}
     </div>
   )

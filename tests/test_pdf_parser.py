@@ -1546,12 +1546,14 @@ class TestExtractTocWithLlm:
         mock_completion.return_value = llm_response
 
         doc = self._make_doc_with_toc("Table of Contents\nExecutive Summary ... 3")
-        result = parser._extract_toc_with_llm(doc)
+        section_map, structured_toc = parser._extract_toc_with_llm(doc)
 
         assert mock_completion.called
         mock_cost_tracker.record.assert_called_once()
         # Entries should be mapped from doc pages to PDF pages
-        assert len(result) >= 1
+        assert len(section_map) >= 1
+        assert len(structured_toc) >= 1
+        assert all("level" in e for e in structured_toc)
 
     @patch("ingestion.pdf_parser.litellm.completion")
     def test_api_failure_returns_empty(self, mock_completion):
@@ -1559,8 +1561,9 @@ class TestExtractTocWithLlm:
         mock_completion.side_effect = Exception("API unavailable")
 
         doc = self._make_doc_with_toc("Table of Contents\nSection 1 ... 3")
-        result = parser._extract_toc_with_llm(doc)
-        assert result == {}
+        section_map, structured_toc = parser._extract_toc_with_llm(doc)
+        assert section_map == {}
+        assert structured_toc == []
 
     @patch("ingestion.pdf_parser.litellm.completion")
     def test_no_toc_pages_returns_empty(self, mock_completion):
@@ -1575,8 +1578,9 @@ class TestExtractTocWithLlm:
             pages.append(page)
         doc.__getitem__ = lambda self, idx: pages[idx]
 
-        result = parser._extract_toc_with_llm(doc)
-        assert result == {}
+        section_map, structured_toc = parser._extract_toc_with_llm(doc)
+        assert section_map == {}
+        assert structured_toc == []
         mock_completion.assert_not_called()
 
     @patch("ingestion.pdf_parser.litellm.completion")
@@ -1590,8 +1594,9 @@ class TestExtractTocWithLlm:
         mock_completion.return_value = llm_response
 
         doc = self._make_doc_with_toc("Table of Contents\nSection 1 ... 3")
-        result = parser._extract_toc_with_llm(doc)
-        assert result == {}
+        section_map, structured_toc = parser._extract_toc_with_llm(doc)
+        assert section_map == {}
+        assert structured_toc == []
 
 
 class TestExtractAbbreviationsWithLlm:

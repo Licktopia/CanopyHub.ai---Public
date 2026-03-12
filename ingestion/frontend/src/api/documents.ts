@@ -7,6 +7,7 @@ import type {
   BundleRecord,
   CreateBundleRequest,
   DocumentRecord,
+  DocumentSection,
   DocumentType,
   IngestionJob,
   QualitySignalDismissal,
@@ -80,6 +81,11 @@ export async function updateDocumentQualityNotes(
   signals: Record<string, QualitySignalDismissal>,
 ): Promise<DocumentRecord> {
   const res = await client.patch<DocumentRecord>(`/documents/${documentId}/quality`, { signals })
+  return res.data
+}
+
+export async function getDocumentSections(documentId: string): Promise<DocumentSection[]> {
+  const res = await client.get<DocumentSection[]>(`/documents/${documentId}/sections`)
   return res.data
 }
 

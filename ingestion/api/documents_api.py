@@ -370,6 +370,32 @@ async def get_document_file(
     )
 
 
+@router.get(
+    "/{document_id}/sections",
+    summary="Get section outline for a document",
+    description=(
+        "Returns the section outline reconstructed from chunk section_title metadata. "
+        "Works for all documents, including those without a formal TOC — font-based "
+        "header detection still populates section titles during parsing."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Document not found"},
+    },
+)
+async def get_document_sections(
+    document_id: str,
+    service: IngestionService = Depends(_get_service),
+) -> list[dict]:
+    """Return the section outline for a document."""
+    documents = service.list_documents()
+    if not any(doc.document_id == document_id for doc in documents):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    return service.get_document_sections(document_id)
+
+
 @router.delete(
     "/{document_id}",
     status_code=status.HTTP_204_NO_CONTENT,

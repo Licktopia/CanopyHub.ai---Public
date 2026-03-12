@@ -345,6 +345,7 @@ class IngestionService:
             vision_chunk_count=vision_chunk_count,
             figure_extraction_error_count=figure_extraction_error_count,
             entity_count=entity_count,
+            toc=parsed_doc.toc or None,
         )
 
         # Batch inserts spread the HNSW index work and keep the progress bar
@@ -414,6 +415,16 @@ class IngestionService:
             One DocumentRecord per document, in insertion order.
         """
         return self._vector_store.list_documents()
+
+    def get_document_sections(self, document_id: str) -> list[dict]:
+        """
+        Return the section outline for a document, reconstructed from chunk metadata.
+
+        Each entry contains section_title, start_page, end_page, start_doc_page,
+        end_doc_page. Works for all documents — even those with has_toc=False,
+        since font-based header detection still populates section_title on chunks.
+        """
+        return self._vector_store.get_document_sections(document_id)
 
     # ── Bundle management ──────────────────────────────────────────────────────
 

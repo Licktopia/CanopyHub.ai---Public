@@ -26,9 +26,11 @@ interface DocumentItemProps {
   onSelect?: () => void
   /** When provided, a checkbox is shown. Always pass onSelect too — both row and checkbox call onSelect. */
   onCheck?: (checked: boolean) => void
+  /** When provided, a TOC icon button is shown on hover. */
+  onShowToc?: () => void
 }
 
-export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck }: DocumentItemProps) {
+export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, onShowToc }: DocumentItemProps) {
   const label = DOC_TYPE_LABELS[doc.document_type] ?? ''
   const hasCheckbox = onCheck !== undefined
 
@@ -43,7 +45,7 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck }: 
   return (
     <div
       onClick={handleRowClick}
-      className={`flex items-start gap-2 rounded-lg px-2 py-2 cursor-pointer ${
+      className={`group flex items-start gap-2 rounded-lg px-2 py-2 cursor-pointer ${
         isSelected
           ? 'bg-blue-50 ring-1 ring-inset ring-blue-200'
           : isChecked
@@ -88,6 +90,18 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck }: 
           </p>
         )}
       </div>
+
+      {onShowToc && (
+        <button
+          onClick={(e) => { e.stopPropagation(); onShowToc() }}
+          className="ml-1 shrink-0 rounded p-1 text-slate-300 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-slate-200 hover:text-slate-500"
+          title="View table of contents"
+        >
+          <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h10" />
+          </svg>
+        </button>
+      )}
     </div>
   )
 }

@@ -15,6 +15,7 @@ accumulating Haiku context and cutting per-turn cost.
 Log format (one JSON object per line):
   {
     "timestamp":       ISO-8601 UTC when the query completed,
+    "quality_tier":    "deep", "focused", or "quick",
     "query_preview":   first 80 chars of the user's question,
     "document_id":     scope — null for bundle/cross-corpus queries,
     "bundle_id":       scope — null for single-doc queries,
@@ -59,6 +60,7 @@ def log_retrieval_ranks(
     tool_call_ranges: list[tuple[str, int, int, int]],
     all_sources: list,
     used_sources: list,
+    quality_tier: str | None = None,
 ) -> None:
     """
     Append one JSONL record per retrieved excerpt to the retrieval rank log.
@@ -78,6 +80,7 @@ def log_retrieval_ranks(
                           global excerpt order (index 0 = Excerpt 1).
         used_sources:     SourceChunks that were cited in the final answer,
                           as returned by _parse_cited_excerpts.
+        quality_tier:     The quality tier used for this query (deep/focused/quick).
     """
     if not settings.retrieval_rank_log_enabled:
         return
@@ -97,6 +100,7 @@ def log_retrieval_ranks(
             records.append({
                 "event": "retrieval_rank",
                 "timestamp": timestamp,
+                "quality_tier": quality_tier,
                 "query_preview": preview,
                 "document_id": document_id,
                 "bundle_id": bundle_id,

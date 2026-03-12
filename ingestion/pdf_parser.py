@@ -81,12 +81,14 @@ You are a document structure extractor. Given the text of a Table of Contents \
 from a government regulatory document, extract every section entry as structured JSON.
 
 Rules:
-- Extract the section title and its page number
+- Extract the section title, its page number, and its nesting level
 - Page numbers are the document's printed page numbers (as shown in the TOC), \
 not PDF page numbers
 - Include all levels of headings (chapters, sections, subsections)
 - Preserve the exact title text as printed (including section numbers like \
 "1." or "3.1" or "Chapter 4")
+- Assign level based on visual indentation or numbering depth: \
+top-level chapters/sections = 1, subsections = 2, sub-subsections = 3
 - Skip entries that are just "List of Tables", "List of Figures", \
 "List of Appendices", "Table of Contents" themselves, or "Blank Page"
 - If a page number is missing or unclear for an entry, omit that entry
@@ -94,8 +96,9 @@ not PDF page numbers
 
 Return format:
 [
-  {"title": "Executive Summary", "page_number": 3},
-  {"title": "1. Visibility", "page_number": 5}
+  {"title": "Executive Summary", "page_number": 3, "level": 1},
+  {"title": "1. Visibility", "page_number": 5, "level": 1},
+  {"title": "1.1 Background", "page_number": 6, "level": 2}
 ]"""
 
 _ABBREVIATION_EXTRACTION_PROMPT = """\
@@ -182,7 +185,7 @@ class PDFParser:
             # If the embedded TOC is missing or has too few entries to be useful
             # (< 10% page coverage, see BUG-031), try LLM-based extraction from
             # the text-based "Table of Contents" page instead.
-            section_map = self._build_section_map(fitz_doc)
+            section_map, structured_toc = self._build_section_map(fitz_doc)
             toc_coverage = len(section_map) / page_count if page_count > 0 else 0
             use_toc = toc_coverage >= MIN_TOC_COVERAGE
 
@@ -193,11 +196,13 @@ class PDFParser:
                     len(section_map), page_count, toc_coverage * 100,
                 )
                 section_map = {}  # discard useless TOC
+                structured_toc = []
 
             if not use_toc:
-                llm_section_map = self._extract_toc_with_llm(fitz_doc)
+                llm_section_map, llm_structured_toc = self._extract_toc_with_llm(fitz_doc)
                 if llm_section_map:
                     section_map = llm_section_map
+                    structured_toc = llm_structured_toc
                     use_toc = True
                     logger.info("LLM TOC extraction succeeded: %d entries", len(section_map))
                 else:
@@ -287,6 +292,7 @@ class PDFParser:
             abbreviations=abbreviations,
             has_toc=use_toc,
             table_count=table_count,
+            toc=structured_toc,
         )
 
     # ── Abbreviation extraction ───────────────────────────────────────────────
@@ -667,33 +673,44 @@ class PDFParser:
 
     # ── Section mapping ───────────────────────────────────────────────────────
 
-    def _build_section_map(self, fitz_doc: fitz.Document) -> dict[int, str]:
+    def _build_section_map(
+        self, fitz_doc: fitz.Document
+    ) -> tuple[dict[int, str], list[dict]]:
         """
-        Build a mapping of page_number → section_title from the PDF's TOC.
+        Build a page → section_title map and a structured TOC list from the PDF's
+        embedded bookmark metadata.
 
         The TOC gives (level, title, page) entries. When multiple sections start
-        on the same page, the last one wins (most specific section takes precedence).
+        on the same page, the last one wins in the section_map (most specific
+        section takes precedence for chunk assignment).
 
-        Returns an empty dict if the PDF has no embedded TOC.
+        The structured TOC preserves all levels for display purposes:
+            [{"level": 1, "title": "Executive Summary", "page": 4}, ...]
+
+        Returns (empty dict, empty list) if the PDF has no embedded TOC.
         """
         toc = fitz_doc.get_toc()
         if not toc:
-            return {}
+            return {}, []
 
         page_to_title: dict[int, str] = {}
-        for _level, title, page in toc:
+        structured: list[dict] = []
+        for level, title, page in toc:
             if page < 1:
                 continue  # page=-1 means the TOC entry has no page link
             title = re.sub(r"\s+", " ", title.strip())
             if title.lower() in MEANINGLESS_TOC_TITLES:
-                continue  # discard structural artifacts like "Blank Page"
+                continue
             page_to_title[page] = title
+            structured.append({"level": level, "title": title, "page": page})
 
-        return page_to_title
+        return page_to_title, structured
 
     # ── LLM-based TOC extraction ─────────────────────────────────────────────
 
-    def _extract_toc_with_llm(self, fitz_doc: fitz.Document) -> dict[int, str]:
+    def _extract_toc_with_llm(
+        self, fitz_doc: fitz.Document
+    ) -> tuple[dict[int, str], list[dict]]:
         """
         Extract a table of contents using Haiku when the embedded TOC is missing
         or has low page coverage.
@@ -702,14 +719,15 @@ class PDFParser:
         1. Find pages containing "Table of Contents" text
         2. Send those pages' text to Haiku for structured extraction
         3. Map document page numbers to PDF page numbers
-        4. Return a section_map compatible with _build_section_map output
+        4. Return (section_map, structured_toc) where section_map is compatible
+           with _build_section_map output and structured_toc preserves levels.
 
-        Returns empty dict on failure (no TOC pages found, API error, etc.).
+        Returns (empty dict, empty list) on failure (no TOC pages found, API error, etc.).
         """
         toc_pages = self._find_toc_pages(fitz_doc)
         if not toc_pages:
             logger.info("No 'Table of Contents' text found in first pages — skipping LLM TOC")
-            return {}
+            return {}, []
 
         # Gather text from TOC pages
         toc_text_parts: list[str] = []
@@ -738,7 +756,7 @@ class PDFParser:
             response = self._call_llm_with_retry(messages, max_tokens=4000)
         except Exception as exc:
             logger.warning("LLM TOC extraction failed: %s: %s", type(exc).__name__, exc)
-            return {}
+            return {}, []
 
         if response.usage:
             cost_tracker.record(
@@ -750,20 +768,23 @@ class PDFParser:
         content = response.choices[0].message.content or ""
         entries = self._parse_json_array(content, "TOC")
         if not entries:
-            return {}
+            return {}, []
 
         # Build doc → PDF page map for number translation
         doc_to_pdf = self._build_doc_to_pdf_page_map(fitz_doc)
 
         section_map: dict[int, str] = {}
+        structured: list[dict] = []
         unmapped = 0
         for entry in entries:
             title = entry.get("title", "").strip()
             doc_page = entry.get("page_number")
+            level = entry.get("level", 1)
             if not title or doc_page is None:
                 continue
             try:
                 doc_page = int(doc_page)
+                level = int(level)
             except (ValueError, TypeError):
                 continue
 
@@ -775,6 +796,7 @@ class PDFParser:
             title = re.sub(r"\s+", " ", title)
             if title.lower() not in MEANINGLESS_TOC_TITLES:
                 section_map[pdf_page] = title
+                structured.append({"level": level, "title": title, "page": pdf_page})
 
         if unmapped > 0:
             logger.warning(
@@ -783,7 +805,7 @@ class PDFParser:
                 unmapped, len(doc_to_pdf),
             )
 
-        return section_map
+        return section_map, structured
 
     @staticmethod
     def _find_toc_pages(fitz_doc: fitz.Document) -> list[int]:
