@@ -248,7 +248,7 @@ def _sheet_exceeds_complexity(ws: Worksheet) -> bool:
     return header_count > _TIER2_MIN_HEADER_PATTERNS
 
 
-def _compact_sheet_snapshot(ws: Worksheet, max_rows: int = 120) -> str:
+def _compact_sheet_snapshot(ws: Worksheet, max_rows: int = 200) -> str:
     """
     Build a compact text snapshot of the sheet for the Claude layout prompt.
 
@@ -258,7 +258,7 @@ def _compact_sheet_snapshot(ws: Worksheet, max_rows: int = 120) -> str:
     lines = []
     for row_idx, row in enumerate(ws.iter_rows(values_only=True)):
         if row_idx >= max_rows:
-            lines.append(f"... (truncated at row {max_rows})")
+            lines.append(f"... (truncated at row {max_rows}; sheet has more rows not shown)")
             break
         cells = [(col_idx + 1, _cell_str(v)) for col_idx, v in enumerate(row) if _cell_str(v)]
         if cells:

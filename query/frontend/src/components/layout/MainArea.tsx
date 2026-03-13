@@ -22,6 +22,8 @@ interface MainAreaProps {
     documentId?: string | null,
     bundleId?: string | null,
     agentMode?: boolean,
+    documentIds?: string[] | null,
+    mentionedDocumentIds?: string[] | null,
   ) => void
   onStop: () => void
   onClear: () => void
@@ -56,6 +58,7 @@ export function MainArea({
           onSend={onSend}
           onStop={onStop}
           isQuerying={isQuerying}
+          mobile={false}
         />
       </Panel>
 
