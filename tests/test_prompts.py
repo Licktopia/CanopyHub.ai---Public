@@ -59,7 +59,7 @@ class TestBuildSystemPrompt:
     def test_contains_citation_rules(self):
         prompt = build_system_prompt(domain_glossary="")
         assert "RULES:" in prompt
-        assert "[Page X]" in prompt
+        assert "[Excerpt N]" in prompt
 
     def test_glossary_injected(self):
         glossary = "BART (Best Available Retrofit Technology): Required for major sources."

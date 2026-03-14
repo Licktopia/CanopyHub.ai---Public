@@ -6,12 +6,19 @@
  *   - `[label](#source-N)`   — markdown link with a self-chosen label
  *   - `[label]](#source-N)`  — double-bracket variant (extra `]` before `(`)
  *   - `(#source-N)`          — bare anchor with no label
+ *   - `[label] [label]](#source-N)` — duplicated bracket with link on second
+ *   - `p. X · Section`       — bare page reference with no link anchor at all
  *
  * This module normalizes ALL citation formats into `[label](#source-N)`
  * markdown links, where the label is built from the source's page number and
  * section title. react-markdown renders these as `<a>` elements, which
  * MessageBubble's custom `a` renderer intercepts and displays as clickable
  * citation badges.
+ *
+ * The "permanent" strategy is format-agnostic: rather than requiring the model
+ * to use a single citation format, the preprocessing handles whatever the model
+ * produces — including bare page references resolved via a reverse page-number
+ * index built from allSources.
  */
 import type { SourceChunk } from '@/types/api'
 
@@ -35,6 +42,163 @@ export function extractTableNumber(text: string): string | null {
 /** Truncate a string to maxLen, appending … if cut. */
 function truncate(s: string, maxLen: number): string {
   return s.length <= maxLen ? s : s.slice(0, maxLen).trimEnd() + '…'
+}
+
+// ---------------------------------------------------------------------------
+// Page-number reverse index for bare citation resolution
+// ---------------------------------------------------------------------------
+
+/**
+ * Build a reverse index mapping page numbers to source indices (1-based).
+ *
+ * Used by resolveBareCitations to map bare "p. X" references back to specific
+ * source chunks without needing an explicit #source-N anchor.
+ */
+export function buildPageIndex(allSources: SourceChunk[]): Map<number, number[]> {
+  const index = new Map<number, number[]>()
+  for (let i = 0; i < allSources.length; i++) {
+    for (const pg of (allSources[i].page_numbers ?? [])) {
+      const arr = index.get(pg) ?? []
+      arr.push(i + 1) // 1-based excerpt number
+      index.set(pg, arr)
+    }
+  }
+  return index
+}
+
+/**
+ * Resolve a page number (with optional end page) to a unique source index.
+ *
+ * Returns null if the page number doesn't exist in the index or if multiple
+ * sources share the same page number and can't be disambiguated.
+ */
+export function resolveByPage(
+  startPg: number,
+  endPg: number | null,
+  pageIndex: Map<number, number[]>,
+  allSources: SourceChunk[],
+): number | null {
+  const candidates = pageIndex.get(startPg) ?? []
+  if (candidates.length === 0) return null
+  if (candidates.length === 1) return candidates[0]
+
+  // Multiple candidates — try to disambiguate with end page
+  if (endPg !== null) {
+    const filtered = candidates.filter(idx => {
+      const pages = allSources[idx - 1].page_numbers ?? []
+      return pages.includes(endPg)
+    })
+    if (filtered.length === 1) return filtered[0]
+  }
+
+  return null // Can't disambiguate
+}
+
+/** Escape special regex characters in a string. */
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Resolve bare page references ("p. X", "p. X–Y", "p. X · Section") into
+ * clickable citation badges by looking up page numbers in allSources.
+ *
+ * This is the "permanent fix" for models that emit page references without
+ * any #source-N anchor. Instead of fighting the model's citation format in
+ * the prompt, we accept whatever format it produces and resolve it here.
+ *
+ * Resolution strategy:
+ *   1. Build a page→source reverse index
+ *   2. Find all bare "p. X" patterns not already inside [brackets]
+ *   3. Look up the page number to find the matching source
+ *   4. Consume the optional " · section" text after the page reference
+ *   5. Replace the entire match with a citation badge
+ *
+ * Section text consumption uses three strategies (in priority order):
+ *   a. Truncated text ending with "…" — unambiguous boundary
+ *   b. Exact match against the source's section_title metadata
+ *   c. Title-case word heuristic — consume words that look like part of a
+ *      title (uppercase start, or common title particles like "for", "of")
+ */
+function resolveBareCitations(text: string, allSources: SourceChunk[]): string {
+  if (allSources.length === 0) return text
+
+  const pageIndex = buildPageIndex(allSources)
+
+  // Match bare "p. X" or "pp. X" or "p. X–Y" not preceded by [ or (
+  const barePageRe = /(?<!\[)(?<!\()(?:^|(?<=[\s.,;:!?)\]>"]))p{1,2}\.\s+(\d+)(?:[–\-](\d+))?/gim
+
+  // Collect all replacements first, then apply in reverse to preserve offsets.
+  const replacements: { start: number; end: number; badge: string }[] = []
+
+  let m: RegExpExecArray | null
+  while ((m = barePageRe.exec(text)) !== null) {
+    const startPg = parseInt(m[1], 10)
+    const endPg = m[2] ? parseInt(m[2], 10) : null
+
+    const sourceIdx = resolveByPage(startPg, endPg, pageIndex, allSources)
+    if (sourceIdx === null) continue
+
+    let consumeEnd = m.index + m[0].length
+
+    // Check for " · section" after the page reference
+    const afterMatch = text.slice(consumeEnd)
+    const dotMatch = afterMatch.match(/^\s*·\s*/)
+    if (dotMatch) {
+      const sectionTextStart = consumeEnd + dotMatch[0].length
+      const sectionText = text.slice(sectionTextStart)
+
+      // Strategy (a): section ends with "…" (our truncation marker)
+      const truncMatch = sectionText.match(/^[^\n]*?…/)
+      if (truncMatch) {
+        consumeEnd = sectionTextStart + truncMatch[0].length
+      } else {
+        // Strategy (b): exact match against source's section title
+        const sourceTitle = allSources[sourceIdx - 1].section_title
+        let matched = false
+        if (sourceTitle) {
+          const escaped = escapeRegex(sourceTitle)
+          const titleMatch = sectionText.match(new RegExp(`^${escaped}`))
+          if (titleMatch) {
+            consumeEnd = sectionTextStart + titleMatch[0].length
+            matched = true
+          }
+        }
+
+        // Strategy (c): consume title-case words until a prose word appears.
+        // Title words start with uppercase or digit; common particles (for, of,
+        // the, and, etc.) are allowed as interior words.  Prose starts when we
+        // hit a lowercase word that isn't a known title particle.
+        if (!matched) {
+          const titleWordsMatch = sectionText.match(
+            /^(?:[A-Z0-9(#][^\s,;:!?.]*|for|of|the|and|in|on|to|at|by|or|an?|No\.|per|with|into|from|as|&)(?:(?:\s+[-–]\s*|\s+)(?:[A-Z0-9(#][^\s,;:!?.]*|for|of|the|and|in|on|to|at|by|or|an?|No\.|per|with|into|from|as|&))*/,
+          )
+          if (titleWordsMatch && titleWordsMatch[0].length > 0) {
+            consumeEnd = sectionTextStart + titleWordsMatch[0].length
+          }
+        }
+      }
+    }
+
+    replacements.push({
+      start: m.index,
+      end: consumeEnd,
+      badge: buildExcerptLink(String(sourceIdx), allSources),
+    })
+
+    // Advance past consumed section text to avoid matching page numbers
+    // that are part of a section title (e.g. "CSP No. 0235-01-C")
+    barePageRe.lastIndex = consumeEnd
+  }
+
+  // Apply replacements in reverse order to preserve string offsets
+  let result = text
+  for (let i = replacements.length - 1; i >= 0; i--) {
+    const { start, end, badge } = replacements[i]
+    result = result.slice(0, start) + badge + result.slice(end)
+  }
+
+  return result
 }
 
 /**
@@ -110,6 +274,18 @@ export function preprocessAnswer(answer: string, allSources: SourceChunk[]): str
   // markdown link form [label](#source-N).
   let result = answer.replace(/\]\]\(#source-/g, '](#source-')
 
+  // Pass 0.5: Remove orphaned bracket labels before citation links.
+  // The model sometimes duplicates the label: [label] [label](#source-N).
+  // After Pass 0 normalizes ]](#source- to ](#source-, we get:
+  //   [label] [label](#source-N)
+  // Strip the orphaned [label] that precedes a valid citation link.
+  // Only strip if the bracket content looks like a citation label (contains
+  // "p." or "·" — patterns specific to our citation format).
+  result = result.replace(
+    /\[(?:p\.\s*\d+[^\]]*|[^\]]*·[^\]]*)\]\s*(?=\[[^\]]*\]\(#source-\d+\))/g,
+    '',
+  )
+
   // Pass 1: Replace markdown links with #source-N href.
   // Matches both [label](#source-N) and any residual [label]](#source-N) that
   // Pass 0 might not have caught (e.g. triple brackets).
@@ -169,6 +345,13 @@ export function preprocessAnswer(answer: string, allSources: SourceChunk[]): str
       return ' ' + buildExcerptLink(numStr, allSources)
     },
   )
+
+  // Pass 5: Resolve bare page references by page-number lookup.
+  // After all #source-N–based passes have run, any remaining "p. X" or
+  // "p. X–Y" patterns (with optional " · section" suffix) are bare page
+  // references that the model emitted without a link anchor.  Resolve them
+  // to the correct source by looking up the page number in allSources.
+  result = resolveBareCitations(result, allSources)
 
   return result
 }

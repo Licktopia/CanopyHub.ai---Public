@@ -194,8 +194,18 @@ export function PdfViewer() {
    * useMemo with [instanceKey] guarantees a fresh closure (reset state) on every
    * new citation click, while reusing the same function within a single render.
    */
+  /**
+   * Ref that records which PDF page the highlight was found on.
+   * Set by the text renderer during React's render phase; read by an effect
+   * that scrolls to the correct page if it differs from the initial pageNumber.
+   */
+  const highlightPageRef = useRef<number>(-1)
+
   const textHighlighter = useMemo(() => {
-    if (!highlightText) return undefined
+    // Reset on every new citation click.
+    highlightPageRef.current = -1
+
+    if (!highlightText) return null
 
     const fullText = normalizeForMatch(highlightText)
     // Build a search target from the first ~5 words (more robust than a char prefix).
@@ -210,63 +220,98 @@ export function PdfViewer() {
     // Accumulate normalized text from PDF items to find the passage start across
     // item boundaries (e.g. the passage start spans two text items).
     let accumulatedText = ''
+    // Track which page we're currently rendering — set via setPage() before
+    // each page's text items are processed.
+    let currentPage = 0
 
-    return ({ str }: { str: string }): string => {
-      if (!str.trim()) return str
-      // Once we've finished highlighting the passage, skip all further items.
-      if (isDone) return str
+    return {
+      /**
+       * Call before passing items from a specific page so the renderer knows
+       * which page it's operating on (for scroll-correction on multi-page chunks).
+       */
+      setPage: (p: number) => { currentPage = p },
 
-      const trimmed = str.trim()
+      /** The actual customTextRenderer function passed to react-pdf <Page>. */
+      render: ({ str }: { str: string }): string => {
+        if (!str.trim()) return str
+        // Once we've finished highlighting the passage, skip all further items.
+        if (isDone) return str
 
-      // ── Active: we're inside the passage ────────────────────────────────────
-      if (isHighlighting) {
-        charsHighlighted += trimmed.length
-        if (charsHighlighted >= fullText.length) {
-          // This is the last item in the passage. Mark it and stop.
-          isDone = true
-        }
-        return MARK(str)
-      }
+        const trimmed = str.trim()
 
-      // ── Find start: scan accumulated text for the word-based search target ──
-      const normalizedItem = normalizeForMatch(str)
-      accumulatedText += (accumulatedText ? ' ' : '') + normalizedItem
-
-      // Check if the search words appear in the accumulated text.
-      const matchIdx = accumulatedText.indexOf(searchWords)
-      if (matchIdx !== -1) {
-        isHighlighting = true
-        // The match may have started in a previous text item. Calculate how
-        // much of the current item falls within the match.
-        const preMatchLen = accumulatedText.length - normalizedItem.length
-        if (matchIdx >= preMatchLen) {
-          // Match starts within this item.
-          const offsetInItem = matchIdx - preMatchLen
-          const approxOffset = Math.min(offsetInItem, str.length)
-          charsHighlighted = trimmed.length - approxOffset
-          if (charsHighlighted >= fullText.length) isDone = true
-          return str.slice(0, approxOffset) + MARK(str.slice(approxOffset))
-        } else {
-          // Match started in a prior item — this entire item is inside the passage.
-          charsHighlighted = trimmed.length
-          if (charsHighlighted >= fullText.length) isDone = true
+        // ── Active: we're inside the passage ──────────────────────────────────
+        if (isHighlighting) {
+          charsHighlighted += trimmed.length
+          if (charsHighlighted >= fullText.length) {
+            // This is the last item in the passage. Mark it and stop.
+            isDone = true
+          }
           return MARK(str)
         }
-      }
 
-      // Keep the accumulated buffer from growing unboundedly — only retain
-      // enough trailing text to detect a match that spans items.
-      if (accumulatedText.length > searchWords.length * 3) {
-        accumulatedText = accumulatedText.slice(-searchWords.length * 2)
-      }
+        // ── Find start: scan accumulated text for the word-based search target
+        const normalizedItem = normalizeForMatch(str)
+        accumulatedText += (accumulatedText ? ' ' : '') + normalizedItem
 
-      return str
+        // Check if the search words appear in the accumulated text.
+        const matchIdx = accumulatedText.indexOf(searchWords)
+        if (matchIdx !== -1) {
+          isHighlighting = true
+          // Record which page the highlight was found on — used by the
+          // scroll-correction effect to jump to this page if it differs
+          // from the initially targeted pageNumber.
+          highlightPageRef.current = currentPage
+          // The match may have started in a previous text item. Calculate how
+          // much of the current item falls within the match.
+          const preMatchLen = accumulatedText.length - normalizedItem.length
+          if (matchIdx >= preMatchLen) {
+            // Match starts within this item.
+            const offsetInItem = matchIdx - preMatchLen
+            const approxOffset = Math.min(offsetInItem, str.length)
+            charsHighlighted = trimmed.length - approxOffset
+            if (charsHighlighted >= fullText.length) isDone = true
+            return str.slice(0, approxOffset) + MARK(str.slice(approxOffset))
+          } else {
+            // Match started in a prior item — this entire item is inside the passage.
+            charsHighlighted = trimmed.length
+            if (charsHighlighted >= fullText.length) isDone = true
+            return MARK(str)
+          }
+        }
+
+        // Keep the accumulated buffer from growing unboundedly — only retain
+        // enough trailing text to detect a match that spans items.
+        if (accumulatedText.length > searchWords.length * 3) {
+          accumulatedText = accumulatedText.slice(-searchWords.length * 2)
+        }
+
+        return str
+      },
     }
     // instanceKey increments on every citation click → fresh closure, fresh state.
     // containerWidth is included so that when the pane is resized (pageWidth changes),
     // the closure resets and re-finds the highlight in the new text-item layout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instanceKey, highlightText, containerWidth])
+
+  // ── Scroll correction for multi-page chunks ────────────────────────────────
+  // When a chunk spans multiple pages and the highlighted text is on a later
+  // page (e.g., page 377 of a [376, 377] chunk), the initial scroll targets
+  // page 376.  After the text layer renders and the textHighlighter finds the
+  // match, this effect scrolls to the actual page containing the highlight.
+  useEffect(() => {
+    if (!textHighlighter || pageNumbers.length <= 1) return
+    // Wait for text layers to render — customTextRenderer fires during React
+    // render, so by the time this rAF fires the highlight page is recorded.
+    const raf = requestAnimationFrame(() => {
+      const foundPage = highlightPageRef.current
+      if (foundPage > 0 && foundPage !== pageNumber) {
+        scrollToPage(foundPage, 'smooth')
+      }
+    })
+    return () => cancelAnimationFrame(raf)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instanceKey, textHighlighter])
 
   // Blob URL for the current document — fetched once per document and cached
   // in pdfCache. Passing a blob URL (rather than an HTTP URL) means react-pdf
@@ -410,7 +455,12 @@ export function PdfViewer() {
                         renderAnnotationLayer={false}
                         renderTextLayer
                         customTextRenderer={
-                          pageNumbers.includes(pageNum) ? textHighlighter : undefined
+                          pageNumbers.includes(pageNum) && textHighlighter
+                            ? (item: { str: string }) => {
+                                textHighlighter.setPage(pageNum)
+                                return textHighlighter.render(item)
+                              }
+                            : undefined
                         }
                       />
                     )}

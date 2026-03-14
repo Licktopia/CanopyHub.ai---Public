@@ -6,7 +6,13 @@
  * formats. These tests verify that ALL formats are caught and converted.
  */
 import { describe, it, expect } from 'vitest'
-import { buildExcerptLink, extractTableNumber, preprocessAnswer } from '../citationPreprocess'
+import {
+  buildExcerptLink,
+  buildPageIndex,
+  extractTableNumber,
+  preprocessAnswer,
+  resolveByPage,
+} from '../citationPreprocess'
 import type { SourceChunk } from '@/types/api'
 
 // ---------------------------------------------------------------------------
@@ -323,5 +329,213 @@ describe('preprocessAnswer — edge cases', () => {
     const result = preprocessAnswer('[Excerpt 1/2]', sources)
     expect(result).toContain('](#source-1)')
     expect(result).toContain('](#source-2)')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// buildPageIndex / resolveByPage
+// ---------------------------------------------------------------------------
+
+describe('buildPageIndex', () => {
+  it('maps page numbers to 1-based source indices', () => {
+    const sources = [
+      makeSource({ page_numbers: [10, 11] }),
+      makeSource({ page_numbers: [20] }),
+      makeSource({ page_numbers: [10] }), // shares page 10 with source 1
+    ]
+    const idx = buildPageIndex(sources)
+    expect(idx.get(10)).toEqual([1, 3])
+    expect(idx.get(11)).toEqual([1])
+    expect(idx.get(20)).toEqual([2])
+    expect(idx.get(99)).toBeUndefined()
+  })
+})
+
+describe('resolveByPage', () => {
+  const sources = [
+    makeSource({ page_numbers: [10, 11] }),
+    makeSource({ page_numbers: [20] }),
+    makeSource({ page_numbers: [10, 12] }),
+  ]
+  const pageIdx = buildPageIndex(sources)
+
+  it('resolves unique page to single source', () => {
+    expect(resolveByPage(20, null, pageIdx, sources)).toBe(2)
+    expect(resolveByPage(11, null, pageIdx, sources)).toBe(1)
+    expect(resolveByPage(12, null, pageIdx, sources)).toBe(3)
+  })
+
+  it('returns null for ambiguous page', () => {
+    expect(resolveByPage(10, null, pageIdx, sources)).toBeNull()
+  })
+
+  it('disambiguates with end page', () => {
+    expect(resolveByPage(10, 11, pageIdx, sources)).toBe(1)
+    expect(resolveByPage(10, 12, pageIdx, sources)).toBe(3)
+  })
+
+  it('returns null for unknown page', () => {
+    expect(resolveByPage(999, null, pageIdx, sources)).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// preprocessAnswer — Pass 0.5: duplicated bracket label removal
+// ---------------------------------------------------------------------------
+
+describe('preprocessAnswer — Pass 0.5 (duplicated bracket removal)', () => {
+  const sources = [
+    makeSource({ page_numbers: [376, 377], section_title: 'TSD for CSP No. 0235-01-C' }),
+    makeSource({ page_numbers: [384], section_title: 'TSD for CSP No. 0235-01-C' }),
+  ]
+
+  it('strips orphaned [p. label] before [label](#source-N)', () => {
+    // After Pass 0 normalizes ]](#source- to ](#source-, this pattern becomes:
+    // [label] [label](#source-N) — Pass 0.5 should strip the first [label]
+    const input = '[p. 376–377 · TSD for CSP No. 0235-01-C] [p. 376–377 · TSD for CSP No. 0235-01-C]](#source-1)'
+    const result = preprocessAnswer(input, sources)
+    // Should have exactly one badge, no orphaned bracket text
+    expect(result).toContain('](#source-1)')
+    expect(result).not.toContain('[p. 376–377 · TSD for CSP No. 0235-01-C] [')
+    // Count links — should be exactly 1
+    const linkCount = (result.match(/\(#source-\d+\)/g) ?? []).length
+    expect(linkCount).toBe(1)
+  })
+
+  it('strips orphaned [· label] variant', () => {
+    const input = '[Section · Details] [p. 384 · TSD](#source-2)'
+    const result = preprocessAnswer(input, sources)
+    expect(result).not.toContain('[Section · Details]')
+    expect(result).toContain('](#source-2)')
+  })
+
+  it('does not strip non-citation brackets', () => {
+    const input = '[some text] [p. 384 · TSD](#source-2)'
+    const result = preprocessAnswer(input, sources)
+    // [some text] does NOT contain "p." or "·", so should be preserved
+    expect(result).toContain('[some text]')
+    expect(result).toContain('](#source-2)')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// preprocessAnswer — Pass 5: bare page reference resolution
+// ---------------------------------------------------------------------------
+
+describe('preprocessAnswer — Pass 5 (bare page references)', () => {
+  // Sources with known page numbers for the reverse index
+  const sources = [
+    makeSource({ page_numbers: [94], section_title: 'Table 6.1-2', chunk_type: 'table', text: 'Table 6.1-2 data' }),
+    makeSource({ page_numbers: [17], section_title: 'FLM Consultation' }),
+    makeSource({ page_numbers: [4, 5], section_title: 'Introduction' }),
+    makeSource({ page_numbers: [376, 377], section_title: 'TSD for CSP No. 0235-01-C' }),
+    makeSource({ page_numbers: [539, 540], section_title: 'Establish a Reasonable Cost Threshold' }),
+    makeSource({ page_numbers: [113], section_title: 'Figure', chunk_type: 'figure_description', text: 'A figure' }),
+    makeSource({ page_numbers: [384], section_title: 'TSD for CSP No. 0235-01-C' }),
+  ]
+
+  it('resolves bare "p. X · Section…" with truncation marker', () => {
+    const input = 'The analysis in p. 17 · FLM Consultation - Comments Receive… confirms the results.'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('](#source-2)')
+    // Section text consumed — no orphaned section text after the badge closing paren
+    expect(result).not.toMatch(/\]\(#source-2\)\s*·/)
+    expect(result).toContain('confirms the results.')
+  })
+
+  it('resolves bare "p. X · Section" with title-case section', () => {
+    const input = 'p. 94 · Table 6.1-2 identifies the following measures.'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('](#source-1)')
+    // Bare "· Table" should be consumed, but "p. 94" appears inside the badge label — that's OK
+    expect(result).not.toContain(' · Table 6.1-2 identifies')
+    // Prose continuation should be preserved
+    expect(result).toContain('identifies the following measures.')
+  })
+
+  it('resolves bare "p. X–Y" page range', () => {
+    const input = 'p. 4–5 states the ultimate control requirement.'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('](#source-3)')
+    // No bare "p. 4–5" outside of badge brackets
+    expect(result).toMatch(/\[p\. 4–5[^\]]*\]\(#source-3\)/)
+    expect(result).toContain('states the ultimate control requirement.')
+  })
+
+  it('resolves bare "p. X · Long Section Title" with title particles', () => {
+    const input = 'p. 539–540 · Establish a Reasonable Cost Thresho… addresses this factor.'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('](#source-5)')
+    // Truncated section text consumed — no orphaned "· ..." after badge
+    expect(result).not.toMatch(/\]\(#source-5\)\s*·/)
+    expect(result).toContain('addresses this factor.')
+  })
+
+  it('resolves bare "p. X · Figure" short section', () => {
+    const input = 'p. 113 · Figure specifies the resulting emissions limit.'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('](#source-6)')
+    // Section "Figure" should be consumed — no orphaned "· Figure"
+    expect(result).not.toContain(' · Figure specifies')
+    expect(result).toContain('specifies the resulting emissions limit.')
+  })
+
+  it('resolves bare "p. X" without section suffix', () => {
+    const input = 'See p. 384 for details on the fuel switch.'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('](#source-7)')
+    // Badge is present and wraps the page reference
+    expect(result).toMatch(/\[p\. 384[^\]]*\]\(#source-7\)/)
+  })
+
+  it('does not match p. X inside existing [label](#source-N) links', () => {
+    const input = '[p. 94 · Table 6.1-2](#source-1) and [p. 113 · Figure](#source-6)'
+    const result = preprocessAnswer(input, sources)
+    // Should preserve existing links without double-wrapping
+    const linkCount = (result.match(/\(#source-\d+\)/g) ?? []).length
+    expect(linkCount).toBe(2)
+  })
+
+  it('skips unresolvable page numbers (not in allSources)', () => {
+    const input = 'See p. 999 for more information.'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('p. 999')
+    expect(result).not.toContain('#source-')
+  })
+
+  it('handles multiple bare citations in one paragraph', () => {
+    const input = 'p. 94 · Table 6.1-2 shows the data. Also, p. 113 · Figure specifies the limit.'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('](#source-1)')
+    expect(result).toContain('](#source-6)')
+  })
+
+  it('resolves bare "p. X · Section" matching source section_title exactly', () => {
+    const input = 'p. 376–377 · TSD for CSP No. 0235-01-C explains the reasoning.'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('](#source-4)')
+    // Section text consumed — no orphaned "· ..." after badge
+    expect(result).not.toMatch(/\]\(#source-4\)\s*·/)
+    expect(result).toContain('explains the reasoning.')
+  })
+
+  it('full production example with mixed citation formats', () => {
+    const input = [
+      'Yes, a Four-Factor Analysis was conducted. [p. 376–377 · TSD for CSP No. 0235-01-C] [p. 376–377 · TSD for CSP No. 0235-01-C]](#source-4) states that...',
+      'p. 94 · Table 6.1-2 identifies the following measures analyzed:',
+      'p. 17 · FLM Consultation - Comments Receive… confirms that the analysis was reviewed.',
+      'p. 4–5 states the ultimate control requirement.',
+      'p. 539–540 · Establish a Reasonable Cost Thresho… addresses this factor.',
+      'p. 113 · Figure specifies the resulting emissions limit.',
+    ].join('\n')
+    const result = preprocessAnswer(input, sources)
+
+    // Should have badges for all citations
+    expect(result).toContain('](#source-4)') // duplicated bracket resolved
+    expect(result).toContain('](#source-1)') // Table 6.1-2
+    expect(result).toContain('](#source-2)') // FLM Consultation
+    expect(result).toContain('](#source-3)') // p. 4–5
+    expect(result).toContain('](#source-5)') // Cost Threshold
+    expect(result).toContain('](#source-6)') // Figure
   })
 })

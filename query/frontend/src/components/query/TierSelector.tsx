@@ -125,8 +125,8 @@ export function TierSelector({ value, onChange, disabled, fullWidth = false }: T
       <div className={`flex gap-0.5 rounded-lg border border-slate-200 bg-slate-100/60 p-0.5 ${fullWidth ? 'flex-1' : ''}`}>
         {TIERS.map(({ key, label, title, icon, activeClasses }, index) => (
           <>
-            {/* Thin divider after Quick — visually separates the single-turn mode from the multi-turn ones */}
-            {index === 1 && <div key="divider" className="mx-0.5 w-px self-stretch bg-slate-300/70" />}
+            {/* Divider after Quick — visually separates the single-turn mode from the multi-turn ones */}
+            {index === 1 && <div key="divider" className="mx-1 w-px self-stretch bg-slate-400/60" />}
             <button
               key={key}
               title={title}
