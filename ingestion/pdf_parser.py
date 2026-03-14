@@ -981,11 +981,15 @@ class PDFParser:
         2. Walk PyMuPDF blocks in order, skipping regions covered by tables.
         3. For image blocks, grab the caption from the next text block.
         4. Detect in-page section headers (supplements the TOC for sub-sections).
-        5. Skip running headers/footers and footnotes.
+        5. Skip running headers/footers (position band). Capture footnote blocks
+           (small-text, not in margin) and append them to the last body block on
+           the page so their legal substance is preserved without creating
+           isolated low-context chunks.
         """
         blocks: list[ParsedBlock] = []
         current_section = section_title  # may be updated by in-page headers
         last_updated_section: str | None = None
+        pending_footnotes: list[str] = []  # footnote texts buffered until end of page
 
         # Step 1: Extract tables — returns their bboxes (to skip in step 2)
         # and the structured ParsedBlocks for each table
@@ -1060,8 +1064,13 @@ class PDFParser:
                     pending_image_idx = None
                     continue  # Caption consumed — don't also add as a text block
 
-                # Skip running headers/footers and footnotes
-                if self._is_marginal_text(raw_block, page_height):
+                # Skip running headers/footers (position-band filter).
+                # Footnote blocks (small text, not in the margin band) are
+                # buffered and appended to the last body block after the loop.
+                if self._is_running_header_footer(raw_block, page_height):
+                    continue
+                if self._is_footnote_block(raw_block, page_height):
+                    pending_footnotes.append(text)
                     continue
 
                 # Detect section headers — update current section for subsequent blocks
@@ -1082,7 +1091,24 @@ class PDFParser:
                     bbox=bbox,
                 ))
 
-        # Step 3: Append table blocks (placed after text on the same page)
+        # Step 3: Append any buffered footnotes to the last text body block.
+        # Footnotes in regulatory documents often contain legal citations and
+        # substantive qualifications — they must be preserved. Appending to the
+        # last body block keeps them in context without creating isolated
+        # low-signal chunks. We skip table/image blocks as targets.
+        if pending_footnotes:
+            last_text_idx = next(
+                (i for i in range(len(blocks) - 1, -1, -1)
+                 if blocks[i].block_type == "text"),
+                None,
+            )
+            if last_text_idx is not None:
+                footnote_text = " ".join(pending_footnotes)
+                blocks[last_text_idx].text += f"\n\nFootnotes: {footnote_text}"
+            # If there are no body blocks on the page (e.g. a full-page figure),
+            # the footnotes are dropped — they lack any anchor context.
+
+        # Step 4: Append table blocks (placed after text on the same page)
         blocks.extend(table_blocks)
 
         return blocks, last_updated_section, doc_page_number
@@ -1247,41 +1273,40 @@ class PDFParser:
                     return True
         return False
 
-    def _is_marginal_text(self, raw_block: dict, page_height: float) -> bool:
+    def _is_running_header_footer(self, raw_block: dict, page_height: float) -> bool:
         """
-        Return True if this block is likely a running header/footer or footnote.
+        Return True if this block is in the top or bottom margin band.
 
-        Two signals:
-        1. Position in the top or bottom 12% of the page (running header/footer band)
-        2. Dominant font size < 9pt AND the block is short (standalone footnote block)
-
-        Signal 1 is the primary filter. Running headers in SIPs typically repeat the
-        document title and section name on every page — we don't want these as separate
-        chunks since they'd pollute retrieval with near-duplicate noise.
-
-        Signal 2 catches standalone footnote blocks (all text is small) but deliberately
-        ignores individual small spans within a larger block. Regulatory PDFs embed
-        inline footnote reference numbers (e.g. superscripts ⁵⁸, ⁵⁹) and chemical
-        subscripts (SO₂ → "2" at 8pt) inside body text blocks. Treating any sub-9pt
-        span as marginal discards the entire block — including thousands of characters
-        of legitimate content. We only apply the font-size filter when the block's
-        dominant text is small, which is the signature of a true footnote block.
+        Running headers/footers in SIPs repeat the document title and section name
+        on every page — they pollute retrieval with near-duplicate noise and are
+        always discarded.
 
         12% margin edge cases observed in the Hawaii SIP:
         - 792pt pages: footer at y=728 (8.1% from bottom) — needs > 8%
         - 612pt landscape pages: footer at y=548 (10.5% from bottom) — needs > 10%
         12% safely covers both while not reaching regular content.
         """
-        # Signal 1: position — top or bottom margin zone
         bbox = raw_block.get("bbox", (0, 0, 0, page_height))
         margin = page_height * 0.12
-        if bbox[3] < margin or bbox[1] > (page_height - margin):
-            return True
+        return bbox[3] < margin or bbox[1] > (page_height - margin)
 
-        # Signal 2: block is predominantly small text (standalone footnote block).
-        # Count characters in small spans vs total — only flag if small text
-        # dominates, which means this is a footnote block, not body text with
-        # inline superscripts.
+    def _is_footnote_block(self, raw_block: dict, page_height: float) -> bool:
+        """
+        Return True if this block is a standalone footnote (small text, not a margin header/footer).
+
+        Regulatory PDFs embed inline footnote reference numbers (e.g. superscripts ⁵⁸,
+        ⁵⁹) and chemical subscripts (SO₂ → "2" at 8pt) inside body text blocks. We
+        must NOT flag a block as a footnote just because it contains a small span — that
+        would discard the whole block including thousands of characters of body content.
+        We only flag blocks where small text *dominates* (>50% of characters), which is
+        the signature of a true standalone footnote block.
+
+        Blocks in the margin band are handled by _is_running_header_footer, not here.
+        """
+        # Don't double-count margin blocks — caller checks running header/footer first
+        if self._is_running_header_footer(raw_block, page_height):
+            return False
+
         small_chars = 0
         total_chars = 0
         for line in raw_block.get("lines", []):
@@ -1291,10 +1316,7 @@ class PDFParser:
                 total_chars += len(text)
                 if size < 9.0:
                     small_chars += len(text)
-        if total_chars > 0 and small_chars / total_chars > 0.5:
-            return True
-
-        return False
+        return total_chars > 0 and small_chars / total_chars > 0.5
 
     # ── Static utilities ──────────────────────────────────────────────────────
 
