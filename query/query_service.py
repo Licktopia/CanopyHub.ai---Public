@@ -58,9 +58,13 @@ logger = logging.getLogger(__name__)
 #   Stage B: match bare (#source-N) anchors the model occasionally emits.
 #   Stage C: match ]](#source-N) — markdown link variant where the model wraps
 #            a citation in [text](#source-N).
+#   Stage D: match bare "p. X" or "p. X–Y" page references the model emits
+#            without any #source-N anchor, and resolve them to source indices
+#            using a page-number reverse index.
 _EXCERPT_BRACKET_RE = re.compile(r'\[Excerpts?\s+([^\]]+)\]', re.IGNORECASE)
 _SOURCE_ANCHOR_RE = re.compile(r'\(#source-(\d+)\)', re.IGNORECASE)
 _MARKDOWN_SOURCE_RE = re.compile(r'\]\(#source-(\d+)\)', re.IGNORECASE)
+_BARE_PAGE_RE = re.compile(r'(?<!\[)(?<!\()p{1,2}\.\s+(\d+)(?:[–\-](\d+))?', re.IGNORECASE)
 
 # Matches the <citations>...</citations> block emitted after the answer.
 _CITATIONS_BLOCK_RE = re.compile(
@@ -166,6 +170,30 @@ def _parse_cited_excerpts(
     # Stage C: markdown link variant ]](#source-N).
     for md_match in _MARKDOWN_SOURCE_RE.finditer(clean_answer):
         matches.append(md_match.group(1))
+
+    # Stage D: bare "p. X" or "p. X–Y" page references without #source-N.
+    # Build a page→source reverse index and resolve each bare page reference.
+    if sources:
+        page_index: dict[int, list[int]] = {}  # page_number → [1-based excerpt indices]
+        for i, src in enumerate(sources):
+            for pg in src.page_numbers:
+                page_index.setdefault(pg, []).append(i + 1)
+
+        for page_match in _BARE_PAGE_RE.finditer(clean_answer):
+            start_pg = int(page_match.group(1))
+            end_pg = int(page_match.group(2)) if page_match.group(2) else None
+
+            candidates = page_index.get(start_pg, [])
+            if len(candidates) == 1:
+                matches.append(str(candidates[0]))
+            elif len(candidates) > 1 and end_pg is not None:
+                # Disambiguate with end page
+                filtered = [
+                    idx for idx in candidates
+                    if end_pg in sources[idx - 1].page_numbers
+                ]
+                if len(filtered) == 1:
+                    matches.append(str(filtered[0]))
 
     if not matches:
         logger.warning(

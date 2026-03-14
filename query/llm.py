@@ -621,7 +621,7 @@ class LiteLLMClient(BaseLLM):
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message},
         ], model)
-        response = litellm.completion(model=model, messages=messages)
+        response = litellm.completion(model=model, messages=messages, temperature=0)
         if response.usage:
             # query() only caches the system prompt (1h); user message is untagged.
             # No 5m content → all cache writes are 1h.
@@ -669,6 +669,7 @@ class LiteLLMClient(BaseLLM):
             messages=messages,
             stream=True,
             stream_options={"include_usage": True},
+            temperature=0,
         )
         _stream_usage = None
         for chunk in response:
@@ -725,7 +726,7 @@ class LiteLLMClient(BaseLLM):
 
         annotated = _inject_cache_control(messages, model, system_only=system_only_cache)
         estimated_5m = 0 if system_only_cache else _estimate_5m_region_tokens(annotated)
-        kwargs: dict = {"model": model, "messages": annotated}
+        kwargs: dict = {"model": model, "messages": annotated, "temperature": 0}
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice
@@ -842,6 +843,7 @@ class LiteLLMClient(BaseLLM):
                     "messages": _inject_cache_control(messages, model, system_only=True),
                     "stream": True,
                     "stream_options": {"include_usage": True},
+                    "temperature": 0,
                 }
                 if tools:
                     kwargs["tools"] = tools

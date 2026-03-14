@@ -38,6 +38,7 @@ from shared.models.schemas import (
 )
 from query.llm import CallUsage
 from query.domain_context import format_glossary
+from query.guardrail import OFF_TOPIC_REPLY, is_query_relevant
 from query.prompts import (
     build_agent_system_prompt,
     format_chunks_for_prompt,
@@ -641,6 +642,22 @@ class AgentService:
         Returns:
             AgentResponse with the answer, cited sources, and tool-call trace.
         """
+        # Relevance guardrail — reject clearly off-topic queries before running
+        # the full agent loop.  Returns a polite refusal as a normal response so
+        # the frontend handles it identically to any other answer.
+        if not is_query_relevant(request.query):
+            return AgentResponse(
+                answer=OFF_TOPIC_REPLY,
+                sources=[],
+                tool_calls=[],
+                model=self._llm_client.get_model_name("light"),
+                query=request.query,
+                document_id=request.document_id,
+                bundle_id=request.bundle_id,
+                turns_used=0,
+                usage=None,
+            )
+
         # Per-call reset — essential for server-stateless behaviour
         self._all_sources = []
         self._queries_run = []
@@ -872,6 +889,13 @@ class AgentService:
         Yields:
             SSE-formatted strings ready to send to the browser.
         """
+        # Relevance guardrail — emit the refusal as a normal token+done stream
+        # so the frontend renders it identically to any other answer.
+        if not is_query_relevant(request.query):
+            yield f"data: {json.dumps({'type': 'token', 'content': OFF_TOPIC_REPLY})}\n\n"
+            yield 'data: {"type": "done"}\n\n'
+            return
+
         # Per-call reset
         self._all_sources = []
         self._queries_run = []

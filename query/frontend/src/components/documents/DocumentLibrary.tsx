@@ -21,9 +21,22 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import type { BundleRecord, DocumentRecord, DocumentSection, QueryScope } from '@/types/api'
 import { getDocumentSections } from '@/api/documents'
+import client from '@/api/client'
 import { DocumentItem } from './DocumentItem'
 import { TocModal } from './TocModal'
 import { useTutorial } from '@/context/TutorialContext'
+import { usePdfViewer } from '@/context/PdfViewerContext'
+
+/** Download a document file via the authenticated API client and trigger a save dialog. */
+async function downloadFile(documentId: string, filename: string) {
+  const res = await client.get(`/documents/${documentId}/file`, { responseType: 'blob' })
+  const url = URL.createObjectURL(res.data as Blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
 
 // ── WorkingGroupPicker ─────────────────────────────────────────────────────────
 // Combobox: type to filter groups, click to select, clear to reset.
@@ -189,6 +202,7 @@ function BundleSection({
   onBundleDragEnd,
   isDragOver,
 }: BundleSectionProps) {
+  const { openViewer } = usePdfViewer()
   const [expanded, setExpanded] = useState(true)
   const [tocDocumentId, setTocDocumentId] = useState<string | null>(null)
   const [tocSections, setTocSections] = useState<DocumentSection[]>([])
@@ -450,6 +464,15 @@ function BundleSection({
                         onSelect={() => handleDocToggle(doc.document_id)}
                         onCheck={(_checked) => handleDocToggle(doc.document_id)}
                         onShowToc={() => void handleShowToc(doc)}
+                        onView={() => openViewer({
+                          document_id: doc.document_id,
+                          document_name: doc.role || doc.document_name || doc.filename,
+                          page_numbers: [1],
+                          text: '',
+                          chunk_type: 'text',
+                          quoted_text: null,
+                        })}
+                        onDownload={() => void downloadFile(doc.document_id, doc.filename)}
                       />
                     </div>
                   </div>
@@ -493,6 +516,7 @@ export function DocumentLibrary({
 }: DocumentLibraryProps) {
   const { step } = useTutorial()
   const isTutorialActive = step !== null
+  const { openViewer } = usePdfViewer()
 
   // Working group: when set, restricts the sidebar to one bundle and auto-scopes to it.
   const [activeBundleId, setActiveBundleId] = useState<string | null>(null)
@@ -620,6 +644,15 @@ export function DocumentLibrary({
                 doc={doc}
                 isSelected={scope?.type === 'document' && scope.document_id === doc.document_id}
                 onSelect={() => onScopeChange({ type: 'document', document_id: doc.document_id })}
+                onView={() => openViewer({
+                  document_id: doc.document_id,
+                  document_name: doc.role || doc.document_name || doc.filename,
+                  page_numbers: [1],
+                  text: '',
+                  chunk_type: 'text',
+                  quoted_text: null,
+                })}
+                onDownload={() => void downloadFile(doc.document_id, doc.filename)}
               />
             ))}
           </div>
