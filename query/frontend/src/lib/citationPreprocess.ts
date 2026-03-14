@@ -240,7 +240,14 @@ export function buildExcerptLink(numStr: string, allSources: SourceChunk[]): str
     label = `Excerpt ${numStr}`
   }
 
-  return `[${label}](#source-${numStr})`
+  // Strip [ and ] from the label — these characters terminate/open markdown
+  // link label brackets and produce malformed [label](#source-N) links when
+  // a section title extracted from the PDF happens to contain them.
+  // e.g. section_title "[TSD for CSP]" → label "p. 1 · [TSD for CSP]" →
+  // link "[p. 1 · [TSD for CSP]](#source-N)" is mis-parsed by react-markdown.
+  const safeLabel = label.replace(/[\[\]]/g, '')
+
+  return `[${safeLabel}](#source-${numStr})`
 }
 
 /**
@@ -310,6 +317,20 @@ export function preprocessAnswer(answer: string, allSources: SourceChunk[]): str
   // references that the model emitted without a link anchor.  Resolve them
   // to the correct source by looking up the page number in allSources.
   result = resolveBareCitations(result, allSources)
+
+  // Pass 6: Final double-bracket sweep.
+  // Catches any ]](#source-N) patterns left by Pass 2 or Pass 5 when
+  // buildExcerptLink produced a label that still contained ] (e.g. from a
+  // PDF section title with brackets that slipped past the sanitizer above).
+  // Also serves as the safety net for any Pass 1 miss where the LLM itself
+  // generated a [label]](#source-N) that Pass 1 failed to normalise.
+  //
+  // Strategy: strip the extra ] to restore [label](#source-N) — a valid
+  // markdown link that react-markdown + the custom `a` renderer then handles.
+  result = result.replace(
+    /\]\]\s*\(#source-(\d+)\)/g,
+    (_match, numStr: string) => `](#source-${numStr})`,
+  )
 
   return result
 }

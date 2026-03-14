@@ -683,13 +683,13 @@ export function MessageBubble({ message }: MessageBubbleProps) {
   // Ref passed to FeedbackBar so it can detect text selections within the response
   const responseContentRef = useRef<HTMLDivElement>(null)
 
-  const processedAnswer = useMemo(
-    () => preprocessAnswer(message.answer ?? '', allSources),
+  const processedAnswer = useMemo(() => {
+    const raw = message.answer ?? ''
+    return preprocessAnswer(raw, allSources)
     // allSources is set once on the first `sources` SSE event and never changes
     // thereafter, so this effectively re-runs only as new answer tokens arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [message.answer, allSources],
-  )
+  }, [message.answer, message.isStreaming, allSources])
 
   const badgesDisabled = (message.isStreaming ?? false) || (message.isLoadingCitations ?? false)
   const mdComponents = useMemo(

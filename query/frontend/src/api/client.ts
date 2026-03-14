@@ -42,7 +42,7 @@ client.interceptors.response.use(
   (res) => res,
   (err) => {
     if (err.response?.status === 401) {
-      window.location.href = `${LANDING_URL}/login?redirect=${encodeURIComponent(window.location.href)}`
+      window.location.href = `${LANDING_URL}?redirect=${encodeURIComponent(window.location.href)}#/login`
     }
     if (err.response?.data?.detail) {
       err.message = err.response.data.detail

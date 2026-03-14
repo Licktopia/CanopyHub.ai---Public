@@ -171,11 +171,43 @@ export function PdfViewer() {
     return s
       .replace(/[\u2018\u2019\u201A\u2039\u203A]/g, "'")   // smart single quotes → straight
       .replace(/[\u201C\u201D\u201E\u00AB\u00BB]/g, '"')    // smart double quotes → straight
-      .replace(/[\u2013\u2014\u2015]/g, '-')                 // en-dash, em-dash → hyphen
+      .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015]/g, '-') // all dash/hyphen variants → ASCII hyphen
       .replace(/\u2026/g, '...')                             // ellipsis → three dots
+      // PDF ligatures — PDF.js returns these as single Unicode code points.
+      // PyMuPDF substitutes them during extraction, so the stored chunk text
+      // has ASCII ("fi", "fl") while the PDF text layer delivers the ligature
+      // character. Normalize both sides to ASCII to allow indexOf() to match.
+      .replace(/\uFB00/g, 'ff')
+      .replace(/\uFB01/g, 'fi')
+      .replace(/\uFB02/g, 'fl')
+      .replace(/\uFB03/g, 'ffi')
+      .replace(/\uFB04/g, 'ffl')
+      .replace(/\uFB05/g, 'st')
+      .replace(/\uFB06/g, 'st')
       .replace(/\s+/g, ' ')                                  // collapse whitespace
       .trim()
       .toLowerCase()
+  }
+
+  /**
+   * More aggressive normalization for the indexOf search target and accumulation buffer.
+   *
+   * PDF text layer items sometimes omit spaces around punctuation — e.g., a PDF
+   * that visually renders "Twenty-five (25) year" may deliver the text item as
+   * "Twenty-five(25)" (no space before the parenthesis). The chunk text extracted
+   * by PyMuPDF sees the same content but with the space, so searchWords built from
+   * it ("twenty-five (25) year") never matches "twenty-five(25) year" via indexOf.
+   *
+   * Stripping all non-alphanumeric characters from BOTH the search target and the
+   * accumulation buffer collapses this difference:
+   *   "twenty-five (25) year" → "twenty five 25 year"
+   *   "twenty-five(25) year"  → "twenty five 25 year"  ← identical, indexOf succeeds
+   */
+  function normalizeForSearch(s: string): string {
+    return normalizeForMatch(s)
+      .replace(/[^a-z0-9\s]/g, ' ')   // strip all punctuation
+      .replace(/\s+/g, ' ')
+      .trim()
   }
 
   /**
@@ -195,21 +227,28 @@ export function PdfViewer() {
    * new citation click, while reusing the same function within a single render.
    */
   /**
-   * Ref that records which PDF page the highlight was found on.
-   * Set by the text renderer during React's render phase; read by an effect
-   * that scrolls to the correct page if it differs from the initial pageNumber.
+   * Page number where the text highlighter found the cited passage.
+   *
+   * Using state (not a ref) so that when PDF.js's async text-layer callback
+   * fires and sets this value, React re-renders and the scroll-correction
+   * effect below fires at the correct time — not one rAF too early.
    */
-  const highlightPageRef = useRef<number>(-1)
+  const [highlightFoundPage, setHighlightFoundPage] = useState(-1)
+  // Reset to -1 whenever a new citation is opened (instanceKey increments).
+  // Must be an effect, not inside useMemo, because setState during render
+  // is not allowed.
+  useEffect(() => { setHighlightFoundPage(-1) }, [instanceKey])
 
   const textHighlighter = useMemo(() => {
-    // Reset on every new citation click.
-    highlightPageRef.current = -1
 
     if (!highlightText) return null
 
     const fullText = normalizeForMatch(highlightText)
-    // Build a search target from the first ~5 words (more robust than a char prefix).
-    const searchWords = fullText.split(' ').slice(0, 5).join(' ')
+    // Build a punctuation-stripped search target from the first ~5 words.
+    // Using normalizeForSearch (not normalizeForMatch) so that differences in
+    // how PDF text items render punctuation (e.g. "twenty-five(25)" vs
+    // "twenty-five (25)") don't prevent the indexOf match.
+    const searchWords = normalizeForSearch(highlightText).split(' ').slice(0, 5).join(' ')
     const MARK = (s: string) =>
       `<mark style="background:#fef08a;border-radius:2px;padding:0 1px;">${s}</mark>`
 
@@ -236,7 +275,6 @@ export function PdfViewer() {
         if (!str.trim()) return str
         // Once we've finished highlighting the passage, skip all further items.
         if (isDone) return str
-
         const trimmed = str.trim()
 
         // ── Active: we're inside the passage ──────────────────────────────────
@@ -250,17 +288,28 @@ export function PdfViewer() {
         }
 
         // ── Find start: scan accumulated text for the word-based search target
-        const normalizedItem = normalizeForMatch(str)
-        accumulatedText += (accumulatedText ? ' ' : '') + normalizedItem
+        // Use normalizeForSearch (punctuation stripped) to match how searchWords
+        // was built — both sides strip punctuation so spacing differences in
+        // how PDF.js emits text items don't prevent a match.
+        //
+        // IMPORTANT: skip empty-normalized items (e.g. isolated "-" hyphens that
+        // PDF.js emits as separate text items for compound words like "DOH-CAB").
+        // Adding " " + "" would create double-spaces in accumulatedText, causing
+        // indexOf to fail even when the text is present (e.g. "hawaii doh  cab"
+        // doesn't contain "hawaii doh cab").
+        const normalizedItem = normalizeForSearch(str)
+        if (normalizedItem) {
+          accumulatedText += (accumulatedText ? ' ' : '') + normalizedItem
+        }
 
         // Check if the search words appear in the accumulated text.
         const matchIdx = accumulatedText.indexOf(searchWords)
         if (matchIdx !== -1) {
           isHighlighting = true
-          // Record which page the highlight was found on — used by the
-          // scroll-correction effect to jump to this page if it differs
-          // from the initially targeted pageNumber.
-          highlightPageRef.current = currentPage
+          // Notify React which page the highlight landed on. Using setState
+          // (not a ref) means the scroll-correction effect fires reactively
+          // after PDF.js's async text-layer callback — not one rAF too early.
+          setHighlightFoundPage(currentPage)
           // The match may have started in a previous text item. Calculate how
           // much of the current item falls within the match.
           const preMatchLen = accumulatedText.length - normalizedItem.length
@@ -297,21 +346,33 @@ export function PdfViewer() {
   // ── Scroll correction for multi-page chunks ────────────────────────────────
   // When a chunk spans multiple pages and the highlighted text is on a later
   // page (e.g., page 377 of a [376, 377] chunk), the initial scroll targets
-  // page 376.  After the text layer renders and the textHighlighter finds the
-  // match, this effect scrolls to the actual page containing the highlight.
+  // page 376. Once PDF.js's async text-layer callback finds the match and
+  // calls setHighlightFoundPage(), this effect fires and scrolls to the right page.
   useEffect(() => {
-    if (!textHighlighter || pageNumbers.length <= 1) return
-    // Wait for text layers to render — customTextRenderer fires during React
-    // render, so by the time this rAF fires the highlight page is recorded.
-    const raf = requestAnimationFrame(() => {
-      const foundPage = highlightPageRef.current
-      if (foundPage > 0 && foundPage !== pageNumber) {
-        scrollToPage(foundPage, 'smooth')
-      }
-    })
-    return () => cancelAnimationFrame(raf)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instanceKey, textHighlighter])
+    if (highlightFoundPage <= 0 || highlightFoundPage === pageNumber) return
+    scrollToPage(highlightFoundPage, 'smooth')
+  }, [highlightFoundPage, pageNumber, scrollToPage])
+
+  /**
+   * Stable customTextRenderer callbacks, one per page in pageNumbers.
+   *
+   * The callbacks are created once per citation click (when textHighlighter or
+   * pageNumbers change) and reused across all subsequent re-renders triggered
+   * by setHighlightFoundPage() or scrollToPage(). Stable references are critical:
+   * if customTextRenderer is a new function on each render, PDF.js re-runs the
+   * text layer, which calls render() with isDone=true and erases the <mark> tags.
+   */
+  const textRenderers = useMemo(() => {
+    if (!textHighlighter) return null
+    const map = new Map<number, (item: { str: string }) => string>()
+    for (const pn of pageNumbers) {
+      map.set(pn, (item) => {
+        textHighlighter.setPage(pn)
+        return textHighlighter.render(item)
+      })
+    }
+    return map
+  }, [textHighlighter, pageNumbers])
 
   // Blob URL for the current document — fetched once per document and cached
   // in pdfCache. Passing a blob URL (rather than an HTTP URL) means react-pdf
@@ -454,14 +515,7 @@ export function PdfViewer() {
                         width={pageWidth}
                         renderAnnotationLayer={false}
                         renderTextLayer
-                        customTextRenderer={
-                          pageNumbers.includes(pageNum) && textHighlighter
-                            ? (item: { str: string }) => {
-                                textHighlighter.setPage(pageNum)
-                                return textHighlighter.render(item)
-                              }
-                            : undefined
-                        }
+                        customTextRenderer={textRenderers?.get(pageNum)}
                       />
                     )}
                   </div>
