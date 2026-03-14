@@ -4,6 +4,32 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-016 — PDF text highlight disappears or never appears after citation click
+**Status:** Fixed
+**Discovered:** Local dev testing (March 2026), Appendix P / TSD document.
+
+**Symptom:** Clicking a citation badge opened the PDF viewer and navigated to the correct page, but no yellow highlight appeared over the cited passage. Three distinct failure modes were observed for the same document:
+1. Compound words with embedded hyphens (e.g. "DOH-CAB") were never found and never highlighted.
+2. Citations whose text was on the *last* page of a multi-page chunk (e.g. page 377 of a [376, 377] chunk) scrolled to the first page (376) but showed no highlight.
+3. The highlight appeared briefly then immediately disappeared.
+
+**Root causes:**
+
+**(A) Double-space in accumulation buffer (compound-word hyphens):** PDF.js delivers hyphenated compound words like "DOH-CAB" as three separate text items: `"DOH"`, `"-"`, `"CAB"`. The accumulation logic in `textHighlighter` normalized each item with `normalizeForSearch` before appending. Isolated punctuation like `"-"` normalizes to `""` (empty string), but the code still appended `" " + ""`, creating a double space in the accumulated text (`"hawaii doh  cab"`). The `indexOf("hawaii doh cab")` search never matched.
+
+**(B) Scroll-correction fired too early (async text layers):** When a chunk spans multiple pages, the viewer initially scrolls to the first page. A `requestAnimationFrame` callback was supposed to detect which page the highlight landed on (via `highlightPageRef`) and scroll there. But PDF.js loads text layers asynchronously — the rAF fired before the text layer was delivered, so `highlightPageRef` was still -1 and no scroll happened. The highlight was applied to page 377 (correct), but the viewer stayed on page 376 and the user never saw it.
+
+**(C) `customTextRenderer` instability erased marks:** The scroll-correction was refactored to use React state (`setHighlightFoundPage`) so it fires reactively when the text layer finds the match. But calling `setState` triggered a React re-render, which created a new inline `customTextRenderer` arrow function. PDF.js sees the new prop reference and re-runs the text layer. The closure's `isDone = true` flag causes all items to return unhighlighted, erasing the `<mark>` tags.
+
+**Fix (`query/frontend/src/components/pdf/PdfViewer.tsx`):**
+- **(A)** Added `if (normalizedItem)` guard before appending to `accumulatedText` — empty-normalized items are skipped entirely, preventing double-space gaps.
+- **(A)** Added `normalizeForSearch()` (strips all non-alphanumeric chars) applied to both the search target and the accumulation buffer, so punctuation spacing differences between PyMuPDF output and PDF.js text items don't prevent `indexOf` from matching.
+- **(A)** Expanded `normalizeForMatch()` with ligature substitutions (ﬁ→fi, ﬂ→fl, etc.) and non-breaking hyphen (U+2011) normalization.
+- **(B/C)** Replaced `highlightPageRef` (a ref) with `highlightFoundPage` (React state). `setHighlightFoundPage` is called from inside the async text-layer callback when the match is found, triggering a correctly-timed reactive scroll.
+- **(C)** Memoized `customTextRenderer` callbacks in a stable `Map<number, fn>` (`textRenderers` useMemo, keyed by `textHighlighter` and `pageNumbers`). PDF.js receives the same function reference across scroll-correction re-renders and does not re-run the text layer, preserving the `<mark>` tags.
+
+---
+
 ## BUG-014 — Citation badges render as raw text when section title contains `]`
 **Status:** Fixed
 **Discovered:** Local dev testing on `fix/anchor-first-citation-preprocessing` branch (March 2026).
