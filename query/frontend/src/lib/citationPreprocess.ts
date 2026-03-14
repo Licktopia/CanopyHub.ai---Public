@@ -287,6 +287,23 @@ export function preprocessAnswer(answer: string, allSources: SourceChunk[]): str
     (_match, numStr: string) => buildExcerptLink(numStr, allSources),
   )
 
+  // Pass 1.5: Catch any ]](#source-N) double-bracket patterns that Pass 1
+  // failed to resolve. Strips the extra ] so that the remaining [label](#source-N)
+  // is a valid markdown link that react-markdown + the custom `a` renderer
+  // will intercept and display as a badge.
+  //
+  // This targets the exact double-bracket failure mode: `[label]](#source-N)` →
+  // after Pass 1 fails, the result still has `[label]](#source-N)`. The `\]\]`
+  // (two closing brackets) pattern is the fingerprint — properly-formed links
+  // processed by Pass 1 have only one `]` before `(`, so this never fires on them.
+  //
+  // The replacement keeps the first `]` (the label's closing bracket) and drops
+  // the extra one: `]](#source-N)` → `](#source-N)`, yielding `[label](#source-N)`.
+  result = result.replace(
+    /\]\]\s*\(#source-(\d+)\)/g,
+    (_match, numStr: string) => `](#source-${numStr})`,
+  )
+
   // Pass 2: Replace canonical [Excerpt N] and deviant forms that do NOT
   // include a (#source-N) anchor (those are already resolved by Pass 1):
   //   [Excerpts N, M, P]     — plural with multiple comma-separated numbers
