@@ -5,11 +5,11 @@
  */
 import { useState, useEffect, useCallback } from 'react'
 
-export type Route = '/' | '/login' | '/signup' | '/verify' | '/forgot-password' | '/change-password'
+export type Route = '/' | '/login' | '/signup' | '/verify' | '/forgot-password' | '/change-password' | '/logout'
 
 function getRoute(): Route {
   const hash = window.location.hash.slice(1) || '/'
-  const valid: Route[] = ['/', '/login', '/signup', '/verify', '/forgot-password', '/change-password']
+  const valid: Route[] = ['/', '/login', '/signup', '/verify', '/forgot-password', '/change-password', '/logout']
   return valid.includes(hash as Route) ? (hash as Route) : '/'
 }
 

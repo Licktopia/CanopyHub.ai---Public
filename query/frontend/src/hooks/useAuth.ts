@@ -59,9 +59,9 @@ export function useAuth(): AuthState {
 
   const logout = useCallback(() => {
     clearBridgedTokens()
-    signOut().catch(() => {}).finally(() => {
-      window.location.href = LANDING_URL
-    })
+    // Redirect to the landing page's #/logout route so signOut() is called in
+    // that origin (the real Cognito session lives there, not here).
+    window.location.href = `${LANDING_URL}#/logout`
   }, [])
 
   return { isAuthenticated: token !== null, isLoading, token, logout }

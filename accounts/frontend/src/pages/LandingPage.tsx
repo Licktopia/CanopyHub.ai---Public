@@ -1,7 +1,11 @@
 /**
- * Marketing landing page — hero + feature highlights + CTAs.
+ * Canopy Hub marketing landing page.
  *
- * Minimal v1: clean, professional, matches SIP Squirrel brand palette.
+ * Brand palette:
+ *   Forest green  #2B6B2B  — primary actions, headings accent
+ *   Gold          #C9A227  — highlights, step numbers, badges
+ *   Dark green    #1a2e1a  — main heading text
+ *   Bg tint       #f4f8f4  — page background (light green wash)
  */
 import type { Route } from '@/hooks/useHashRoute'
 
@@ -11,110 +15,698 @@ interface LandingPageProps {
 
 export function LandingPage({ navigate }: LandingPageProps) {
   return (
-    <div className="min-h-screen bg-[#faf8f4]">
-      {/* Nav */}
-      <nav className="border-b border-slate-200/60 bg-white/80 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 sm:px-6 py-3 sm:py-4">
-          <div className="flex items-center gap-2 sm:gap-3">
-            <img src="/logo.png" alt="" className="h-10 w-10 sm:h-14 sm:w-14 object-contain" />
-            <span className="font-lora text-lg sm:text-xl font-bold">
-              <span className="text-[#6B7A2A]">Canopy</span>
-              <span className="text-[#3D1C02]"> Hub</span>
-            </span>
-          </div>
-          <div className="flex items-center gap-2 sm:gap-3">
-            <button
-              onClick={() => navigate('/login')}
-              className="rounded-lg px-3 sm:px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors"
-            >
-              Sign In
-            </button>
-            <button
-              onClick={() => navigate('/signup')}
-              className="rounded-lg bg-[#6B7A2A] px-3 sm:px-4 py-2 text-sm font-medium text-white hover:bg-[#5a6622] transition-colors"
-            >
-              Create Account
-            </button>
-          </div>
-        </div>
-      </nav>
-
-      {/* Hero */}
-      <section className="mx-auto max-w-4xl px-6 py-12 sm:py-24 text-center">
-        <img src="/logo.png" alt="Canopy Hub" className="mx-auto mb-6 sm:mb-10 h-28 w-28 sm:h-48 sm:w-48 object-contain" />
-        <h1 className="font-lora text-3xl sm:text-5xl font-bold leading-tight text-[#3D1C02]">
-          Research environmental law documents{' '}
-          <span className="text-[#6B7A2A]">in plain English</span>
-        </h1>
-        <p className="mx-auto mt-4 sm:mt-6 max-w-2xl text-base sm:text-lg text-slate-600">
-          Upload SIP documents, EPA actions, and regulatory filings. Ask questions in natural language.
-          Get precise answers with exact page citations.
-        </p>
-        <div className="mt-8 sm:mt-10 flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4">
-          <button
-            onClick={() => navigate('/signup')}
-            className="w-full sm:w-auto rounded-lg bg-[#6B7A2A] px-6 py-3 text-base font-medium text-white shadow-sm hover:bg-[#5a6622] transition-colors"
-          >
-            Get Started
-          </button>
-          <button
-            onClick={() => navigate('/login')}
-            className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-6 py-3 text-base font-medium text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
-          >
-            Sign In
-          </button>
-        </div>
-      </section>
-
-      {/* Feature cards */}
-      <section className="mx-auto max-w-5xl px-6 pb-24">
-        <div className="grid gap-8 md:grid-cols-3">
-          <FeatureCard
-            title="Plain-English Queries"
-            description="Ask about facilities, emission controls, four-factor analyses, or any topic in your documents. No special syntax needed."
-            icon={
-              <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-              </svg>
-            }
-          />
-          <FeatureCard
-            title="Exact Citations"
-            description="Every answer includes page numbers and quoted source text. Click a citation to jump directly to the page in the document."
-            icon={
-              <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
-            }
-          />
-          <FeatureCard
-            title="Built for Environmental Law"
-            description="Understands SIP terminology, BART determinations, four-factor analyses, Regional Haze requirements, and EPA action structures."
-            icon={
-              <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3" />
-              </svg>
-            }
-          />
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="border-t border-slate-200/60 bg-white/50 py-6 text-center text-xs text-slate-400">
-        Canopy Hub
-      </footer>
+    <div className="min-h-screen bg-[#f4f8f4] overflow-x-hidden font-sans">
+      <NavBar navigate={navigate} />
+      <HeroSection navigate={navigate} />
+      <NothingMissedSection />
+      <HowItWorksSection />
+      <FeaturesSection />
+      <CtaBanner navigate={navigate} />
+      <Footer />
     </div>
   )
 }
 
-function FeatureCard({ title, description, icon }: { title: string; description: string; icon: React.ReactNode }) {
+// ─── Nav ──────────────────────────────────────────────────────────────────────
+
+function NavBar({ navigate }: { navigate: (to: Route) => void }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[#6B7A2A]/10 text-[#6B7A2A]">
-        {icon}
+    <nav className="sticky top-0 z-50 border-b border-[#2B6B2B]/10 bg-white/90 backdrop-blur-md">
+      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <img src="/logo.png" alt="CanopyHub.ai" className="h-20 w-20 object-contain" />
+          <span className="font-lora text-3xl font-bold tracking-tight">
+            <span className="text-[#2B6B2B]">Canopy</span>
+            <span className="text-[#1a2e1a]">Hub</span>
+            <span className="text-[#C9A227]">.ai</span>
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/login')}
+            className="rounded-lg px-3 sm:px-4 py-2 text-sm font-medium text-slate-600 hover:text-[#1a2e1a] hover:bg-[#2B6B2B]/8 transition-all"
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/signup')}
+            className="rounded-lg bg-[#2B6B2B] px-4 py-2 text-sm font-semibold text-white hover:bg-[#245924] transition-colors shadow-sm"
+          >
+            Get Started
+          </button>
+        </div>
       </div>
-      <h2 className="text-base font-semibold text-slate-800">{title}</h2>
-      <p className="mt-2 text-sm text-slate-500">{description}</p>
+    </nav>
+  )
+}
+
+// ─── Hero ─────────────────────────────────────────────────────────────────────
+
+function HeroSection({ navigate }: { navigate: (to: Route) => void }) {
+  return (
+    <section className="relative overflow-hidden">
+      {/* Background: white gradient over the green page tint */}
+      <div className="absolute inset-0 bg-gradient-to-b from-white via-white to-[#f4f8f4]" />
+      {/* Decorative glows */}
+      <div className="absolute -top-48 -right-48 h-[700px] w-[700px] rounded-full bg-[#2B6B2B]/6 blur-3xl pointer-events-none" />
+      <div className="absolute top-0 -left-32 h-[400px] w-[400px] rounded-full bg-[#C9A227]/8 blur-3xl pointer-events-none" />
+
+      <div className="relative mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-24 lg:py-28">
+        <div className="flex flex-col lg:flex-row items-center gap-12 lg:gap-16">
+
+          {/* Copy */}
+          <div className="flex-1 text-center lg:text-left">
+            {/* Badge */}
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#C9A227]/40 bg-[#C9A227]/10 px-3.5 py-1 mb-7">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#C9A227]" />
+              <span className="text-xs font-semibold text-[#9a7a1a] tracking-wide uppercase">
+                Built for environmental law
+              </span>
+            </div>
+
+            <h1 className="font-lora text-4xl sm:text-5xl lg:text-[3.25rem] font-bold leading-[1.1] tracking-tight text-[#1a2e1a]">
+              Research regulatory<br />
+              documents{' '}
+              <span className="italic text-[#2B6B2B]">in minutes,</span><br />
+              not days.
+            </h1>
+
+            <p className="mt-5 sm:mt-6 text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl lg:mx-0 mx-auto">
+              Your library of regulatory filings — always ready to
+              query. Ask complex questions, dig deeper with follow-ups,
+              and click any citation to jump straight to the highlighted
+              passage.
+            </p>
+
+            <div className="mt-8 flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/signup')}
+                className="w-full sm:w-auto rounded-lg bg-[#2B6B2B] px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#245924] transition-colors"
+              >
+                Start for free
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/login')}
+                className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-6 py-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
+              >
+                Sign in
+              </button>
+            </div>
+          </div>
+
+          {/* Mock query UI */}
+          <div className="flex-1 w-full max-w-lg lg:max-w-none">
+            <MockQueryUI />
+          </div>
+
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function MockQueryUI() {
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-[#2B6B2B]/10 overflow-hidden">
+      {/* Window chrome */}
+      <div className="flex items-center gap-1.5 border-b border-slate-100 px-4 py-2.5 bg-slate-50/80">
+        <span className="h-2.5 w-2.5 rounded-full bg-red-300" />
+        <span className="h-2.5 w-2.5 rounded-full bg-amber-300" />
+        <span className="h-2.5 w-2.5 rounded-full bg-green-300" />
+        <div className="ml-2.5 flex items-center gap-2">
+          <img src="/sipsquirrel-logo.png" alt="" className="h-7 w-7 object-contain" />
+          <div>
+            <div className="font-lora text-xs font-bold leading-none">
+              <span className="text-[#6B7A2A]">SIP</span>
+              <span className="text-[#3D1C02]"> Squirrel</span>
+            </div>
+            <div className="text-[8px] font-semibold tracking-wider text-slate-400 uppercase leading-none mt-0.5">
+              Environmental Law Research Assistant
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Two-panel body: chat | pdf viewer */}
+      <div className="flex min-h-0">
+
+        {/* ── Left: conversation ── */}
+        <div className="flex-1 min-w-0 flex flex-col border-r border-slate-100">
+
+          <div className="flex-1 overflow-hidden px-3 py-3 space-y-3">
+            {/* Q1 */}
+            <div className="flex items-start gap-2">
+              <Avatar initials="JD" color="slate" />
+              <div className="rounded-xl rounded-tl-sm bg-slate-100 px-2.5 py-2 text-xs text-slate-700 leading-relaxed">
+                What BART controls did Utah require for the Hunter plant?
+              </div>
+            </div>
+
+            {/* A1 — inline citations within the text */}
+            <div className="flex items-start gap-2">
+              <Avatar initials="SS" color="green" />
+              <div className="flex-1 text-xs text-slate-700 leading-relaxed space-y-1.5">
+                <p>
+                  Utah requires Hunter Units 1–3 to install{' '}
+                  <strong className="font-semibold text-slate-900">selective catalytic reduction (SCR)</strong>{' '}
+                  for NO<sub>x</sub>, achieving 0.07&nbsp;lb/MMBtu.{' '}
+                  <InlineCite page="47" doc="Utah Regional Haze SIP" />
+                </p>
+                <p>
+                  The cost threshold was set at{' '}
+                  <strong className="font-semibold text-slate-900">$5,800/ton</strong>.{' '}
+                  SCR at $3,200/ton was well below this threshold.{' '}
+                  <InlineCite page="52" doc="SIP Appendix B" />
+                  {' '}SNCR and combustion controls were eliminated.{' '}
+                  <InlineCite page="55" doc="SIP Appendix B" />
+                </p>
+              </div>
+            </div>
+
+            {/* Q2 — cross-document comparison */}
+            <div className="flex items-start gap-2">
+              <Avatar initials="JD" color="slate" />
+              <div className="rounded-xl rounded-tl-sm bg-slate-100 px-2.5 py-2 text-xs text-slate-700 leading-relaxed">
+                How did EPA's proposed limit differ from what Utah required?
+              </div>
+            </div>
+
+            {/* A2 — fading out */}
+            <div className="flex items-start gap-2">
+              <Avatar initials="SS" color="green" />
+              <div className="relative flex-1 text-xs text-slate-700 leading-relaxed overflow-hidden max-h-12">
+                <p>
+                  Utah's SIP required <strong className="font-semibold text-slate-900">0.07 lb/MMBtu</strong>.{' '}
+                  <InlineCite page="47" doc="Utah Regional Haze SIP" />
+                  {' '}EPA's proposal tightened this to{' '}
+                  <strong className="font-semibold text-slate-900">0.05 lb/MMBtu</strong>,{' '}
+                  <InlineCite page="23" doc="EPA Proposed Rule" />
+                  {' '}citing more recent SCR performance data…
+                </p>
+                <div className="absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-white to-transparent" />
+              </div>
+            </div>
+          </div>
+
+          {/* Query bar — matches the real UI */}
+          <div className="border-t border-slate-100 px-3 py-2 bg-white">
+            <div className="flex items-center gap-1 mb-1.5 flex-wrap">
+              <span className="inline-flex items-center gap-1 rounded-md border border-[#6B7A2A]/30 bg-[#6B7A2A]/8 px-1.5 py-0.5 text-[9px] font-medium text-[#6B7A2A]">
+                Utah Regional Haze SIP
+                <svg className="h-2 w-2 text-[#6B7A2A]/60" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </span>
+              <span className="text-[9px] text-slate-300 mx-0.5">·</span>
+              {['Quick', 'Focused', 'Analytical'].map((tier) => (
+                <span
+                  key={tier}
+                  className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${
+                    tier === 'Focused'
+                      ? 'bg-[#6B7A2A] text-white'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {tier === 'Focused' ? '● ' : ''}{tier}
+                </span>
+              ))}
+            </div>
+            <div className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-[10px] text-slate-400">
+              Ask a question… type @ to mention a document
+            </div>
+          </div>
+        </div>
+
+        {/* ── Right: PDF viewer ── */}
+        <div className="w-44 flex-shrink-0 flex flex-col bg-gray-50">
+          {/* Viewer header */}
+          <div className="border-b border-slate-200 px-2.5 py-2 flex items-center gap-1">
+            <span className="text-[9px] font-medium text-slate-500 truncate">SIP Appendix B</span>
+            <span className="ml-auto text-[9px] font-semibold text-slate-500 flex-shrink-0">p. 52 / 384</span>
+          </div>
+
+          {/* Simulated PDF page */}
+          <div className="flex-1 bg-white mx-2 my-2 rounded border border-slate-200 px-2.5 py-3 flex flex-col gap-1.5 overflow-hidden shadow-sm">
+            <TextLine width="w-full" dark />
+            <TextLine width="w-10/12" />
+            <TextLine width="w-full" />
+            <TextLine width="w-9/12" />
+            <TextLine width="w-full" />
+
+            {/* Highlighted passage */}
+            <div className="bg-yellow-200/80 px-1 py-1 -mx-1 flex flex-col gap-1">
+              <TextLine width="w-full" highlight />
+              <TextLine width="w-11/12" highlight />
+              <TextLine width="w-full" highlight />
+              <TextLine width="w-10/12" highlight />
+              <TextLine width="w-8/12" highlight />
+            </div>
+
+            <TextLine width="w-full" />
+            <TextLine width="w-9/12" />
+            <TextLine width="w-full" />
+            <TextLine width="w-7/12" />
+            <TextLine width="w-full" />
+            <TextLine width="w-10/12" />
+            <TextLine width="w-full" />
+            <TextLine width="w-8/12" />
+            <TextLine width="w-full" />
+            <TextLine width="w-11/12" />
+            <TextLine width="w-full" />
+            <TextLine width="w-9/12" />
+
+            <div className="flex-1" />
+            <div className="text-center">
+              <span className="text-[8px] text-slate-300">Page 52</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
     </div>
+  )
+}
+
+/** Inline citation chip — amber pill matching the real SIP Squirrel UI */
+function InlineCite({ page, doc }: { page: string; doc: string }) {
+  return (
+    <span className="inline-flex items-center gap-0.5 mx-0.5 rounded px-1.5 py-0.5 bg-amber-100 border border-amber-200 text-amber-800 text-[9px] font-medium align-middle leading-none whitespace-nowrap">
+      <svg className="h-2.5 w-2.5 flex-shrink-0 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+      </svg>
+      p.&nbsp;{page}&nbsp;·&nbsp;{doc}
+    </span>
+  )
+}
+
+function TextLine({ width, dark, highlight }: { width: string; dark?: boolean; highlight?: boolean }) {
+  const color = highlight ? 'bg-amber-400/50' : dark ? 'bg-slate-400' : 'bg-slate-200'
+  return <div className={`h-1.5 ${width} rounded-sm ${color}`} />
+}
+
+function Avatar({ initials, color }: { initials: string; color: 'slate' | 'green' }) {
+  const base = 'mt-0.5 flex-shrink-0 h-6 w-6 rounded-full flex items-center justify-center text-[9px] font-bold'
+  const palette = color === 'green'
+    ? 'bg-[#6B7A2A]/15 text-[#6B7A2A]'
+    : 'bg-slate-200 text-slate-500'
+  return <div className={`${base} ${palette}`}>{initials}</div>
+}
+
+
+// ─── Nothing Missed ───────────────────────────────────────────────────────────
+
+function NothingMissedSection() {
+  return (
+    <section className="bg-white border-b border-[#2B6B2B]/10">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-20">
+        <div className="text-center mb-12">
+          <h2 className="font-lora text-2xl sm:text-3xl font-bold text-[#1a2e1a]">
+            Every element, fully searchable
+          </h2>
+          <p className="mt-3 text-slate-500 max-w-2xl mx-auto">
+            SIP documents are dense with figures, multi-column tables, and footnotes.
+            SIP Squirrel's vision pipeline extracts and indexes them all — nothing gets lost.
+          </p>
+        </div>
+
+        <div className="grid gap-6 md:grid-cols-3">
+          <MockFigureCard />
+          <MockTableCard />
+          <MockFootnotesCard />
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** Mock bar chart — represents an emission control cost comparison figure */
+function MockFigureCard() {
+  const bars = [
+    { label: 'SCR', height: 'h-10', color: 'bg-[#2B6B2B]' },
+    { label: 'SNCR', height: 'h-16', color: 'bg-[#2B6B2B]/50' },
+    { label: 'LNB', height: 'h-7', color: 'bg-[#2B6B2B]/40' },
+    { label: 'ESP', height: 'h-20', color: 'bg-[#2B6B2B]/30' },
+    { label: 'FGR', height: 'h-12', color: 'bg-[#2B6B2B]/45' },
+  ]
+  return (
+    <div className="rounded-xl border border-slate-200 overflow-hidden shadow-sm flex flex-col">
+      {/* Document excerpt header */}
+      <div className="border-b border-slate-100 bg-slate-50 px-3 py-2 flex items-center gap-2">
+        <svg className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+        </svg>
+        <span className="text-[10px] font-medium text-slate-500">Figure 4-2 · Cost Effectiveness Comparison</span>
+      </div>
+
+      {/* Chart */}
+      <div className="bg-white px-4 pt-4 pb-3 flex-1">
+        {/* Y-axis label */}
+        <div className="text-[9px] text-slate-400 mb-2">Cost ($/ton NOₓ removed)</div>
+        {/* Bars */}
+        <div className="flex items-end gap-2 h-24 border-b border-l border-slate-200 px-1 pb-0">
+          {bars.map((bar) => (
+            <div key={bar.label} className="flex-1 flex flex-col items-center justify-end gap-1">
+              <div className={`w-full rounded-t ${bar.height} ${bar.color} transition-all`} />
+            </div>
+          ))}
+        </div>
+        {/* X labels */}
+        <div className="flex gap-2 px-1 mt-1">
+          {bars.map((bar) => (
+            <div key={bar.label} className="flex-1 text-center text-[9px] text-slate-400">{bar.label}</div>
+          ))}
+        </div>
+      </div>
+
+      <div className="border-t border-slate-100 bg-slate-50 px-3 py-2.5">
+        <p className="text-xs font-semibold text-[#1a2e1a]">Figures & Charts</p>
+        <p className="mt-0.5 text-xs text-slate-500">Charts and diagrams are extracted by a vision pipeline and made fully queryable.</p>
+      </div>
+    </div>
+  )
+}
+
+/** Mock complex table — represents a multi-column BART analysis table */
+function MockTableCard() {
+  return (
+    <div className="rounded-xl border border-slate-200 overflow-hidden shadow-sm flex flex-col">
+      {/* Header */}
+      <div className="border-b border-slate-100 bg-slate-50 px-3 py-2 flex items-center gap-2">
+        <svg className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M3 14h18M3 6h18M3 18h18" />
+        </svg>
+        <span className="text-[10px] font-medium text-slate-500">Table 5-1 · BART Five-Factor Analysis</span>
+      </div>
+
+      {/* Table */}
+      <div className="bg-white p-3 overflow-hidden flex-1">
+        <table className="w-full text-[9px] border-collapse">
+          <thead>
+            <tr className="bg-[#2B6B2B]/8">
+              {/* Merged header spanning 2 cols */}
+              <th className="border border-slate-200 px-1.5 py-1 text-left font-semibold text-slate-700" rowSpan={2}>
+                Control Option
+              </th>
+              <th className="border border-slate-200 px-1.5 py-1 text-center font-semibold text-slate-700" colSpan={2}>
+                Cost Analysis
+              </th>
+              <th className="border border-slate-200 px-1.5 py-1 text-center font-semibold text-slate-700" rowSpan={2}>
+                Selected
+              </th>
+            </tr>
+            <tr className="bg-[#2B6B2B]/5">
+              <th className="border border-slate-200 px-1.5 py-1 text-center font-medium text-slate-600">$/ton</th>
+              <th className="border border-slate-200 px-1.5 py-1 text-center font-medium text-slate-600">Rank</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[
+              { name: 'SCR', cost: '$3,200', rank: '1st', selected: true },
+              { name: 'SNCR', cost: '$5,800', rank: '2nd', selected: false },
+              { name: 'LNB/OFA', cost: '$1,100', rank: '—', selected: false },
+            ].map((row) => (
+              <tr key={row.name} className={row.selected ? 'bg-[#C9A227]/10' : ''}>
+                <td className="border border-slate-200 px-1.5 py-1 text-slate-700 font-medium">{row.name}</td>
+                <td className="border border-slate-200 px-1.5 py-1 text-center text-slate-600">{row.cost}</td>
+                <td className="border border-slate-200 px-1.5 py-1 text-center text-slate-600">{row.rank}</td>
+                <td className="border border-slate-200 px-1.5 py-1 text-center">
+                  {row.selected && <span className="text-[#2B6B2B] font-bold">✓</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="border-t border-slate-100 bg-slate-50 px-3 py-2.5">
+        <p className="text-xs font-semibold text-[#1a2e1a]">Complex Tables</p>
+        <p className="mt-0.5 text-xs text-slate-500">Merged cells, multi-level headers, and wide tables are parsed and indexed accurately.</p>
+      </div>
+    </div>
+  )
+}
+
+/** Mock footnotes card — represents in-text citations and footnote section */
+function MockFootnotesCard() {
+  return (
+    <div className="rounded-xl border border-slate-200 overflow-hidden shadow-sm flex flex-col">
+      {/* Header */}
+      <div className="border-b border-slate-100 bg-slate-50 px-3 py-2 flex items-center gap-2">
+        <svg className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+        <span className="text-[10px] font-medium text-slate-500">Section 4.3 · Cost Threshold</span>
+      </div>
+
+      {/* Document body with footnotes */}
+      <div className="bg-white px-3.5 py-3 space-y-2 flex-1">
+        <p className="text-[10px] text-slate-700 leading-relaxed">
+          The state established a cost threshold of{' '}
+          <strong className="font-semibold">$5,800/ton</strong>{' '}
+          (in 2019 dollars) to determine cost-effectiveness for NOₓ controls.
+          <sup className="text-[#2B6B2B] font-semibold ml-0.5">3</sup>{' '}
+          This value was inflated from the EPA's $5,000/ton threshold
+          <sup className="text-[#2B6B2B] font-semibold ml-0.5">4</sup>{' '}
+          using the 2019 CEPCI ratio.
+        </p>
+
+        {/* Divider + footnotes */}
+        <div className="border-t border-slate-200 pt-2 space-y-1">
+          {[
+            { n: 3, text: 'EPA Regional Haze guidance, 2019 revision.' },
+            { n: 4, text: 'State Implementation Plan § 4.2, Table 4-1.' },
+            { n: 5, text: 'CEPCI data table, see p. 6 of this appendix.' },
+          ].map((fn) => (
+            <p key={fn.n} className="text-[9px] text-slate-500 leading-relaxed flex gap-1">
+              <sup className="text-[#2B6B2B] font-semibold flex-shrink-0 mt-0.5">{fn.n}</sup>
+              <span>{fn.text}</span>
+            </p>
+          ))}
+        </div>
+      </div>
+
+      <div className="border-t border-slate-100 bg-slate-50 px-3 py-2.5">
+        <p className="text-xs font-semibold text-[#1a2e1a]">Footnotes & References</p>
+        <p className="mt-0.5 text-xs text-slate-500">Inline citation markers and table footnotes are preserved alongside their source text.</p>
+      </div>
+    </div>
+  )
+}
+
+// ─── How It Works ─────────────────────────────────────────────────────────────
+
+function HowItWorksSection() {
+  const steps = [
+    {
+      number: '01',
+      title: 'Build your document library',
+      description:
+        'Upload PDFs and Excel workbooks once. Group related filings — a SIP, appendices, EPA proposal, and response-to-comments — into a document group. Your library is ready for the whole team.',
+    },
+    {
+      number: '02',
+      title: 'Choose your scope and ask',
+      description:
+        'Scope your question to a single document, an entire document group, or a specific subset. Then ask anything in plain English — no special syntax needed.',
+    },
+    {
+      number: '03',
+      title: 'Get cited answers',
+      description:
+        'Every answer includes exact page numbers and quoted source text. Click any citation to jump directly to that page in the built-in document viewer.',
+    },
+  ]
+
+  return (
+    <section className="border-y border-[#2B6B2B]/10 bg-white">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-20">
+        <div className="text-center mb-12 sm:mb-16">
+          <h2 className="font-lora text-2xl sm:text-3xl font-bold text-[#1a2e1a]">How it works</h2>
+          <p className="mt-3 text-slate-500">Set up your library once. Get cited answers in seconds.</p>
+        </div>
+        <div className="grid gap-10 md:grid-cols-3 md:gap-12">
+          {steps.map((step) => (
+            <div key={step.number}>
+              <div className="font-lora text-5xl sm:text-6xl font-bold text-[#C9A227]/30 leading-none mb-4 select-none">
+                {step.number}
+              </div>
+              <h3 className="text-base font-semibold text-[#1a2e1a] mb-2">{step.title}</h3>
+              <p className="text-sm text-slate-500 leading-relaxed">{step.description}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// ─── Features ─────────────────────────────────────────────────────────────────
+
+const FEATURES = [
+  {
+    title: 'Plain-English Queries',
+    description:
+      'Ask about facilities, emission controls, four-factor analyses, or any topic in your documents. No special syntax or Boolean operators needed.',
+    icon: (
+      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Exact Page Citations',
+    description:
+      'Every answer includes page numbers and quoted source text. Click a citation to jump directly to the page in the built-in document viewer.',
+    icon: (
+      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Domain-Aware Research',
+    description:
+      'Pre-loaded with deep knowledge of the relevant regulatory frameworks and terminology. Ask questions in the language you use every day — no need to explain the domain context.',
+    icon: (
+      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Cross-Document Queries',
+    description:
+      'Ask comparison questions across specific documents — "How does EPA\'s proposed NOx limit differ from what the state required?" Each answer is attributed to its source document.',
+    icon: (
+      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Excel & Workbook Support',
+    description:
+      'Ingest analytical workbooks and emissions inventories alongside PDFs. Sheet data is fully searchable within the same document group.',
+    icon: (
+      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Adjustable Research Depth',
+    description:
+      'Choose Quick for fast answers or Deep for exhaustive multi-document analysis. Four tiers let you balance thoroughness against time and cost.',
+    icon: (
+      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+      </svg>
+    ),
+  },
+]
+
+function FeaturesSection() {
+  return (
+    <section className="mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-20">
+      <div className="text-center mb-12">
+        <h2 className="font-lora text-2xl sm:text-3xl font-bold text-[#1a2e1a]">
+          Everything you need to digest a docket
+        </h2>
+        <p className="mt-3 text-slate-500 max-w-xl mx-auto">
+          Designed around the way environmental lawyers actually work with regulatory documents.
+        </p>
+      </div>
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        {FEATURES.map((feature) => (
+          <div
+            key={feature.title}
+            className="group rounded-xl border border-[#2B6B2B]/12 bg-white p-6 shadow-sm hover:shadow-md hover:border-[#2B6B2B]/30 transition-all duration-200"
+          >
+            <div className="mb-4 flex h-9 w-9 items-center justify-center rounded-lg bg-[#2B6B2B]/10 text-[#2B6B2B] group-hover:bg-[#2B6B2B]/15 transition-colors">
+              {feature.icon}
+            </div>
+            <h3 className="text-sm font-semibold text-[#1a2e1a]">{feature.title}</h3>
+            <p className="mt-1.5 text-sm text-slate-500 leading-relaxed">{feature.description}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+// ─── CTA Banner ───────────────────────────────────────────────────────────────
+
+function CtaBanner({ navigate }: { navigate: (to: Route) => void }) {
+  return (
+    <section className="relative overflow-hidden bg-[#1a2e1a]">
+      {/* Gold glow top-left, green glow bottom-right */}
+      <div className="absolute -top-24 -left-24 h-72 w-72 rounded-full bg-[#C9A227]/15 blur-3xl pointer-events-none" />
+      <div className="absolute -bottom-24 -right-24 h-72 w-72 rounded-full bg-[#2B6B2B]/40 blur-3xl pointer-events-none" />
+
+      <div className="relative mx-auto max-w-4xl px-4 sm:px-6 py-16 sm:py-20 text-center">
+        <img
+          src="/logo.png"
+          alt=""
+          className="mx-auto mb-6 h-28 w-28 object-contain brightness-0 invert opacity-60"
+        />
+        <h2 className="font-lora text-2xl sm:text-3xl font-bold text-white">
+          Your library is ready. Start asking.
+        </h2>
+        <p className="mt-4 text-base text-white/50 max-w-md mx-auto leading-relaxed">
+          Your documents are already there. Sign in and get cited answers to any question in seconds.
+        </p>
+        <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/signup')}
+            className="w-full sm:w-auto rounded-lg bg-[#2B6B2B] px-7 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#245924] transition-colors"
+          >
+            Create free account
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/login')}
+            className="w-full sm:w-auto rounded-lg border border-white/15 px-7 py-3 text-sm font-semibold text-white/70 hover:bg-white/8 hover:text-white transition-all"
+          >
+            Sign in
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// ─── Footer ───────────────────────────────────────────────────────────────────
+
+function Footer() {
+  return (
+    <footer className="border-t border-[#2B6B2B]/10 bg-white">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <img src="/logo.png" alt="" className="h-6 w-6 object-contain" />
+          <span className="font-lora text-sm font-bold tracking-tight">
+            <span className="text-[#2B6B2B]">Canopy</span>
+            <span className="text-[#1a2e1a]">Hub</span>
+            <span className="text-[#C9A227]">.ai</span>
+          </span>
+        </div>
+        <div className="flex items-center gap-4">
+          <a
+            href="mailto:slickrock5280@gmail.com"
+            className="text-xs text-slate-400 hover:text-slate-600 transition-colors"
+          >
+            slickrock5280@gmail.com
+          </a>
+          <span className="text-slate-300">·</span>
+          <p className="text-xs text-slate-400">
+            &copy; {new Date().getFullYear()} CanopyHub.ai
+          </p>
+        </div>
+      </div>
+    </footer>
   )
 }
