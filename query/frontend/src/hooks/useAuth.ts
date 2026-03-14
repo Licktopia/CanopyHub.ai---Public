@@ -8,7 +8,7 @@
  * logout() -> Amplify signOut() + redirect to landing page.
  */
 import { useState, useEffect, useCallback } from 'react'
-import { fetchAuthSession, signOut } from '@aws-amplify/auth'
+import { fetchAuthSession } from '@aws-amplify/auth'
 import { LANDING_URL } from '@/auth/cognitoConfig'
 import { getBridgedToken, clearBridgedTokens } from '@/auth/tokenBridge'
 
