@@ -21,7 +21,7 @@ interface AuthState {
 
 function redirectToLogin() {
   const currentUrl = window.location.href
-  window.location.href = `${LANDING_URL}/login?redirect=${encodeURIComponent(currentUrl)}`
+  window.location.href = `${LANDING_URL}?redirect=${encodeURIComponent(currentUrl)}#/login`
 }
 
 export function useAuth(): AuthState {

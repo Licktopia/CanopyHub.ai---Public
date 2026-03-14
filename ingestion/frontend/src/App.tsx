@@ -44,7 +44,7 @@ export default function App() {
 
 function NotAuthenticated() {
   const currentUrl = window.location.href
-  const loginUrl = `${LANDING_URL}#/login?redirect=${encodeURIComponent(currentUrl)}`
+  const loginUrl = `${LANDING_URL}?redirect=${encodeURIComponent(currentUrl)}#/login`
 
   return (
     <div className="flex h-screen items-center justify-center bg-slate-50">
