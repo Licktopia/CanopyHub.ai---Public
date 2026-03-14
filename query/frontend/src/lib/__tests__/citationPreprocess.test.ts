@@ -123,10 +123,11 @@ describe('buildExcerptLink', () => {
 })
 
 // ---------------------------------------------------------------------------
-// preprocessAnswer — Pass 0: double-bracket normalization
+// preprocessAnswer — Pass 1: anchor-first citation resolution
+// (covers what were previously Passes 0, 0.5, 1, 3, and 4)
 // ---------------------------------------------------------------------------
 
-describe('preprocessAnswer — Pass 0 (double-bracket normalization)', () => {
+describe('preprocessAnswer — Pass 1 anchor-first (double-bracket forms)', () => {
   const sources = makeSources(20)
 
   it('normalizes [label]](#source-N) to a valid link', () => {
@@ -146,10 +147,10 @@ describe('preprocessAnswer — Pass 0 (double-bracket normalization)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// preprocessAnswer — Pass 1: markdown link normalization
+// preprocessAnswer — Pass 1: standard markdown link forms
 // ---------------------------------------------------------------------------
 
-describe('preprocessAnswer — Pass 1 (markdown links)', () => {
+describe('preprocessAnswer — Pass 1 anchor-first (markdown links)', () => {
   const sources = makeSources(5)
 
   it('replaces [label](#source-N) with buildExcerptLink output', () => {
@@ -206,10 +207,10 @@ describe('preprocessAnswer — Pass 2 ([Excerpt N] variants)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// preprocessAnswer — Pass 3: bare (#source-N)
+// preprocessAnswer — Pass 1: bare (#source-N) anchors
 // ---------------------------------------------------------------------------
 
-describe('preprocessAnswer — Pass 3 (bare anchors)', () => {
+describe('preprocessAnswer — Pass 1 anchor-first (bare anchors)', () => {
   const sources = makeSources(5)
 
   it('replaces (#source-N) not preceded by ]', () => {
@@ -380,10 +381,10 @@ describe('resolveByPage', () => {
 })
 
 // ---------------------------------------------------------------------------
-// preprocessAnswer — Pass 0.5: duplicated bracket label removal
+// preprocessAnswer — Pass 1: duplicated bracket label removal
 // ---------------------------------------------------------------------------
 
-describe('preprocessAnswer — Pass 0.5 (duplicated bracket removal)', () => {
+describe('preprocessAnswer — Pass 1 anchor-first (duplicated bracket removal)', () => {
   const sources = [
     makeSource({ page_numbers: [376, 377], section_title: 'TSD for CSP No. 0235-01-C' }),
     makeSource({ page_numbers: [384], section_title: 'TSD for CSP No. 0235-01-C' }),
@@ -409,12 +410,40 @@ describe('preprocessAnswer — Pass 0.5 (duplicated bracket removal)', () => {
     expect(result).toContain('](#source-2)')
   })
 
-  it('does not strip non-citation brackets', () => {
-    const input = '[some text] [p. 384 · TSD](#source-2)'
+  it('strips all immediately-adjacent bracket groups before a citation anchor', () => {
+    // Anchor-first: any [label] groups separated from (#source-N) by whitespace
+    // only are consumed as part of the citation span, regardless of content.
+    // Groups separated by prose text (non-whitespace) are preserved.
+    const inputAdjacent = '[some text] [p. 384 · TSD](#source-2)'
+    const resultAdjacent = preprocessAnswer(inputAdjacent, sources)
+    // [some text] is immediately adjacent (whitespace-only gap) → consumed
+    expect(resultAdjacent).not.toContain('[some text]')
+    expect(resultAdjacent).toContain('](#source-2)')
+
+    const inputProse = '[some text] as well as [p. 384 · TSD](#source-2)'
+    const resultProse = preprocessAnswer(inputProse, sources)
+    // [some text] is separated by prose → preserved
+    expect(resultProse).toContain('[some text]')
+    expect(resultProse).toContain('](#source-2)')
+  })
+
+  it('handles whitespace between the two ] in double-bracket form', () => {
+    // LLM occasionally emits `] ]` or `]\n]` between the duplicate brackets
+    const inputSpace = '[p. 376–377 · TSD for CSP No. 0235-01-C] [p. 376–377 · TSD for CSP No. 0235-01-C] ](#source-1)'
+    const resultSpace = preprocessAnswer(inputSpace, sources)
+    expect(resultSpace).toContain('](#source-1)')
+    const linkCount = (resultSpace.match(/\(#source-\d+\)/g) ?? []).length
+    expect(linkCount).toBe(1)
+  })
+
+  it('handles [label1] [label2]](#source-N) when Pass 0 already converted it', () => {
+    // This is the canonical form AFTER Pass 0 runs on [label] [label]](#source-N)
+    const input = '[p. 376–377 · TSD for CSP No. 0235-01-C] [p. 376–377 · TSD for CSP No. 0235-01-C](#source-1)'
     const result = preprocessAnswer(input, sources)
-    // [some text] does NOT contain "p." or "·", so should be preserved
-    expect(result).toContain('[some text]')
-    expect(result).toContain('](#source-2)')
+    expect(result).toContain('](#source-1)')
+    expect(result).not.toContain('[p. 376–377 · TSD for CSP No. 0235-01-C] [')
+    const linkCount = (result.match(/\(#source-\d+\)/g) ?? []).length
+    expect(linkCount).toBe(1)
   })
 })
 
