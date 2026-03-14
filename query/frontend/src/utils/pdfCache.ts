@@ -13,7 +13,7 @@
  * the cached binary is already scoped to this session, and large binary blobs
  * in storage quotas cause their own problems.
  */
-import { TOKEN_KEY } from '@/api/client'
+import { getAccessToken } from '@/auth/getAccessToken'
 
 /** documentId → object URL for the cached PDF blob. */
 const cache = new Map<string, string>()
@@ -31,10 +31,11 @@ export async function getPdfBlobUrl(documentId: string): Promise<string> {
   const existing = inflight.get(documentId)
   if (existing) return existing
 
-  const token = localStorage.getItem(TOKEN_KEY) ?? ''
-  const promise = fetch(`/api/documents/${documentId}/file`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
+  const promise = getAccessToken()
+    .then((token) => token ?? '')
+    .then((token) => fetch(`/api/documents/${documentId}/file`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }))
     .then((resp) => {
       if (!resp.ok) throw new Error(`PDF fetch failed: ${resp.status}`)
       return resp.blob()

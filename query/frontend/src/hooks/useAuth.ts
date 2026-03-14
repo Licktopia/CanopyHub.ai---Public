@@ -1,31 +1,68 @@
-import { useState } from 'react'
-import axios from 'axios'
-import { TOKEN_KEY } from '@/api/client'
+/**
+ * Authentication hook — Cognito only.
+ *
+ * On mount, checks for a valid Cognito session via fetchAuthSession().
+ * Not authenticated -> redirect to landing page login.
+ * Authenticated -> provides the JWT access token.
+ * Token refresh is handled automatically by Amplify.
+ * logout() -> Amplify signOut() + redirect to landing page.
+ */
+import { useState, useEffect, useCallback } from 'react'
+import { fetchAuthSession, signOut } from '@aws-amplify/auth'
+import { LANDING_URL } from '@/auth/cognitoConfig'
+import { getBridgedToken, clearBridgedTokens } from '@/auth/tokenBridge'
 
-export function useAuth() {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY))
-  const [error, setError] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
+interface AuthState {
+  isAuthenticated: boolean
+  isLoading: boolean
+  token: string | null
+  logout: () => void
+}
 
-  async function login(password: string): Promise<void> {
-    setIsLoading(true)
-    setError(null)
-    try {
-      const res = await axios.post<{ access_token: string }>('/api/auth/login', { password })
-      const t = res.data.access_token
-      localStorage.setItem(TOKEN_KEY, t)
-      setToken(t)
-    } catch (err) {
-      setError(axios.isAxiosError(err) ? (err.response?.data?.detail ?? err.message) : 'Login failed')
-    } finally {
-      setIsLoading(false)
+function redirectToLogin() {
+  const currentUrl = window.location.href
+  window.location.href = `${LANDING_URL}/login?redirect=${encodeURIComponent(currentUrl)}`
+}
+
+export function useAuth(): AuthState {
+  const [token, setToken] = useState<string | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+
+  useEffect(() => {
+    async function checkSession() {
+      // Check bridged tokens first (cross-origin local dev)
+      const bridgedToken = getBridgedToken()
+      if (bridgedToken) {
+        setToken(bridgedToken)
+        setIsLoading(false)
+        return
+      }
+
+      // Fall back to Amplify session (production, same-domain)
+      try {
+        const session = await fetchAuthSession()
+        const accessToken = session.tokens?.accessToken?.toString()
+        if (accessToken) {
+          setToken(accessToken)
+        } else {
+          redirectToLogin()
+        }
+      } catch {
+        redirectToLogin()
+      } finally {
+        setIsLoading(false)
+      }
     }
-  }
 
-  function logout(): void {
-    localStorage.removeItem(TOKEN_KEY)
-    setToken(null)
-  }
+    checkSession()
+  }, [])
 
-  return { isAuthenticated: token !== null, login, logout, error, isLoading }
+  const logout = useCallback(() => {
+    clearBridgedTokens()
+    signOut().catch(() => {}).finally(() => {
+      window.location.href = LANDING_URL
+    })
+  }, [])
+
+  return { isAuthenticated: token !== null, isLoading, token, logout }
 }

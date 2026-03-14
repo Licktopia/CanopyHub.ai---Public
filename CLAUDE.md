@@ -14,8 +14,8 @@ This is a RAG-powered document analysis tool for environmental lawyers who work 
 
 ## Tech Stack
 
-- **Backend**: Python 3.11+, FastAPI (microservices: query + ingestion + worker)
-- **Frontend**: Two React + TypeScript apps (query frontend, ingestion frontend) via Vite + Tailwind CSS 4
+- **Backend**: Python 3.11+, FastAPI (microservices: query + ingestion + worker + accounts)
+- **Frontend**: Three React + TypeScript apps (query frontend, ingestion frontend, landing page) via Vite + Tailwind CSS 4
 - **Document Processing**: PyMuPDF (fitz) + pdfplumber for PDFs; openpyxl for Excel (.xlsx); vision pipeline (Claude) for figures & complex tables; LLM-powered TOC and abbreviation extraction (Haiku) with heuristic fallback
 - **Embeddings**: `voyage-law-2` via Voyage AI API — legal-specific, 16K context, tops legal retrieval benchmarks
 - **Reranker**: Voyage `rerank-2.5` — cross-encoder reranking for precision
@@ -23,9 +23,9 @@ This is a RAG-powered document analysis tool for environmental lawyers who work 
 - **LLM**: Claude via LiteLLM (provider-agnostic abstraction) — Haiku for lightweight tasks, Sonnet for main answer generation; swap to OpenAI/Gemini/etc. by changing a config string
 - **Search**: Hybrid — semantic (vector similarity) + keyword (PostgreSQL FTS via tsvector/ts_rank_cd)
 - **Task Queue**: Celery + Redis (background ingestion jobs)
-- **Auth**: JWT Bearer tokens (password-gated, shared secret)
+- **Auth**: AWS Cognito (RS256 JWT validation, auto-provisioned user accounts in PostgreSQL)
 - **Migrations**: Alembic (PostgreSQL schema)
-- **Deployment**: Docker (3 containers) on AWS ECS
+- **Deployment**: Docker (4 containers) on AWS ECS
 
 ## Bug Tracking
 
@@ -102,9 +102,16 @@ Then commit the generated merge migration before opening the PR.
 ## Project Structure
 
 ```
+accounts/                    # Accounts service (FastAPI, port 8002)
+├── main.py                  # App entry + lifespan initialization
+├── api/
+│   └── user_api.py          # GET/PATCH /api/me (user profile)
+├── user_service.py          # User lookup, profile updates
+└── frontend/                # Landing page React app (Vite, port 5175)
+
 shared/                      # Shared code used by both services
 ├── config.py                # Pydantic Settings singleton (all env vars)
-├── auth.py                  # JWT validation helpers
+├── auth.py                  # Cognito JWT validation, auto-provisioning, require_auth/require_document_manager
 ├── logging_config.py        # Structured logging setup
 ├── models/
 │   └── schemas.py           # All Pydantic models (480+ lines)
@@ -311,10 +318,16 @@ Four user-selectable tiers control how thorough (and expensive) each query is. A
 - Retrieval rank log (`data/logs/retrieval_rank.jsonl`) records `quality_tier` per excerpt for per-tier tuning
 
 ### Authentication
-- JWT Bearer tokens; password-gated via `APP_PASSWORD` env var
-- `POST /api/token` issues a signed token (24-hour expiry)
-- All document/query/bundle endpoints require `Authorization: Bearer <token>` header
-- `protected_bundle_ids` config: specific bundles that require auth even with public access enabled
+- AWS Cognito User Pool for all authentication (signup, login, MFA, password reset)
+- RS256 JWT validation against Cognito JWKS endpoint (keys cached in `shared/auth.py`)
+- Auto-provisioning: on first login, creates `user` + `account` + `account_users` rows in PostgreSQL
+- Role-based access: `is_document_manager` flag gates ingestion UI access (`require_document_manager` dependency)
+- `X-Account-Id` header for multi-account support (validated against `account_users` table)
+- Three Cognito app clients: landing page, sipsquirrel (query), ingester (ingestion)
+- Landing page at canopyhub.ai handles all auth UI (login, signup, verify email, forgot password)
+- Query and ingestion frontends redirect to landing page if unauthenticated
+- `@aws-amplify/auth` (v6) in all three frontends for session management and token refresh
+- `shared/auth.py` contains all backend auth logic: JWKS cache, token validation, auto-provisioning, `require_auth`, `require_document_manager`
 
 ## Environment Setup
 
@@ -323,15 +336,23 @@ Four user-selectable tiers control how thorough (and expensive) each query is. A
 ```bash
 # Copy and configure environment
 cp .env.example .env
-# Fill in: ANTHROPIC_API_KEY, VOYAGE_API_KEY, DATABASE_URL, REDIS_URL, APP_PASSWORD, SECRET_KEY
+# Fill in: ANTHROPIC_API_KEY, VOYAGE_API_KEY, DATABASE_URL, REDIS_URL,
+#          COGNITO_USER_POOL_ID, COGNITO_REGION, COGNITO_APP_CLIENT_IDS
 
-# Start all services (PostgreSQL, Redis, query, ingestion, worker)
+# Start all services (PostgreSQL, Redis, query, ingestion, worker, accounts)
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
+# Landing page frontend: http://localhost:5175
 # Query frontend: http://localhost:5173
 # Ingestion frontend: http://localhost:5174
 # Query API: http://localhost:8000
 # Ingestion API: http://localhost:8001
+# Accounts API: http://localhost:8002
+
+# Frontend env vars go in .env.local files in each frontend directory:
+# - query/frontend/.env.local: VITE_COGNITO_USER_POOL_ID, VITE_COGNITO_APP_CLIENT_ID, VITE_LANDING_URL
+# - ingestion/frontend/.env.local: VITE_COGNITO_USER_POOL_ID, VITE_COGNITO_APP_CLIENT_ID, VITE_LANDING_URL
+# - accounts/frontend/.env.local: VITE_COGNITO_USER_POOL_ID, VITE_COGNITO_APP_CLIENT_ID, VITE_SIPSQUIRREL_URL
 ```
 
 ### Manual Setup (without Docker)
@@ -349,6 +370,9 @@ uv run uvicorn query.main:app --reload --port 8000
 # Start ingestion service
 uv run uvicorn ingestion.main:app --reload --port 8001
 
+# Start accounts service
+uv run uvicorn accounts.main:app --reload --port 8002
+
 # Start Celery worker
 uv run celery -A ingestion.celery_app worker --loglevel=info
 
@@ -359,7 +383,7 @@ uv run pytest -m "not slow"  # skip slow integration tests
 
 ## Current Phase
 
-**Phase 5 COMPLETE — Production deployment on AWS ECS.** Phase 4 refinements are largely complete. Remaining open items are in the backlog below.
+**Phase 5 COMPLETE — Production deployment on AWS ECS.** Multi-tenancy with AWS Cognito auth is complete. Remaining open items are in the backlog below.
 
 ### Completed Phases
 - [x] Phase 1: Document Ingestion Pipeline
@@ -421,6 +445,14 @@ uv run pytest -m "not slow"  # skip slow integration tests
   - [x] Hierarchical TOC display in both query and ingestion frontends
   - [x] `has_toc` flag on document metadata for labeling
   - [x] Excel sheet-name TOC support
+- [x] Multi-Tenancy & Cognito Auth
+  - [x] AWS Cognito User Pool replacing shared-password JWT auth
+  - [x] Auto-provisioning of users, accounts, and account_users in PostgreSQL
+  - [x] Role-based access (`is_document_manager` flag for ingestion UI)
+  - [x] `X-Account-Id` header for multi-account support
+  - [x] Accounts service (`accounts/`) with user profile API
+  - [x] Landing page frontend (`accounts/frontend/`) at canopyhub.ai
+  - [x] `@aws-amplify/auth` (v6) integration in all three frontends
 
 ### Backlog
 - [ ] Phase 4: Evaluation harness — complete scoring pipeline (`query/eval/evaluator.py` exists; need more test cases + automated scoring)
@@ -445,6 +477,8 @@ When starting work on this project:
 13. `query/agent_service.py` — Agentic query loop with tool-calling
 14. `query/tier_config.py` — Quality/cost tier definitions and resolution
 15. `shared/db/vector_store.py` — PGVectorStore (PostgreSQL + pgvector)
+16. `accounts/api/user_api.py` — User profile endpoints (GET/PATCH /api/me)
+17. `accounts/user_service.py` — User lookup and profile update logic
 
 ## Testing
 
@@ -504,18 +538,20 @@ uv run pytest tests/test_pdf_parser.py -v
 - **Agentic query** (API): `POST /api/agent` (query service)
 - **Backfill entities**: `uv run python ingestion/scripts/extract_entities.py`
 - **Run evaluation**: `uv run python query/eval/evaluator.py`
+- **Start accounts service**: `uv run uvicorn accounts.main:app --reload --port 8002`
+- **Landing page frontend**: `cd accounts/frontend && npm run dev` (port 5175)
 - **Apply DB migrations**: `uv run alembic upgrade head`
 
 ## Service Layer Architecture
 
-The project is split into two services sharing common code in `shared/`. Within each service, strict layering is enforced.
+The project is split into three services sharing common code in `shared/`. Within each service, strict layering is enforced.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  Interface Layer   query/api/   ingestion/api/               │
+│  Interface Layer   query/api/  ingestion/api/  accounts/api/ │
 │  Thin route handlers only — no business logic here           │
 ├──────────────────────────────────────────────────────────────┤
-│  Service Layer     query/*.py   ingestion/*.py               │
+│  Service Layer     query/*.py  ingestion/*.py  accounts/*.py │
 │  All business logic and orchestration lives here             │
 ├──────────────────────────────────────────────────────────────┤
 │  Repository Layer  shared/db/                                │
@@ -528,26 +564,27 @@ The project is split into two services sharing common code in `shared/`. Within 
 
 **Rules to enforce:**
 - **Interface layer** (`*/api/`): Route handlers call service functions and return responses. No business logic — if a handler has more than ~10 lines, it belongs in the service layer.
-- **Service layer** (`query/*.py`, `ingestion/*.py`): Orchestrates between repositories, external APIs, and other services. No raw DB calls — always go through `shared/db/`.
+- **Service layer** (`query/*.py`, `ingestion/*.py`, `accounts/*.py`): Orchestrates between repositories, external APIs, and other services. No raw DB calls — always go through `shared/db/`.
 - **Repository layer** (`shared/db/`): All PostgreSQL, pgvector, and FTS interactions encapsulated here. Services never touch psycopg2 or pgvector directly.
 - **Models** (`shared/models/schemas.py`): Pydantic schemas only. No methods that perform business logic.
 
 ## Future Productization Notes
 
-The current system is single-tenant by design. Keep the following in mind for a future multi-tenant SaaS pivot:
+Multi-tenant user accounts are now implemented. The `users`, `accounts`, and `account_users` tables exist in PostgreSQL, with AWS Cognito handling authentication. Keep the following in mind for further scaling:
 
-- **`DATABASE_URL` is the right isolation boundary** — each tenant would get a separate PostgreSQL schema or database; preserve the `PGVectorStore(dsn)` pattern rather than hardcoding connection strings
-- **No hardcoded collection names or paths** — bundle_id and document_id are UUIDs; per-tenant namespacing can be added as a column filter
+- **`DATABASE_URL` is the right isolation boundary** — preserve the `PGVectorStore(dsn)` pattern rather than hardcoding connection strings; per-account data isolation uses column filters on `account_id`
+- **No hardcoded collection names or paths** — bundle_id and document_id are UUIDs; account-scoped queries filter by `account_id`
 - **Celery workers are already stateless** — tasks instantiate fresh dependencies per execution; scales horizontally without changes
-- **JWT auth is already in place** — extend with user identity claims when multi-tenancy lands
+- **Cognito auth is in place** — RS256 JWT validation with auto-provisioning; role-based access via `is_document_manager` flag on `account_users`
 
 ## Architecture Notes
 
-The two services share code via `shared/` but deploy independently. This means:
+The three services share code via `shared/` but deploy independently. This means:
 - `query/` — retrieval + LLM generation; serves the lawyer's query UI
 - `ingestion/` — PDF + Excel processing + job queue; serves the document management UI
-- `shared/` — config, models, DB layer, embedder, cost tracking; compiled into both containers
-- Both services have their own React frontend in `*/frontend/`
+- `accounts/` — user profile management; serves the landing page (auth UI)
+- `shared/` — config, models, DB layer, embedder, cost tracking, auth; compiled into all containers
+- All three services have their own React frontend in `*/frontend/`
 - New services (e.g., an MCP server) can import from `shared/` and the service modules without duplicating logic
 
 ## Git Conventions
@@ -589,7 +626,8 @@ Format: **Conventional Commits** — `type(scope): short imperative description`
 - `mcp` — MCP server (Phase 6)
 - `config` — app configuration and environment variables
 - `db` — PostgreSQL, pgvector, FTS layer
-- `auth` — JWT authentication
+- `accounts` — accounts service, user profiles
+- `auth` — Cognito authentication
 - `eval` — evaluation harness
 - `cost` — cost tracking
 - `frontend` — React apps (either service)

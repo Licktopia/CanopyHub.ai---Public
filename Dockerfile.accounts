@@ -1,0 +1,42 @@
+# ── Stage 1: dependency builder ───────────────────────────────────────────────
+# Installs all Python packages into an isolated .venv. This layer is cached by
+# Docker and skipped on rebuilds unless pyproject.toml or uv.lock changes.
+FROM --platform=linux/amd64 python:3.11-slim AS builder
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+WORKDIR /app
+
+COPY pyproject.toml uv.lock ./
+
+RUN uv sync --frozen --no-dev
+
+
+# ── Stage 2: runtime ──────────────────────────────────────────────────────────
+FROM --platform=linux/amd64 python:3.11-slim AS runtime
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=builder /app/.venv /app/.venv
+
+# Shared library code and accounts service source.
+# accounts/frontend/ is excluded via .dockerignore — not served by this container.
+COPY pyproject.toml ./
+COPY shared/ ./shared/
+COPY accounts/ ./accounts/
+
+# Alembic migrations — run at startup in accounts/main.py lifespan.
+COPY alembic.ini ./
+COPY alembic/ ./alembic/
+
+ENV PATH="/app/.venv/bin:$PATH"
+ENV VIRTUAL_ENV="/app/.venv"
+ENV PYTHONUNBUFFERED=1
+
+EXPOSE 8002
+
+CMD ["uvicorn", "accounts.main:app", "--host", "0.0.0.0", "--port", "8002"]

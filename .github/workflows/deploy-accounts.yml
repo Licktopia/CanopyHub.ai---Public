@@ -1,0 +1,182 @@
+# =============================================================================
+# deploy-accounts.yml -- Build and deploy the accounts API service + landing
+#                        page frontend.
+#
+# On push to main, detects which paths changed and runs only what is needed:
+#   backend change  -> build Docker image, push to ECR, deploy ECS (wait stable)
+#   frontend change -> deploy to Vercel via CLI (after ECS stabilizes if both)
+#   both changed    -> ECS first, Vercel only after ECS is stable
+#
+# Required GitHub repository secrets:
+#   AWS_ROLE_ARN                -- arn:aws:iam::<account-id>:role/sip-github-actions-role
+#   AWS_REGION                  -- us-east-1
+#   ECR_REGISTRY                -- <account-id>.dkr.ecr.us-east-1.amazonaws.com
+#   VERCEL_TOKEN                -- Vercel personal access token
+#   VERCEL_ORG_ID               -- Vercel team/org ID
+#   VERCEL_LANDING_PROJECT_ID   -- Vercel project ID for the landing page
+# =============================================================================
+
+name: Deploy -- Accounts
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'accounts/**'
+      - 'shared/**'
+      - 'Dockerfile.accounts'
+      - 'pyproject.toml'
+      - 'uv.lock'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  IMAGE_NAME:          sip-accounts
+  ECS_CLUSTER:         "sip-cluster"
+  ECS_SERVICE_ACCOUNTS: "sip-accounts-service"
+  TASK_DEF_ACCOUNTS:   "sip-accounts"
+
+jobs:
+
+  # ---------------------------------------------------------------------------
+  # 1. Detect which parts of the repo changed.
+  # ---------------------------------------------------------------------------
+  detect-changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      backend:  ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            backend:
+              - 'accounts/**'
+              - '!accounts/frontend/**'
+              - 'shared/**'
+              - 'Dockerfile.accounts'
+              - 'pyproject.toml'
+              - 'uv.lock'
+            frontend:
+              - 'accounts/frontend/**'
+
+  # ---------------------------------------------------------------------------
+  # 2. Build and push the Docker image (backend changes only).
+  # ---------------------------------------------------------------------------
+  build-and-push:
+    name: Build & Push Accounts Image
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
+
+    outputs:
+      image-uri: ${{ steps.push.outputs.image-uri }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: github-actions-deploy-accounts
+
+      - name: Authenticate Docker to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push accounts image
+        id: push
+        env:
+          REGISTRY: ${{ secrets.ECR_REGISTRY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          FULL_IMAGE="${REGISTRY}/${IMAGE_NAME}"
+          docker build \
+            --platform linux/amd64 \
+            --file Dockerfile.accounts \
+            --tag "${FULL_IMAGE}:${IMAGE_TAG}" \
+            --tag "${FULL_IMAGE}:latest" \
+            .
+          docker push "${FULL_IMAGE}:${IMAGE_TAG}"
+          docker push "${FULL_IMAGE}:latest"
+          echo "image-uri=${FULL_IMAGE}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------------
+  # 3. Deploy the new image to ECS and wait for stability.
+  # ---------------------------------------------------------------------------
+  deploy-backend:
+    name: Deploy Accounts Service to ECS
+    runs-on: ubuntu-latest
+    needs: build-and-push
+
+    steps:
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: github-actions-deploy-accounts
+
+      - name: Fetch current accounts task definition
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition ${{ env.TASK_DEF_ACCOUNTS }} \
+            --query taskDefinition \
+            > task-def.json
+
+      - name: Render updated task definition
+        id: render
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: task-def.json
+          container-name: accounts
+          image: ${{ secrets.ECR_REGISTRY }}/sip-accounts:${{ github.sha }}
+
+      - name: Deploy accounts service
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render.outputs.task-definition }}
+          service: ${{ env.ECS_SERVICE_ACCOUNTS }}
+          cluster: ${{ env.ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+  # ---------------------------------------------------------------------------
+  # 4. Deploy the landing page frontend to Vercel.
+  # ---------------------------------------------------------------------------
+  deploy-frontend:
+    name: Deploy Landing Page to Vercel
+    runs-on: ubuntu-latest
+    needs: [detect-changes, build-and-push, deploy-backend]
+    if: |
+      always() &&
+      needs.detect-changes.result == 'success' &&
+      (needs.detect-changes.outputs.frontend == 'true' || github.event_name == 'workflow_dispatch') &&
+      (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped') &&
+      (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy to Vercel
+        working-directory: accounts/frontend
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_LANDING_PROJECT_ID }}
+        run: |
+          npm install -g vercel
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          vercel --prod --yes --token="$VERCEL_TOKEN"

@@ -121,6 +121,54 @@ CREATE INDEX IF NOT EXISTS idx_chunks_embedding
     ON chunks USING hnsw (embedding vector_cosine_ops)
     WITH (m = 16, ef_construction = 64);
 
+-- ── Accounts ─────────────────────────────────────────────────────────────────
+-- One row per organizational unit. For now, auto-provisioning creates one
+-- account per user (1:1). Later, users can belong to multiple accounts.
+
+CREATE TABLE IF NOT EXISTS accounts (
+    account_id  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    name        TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ── Users ────────────────────────────────────────────────────────────────────
+-- One row per Cognito identity. cognito_sub is the stable Cognito user ID
+-- (never changes even if the user changes email/name/sign-in method).
+-- is_document_manager controls access to the ingestion UI.
+-- tutorial_completed persists the tutorial state server-side (replaces localStorage).
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id             UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    cognito_sub         TEXT        NOT NULL UNIQUE,
+    email               TEXT        NOT NULL,
+    username            TEXT,
+    is_document_manager BOOLEAN     NOT NULL DEFAULT FALSE,
+    tutorial_completed  BOOLEAN     NOT NULL DEFAULT FALSE,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_login          TIMESTAMPTZ,
+    -- Soft-delete: NULL = active; set to timestamp when user requests deletion.
+    -- Auth layer filters out deleted users. Allows data retention policy to
+    -- hard-delete after a grace period (e.g. 30 days).
+    deleted_at          TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_cognito_sub ON users (cognito_sub);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
+
+-- ── Account Users (junction) ─────────────────────────────────────────────────
+-- Many-to-many between users and accounts. role controls permissions within
+-- each account ('owner', 'member', etc.).
+
+CREATE TABLE IF NOT EXISTS account_users (
+    user_id     UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    account_id  UUID NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    role        TEXT NOT NULL DEFAULT 'owner',
+    joined_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, account_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_account_users_account_id ON account_users (account_id);
+
 -- ── Feedback ──────────────────────────────────────────────────────────────────
 -- One row per feedback submission from the query frontend.
 -- rating 'up' = answer is in the response; 'down' = answer is not.
@@ -138,7 +186,8 @@ CREATE TABLE IF NOT EXISTS feedback (
     flagged_answer TEXT,                   -- NULL = not flagged
     document_id    TEXT        REFERENCES documents(document_id) ON DELETE SET NULL,
     bundle_id      TEXT        REFERENCES bundles(bundle_id)     ON DELETE SET NULL,
-    model          TEXT                    -- which model generated the response
+    model          TEXT,                   -- which model generated the response
+    user_id        UUID        REFERENCES users(user_id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_feedback_ts

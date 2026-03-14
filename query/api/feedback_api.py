@@ -18,8 +18,9 @@ Behavior when disabled:
 import logging
 
 import psycopg2
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
+from shared.auth import CurrentUser, require_auth
 from shared.config import settings
 from shared.models.schemas import FeedbackRequest
 
@@ -29,7 +30,10 @@ router = APIRouter(tags=["feedback"])
 
 
 @router.post("/feedback", status_code=status.HTTP_201_CREATED)
-async def submit_feedback(body: FeedbackRequest) -> dict[str, str]:
+async def submit_feedback(
+    body: FeedbackRequest,
+    user: CurrentUser = Depends(require_auth),
+) -> dict[str, str]:
     """
     Record a lawyer's rating and optional flagged-answer selection.
 
@@ -53,8 +57,8 @@ async def submit_feedback(body: FeedbackRequest) -> dict[str, str]:
                 cur.execute(
                     """
                     INSERT INTO feedback
-                        (query, response, rating, flagged_answer, document_id, bundle_id, model)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        (query, response, rating, flagged_answer, document_id, bundle_id, model, user_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         body.query,
@@ -64,6 +68,7 @@ async def submit_feedback(body: FeedbackRequest) -> dict[str, str]:
                         body.document_id,
                         body.bundle_id,
                         body.model,
+                        str(user.user_id),
                     ),
                 )
             conn.commit()

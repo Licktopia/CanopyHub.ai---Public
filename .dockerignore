@@ -30,6 +30,7 @@ plans
 # Frontends have their own build pipeline and are not served by the FastAPI containers
 query/frontend
 ingestion/frontend
+accounts/frontend
 
 # Documentation
 *.md

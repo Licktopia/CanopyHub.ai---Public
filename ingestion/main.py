@@ -18,7 +18,7 @@ import sentry_sdk
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from shared.auth import require_auth
+from shared.auth import require_document_manager
 from shared.config import settings
 from shared.logging_config import configure_logging
 
@@ -30,7 +30,7 @@ if settings.sentry_dsn:
         traces_sample_rate=0.1,
     )
 
-from ingestion.api import auth_api, bundles_api, documents_api
+from ingestion.api import bundles_api, documents_api
 from ingestion.entity_extractor import EntityExtractor
 from ingestion.ingestion_service import IngestionService
 from shared.db.vector_store import PGVectorStore
@@ -100,13 +100,12 @@ app.add_middleware(
         "https://sip-squirrel-ingester.vercel.app",          # ingestion app (old — remove after cutover)
     ],
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type", "Authorization"],
+    allow_headers=["Content-Type", "Authorization", "X-Account-Id"],
 )
 
-# Auth router is public — no require_auth dependency.
-app.include_router(auth_api.router, prefix="/api")
-
-# Document and bundle management require a valid JWT Bearer token.
+# All endpoints require authentication. Write operations additionally require
+# document manager access — enforced per-endpoint via require_document_manager.
+from shared.auth import require_auth
 _auth = [Depends(require_auth)]
 app.include_router(documents_api.router, prefix="/api", dependencies=_auth)
 app.include_router(bundles_api.router, prefix="/api", dependencies=_auth)

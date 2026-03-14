@@ -4,13 +4,19 @@
  * baseURL "/api" means all requests go to /api/... which Vite's proxy
  * forwards to http://localhost:8000/api/... during development.
  *
- * Auth: reads the JWT from localStorage and attaches it as a Bearer token on
- * every request. On 401, clears the stored token and reloads so App.tsx shows
- * the login page.
+ * Auth: fetches the JWT from the Amplify Cognito session (async,
+ * auto-refreshes). On 401, redirects to the landing page for re-login.
  */
 import axios from 'axios'
+import { LANDING_URL } from '@/auth/cognitoConfig'
+import { getAccessToken } from '@/auth/getAccessToken'
 
-export const TOKEN_KEY = 'sip_token'
+/** Account ID to include in every request (set by AuthContext after profile fetch). */
+let _activeAccountId: string | null = null
+
+export function setActiveAccountId(accountId: string | null): void {
+  _activeAccountId = accountId
+}
 
 const client = axios.create({
   baseURL: '/api',
@@ -19,11 +25,16 @@ const client = axios.create({
   },
 })
 
-client.interceptors.request.use((config) => {
-  const token = localStorage.getItem(TOKEN_KEY)
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
+client.interceptors.request.use(async (config) => {
+  const accessToken = await getAccessToken()
+  if (accessToken) {
+    config.headers.Authorization = `Bearer ${accessToken}`
   }
+
+  if (_activeAccountId) {
+    config.headers['X-Account-Id'] = _activeAccountId
+  }
+
   return config
 })
 
@@ -31,8 +42,7 @@ client.interceptors.response.use(
   (res) => res,
   (err) => {
     if (err.response?.status === 401) {
-      localStorage.removeItem(TOKEN_KEY)
-      window.location.reload()
+      window.location.href = `${LANDING_URL}/login?redirect=${encodeURIComponent(window.location.href)}`
     }
     if (err.response?.data?.detail) {
       err.message = err.response.data.detail

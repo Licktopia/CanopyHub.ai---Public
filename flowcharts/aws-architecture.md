@@ -12,6 +12,7 @@ flowchart TD
 
     %% ── Vercel (frontends) ───────────────────────────────────────────
     subgraph Vercel["Vercel (CDN)"]
+        LFE["Landing Page\ncanopyhub.ai\naccounts/frontend/"]
         QFE["Query Frontend\nReact + Vite\nport 5173 in dev"]
         IFE["Ingestion Frontend\nReact + Vite\nport 5174 in dev"]
     end
@@ -25,19 +26,23 @@ flowchart TD
             GA_I["deploy-ingestion.yml\nbuild → ECR push → ECS deploy\n+ Vercel deploy"]
         end
 
+        COGNITO["Amazon Cognito\nUser Pool: canopyhub-users\nOAuth 2.0 / OIDC\nJWKS endpoint"]
+
         subgraph ECR["ECR (Elastic Container Registry)"]
             ECR_Q["sip-analyzer\n(query image)"]
             ECR_I["sip-ingestion\n(ingestion image)"]
             ECR_W["sip-worker\n(Celery worker image)"]
+            ECR_A["sip-accounts\n(accounts image)"]
         end
 
         subgraph ECS["ECS Cluster: sip-cluster (Fargate)"]
             SVC_Q["sip-query-service\nTask: sip-query\nFastAPI port 8000\nHybridRetriever + AgentService"]
             SVC_I["sip-ingestion-service\nTask: sip-ingestion\nFastAPI port 8001\nUpload API + job management"]
             SVC_W["sip-worker-service\nTask: sip-worker\nCelery worker\nIngestionService pipeline"]
+            SVC_A["sip-accounts-service\nTask: sip-accounts\nFastAPI port 8002\nUser management"]
         end
 
-        ALB["Application Load Balancer\n/api/documents* + /api/bundles* → ingestion\neverything else → query"]
+        ALB["Application Load Balancer\n/api/documents* + /api/bundles* → ingestion\n/api/me* + /api/users* → accounts\neverything else → query"]
 
         subgraph Data["Managed Data Stores (private subnet)"]
             RDS["Amazon RDS\nPostgreSQL + pgvector\nTables: chunks, documents, bundles, feedback\nFTS: tsvector / GIN index"]
@@ -56,12 +61,23 @@ flowchart TD
     end
 
     %% ── Request flows ────────────────────────────────────────────────
+    USER -- "HTTPS" --> LFE
     USER -- "HTTPS" --> QFE
     USER -- "HTTPS" --> IFE
+    LFE -- "REST\napi calls" --> ALB
     QFE -- "REST / SSE\napi calls" --> ALB
     IFE -- "REST / SSE\napi calls" --> ALB
     ALB -- "/api/query\n/api/agent\n/api/token\n/api/feedback" --> SVC_Q
     ALB -- "/api/documents*\n/api/bundles*" --> SVC_I
+    ALB -- "/api/me*\n/api/users*" --> SVC_A
+
+    %% ── Auth flows (Cognito) ───────────────────────────────────────
+    LFE -- "login / signup\n(Hosted UI or SDK)" --> COGNITO
+    QFE -- "session check\n(token refresh)" --> COGNITO
+    IFE -- "session check\n(token refresh)" --> COGNITO
+    SVC_Q -- "JWKS\ntoken validation" --> COGNITO
+    SVC_I -- "JWKS\ntoken validation" --> COGNITO
+    SVC_A -- "JWKS\ntoken validation" --> COGNITO
 
     DEV["Developer / DBA\n(local machine)"]
     DEV -- "SSH tunnel\n(per-IP SG rule\n+ PEM key)" --> BASTION
@@ -70,6 +86,7 @@ flowchart TD
     SVC_Q -- "vector + FTS search\ncitation lookups" --> RDS
     SVC_I -- "register docs\nstore quality signals" --> RDS
     SVC_W -- "add_chunks\nstore entities" --> RDS
+    SVC_A -- "user profiles\ntenancy data" --> RDS
 
     SVC_I -- "enqueue job\n(ingest_document_task)" --> REDIS
     REDIS -- "dequeue job" --> SVC_W
@@ -91,6 +108,7 @@ flowchart TD
     ECR_Q -- "pull on deploy" --> SVC_Q
     ECR_I -- "pull on deploy" --> SVC_I
     ECR_W -- "pull on deploy" --> SVC_W
+    ECR_A -- "pull on deploy" --> SVC_A
     GA_Q -- "vercel --prod\n(after ECS stable)" --> QFE
     GA_I -- "vercel --prod\n(after ECS stable)" --> IFE
 ```
@@ -209,14 +227,17 @@ flowchart LR
 
 | Resource | Type | Purpose |
 |---|---|---|
-| `sip-cluster` | ECS Cluster (Fargate) | Runs all 3 services |
+| `canopyhub-users` | Cognito User Pool | OAuth 2.0 / OIDC authentication; JWKS endpoint for token validation |
+| `sip-cluster` | ECS Cluster (Fargate) | Runs all 4 services |
 | `sip-query-service` | ECS Service | Query API (FastAPI, port 8000) |
 | `sip-ingestion-service` | ECS Service | Ingestion API (FastAPI, port 8001) |
+| `sip-accounts-service` | ECS Service | Accounts API (FastAPI, port 8002) |
 | `sip-worker-service` | ECS Service | Celery worker (ingestion pipeline) |
 | `sip-analyzer` | ECR Repository | Query service Docker image |
 | `sip-ingestion` | ECR Repository | Ingestion service Docker image |
 | `sip-worker` | ECR Repository | Celery worker Docker image |
-| ALB | Application Load Balancer | Routes `/api/documents*` + `/api/bundles*` → ingestion; all else → query |
+| `sip-accounts` | ECR Repository | Accounts service Docker image |
+| ALB | Application Load Balancer | Routes `/api/documents*` + `/api/bundles*` → ingestion; `/api/me*` + `/api/users*` → accounts; all else → query |
 | RDS | PostgreSQL (+ pgvector) | Chunks, documents, bundles, feedback, FTS |
 | ElastiCache | Redis | Celery broker + AsyncResult backend |
 | IAM Role | `sip-github-actions-role` | OIDC trust for GitHub Actions (ECR push + ECS deploy) |
@@ -232,5 +253,6 @@ flowchart LR
 | `Dockerfile.query` | Query service container build |
 | `Dockerfile.ingestion` | Ingestion service container build |
 | `Dockerfile.worker` | Celery worker container build |
+| `Dockerfile.accounts` | Accounts service container build |
 | `docker-compose.yml` | Production compose (local mirror of ECS layout) |
 | `docker-compose.dev.yml` | Dev overrides (hot-reload, volume mounts) |

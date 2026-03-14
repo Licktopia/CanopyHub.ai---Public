@@ -20,6 +20,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from ingestion.ingestion_service import IngestionService
+from shared.auth import require_document_manager
 from shared.config import settings
 from shared.models.schemas import BundleRecord, CreateBundleRequest, ErrorResponse, UpdateBundleRequest
 
@@ -52,6 +53,7 @@ def _get_service(request: Request) -> IngestionService:
 async def create_bundle(
     body: CreateBundleRequest,
     service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
 ) -> BundleRecord:
     """Create a new empty bundle."""
     bundle = service.create_bundle(title=body.title)
@@ -84,6 +86,7 @@ async def update_bundle(
     bundle_id: str,
     body: UpdateBundleRequest,
     service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
 ) -> BundleRecord:
     """Rename a bundle."""
     bundles = service.list_bundles()
@@ -114,6 +117,7 @@ async def delete_bundle(
         description="If true, delete all member documents as well as the bundle.",
     ),
     service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
 ) -> None:
     """Delete a bundle, optionally deleting all its member documents."""
     bundles = service.list_bundles()

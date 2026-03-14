@@ -12,6 +12,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@aws-amplify/auth": "^6.19.1",
+    "@aws-amplify/core": "^6.16.1",
     "@microsoft/fetch-event-source": "^2.0.1",
     "@tailwindcss/vite": "^4.2.1",
     "autoprefixer": "^10.4.24",

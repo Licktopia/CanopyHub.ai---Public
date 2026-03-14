@@ -34,7 +34,7 @@ if settings.sentry_dsn:
         traces_sample_rate=0.1,
     )
 
-from query.api import agent_api, auth_api, feedback_api, queries_api
+from query.api import agent_api, feedback_api, queries_api
 from shared.auth import require_auth
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
@@ -124,13 +124,10 @@ app.add_middleware(
         "https://sip-squirrel-ingester.vercel.app",          # ingestion app (old — remove after cutover)
     ],
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type", "Authorization"],
+    allow_headers=["Content-Type", "Authorization", "X-Account-Id"],
 )
 
-# Auth router is public — no require_auth dependency.
-app.include_router(auth_api.router, prefix="/api")
-
-# All other API routes require a valid JWT Bearer token.
+# All API routes require a valid Cognito JWT Bearer token.
 _auth = [Depends(require_auth)]
 app.include_router(queries_api.router, prefix="/api", dependencies=_auth)
 app.include_router(agent_api.router, prefix="/api", dependencies=_auth)

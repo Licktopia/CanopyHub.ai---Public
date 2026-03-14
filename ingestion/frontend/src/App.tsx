@@ -2,10 +2,14 @@
  * Root component for the Document Manager app.
  *
  * Full-page layout:
- *   - Header: app title + "Open Research Assistant" link to query app
+ *   - Header: app title + "Open Research Assistant" link to query app + user/logout
  *   - Upload zone (drag-and-drop) with live ingestion progress
- *   - Manage Bundles button → modal
+ *   - Manage Bundles button -> modal
  *   - Document list with full CRUD: delete documents, manage bundles
+ *
+ * Access control: only users with is_document_manager=true can use this app.
+ * The app checks this proactively via GET /api/me and shows an access-denied
+ * message if the user is not a document manager.
  */
 import { useEffect, useMemo, useState } from 'react'
 import { useDocuments } from '@/hooks/useDocuments'
@@ -13,15 +17,140 @@ import { useAuth } from '@/hooks/useAuth'
 import { DocumentUpload } from '@/components/DocumentUpload'
 import { DocumentList, DocumentRow } from '@/components/DocumentList'
 import { FilterBar } from '@/components/FilterBar'
-import { LoginPage } from '@/components/LoginPage'
+import client, { setActiveAccountId } from '@/api/client'
+import { LANDING_URL } from '@/auth/cognitoConfig'
 
 export default function App() {
-  const { isAuthenticated, login, error: authError, isLoading: authLoading } = useAuth()
-  if (!isAuthenticated) return <LoginPage login={login} error={authError} isLoading={authLoading} />
-  return <AuthenticatedApp />
+  const { isAuthenticated, isLoading, logout } = useAuth()
+
+  // Loading state while checking Cognito session
+  if (isLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-slate-50">
+        <p className="text-sm text-slate-400">Checking authentication...</p>
+      </div>
+    )
+  }
+
+  // Not authenticated — show sign-in prompt (don't redirect)
+  if (!isAuthenticated) {
+    return <NotAuthenticated />
+  }
+
+  return <AuthenticatedApp logout={logout} />
 }
 
-function AuthenticatedApp() {
+// --- Not authenticated — prompt to sign in ---
+
+function NotAuthenticated() {
+  const currentUrl = window.location.href
+  const loginUrl = `${LANDING_URL}#/login?redirect=${encodeURIComponent(currentUrl)}`
+
+  return (
+    <div className="flex h-screen items-center justify-center bg-slate-50">
+      <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-8 shadow-sm text-center">
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100">
+          <svg className="h-6 w-6 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+          </svg>
+        </div>
+        <h2 className="text-lg font-semibold text-slate-800">Sign In Required</h2>
+        <p className="mt-2 text-sm text-slate-500">
+          You need to sign in to access the Document Manager.
+        </p>
+        <a
+          href={loginUrl}
+          className="mt-4 inline-block rounded-lg bg-[#6B7A2A] px-4 py-2 text-sm font-medium text-white hover:bg-[#5a6622] transition-colors"
+        >
+          Sign In
+        </a>
+      </div>
+    </div>
+  )
+}
+
+// --- Access denied page for non-document-managers ---
+
+function AccessDenied({ logout }: { logout: () => void }) {
+  return (
+    <div className="flex h-screen items-center justify-center bg-slate-50">
+      <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-8 shadow-sm text-center">
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-red-50">
+          <svg className="h-6 w-6 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
+          </svg>
+        </div>
+        <h2 className="text-lg font-semibold text-slate-800">Access Denied</h2>
+        <p className="mt-2 text-sm text-slate-500">
+          You don't have document manager permissions. Contact an administrator to request access.
+        </p>
+        <div className="mt-4 flex flex-col gap-2">
+          <button
+            onClick={logout}
+            className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// --- Authenticated app with document manager check ---
+
+function AuthenticatedApp({ logout }: { logout: () => void }) {
+  const [accessState, setAccessState] = useState<'loading' | 'granted' | 'denied'>('loading')
+  const [userEmail, setUserEmail] = useState<string | null>(null)
+
+  // Check if user is a document manager before showing the app
+  useEffect(() => {
+    async function checkAccess() {
+      try {
+        const res = await client.get<{
+          is_document_manager: boolean
+          email: string
+          accounts: { account_id: string }[]
+        }>('/me')
+
+        setUserEmail(res.data.email)
+
+        // Set active account for X-Account-Id header
+        const accountId = res.data.accounts[0]?.account_id ?? null
+        setActiveAccountId(accountId)
+
+        if (res.data.is_document_manager) {
+          setAccessState('granted')
+        } else {
+          setAccessState('denied')
+        }
+      } catch {
+        // If profile fetch fails, let the app proceed — backend will 403 on actual requests
+        setAccessState('granted')
+      }
+    }
+
+    checkAccess()
+  }, [])
+
+  if (accessState === 'loading') {
+    return (
+      <div className="flex h-screen items-center justify-center bg-slate-50">
+        <p className="text-sm text-slate-400">Checking permissions...</p>
+      </div>
+    )
+  }
+
+  if (accessState === 'denied') {
+    return <AccessDenied logout={logout} />
+  }
+
+  return <DocumentManagerApp logout={logout} userEmail={userEmail} />
+}
+
+// --- Main document manager UI ---
+
+function DocumentManagerApp({ logout, userEmail }: { logout: () => void; userEmail: string | null }) {
   const {
     documents,
     bundles,
@@ -91,8 +220,17 @@ function AuthenticatedApp() {
           </div>
 
           <div className="ml-auto flex items-center gap-3">
+            {userEmail && (
+              <span className="text-xs text-slate-400">{userEmail}</span>
+            )}
+            <button
+              onClick={logout}
+              className="text-xs text-slate-400 hover:text-slate-600 transition-colors"
+            >
+              Sign out
+            </button>
             <a
-              href="https://legal-document-analyzer-olive.vercel.app"
+              href="https://sipsquirrel.canopyhub.ai"
               target="_blank"
               rel="noreferrer"
               className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 transition-colors"

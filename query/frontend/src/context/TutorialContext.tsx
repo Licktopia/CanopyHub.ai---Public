@@ -54,12 +54,22 @@ interface TutorialContextValue {
 
 const TutorialContext = createContext<TutorialContextValue | null>(null)
 
-export function TutorialProvider({ children }: { children: ReactNode }) {
+interface TutorialProviderProps {
+  children: ReactNode
+  /** Called when the tutorial is completed or dismissed — use to sync with server. */
+  onComplete?: () => void
+  /** When set by server profile, overrides localStorage for initial state. */
+  serverTutorialCompleted?: boolean
+}
+
+export function TutorialProvider({ children, onComplete, serverTutorialCompleted }: TutorialProviderProps) {
   const [step, setStep] = useState<TutorialStep>(null)
   const stepRef = useRef(step)
   useEffect(() => { stepRef.current = step }, [step])
   const [showWelcomeModal, setShowWelcomeModal] = useState(
-    () => !localStorage.getItem(STORAGE_KEY),
+    () => serverTutorialCompleted !== undefined
+      ? !serverTutorialCompleted
+      : !localStorage.getItem(STORAGE_KEY),
   )
   const [pendingInject, setPendingInject] = useState<string | null>(null)
 
@@ -68,7 +78,8 @@ export function TutorialProvider({ children }: { children: ReactNode }) {
     setStep(null)
     setShowWelcomeModal(false)
     setPendingInject(null)
-  }, [])
+    onComplete?.()
+  }, [onComplete])
 
   const start = useCallback(() => {
     setShowWelcomeModal(false)
@@ -92,7 +103,8 @@ export function TutorialProvider({ children }: { children: ReactNode }) {
   const dismissWelcomeModal = useCallback(() => {
     localStorage.setItem(STORAGE_KEY, 'true')
     setShowWelcomeModal(false)
-  }, [])
+    onComplete?.()
+  }, [onComplete])
 
   // ── Gate callbacks ──────────────────────────────────────────────────────────
 

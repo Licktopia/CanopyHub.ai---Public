@@ -34,6 +34,7 @@ from celery.result import AsyncResult
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 
+from shared.auth import require_document_manager
 from shared.config import settings
 from ingestion.celery_app import celery_app
 from ingestion.ingestion_service import IngestionService
@@ -234,6 +235,7 @@ async def upload_document(
     role: str | None = Form(None),
     description: str | None = Form(None),
     service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
 ) -> UploadAcceptedResponse:
     """Save the file and dispatch a Celery ingestion task, optionally into a bundle."""
     _ALLOWED_EXTENSIONS = (".pdf", ".xlsx")
@@ -407,6 +409,7 @@ async def get_document_sections(
 async def delete_document(
     document_id: str,
     service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
 ) -> None:
     documents = service.list_documents()
     doc = next((d for d in documents if d.document_id == document_id), None)
@@ -435,6 +438,7 @@ async def update_document(
     document_id: str,
     body: UpdateDocumentRequest,
     service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
 ) -> DocumentRecord:
     """Update a document's display name and/or role label."""
     documents = service.list_documents()
@@ -469,6 +473,7 @@ async def assign_to_bundle(
     document_id: str,
     body: AssignDocumentRequest,
     service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
 ) -> DocumentRecord:
     """Assign a document to a bundle."""
     documents = service.list_documents()
@@ -508,6 +513,7 @@ async def assign_to_bundle(
 async def remove_from_bundle(
     document_id: str,
     service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
 ) -> DocumentRecord:
     """Remove a document from its bundle."""
     documents = service.list_documents()
@@ -537,6 +543,7 @@ async def update_quality_notes(
     document_id: str,
     body: QualityNotesUpdate,
     service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
 ) -> DocumentRecord:
     """Dismiss (or reactivate) one or more quality signal warnings for a document."""
     documents = service.list_documents()

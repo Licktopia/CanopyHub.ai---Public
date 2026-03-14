@@ -137,13 +137,16 @@ class Settings(BaseSettings):
         return [item.strip() for item in self.protected_bundle_ids.split(",") if item.strip()]
 
     # ── Auth ─────────────────────────────────────────────────────────────────
-    # Shared password that gates access to the app. Set a strong value in prod.
-    app_password: str = ""
-    # Secret key used to sign JWTs. Generate with:
-    #   python -c "import secrets; print(secrets.token_hex(32))"
-    secret_key: str = "dev-secret-key-change-in-production"
-    # JWT lifetime in minutes (default 24 hours).
-    access_token_expire_minutes: int = 1440
+    # AWS Cognito settings. The backend validates RS256 Cognito JWTs and
+    # auto-provisions user accounts in PostgreSQL on first login.
+    cognito_user_pool_id: str = ""        # e.g. "us-east-1_XXXXXXXXX"
+    cognito_region: str = "us-east-1"
+    cognito_app_client_ids: str = ""      # comma-separated: "client1,client2,client3"
+
+    @property
+    def cognito_app_client_id_list(self) -> list[str]:
+        """Return cognito_app_client_ids parsed as a list (comma-separated)."""
+        return [item.strip() for item in self.cognito_app_client_ids.split(",") if item.strip()]
 
     # ── Cost tracking ─────────────────────────────────────────────────────────
     # SHOW_COST=true prints a one-line cost summary to the server log after

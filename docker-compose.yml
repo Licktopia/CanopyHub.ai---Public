@@ -103,6 +103,25 @@ services:
         condition: service_started
 
 
+  # ── Accounts HTTP API ────────────────────────────────────────────────────────
+  # User profile management: GET/PATCH /api/me, future admin endpoints.
+  # The query and ingestion frontends proxy /api/me to this service.
+  accounts:
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile.accounts
+    ports:
+      - "8002:8002"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://jlichtman@postgres:5432/sip_analyzer
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+
   # ── Celery worker (ingestion pipeline) ───────────────────────────────────────
   # Runs the ingestion pipeline tasks in a separate process from the ingestion API.
   # --concurrency=2 processes two PDF uploads in parallel; tune based on server RAM.

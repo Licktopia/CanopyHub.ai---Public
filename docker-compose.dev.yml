@@ -19,6 +19,8 @@ services:
       - ./shared:/app/shared
       - ./ingestion:/app/ingestion
       - ./query:/app/query
+      # AWS credentials for Cognito AdminGetUser (dev only)
+      - ~/.aws:/root/.aws:ro
     command:
       - uvicorn
       - query.main:app
@@ -27,6 +29,36 @@ services:
       - --port
       - "8000"
       - --reload  # Restart on any .py file change inside the mounted source directories
+
+  accounts:
+    volumes:
+      - ./shared:/app/shared
+      - ./accounts:/app/accounts
+      # AWS credentials for Cognito AdminGetUser (dev only)
+      - ~/.aws:/root/.aws:ro
+    command:
+      - uvicorn
+      - accounts.main:app
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8002"
+      - --reload
+
+  ingestion:
+    volumes:
+      - ./shared:/app/shared
+      - ./ingestion:/app/ingestion
+      # AWS credentials for Cognito AdminGetUser (dev only)
+      - ~/.aws:/root/.aws:ro
+    command:
+      - uvicorn
+      - ingestion.main:app
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8001"
+      - --reload
 
   celery_worker:
     volumes:

@@ -18,10 +18,26 @@ import json
 from datetime import datetime, timezone
 from io import BytesIO
 from unittest.mock import MagicMock, patch
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+from shared.auth import CurrentUser, require_document_manager
+
+
+def _fake_document_manager() -> CurrentUser:
+    """Return a fake CurrentUser for tests that need auth bypass."""
+    return CurrentUser(
+        user_id=UUID("00000000-0000-0000-0000-000000000001"),
+        account_id=UUID("00000000-0000-0000-0000-000000000002"),
+        cognito_sub="fake-sub",
+        email="test@example.com",
+        username="testuser",
+        is_document_manager=True,
+        tutorial_completed=False,
+    )
 
 from shared.models.schemas import (
     AgentResponse,
@@ -337,6 +353,7 @@ class TestDocumentsApi:
         app = FastAPI()
         app.include_router(router, prefix="/api")
         app.dependency_overrides[_get_service] = lambda: mock_service
+        app.dependency_overrides[require_document_manager] = _fake_document_manager
         return TestClient(app)
 
     # ── GET /api/documents ─────────────────────────────────────────────────────
@@ -506,6 +523,7 @@ class TestBundlesApi:
         app = FastAPI()
         app.include_router(router, prefix="/api")
         app.dependency_overrides[_get_service] = lambda: mock_service
+        app.dependency_overrides[require_document_manager] = _fake_document_manager
         return TestClient(app)
 
     # ── POST /api/bundles ──────────────────────────────────────────────────────

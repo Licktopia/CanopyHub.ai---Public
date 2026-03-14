@@ -10,12 +10,29 @@
  *   data: {"type": "done"}
  */
 import { fetchEventSource } from '@microsoft/fetch-event-source'
+import { getAccessToken } from '@/auth/getAccessToken'
 import type { AgentRequest, QueryRequest, SourceChunk, SseEvent, UsageInfo } from '@/types/api'
-import { TOKEN_KEY } from '@/api/client'
 
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem(TOKEN_KEY)
-  return token ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } : { 'Content-Type': 'application/json' }
+/** Account ID accessor — mirrors the module-level value in client.ts. */
+let _activeAccountId: string | null = null
+
+export function setStreamingAccountId(accountId: string | null): void {
+  _activeAccountId = accountId
+}
+
+async function authHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+
+  const accessToken = await getAccessToken()
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`
+  }
+
+  if (_activeAccountId) {
+    headers['X-Account-Id'] = _activeAccountId
+  }
+
+  return headers
 }
 
 export interface StreamCallbacks {
@@ -78,9 +95,11 @@ export async function streamQuery(
   const internalAbort = new AbortController()
   signal.addEventListener('abort', () => internalAbort.abort())
 
+  const headers = await authHeaders()
+
   await fetchEventSource('/api/query?stream=true', {
     method: 'POST',
-    headers: authHeaders(),
+    headers,
     body: JSON.stringify(request),
     signal: internalAbort.signal,
     openWhenHidden: true,  // prevent tab-switch from aborting and re-POSTing the request
@@ -116,9 +135,11 @@ export async function streamAgentQuery(
   const internalAbort = new AbortController()
   signal.addEventListener('abort', () => internalAbort.abort())
 
+  const headers = await authHeaders()
+
   await fetchEventSource('/api/agent?stream=true', {
     method: 'POST',
-    headers: authHeaders(),
+    headers,
     body: JSON.stringify(request),
     signal: internalAbort.signal,
     openWhenHidden: true,  // prevent tab-switch from aborting and re-POSTing the request

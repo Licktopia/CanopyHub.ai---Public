@@ -67,6 +67,7 @@ jobs:
         app:
           - query/frontend
           - ingestion/frontend
+          - accounts/frontend
 
     steps:
       - name: Checkout repository
