@@ -8,7 +8,7 @@
  * logout() -> Amplify signOut() + redirect to landing page.
  */
 import { useState, useEffect, useCallback } from 'react'
-import { fetchAuthSession, signOut } from '@aws-amplify/auth'
+import { fetchAuthSession } from '@aws-amplify/auth'
 import { LANDING_URL } from '@/auth/cognitoConfig'
 import { getBridgedToken, clearBridgedTokens } from '@/auth/tokenBridge'
 
@@ -59,9 +59,9 @@ export function useAuth(): AuthState {
 
   const logout = useCallback(() => {
     clearBridgedTokens()
-    signOut().catch(() => {}).finally(() => {
-      window.location.href = LANDING_URL
-    })
+    // Redirect to the landing page's #/logout route so signOut() is called in
+    // that origin (the real Cognito session lives there, not here).
+    window.location.href = `${LANDING_URL}#/logout`
   }, [])
 
   return { isAuthenticated: token !== null, isLoading, token, logout }

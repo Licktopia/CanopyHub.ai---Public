@@ -1,8 +1,9 @@
-/* Import Lora font for headings — matches SIP Squirrel branding */
-@import url("https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap");
+/* Canopy Hub fonts: Lora for headings, Inter for body */
+@import url("https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;0,700;1,600&family=Inter:wght@400;500;600&display=swap");
 
 @import "tailwindcss";
 
 @theme {
   --font-lora: "Lora", serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
 }

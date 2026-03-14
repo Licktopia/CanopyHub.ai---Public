@@ -15,6 +15,7 @@ import { SignupPage } from '@/pages/SignupPage'
 import { VerifyPage } from '@/pages/VerifyPage'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { ChangePasswordPage } from '@/pages/ChangePasswordPage'
+import { LogoutPage } from '@/pages/LogoutPage'
 
 export default function App() {
   const { route, navigate } = useHashRoute()
@@ -30,6 +31,8 @@ export default function App() {
       return <ForgotPasswordPage navigate={navigate} />
     case '/change-password':
       return <ChangePasswordPage navigate={navigate} />
+    case '/logout':
+      return <LogoutPage navigate={navigate} />
     default:
       return <LandingPage navigate={navigate} />
   }
