@@ -6,7 +6,7 @@
  * An (i) button shows a popover with detailed tier descriptions.
  * Persisted in localStorage by the parent (QueryBar).
  */
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { Fragment, useState, useRef, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import type { QualityTier } from '@/types/api'
 
@@ -124,11 +124,10 @@ export function TierSelector({ value, onChange, disabled, fullWidth = false }: T
     <div className={`flex items-center gap-1 ${fullWidth ? 'w-full' : 'shrink-0'}`}>
       <div className={`flex gap-0.5 rounded-lg border border-slate-200 bg-slate-100/60 p-0.5 ${fullWidth ? 'flex-1' : ''}`}>
         {TIERS.map(({ key, label, title, icon, activeClasses }, index) => (
-          <>
+          <Fragment key={key}>
             {/* Divider after Quick — visually separates the single-turn mode from the multi-turn ones */}
-            {index === 1 && <div key="divider" className="mx-1 w-px self-stretch bg-slate-400/60" />}
+            {index === 1 && <div className="mx-1 w-px self-stretch bg-slate-400/60" />}
             <button
-              key={key}
               title={title}
               disabled={disabled}
               onClick={() => onChange(key)}
@@ -141,7 +140,7 @@ export function TierSelector({ value, onChange, disabled, fullWidth = false }: T
               <span className={`text-[10px]${key === 'analytical' ? ' inline-block -scale-x-100' : ''}`}>{icon}</span>
               {label}
             </button>
-          </>
+          </Fragment>
         ))}
       </div>
       <button

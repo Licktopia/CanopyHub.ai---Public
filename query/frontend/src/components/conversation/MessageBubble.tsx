@@ -683,13 +683,29 @@ export function MessageBubble({ message }: MessageBubbleProps) {
   // Ref passed to FeedbackBar so it can detect text selections within the response
   const responseContentRef = useRef<HTMLDivElement>(null)
 
-  const processedAnswer = useMemo(
-    () => preprocessAnswer(message.answer ?? '', allSources),
+  const processedAnswer = useMemo(() => {
+    const raw = message.answer ?? ''
+    const result = preprocessAnswer(raw, allSources)
+    // DEBUG: log when answer is complete (not still streaming short partial tokens)
+    if (!message.isStreaming && raw.length > 100) {
+      // Detect stray ]](#source-N) patterns — a ] immediately before (#source-N)
+      // that is NOT the closing bracket of a [label] markdown link.
+      // Properly formed links look like [label](#source-N) — the ] closes the label.
+      // Unprocessed stray-bracket patterns look like ]](#source-N) with a doubled ].
+      const unprocessedDoubleBracket = result.match(/\]\]\s*\(#source-\d+\)/g) ?? []
+      const unconvertedExcerpts = result.match(/\[Excerpts?\s+\d+[^\]]*\]/gi) ?? []
+      console.log('[citation debug] allSources.length:', allSources.length)
+      console.log('[citation debug] unprocessed ]](#source-N):', unprocessedDoubleBracket)
+      console.log('[citation debug] unconverted [Excerpt N]:', unconvertedExcerpts)
+      if (unprocessedDoubleBracket.length > 0 || unconvertedExcerpts.length > 0) {
+        console.warn('[citation debug] UNPROCESSED CITATIONS — sample raw (500 chars):', raw.slice(0, 500))
+      }
+    }
+    return result
     // allSources is set once on the first `sources` SSE event and never changes
     // thereafter, so this effectively re-runs only as new answer tokens arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [message.answer, allSources],
-  )
+  }, [message.answer, message.isStreaming, allSources])
 
   const badgesDisabled = (message.isStreaming ?? false) || (message.isLoadingCitations ?? false)
   const mdComponents = useMemo(
