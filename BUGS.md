@@ -4,6 +4,36 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-014 — Citation badges render as raw text when section title contains `]`
+**Status:** Fixed
+**Discovered:** Local dev testing on `fix/anchor-first-citation-preprocessing` branch (March 2026).
+
+**Symptom:** In production-like queries, inline citation badges did not render — they appeared as raw text like `[p. 376–377 · TSD for CSP No. 0235-01-C]](#source-2)` instead of clickable blue/amber badges.
+
+**Root cause:** The LLM cites using `[Excerpt N]` as instructed (no `(#source-N)` in raw text). The frontend's Pass 2 in `preprocessAnswer` replaces each `[Excerpt N]` with `buildExcerptLink(N, allSources)`. If `source.section_title` contains `]` (e.g. a PDF section heading extracted as `"[TSD for CSP No. 0235-01-C]"`), `buildExcerptLink` produced `[p. 376–377 · [TSD for CSP No. 0235-01-C]](#source-2)`. The `]` inside the title terminated the markdown label bracket early, creating the double-bracket pattern `]](#source-N)`. React-markdown (CommonMark) cannot parse this as a link, so it rendered as raw text.
+
+The previous Pass 1.5 fallback ran *before* Pass 2 and so had nothing to act on.
+
+**Fix (`query/frontend/src/lib/citationPreprocess.ts`):**
+- `buildExcerptLink`: strip `[` and `]` from the label before constructing the markdown link, preventing malformed labels at the source.
+- Renamed Pass 1.5 → Pass 6 and moved it to after Pass 5 (`resolveBareCitations`), so it runs after all `buildExcerptLink` calls and catches any `]]` that slip through the sanitizer.
+
+---
+
+## BUG-015 — Login redirect loop: ingestion/query frontends couldn't return to themselves after auth
+**Status:** Fixed
+**Discovered:** Local dev testing (March 2026).
+
+**Symptom:** Navigating to the ingestion frontend (port 5174) redirected to the accounts/landing frontend (port 5175) for login. After login, the user was not redirected back to the ingestion frontend — they stayed on the landing page.
+
+**Root cause:** The redirect URL was constructed as `${LANDING_URL}#/login?redirect=<encoded-url>`, placing the `redirect` query parameter *inside* the hash fragment. The accounts frontend uses hash-based routing via `useHashRoute`, which does an exact match on the hash value. `#/login?redirect=...` does not match `/login`, so the hash router fell through to the landing page view instead of the login view. The `LoginPage` reads `redirect` from `window.location.search` (the regular query string), which was empty — so even if login had loaded, there was no URL to redirect back to.
+
+**Fix:** Changed all redirect URL constructions from `${LANDING_URL}#/login?redirect=<url>` to `${LANDING_URL}?redirect=<url>#/login` — the `redirect` param goes in the regular query string, and the hash is just `#/login`, which `useHashRoute` matches correctly.
+
+Files changed: `ingestion/frontend/src/App.tsx`, `ingestion/frontend/src/api/client.ts`, `query/frontend/src/api/client.ts`, `query/frontend/src/hooks/useAuth.ts`.
+
+---
+
 ## BUG-033 — psycopg2 connection stuck in failed transaction state after any query error
 **Status:** Fixed
 **Discovered:** March 2026, production outage after TOC viewer deployment

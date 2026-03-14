@@ -685,33 +685,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
 
   const processedAnswer = useMemo(() => {
     const raw = message.answer ?? ''
-    const result = preprocessAnswer(raw, allSources)
-    // DEBUG: log when answer is complete (not still streaming short partial tokens)
-    if (!message.isStreaming && raw.length > 100) {
-      // Show 80-char context around every (#source-N) in the raw LLM output.
-      // JSON.stringify reveals control chars; code points reveal hidden unicode.
-      const ctxRe = /\(#source-\d+\)/g
-      let m: RegExpExecArray | null
-      const rawContexts: string[] = []
-      while ((m = ctxRe.exec(raw)) !== null) {
-        const window = raw.slice(Math.max(0, m.index - 80), m.index + m[0].length)
-        const codePoints = Array.from(window).map(c => c.codePointAt(0)!.toString(16).padStart(4, '0'))
-        rawContexts.push(JSON.stringify(window) + ' [cp: ' + codePoints.join(' ') + ']')
-      }
-
-      // Show which spans Pass 1 actually matched in the raw text.
-      const pass1Matches = [...raw.matchAll(/(?:\[[^\]]*\]\s*)*\]?\s*\(#source-(\d+)\)/g)]
-        .map(mm => JSON.stringify(mm[0].slice(-60)))
-      const unprocessedDoubleBracket = result.match(/\]\]\s*\(#source-\d+\)/g) ?? []
-
-      console.log('[citation debug] allSources.length:', allSources.length)
-      console.log('[citation debug] raw context around (#source-N):', rawContexts)
-      console.log('[citation debug] Pass1 matches in raw (last 60 chars):', pass1Matches)
-      if (unprocessedDoubleBracket.length > 0) {
-        console.warn('[citation debug] UNPROCESSED ]](#source-N) in result:', unprocessedDoubleBracket)
-      }
-    }
-    return result
+    return preprocessAnswer(raw, allSources)
     // allSources is set once on the first `sources` SSE event and never changes
     // thereafter, so this effectively re-runs only as new answer tokens arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
