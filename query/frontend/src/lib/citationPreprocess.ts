@@ -248,16 +248,20 @@ export function buildExcerptLink(numStr: string, allSources: SourceChunk[]): str
  * markdown links that react-markdown renders as `<a>` elements.
  *
  * Processing order:
- *   Pass 0 — Strip extra `]` from double-bracket forms so they become valid
- *            markdown links even if subsequent regex passes somehow miss them.
- *   Pass 1 — Replace `[label](#source-N)` and `[label]](#source-N)` with
- *            `buildExcerptLink` output (canonical label from source metadata).
+ *   Pass 1 — Anchor-first citation resolution: find every `(#source-N)` anchor
+ *            in the text, greedily consume all immediately-preceding `[label]`
+ *            groups (separated by whitespace only) and any stray `]`, then
+ *            replace the entire span with `buildExcerptLink` output.
+ *            Handles all known LLM citation variants in a single pass:
+ *              [label](#source-N)           — standard
+ *              [label]](#source-N)          — extra ] before (
+ *              [label] ](#source-N)         — whitespace + extra ]
+ *              [label] [label]](#source-N)  — duplicated label
+ *              (#source-N)                  — bare anchor
  *   Pass 2 — Replace `[Excerpt N]`, `[Excerpts N, M]`, and other bracket
- *            variants with `buildExcerptLink` output.
- *   Pass 3 — Replace bare `(#source-N)` anchors (not preceded by `]`) with
- *            `buildExcerptLink` output.
- *   Pass 4 — Final safety net: replace any remaining `](#source-N)` patterns
- *            that survived all previous passes (e.g. due to unusual nesting).
+ *            variants that lack a `(#source-N)` anchor.
+ *   Pass 5 — Resolve bare `p. X` page references via a reverse page-number
+ *            index built from allSources.
  */
 export function preprocessAnswer(answer: string, allSources: SourceChunk[]): string {
   // Pass -1: Strip the <citations> block emitted after the answer.
@@ -267,34 +271,24 @@ export function preprocessAnswer(answer: string, allSources: SourceChunk[]): str
   // Also strip a partial <citations> block that is still streaming in.
   answer = answer.replace(/<citations>[\s\S]*$/gi, '').trimEnd()
 
-  // Pass 0: Normalize double-bracket forms.
-  // The model sometimes emits [label]](#source-N) — an extra `]` before `(`.
-  // CommonMark does NOT parse this as a link (confirmed via micromark), so it
-  // renders as literal text. Stripping the extra `]` converts it to the valid
-  // markdown link form [label](#source-N).
-  let result = answer.replace(/\]\]\(#source-/g, '](#source-')
-
-  // Pass 0.5: Remove orphaned bracket labels before citation links.
-  // The model sometimes duplicates the label: [label] [label](#source-N).
-  // After Pass 0 normalizes ]](#source- to ](#source-, we get:
-  //   [label] [label](#source-N)
-  // Strip the orphaned [label] that precedes a valid citation link.
-  // Only strip if the bracket content looks like a citation label (contains
-  // "p." or "·" — patterns specific to our citation format).
-  result = result.replace(
-    /\[(?:p\.\s*\d+[^\]]*|[^\]]*·[^\]]*)\]\s*(?=\[[^\]]*\]\(#source-\d+\))/g,
-    '',
+  // Pass 1: Anchor-first — replace every (#source-N) and its surrounding
+  // bracket context with a canonical citation badge.
+  //
+  // `(?:\[[^\]]*\]\s*)*` greedily matches zero-or-more consecutive [label]
+  //   groups (no `]` inside each label), each followed by optional whitespace.
+  //   This consumes duplicated labels like `[label] [label]` in one shot.
+  // `\]?` absorbs a lone stray `]` (the "extra bracket" in ]](#source-N)).
+  // `\s*` handles whitespace between a stray `]` and the opening `(`.
+  //
+  // Because the regex anchors on `(#source-N)`, it never touches regular
+  // markdown links like [text](https://...) which don't match that href pattern.
+  let result = answer.replace(
+    /(?:\[[^\]]*\]\s*)*\]?\s*\(#source-(\d+)\)/g,
+    (_match, numStr: string) => buildExcerptLink(numStr, allSources),
   )
 
-  // Pass 1: Replace markdown links with #source-N href.
-  // Matches both [label](#source-N) and any residual [label]](#source-N) that
-  // Pass 0 might not have caught (e.g. triple brackets).
-  result = result.replace(
-    /\[([^\]]*)\]\]?\(#source-(\d+)\)/g,
-    (_match, _label: string, numStr: string) => buildExcerptLink(numStr, allSources),
-  )
-
-  // Pass 2: Replace canonical [Excerpt N] and deviant forms:
+  // Pass 2: Replace canonical [Excerpt N] and deviant forms that do NOT
+  // include a (#source-N) anchor (those are already resolved by Pass 1):
   //   [Excerpts N, M, P]     — plural with multiple comma-separated numbers
   //   [Excerpt N, Pages X-Y] — single with trailing page info
   //   [Excerpts N and M]     — "and"-separated numbers
@@ -309,42 +303,6 @@ export function preprocessAnswer(answer: string, allSources: SourceChunk[]): str
     if (nums.length === 0) return _match
     return nums.map((n) => buildExcerptLink(n, allSources)).join(' ')
   })
-
-  // Pass 3: Bare (#source-N) anchors NOT preceded by `]`.
-  // The lookbehind ensures we don't match the URL part of a properly-formatted
-  // [label](#source-N) link (where `]` immediately precedes `(`).
-  result = result.replace(
-    /(?<!\])\(#source-(\d+)\)/g,
-    (_match, numStr: string) => buildExcerptLink(numStr, allSources),
-  )
-
-  // Pass 4: Final safety net — catch any remaining `](#source-N)` patterns
-  // that somehow survived all previous passes. These would render as literal
-  // text in markdown, so we strip the `](#source-N)` and insert a badge.
-  // We look for `]` followed by `(#source-N)` that is NOT part of a valid
-  // markdown link (i.e., not preceded by `[label`).
-  // Detection: if `](#source-N)` still exists and the character two positions
-  // before it is NOT `[`, it's a stray reference.
-  result = result.replace(
-    /\]\(#source-(\d+)\)/g,
-    (match, numStr: string, offset: number) => {
-      // Walk backward from the `]` to find a matching `[`.
-      // If we find one, this is a properly-formatted [label](#source-N) link
-      // and should NOT be replaced (it will be rendered by react-markdown).
-      const bracketPos = result.lastIndexOf('[', offset - 1)
-      if (bracketPos >= 0) {
-        // Check there's no `]` between the `[` and our position —
-        // that would mean the `[` belongs to a different construct.
-        const between = result.slice(bracketPos + 1, offset)
-        if (!between.includes(']')) {
-          // Properly formed [label](#source-N) — leave it alone
-          return match
-        }
-      }
-      // Stray ](#source-N) — replace with badge
-      return ' ' + buildExcerptLink(numStr, allSources)
-    },
-  )
 
   // Pass 5: Resolve bare page references by page-number lookup.
   // After all #source-N–based passes have run, any remaining "p. X" or
