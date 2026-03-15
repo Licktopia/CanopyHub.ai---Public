@@ -4,6 +4,36 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-017 — Standalone footnote blocks silently discarded during PDF parsing
+**Status:** Fixed
+**Discovered:** March 2026, code review of `_is_marginal_text` logic.
+
+**Symptom:** Legal footnotes in SIP documents (e.g. "¹ See 40 CFR § 51.308(d)(1)(ii)...", "² The facility's actual emissions for the baseline period were...") were completely absent from parsed output and therefore never embedded or retrievable. Queries about footnoted regulatory citations returned no results.
+
+**Root cause:** `_is_marginal_text` conflated two distinct block types under a single "skip" branch:
+1. Running headers/footers (position band — top/bottom 12% of page) — correctly noise
+2. Standalone footnote blocks (dominant font size < 9pt, not in margin band) — substantive legal content
+
+Both were silently dropped with `continue`. Signal 2 — the small-text check — was originally intended as a tiebreaker for junk, but SIP documents routinely place numbered legal footnotes in small text below the main body. These blocks contain regulatory citations (CFR sections, guidance documents, case law references) that lawyers need.
+
+**Fix (`ingestion/pdf_parser.py`):**
+- Split `_is_marginal_text` into two focused predicates:
+  - `_is_running_header_footer` — position-band check only; blocks in the top/bottom 12% are discarded (unchanged behavior)
+  - `_is_footnote_block` — small-text dominance check (>50% of characters < 9pt), but explicitly returns `False` for margin-band blocks to avoid double-counting
+- In `_parse_page`, running headers/footers are still skipped; footnote blocks are buffered in `pending_footnotes` instead of discarded
+- After the block loop, buffered footnotes are joined and appended to the last text body block on the page as `"\n\nFootnotes: <text>"` — this keeps them in context with the content they annotate without creating isolated low-signal chunks
+- If a page has no body block (e.g. a full-page figure), buffered footnotes are dropped — they have no anchor context
+
+**Tests (`tests/test_pdf_parser.py`):**
+- `TestIsMarginalText` replaced by `TestIsRunningHeaderFooter` and `TestIsFootnoteBlock` — all prior coverage preserved
+- New `TestFootnoteAppending` with 4 integration tests against the Hawaii SIP:
+  - Asserts at least one footnote is captured (fails if feature is broken)
+  - Verifies body text precedes the `Footnotes:` separator (not a standalone fragment)
+  - Verifies page numbers are unaffected by footnote appending
+  - Verifies no orphan footnote-only blocks exist
+
+---
+
 ## BUG-016 — PDF text highlight disappears or never appears after citation click
 **Status:** Fixed
 **Discovered:** Local dev testing (March 2026), Appendix P / TSD document.

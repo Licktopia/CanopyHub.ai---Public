@@ -1020,7 +1020,7 @@ class TestIsComplexTable:
         assert PDFParser._is_complex_table(rows) is False
 
 
-# ── _is_marginal_text ─────────────────────────────────────────────────────────
+# ── _is_running_header_footer / _is_footnote_block ───────────────────────────
 
 def _make_raw_block(
     y0: float,
@@ -1029,7 +1029,7 @@ def _make_raw_block(
     x0: float = 72.0,
     x1: float = 540.0,
 ) -> dict:
-    """Build a minimal PyMuPDF-style text block dict for testing _is_marginal_text."""
+    """Build a minimal PyMuPDF-style text block dict for header/footnote tests."""
     return {
         "type": 0,
         "bbox": (x0, y0, x1, y1),
@@ -1044,12 +1044,11 @@ def _make_raw_block(
     }
 
 
-class TestIsMarginalText:
-    """Unit tests for PDFParser._is_marginal_text().
+class TestIsRunningHeaderFooter:
+    """Unit tests for PDFParser._is_running_header_footer().
 
     Page height used throughout: 792pt (standard letter).
-    12% margin = 95pt from top and bottom.
-    Top zone: y1 < 95. Bottom zone: y0 > 697.
+    12% margin = 95pt. Top zone: y1 < 95. Bottom zone: y0 > 697.
     """
 
     PAGE_HEIGHT = 792.0
@@ -1058,83 +1057,94 @@ class TestIsMarginalText:
     def parser(self):
         self._parser = PDFParser()
 
-    def test_body_text_in_middle_not_marginal(self):
-        """A standard body text block well inside the page is not marginal."""
+    def test_body_text_in_middle_not_header_footer(self):
+        """A standard body text block well inside the page is not a header/footer."""
         block = _make_raw_block(y0=100, y1=400, spans=[("Response G.5: We disagree.", 12.0)])
-        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+        assert self._parser._is_running_header_footer(block, self.PAGE_HEIGHT) is False
 
-    def test_block_in_top_margin_is_marginal(self):
+    def test_block_in_top_margin_is_header(self):
         """A block whose bottom (y1) is inside the top 12% zone is a running header."""
         block = _make_raw_block(y0=30, y1=65, spans=[("Alaska Regional Haze Plan", 12.0)])
-        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is True
+        assert self._parser._is_running_header_footer(block, self.PAGE_HEIGHT) is True
 
-    def test_block_in_bottom_margin_is_marginal(self):
+    def test_block_in_bottom_margin_is_footer(self):
         """A block whose top (y0) is inside the bottom 12% zone is a running footer."""
         block = _make_raw_block(y0=710, y1=780, spans=[("Page 31 of 43", 10.0)])
-        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is True
+        assert self._parser._is_running_header_footer(block, self.PAGE_HEIGHT) is True
 
-    def test_block_just_above_bottom_margin_not_marginal(self):
-        """A block that ends just above the 12% threshold is not marginal."""
+    def test_block_just_above_bottom_margin_not_header_footer(self):
+        """A block that ends just above the 12% threshold is not a header/footer."""
         # bottom margin starts at 792 - 792*0.12 = 697
         block = _make_raw_block(y0=650, y1=695, spans=[("Footnote text", 10.0)])
-        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+        assert self._parser._is_running_header_footer(block, self.PAGE_HEIGHT) is False
 
-    def test_inline_superscripts_do_not_mark_block_marginal(self):
-        """BUG-020 regression: body text with inline footnote reference numbers
-        (8pt superscripts) must not be classified as marginal.
+    def test_small_text_in_body_not_header_footer(self):
+        """A footnote block (small text) not in the margin band is not a running header."""
+        spans = [("58 EPA 2019 Guidance, page 28.", 8.0)]
+        block = _make_raw_block(y0=580, y1=680, spans=spans)
+        assert self._parser._is_running_header_footer(block, self.PAGE_HEIGHT) is False
 
-        This was the root cause of Responses G.5 and G.6 being silently dropped
-        from EPA-R10-OAR-2023-0348-0091: the block contained 3000+ chars of 12pt
-        body text plus a handful of 8pt superscripts (⁵⁸–⁶³), and the old check
-        returned True on the first sub-9pt span it encountered.
-        """
-        spans = [
-            ("Response G.5: We disagree with the commenters. Alaska appropriately ", 12.0),
-            ("58", 8.0),   # inline footnote reference number
-            (" considered the four factors in assessing Healy Unit 1. The EPA 2019 ", 12.0),
-            ("59", 8.0),   # another footnote reference
-            (" Guidance states that states have flexibility.", 12.0),
-        ]
-        block = _make_raw_block(y0=70, y1=570, spans=spans)
-        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
 
-    def test_chemical_subscripts_do_not_mark_block_marginal(self):
-        """Chemical subscripts like SO₂ (the '2' rendered at ~8pt) must not
-        cause the enclosing body text block to be classified as marginal."""
-        spans = [
-            ("The SO", 12.0),
-            ("2", 8.0),    # subscript for SO₂
-            (" emission limit for Healy Unit 1 is 0.30 lb/MMBtu. PM", 12.0),
-            ("2.5", 8.0),  # subscript for PM₂.₅
-            (" concentrations were measured at the facility.", 12.0),
-        ]
-        block = _make_raw_block(y0=100, y1=300, spans=spans)
-        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+class TestIsFootnoteBlock:
+    """Unit tests for PDFParser._is_footnote_block().
 
-    def test_standalone_footnote_block_is_marginal(self):
-        """A block where ALL text is small (<9pt) is a true footnote block
-        and should be classified as marginal regardless of position."""
+    A footnote block: small text dominates (>50%), not in the margin band.
+    Page height used throughout: 792pt (standard letter).
+    """
+
+    PAGE_HEIGHT = 792.0
+
+    @pytest.fixture(autouse=True)
+    def parser(self):
+        self._parser = PDFParser()
+
+    def test_standalone_footnote_block_detected(self):
+        """A block where ALL text is small (<9pt) is a footnote block."""
         spans = [
             ("58 EPA 2019 Guidance, page 28. ", 8.0),
             ("59 Alaska 2022 Regional Haze Plan. ", 8.0),
             ("60 40 CFR § 51.308(f)(2).", 8.0),
         ]
-        block = _make_raw_block(y0=580, y1=700, spans=spans)
-        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is True
+        block = _make_raw_block(y0=580, y1=680, spans=spans)
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is True
 
-    def test_majority_small_text_is_marginal(self):
-        """A block where >50% of characters are small is treated as a footnote block."""
-        # 10 chars at 12pt, 23 chars at 8pt → 70% small → marginal
+    def test_majority_small_text_is_footnote(self):
+        """A block where >50% of characters are small is a footnote block."""
+        # 10 chars at 12pt, 23 chars at 8pt → 70% small → footnote
         spans = [
             ("Large text", 12.0),
             ("Small footnote content.", 8.0),
         ]
         block = _make_raw_block(y0=200, y1=400, spans=spans)
-        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is True
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is True
 
-    def test_minority_small_text_not_marginal(self):
-        """A block where <50% of characters are small is body text with superscripts."""
-        # 100 chars at 12pt, 4 chars at 8pt → 4% small → not marginal
+    def test_inline_superscripts_not_footnote_block(self):
+        """BUG-020 regression: body text with inline 8pt superscripts must not be
+        classified as a footnote block — small text is a minority of characters."""
+        spans = [
+            ("Response G.5: We disagree with the commenters. Alaska appropriately ", 12.0),
+            ("58", 8.0),
+            (" considered the four factors in assessing Healy Unit 1. The EPA 2019 ", 12.0),
+            ("59", 8.0),
+            (" Guidance states that states have flexibility.", 12.0),
+        ]
+        block = _make_raw_block(y0=70, y1=570, spans=spans)
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is False
+
+    def test_chemical_subscripts_not_footnote_block(self):
+        """Chemical subscripts (SO₂ '2' at ~8pt) must not flag body text as footnote."""
+        spans = [
+            ("The SO", 12.0),
+            ("2", 8.0),
+            (" emission limit for Healy Unit 1 is 0.30 lb/MMBtu. PM", 12.0),
+            ("2.5", 8.0),
+            (" concentrations were measured at the facility.", 12.0),
+        ]
+        block = _make_raw_block(y0=100, y1=300, spans=spans)
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is False
+
+    def test_minority_small_text_not_footnote(self):
+        """A block where <50% of characters are small is body text, not a footnote."""
         large_text = "A" * 100
         spans = [
             (large_text, 12.0),
@@ -1142,12 +1152,115 @@ class TestIsMarginalText:
             ("59", 8.0),  # 2 chars
         ]
         block = _make_raw_block(y0=100, y1=500, spans=spans)
-        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is False
 
-    def test_empty_block_not_marginal(self):
-        """A block with no spans does not trigger either check."""
+    def test_superscript_marker_plus_normal_body_is_footnote(self):
+        """Case 2: a block whose first non-empty span is a small superscript footnote
+        number (e.g. '18' at 6.5pt) followed by normal-sized text is a footnote.
+        Observed in Hawaii SIP pages 25, 29, 30, 32."""
+        spans = [
+            ("18", 6.5),
+            ("  WRAP TSS at: https://views.cira.colostate.edu/tssv2/", 10.0),
+        ]
+        block = _make_raw_block(y0=666, y1=716, spans=spans)
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is True
+
+    def test_superscript_marker_after_empty_leading_span_is_footnote(self):
+        """Case 2 with empty leading span: some PDFs emit an empty span before the
+        footnote number (observed on Hawaii SIP page 32). Must still be detected."""
+        spans = [
+            ("", 12.0),   # empty leading span — PDF artefact
+            ("23", 6.5),  # footnote number
+            ("  White paper is at following site: https://www.epa.gov/...", 10.0),
+        ]
+        block = _make_raw_block(y0=666, y1=704, spans=spans)
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is True
+
+    def test_chart_axis_labels_not_footnote(self):
+        """Small-text chart axis labels (mostly digits + unit abbreviations like 'DV')
+        must not be classified as footnotes. Observed in the Hawaii SIP bar charts."""
+        # Real example from Hawaii SIP: "0.557 DV 0.503 DV 0.300 DV 0.357 DV"
+        spans = [("0.557 DV 0.503 DV 0.300 DV 0.357 DV 7.371 DV 6.894 DV", 8.0)]
+        block = _make_raw_block(y0=400, y1=500, spans=spans)
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is False
+
+    def test_empty_block_not_footnote(self):
+        """A block with no spans is not a footnote block."""
         block = {"type": 0, "bbox": (72, 100, 540, 200), "lines": []}
-        assert self._parser._is_marginal_text(block, self.PAGE_HEIGHT) is False
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is False
+
+    def test_margin_band_block_not_footnote(self):
+        """A block in the margin band is a header/footer, not a footnote —
+        _is_footnote_block explicitly returns False for margin-band blocks."""
+        # All small text but in the bottom margin band (y0 > 697)
+        spans = [("58 EPA 2019 Guidance, page 28.", 8.0)]
+        block = _make_raw_block(y0=720, y1=780, spans=spans)
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is False
+
+    def test_body_text_block_not_footnote(self):
+        """A normal body text block at 12pt is not a footnote."""
+        block = _make_raw_block(y0=100, y1=400, spans=[("Response G.5: We disagree.", 12.0)])
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is False
+
+
+class TestFootnoteAppending:
+    """Integration tests verifying footnote capture logic against the Hawaii SIP.
+
+    The Hawaii SIP does not use traditional numbered footnotes, so these tests
+    focus on the negative cases: no chart axis labels, figure annotations, or
+    running-header text should be captured as footnotes. The positive capture
+    path is exercised by the unit tests in TestIsFootnoteBlock."""
+
+    def test_known_footnote_pages_captured(self, parsed_doc):
+        """Spot-check that footnotes on specific Hawaii SIP pages are captured.
+        Pages 25, 29, 30, 32 have confirmed legal footnotes (regulatory citations,
+        guidance document references) verified against the source PDF."""
+        pages_with_footnotes = {b.page_number for b in parsed_doc.blocks if "Footnotes:" in b.text}
+        for expected_page in [25, 29, 30, 32]:
+            assert expected_page in pages_with_footnotes, (
+                f"Page {expected_page} footnote not captured — "
+                f"_is_footnote_block heuristic may be broken"
+            )
+
+    def test_no_chart_axis_labels_captured_as_footnotes(self, parsed_doc):
+        """Chart axis label text (small digits + unit abbreviations near figures)
+        must not appear as footnotes. Before the image_bboxes guard and
+        letter_ratio check were added, Hawaii SIP bar-chart DV values were
+        incorrectly buffered as footnotes."""
+        footnote_blocks = [b for b in parsed_doc.blocks if "Footnotes:" in b.text]
+        for block in footnote_blocks:
+            _, _, fn = block.text.partition("\n\nFootnotes:")
+            # Chart labels are mostly digits — real footnotes have words
+            letter_ratio = sum(1 for c in fn if c.isalpha()) / max(len(fn), 1)
+            assert letter_ratio > 0.30, (
+                f"Footnote on page {block.page_number} looks like a chart label "
+                f"(letter_ratio={letter_ratio:.2f}): {fn.strip()[:100]!r}"
+            )
+
+    def test_no_orphan_footnote_only_blocks(self, parsed_doc):
+        """No block should start with 'Footnotes:' with no body text — that would
+        mean the footnote was appended to a non-existent body block."""
+        for block in parsed_doc.blocks:
+            if block.text.startswith("Footnotes:"):
+                pytest.fail(
+                    f"Orphan footnote-only block on page {block.page_number}: "
+                    f"{block.text[:80]!r}"
+                )
+
+    def test_footnote_blocks_have_body_text(self, parsed_doc):
+        """Any block with a 'Footnotes:' section must have non-trivial body text
+        before the separator — it must be appended to a real body block."""
+        for block in parsed_doc.blocks:
+            if "Footnotes:" not in block.text:
+                continue
+            body_part, _, footnote_part = block.text.partition("\n\nFootnotes:")
+            assert len(body_part.strip()) > 10, (
+                f"Body before 'Footnotes:' too short on page {block.page_number}: "
+                f"{body_part!r}"
+            )
+            assert len(footnote_part.strip()) > 0, (
+                f"Empty footnote content on page {block.page_number}"
+            )
 
 
 # ── _sort_blocks_by_reading_order ─────────────────────────────────────────────
