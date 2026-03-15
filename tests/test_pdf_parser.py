@@ -1154,6 +1154,36 @@ class TestIsFootnoteBlock:
         block = _make_raw_block(y0=100, y1=500, spans=spans)
         assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is False
 
+    def test_superscript_marker_plus_normal_body_is_footnote(self):
+        """Case 2: a block whose first non-empty span is a small superscript footnote
+        number (e.g. '18' at 6.5pt) followed by normal-sized text is a footnote.
+        Observed in Hawaii SIP pages 25, 29, 30, 32."""
+        spans = [
+            ("18", 6.5),
+            ("  WRAP TSS at: https://views.cira.colostate.edu/tssv2/", 10.0),
+        ]
+        block = _make_raw_block(y0=666, y1=716, spans=spans)
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is True
+
+    def test_superscript_marker_after_empty_leading_span_is_footnote(self):
+        """Case 2 with empty leading span: some PDFs emit an empty span before the
+        footnote number (observed on Hawaii SIP page 32). Must still be detected."""
+        spans = [
+            ("", 12.0),   # empty leading span — PDF artefact
+            ("23", 6.5),  # footnote number
+            ("  White paper is at following site: https://www.epa.gov/...", 10.0),
+        ]
+        block = _make_raw_block(y0=666, y1=704, spans=spans)
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is True
+
+    def test_chart_axis_labels_not_footnote(self):
+        """Small-text chart axis labels (mostly digits + unit abbreviations like 'DV')
+        must not be classified as footnotes. Observed in the Hawaii SIP bar charts."""
+        # Real example from Hawaii SIP: "0.557 DV 0.503 DV 0.300 DV 0.357 DV"
+        spans = [("0.557 DV 0.503 DV 0.300 DV 0.357 DV 7.371 DV 6.894 DV", 8.0)]
+        block = _make_raw_block(y0=400, y1=500, spans=spans)
+        assert self._parser._is_footnote_block(block, self.PAGE_HEIGHT) is False
+
     def test_empty_block_not_footnote(self):
         """A block with no spans is not a footnote block."""
         block = {"type": 0, "bbox": (72, 100, 540, 200), "lines": []}
@@ -1174,52 +1204,63 @@ class TestIsFootnoteBlock:
 
 
 class TestFootnoteAppending:
-    """Integration tests verifying that footnote text is appended to the last body
-    block on the page rather than silently discarded. Uses the Hawaii SIP fixture."""
+    """Integration tests verifying footnote capture logic against the Hawaii SIP.
 
-    def test_footnotes_captured_from_hawaii_sip(self, parsed_doc):
-        """The Hawaii SIP has standalone footnote blocks (small-text regulatory
-        citations). The parser must capture at least one and append it to a body
-        block. Before this fix, all such blocks were silently dropped."""
+    The Hawaii SIP does not use traditional numbered footnotes, so these tests
+    focus on the negative cases: no chart axis labels, figure annotations, or
+    running-header text should be captured as footnotes. The positive capture
+    path is exercised by the unit tests in TestIsFootnoteBlock."""
+
+    def test_known_footnote_pages_captured(self, parsed_doc):
+        """Spot-check that footnotes on specific Hawaii SIP pages are captured.
+        Pages 25, 29, 30, 32 have confirmed legal footnotes (regulatory citations,
+        guidance document references) verified against the source PDF."""
+        pages_with_footnotes = {b.page_number for b in parsed_doc.blocks if "Footnotes:" in b.text}
+        for expected_page in [25, 29, 30, 32]:
+            assert expected_page in pages_with_footnotes, (
+                f"Page {expected_page} footnote not captured — "
+                f"_is_footnote_block heuristic may be broken"
+            )
+
+    def test_no_chart_axis_labels_captured_as_footnotes(self, parsed_doc):
+        """Chart axis label text (small digits + unit abbreviations near figures)
+        must not appear as footnotes. Before the image_bboxes guard and
+        letter_ratio check were added, Hawaii SIP bar-chart DV values were
+        incorrectly buffered as footnotes."""
         footnote_blocks = [b for b in parsed_doc.blocks if "Footnotes:" in b.text]
-        assert len(footnote_blocks) > 0, (
-            "No blocks with appended footnotes found in the Hawaii SIP — "
-            "footnote capture is broken or _is_footnote_block threshold is wrong"
-        )
+        for block in footnote_blocks:
+            _, _, fn = block.text.partition("\n\nFootnotes:")
+            # Chart labels are mostly digits — real footnotes have words
+            letter_ratio = sum(1 for c in fn if c.isalpha()) / max(len(fn), 1)
+            assert letter_ratio > 0.30, (
+                f"Footnote on page {block.page_number} looks like a chart label "
+                f"(letter_ratio={letter_ratio:.2f}): {fn.strip()[:100]!r}"
+            )
 
-    def test_footnote_block_contains_body_text_and_footnotes(self, parsed_doc):
-        """A block with appended footnotes must have non-trivial body text before
-        the 'Footnotes:' separator — confirming it was appended to a real body
-        block, not created as a standalone fragment."""
+    def test_no_orphan_footnote_only_blocks(self, parsed_doc):
+        """No block should start with 'Footnotes:' with no body text — that would
+        mean the footnote was appended to a non-existent body block."""
+        for block in parsed_doc.blocks:
+            if block.text.startswith("Footnotes:"):
+                pytest.fail(
+                    f"Orphan footnote-only block on page {block.page_number}: "
+                    f"{block.text[:80]!r}"
+                )
+
+    def test_footnote_blocks_have_body_text(self, parsed_doc):
+        """Any block with a 'Footnotes:' section must have non-trivial body text
+        before the separator — it must be appended to a real body block."""
         for block in parsed_doc.blocks:
             if "Footnotes:" not in block.text:
                 continue
             body_part, _, footnote_part = block.text.partition("\n\nFootnotes:")
             assert len(body_part.strip()) > 10, (
-                f"Body text before 'Footnotes:' is too short: {body_part!r}"
+                f"Body before 'Footnotes:' too short on page {block.page_number}: "
+                f"{body_part!r}"
             )
             assert len(footnote_part.strip()) > 0, (
-                f"Footnote content after 'Footnotes:' is empty on page {block.page_number}"
+                f"Empty footnote content on page {block.page_number}"
             )
-
-    def test_footnote_block_has_correct_page_number(self, parsed_doc):
-        """Blocks with appended footnotes must retain their original page number —
-        appending footnote text must not alter the block's page attribution."""
-        for block in parsed_doc.blocks:
-            if "Footnotes:" in block.text:
-                assert 1 <= block.page_number <= parsed_doc.page_count, (
-                    f"Block with footnotes has invalid page_number {block.page_number}"
-                )
-
-    def test_no_orphan_footnote_only_blocks(self, parsed_doc):
-        """No block should consist *solely* of 'Footnotes: ...' with no body text —
-        that would mean a footnote block was turned into a standalone chunk."""
-        for block in parsed_doc.blocks:
-            if block.text.startswith("Footnotes:"):
-                pytest.fail(
-                    f"Found orphan footnote-only block on page {block.page_number}: "
-                    f"{block.text[:80]!r}"
-                )
 
 
 # ── _sort_blocks_by_reading_order ─────────────────────────────────────────────

@@ -1023,6 +1023,16 @@ class PDFParser:
 
         pending_image_idx: int | None = None  # index into blocks[] of an uncaptioned image
 
+        # Collect image bboxes in a first pass so we can filter out small text
+        # blocks that are actually chart/figure axis labels or annotations.
+        # pdfplumber handles table text via table_bboxes; image-adjacent text
+        # needs the same treatment using PyMuPDF image block positions.
+        image_bboxes: list[tuple[float, float, float, float]] = [
+            tuple(b.get("bbox", (0, 0, 0, 0)))  # type: ignore[misc]
+            for b in raw_blocks
+            if b.get("type") == 1
+        ]
+
         for raw_block in raw_blocks:
             bbox = tuple(raw_block.get("bbox", (0, 0, 0, 0)))
             block_type_int = raw_block.get("type", 0)  # 0=text, 1=image
@@ -1070,7 +1080,10 @@ class PDFParser:
                 if self._is_running_header_footer(raw_block, page_height):
                     continue
                 if self._is_footnote_block(raw_block, page_height):
-                    pending_footnotes.append(text)
+                    # Skip figure annotations — small text overlapping an image
+                    # bbox is a chart label or map annotation, not a legal footnote.
+                    if not self._overlaps_any(bbox, image_bboxes):
+                        pending_footnotes.append(text)
                     continue
 
                 # Detect section headers — update current section for subsequent blocks
@@ -1301,22 +1314,60 @@ class PDFParser:
         We only flag blocks where small text *dominates* (>50% of characters), which is
         the signature of a true standalone footnote block.
 
+        A second guard distinguishes legal footnotes from chart/figure axis labels.
+        Both are small text, but axis labels are mostly digits and short unit
+        abbreviations (e.g. "0.557 DV 0.503 DV"). Legal footnotes contain real words.
+        We require >30% of block characters to be letters.
+
         Blocks in the margin band are handled by _is_running_header_footer, not here.
         """
         # Don't double-count margin blocks — caller checks running header/footer first
         if self._is_running_header_footer(raw_block, page_height):
             return False
 
-        small_chars = 0
-        total_chars = 0
-        for line in raw_block.get("lines", []):
-            for span in line.get("spans", []):
-                text = span.get("text", "")
-                size = span.get("size", 99)
-                total_chars += len(text)
-                if size < 9.0:
-                    small_chars += len(text)
-        return total_chars > 0 and small_chars / total_chars > 0.5
+        all_spans = [
+            span
+            for line in raw_block.get("lines", [])
+            for span in line.get("spans", [])
+        ]
+        if not all_spans:
+            return False
+
+        total_chars = sum(len(s["text"]) for s in all_spans)
+        if total_chars == 0:
+            return False
+
+        # Guard against chart/figure axis labels (small text, mostly digits).
+        # Legal footnotes contain real words — require >30% letter characters.
+        combined = "".join(s["text"] for s in all_spans)
+        if sum(1 for c in combined if c.isalpha()) / len(combined) <= 0.30:
+            return False
+
+        small_chars = sum(len(s["text"]) for s in all_spans if s["size"] < 9.0)
+
+        # Case 1: block is predominantly small text — every character in the
+        # footnote (including the note body itself) is set at small size.
+        if small_chars / total_chars > 0.5:
+            return True
+
+        # Case 2: block starts with a small superscript footnote marker
+        # (e.g. "23" at 6.5pt) followed by normal-sized footnote body text.
+        # In SIP documents (e.g. Hawaii SIP) the footnote text itself is set
+        # at standard body size; only the reference number is superscripted.
+        # Inline superscripts within body paragraphs never appear at the start
+        # of a block — they always follow body text — so this is safe.
+        # Skip leading empty spans (PDF artefacts) before checking the marker.
+        first_nonempty = next(
+            (s for s in all_spans if s["text"].strip()), None
+        )
+        if (
+            first_nonempty is not None
+            and first_nonempty["size"] < 9.0
+            and len(first_nonempty["text"].strip()) <= 3
+        ):
+            return True
+
+        return False
 
     # ── Static utilities ──────────────────────────────────────────────────────
 
