@@ -78,7 +78,7 @@ export function Sidebar({
             <span className="text-[#3D1C02]"> Squirrel</span>
           </h1>
           <p className="text-[10px] font-semibold text-[#8B6347] tracking-widest uppercase mt-0.5">
-            Environmental Law Research Assistant
+            Regulatory Document Research Assistant
           </p>
         </div>
         {onClose ? (

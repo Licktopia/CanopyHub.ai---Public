@@ -214,7 +214,7 @@ function DocumentManagerApp({ logout, userEmail }: { logout: () => void; userEma
                 <span className="ml-2 text-base font-semibold text-slate-400">— Document Manager</span>
               </h1>
               <p className="text-[10px] font-semibold text-[#8B6347] tracking-widest uppercase mt-0.5">
-                Environmental Law Research Assistant
+                Regulatory Document Research Assistant
               </p>
             </div>
           </div>
