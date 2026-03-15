@@ -19,6 +19,7 @@ export function LandingPage({ navigate }: LandingPageProps) {
       <NavBar navigate={navigate} />
       <HeroSection navigate={navigate} />
       <NothingMissedSection />
+      <SipSquirrelIntroSection />
       <HowItWorksSection />
       <FeaturesSection />
       <CtaBanner navigate={navigate} />
@@ -33,30 +34,21 @@ function NavBar({ navigate }: { navigate: (to: Route) => void }) {
   return (
     <nav className="sticky top-0 z-50 border-b border-[#2B6B2B]/10 bg-white/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6 py-3.5">
-        <div className="flex items-center gap-2.5">
-          <img src="/logo.png" alt="CanopyHub.ai" className="h-20 w-20 object-contain" />
-          <span className="font-lora text-3xl font-bold tracking-tight">
+        <div className="flex items-center gap-2">
+          <img src="/logo.png" alt="CanopyHub.ai" className="h-10 w-10 sm:h-14 sm:w-14 object-contain" />
+          <span className="font-lora text-xl sm:text-2xl font-bold tracking-tight">
             <span className="text-[#2B6B2B]">Canopy</span>
             <span className="text-[#1a2e1a]">Hub</span>
             <span className="text-[#C9A227]">.ai</span>
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => navigate('/login')}
-            className="rounded-lg px-3 sm:px-4 py-2 text-sm font-medium text-slate-600 hover:text-[#1a2e1a] hover:bg-[#2B6B2B]/8 transition-all"
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/signup')}
-            className="rounded-lg bg-[#2B6B2B] px-4 py-2 text-sm font-semibold text-white hover:bg-[#245924] transition-colors shadow-sm"
-          >
-            Get Started
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => navigate('/login')}
+          className="rounded-lg px-4 py-2 text-sm font-medium text-slate-600 hover:text-[#1a2e1a] hover:bg-[#2B6B2B]/8 transition-all"
+        >
+          Sign In
+        </button>
       </div>
     </nav>
   )
@@ -82,38 +74,31 @@ function HeroSection({ navigate }: { navigate: (to: Route) => void }) {
             <div className="inline-flex items-center gap-2 rounded-full border border-[#C9A227]/40 bg-[#C9A227]/10 px-3.5 py-1 mb-7">
               <span className="h-1.5 w-1.5 rounded-full bg-[#C9A227]" />
               <span className="text-xs font-semibold text-[#9a7a1a] tracking-wide uppercase">
-                Built for environmental law
+                Built for environmental lawyers
               </span>
             </div>
 
-            <h1 className="font-lora text-4xl sm:text-5xl lg:text-[3.25rem] font-bold leading-[1.1] tracking-tight text-[#1a2e1a]">
+            <h1 className="font-lora text-4xl sm:text-5xl lg:text-[2.5rem] font-bold leading-[1.1] tracking-tight text-[#1a2e1a]">
               Research regulatory<br />
               documents{' '}
-              <span className="italic text-[#2B6B2B]">in minutes,</span><br />
+              <span className="italic text-[#2B6B2B] whitespace-nowrap">in minutes,</span><br />
               not days.
             </h1>
 
             <p className="mt-5 sm:mt-6 text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl lg:mx-0 mx-auto">
-              Your library of regulatory filings — always ready to
-              query. Ask complex questions, dig deeper with follow-ups,
+              Regulatory documents are organized and ready.
+              Ask complex questions, dig deeper with follow-ups,
               and click any citation to jump straight to the highlighted
               passage.
             </p>
 
-            <div className="mt-8 flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3">
+            <div className="mt-8 flex items-center justify-center lg:justify-start">
               <button
                 type="button"
                 onClick={() => navigate('/signup')}
-                className="w-full sm:w-auto rounded-lg bg-[#2B6B2B] px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#245924] transition-colors"
+                className="w-full sm:w-auto rounded-lg bg-[#2B6B2B] px-8 py-4 text-base font-semibold text-white shadow-sm hover:bg-[#245924] transition-colors"
               >
-                Start for free
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/login')}
-                className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-6 py-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
-              >
-                Sign in
+                Get started
               </button>
             </div>
           </div>
@@ -145,7 +130,7 @@ function MockQueryUI() {
               <span className="text-[#3D1C02]"> Squirrel</span>
             </div>
             <div className="text-[8px] font-semibold tracking-wider text-slate-400 uppercase leading-none mt-0.5">
-              Environmental Law Research Assistant
+              Regulatory Document Research Assistant
             </div>
           </div>
         </div>
@@ -162,7 +147,7 @@ function MockQueryUI() {
             <div className="flex items-start gap-2">
               <Avatar initials="JD" color="slate" />
               <div className="rounded-xl rounded-tl-sm bg-slate-100 px-2.5 py-2 text-xs text-slate-700 leading-relaxed">
-                What BART controls did Utah require for the Hunter plant?
+                What controls did New Mexico require for the Pecos River Compressor Station?
               </div>
             </div>
 
@@ -171,27 +156,26 @@ function MockQueryUI() {
               <Avatar initials="SS" color="green" />
               <div className="flex-1 text-xs text-slate-700 leading-relaxed space-y-1.5">
                 <p>
-                  Utah requires Hunter Units 1–3 to install{' '}
+                  New Mexico required the Pecos River Compressor Station to install{' '}
                   <strong className="font-semibold text-slate-900">selective catalytic reduction (SCR)</strong>{' '}
-                  for NO<sub>x</sub>, achieving 0.07&nbsp;lb/MMBtu.{' '}
-                  <InlineCite page="47" doc="Utah Regional Haze SIP" />
+                  on engines A-02 and A-03 for NO<sub>x</sub> reduction.{' '}
+                  <InlineCite page="114" doc="NM Regional Haze SIP" />
                 </p>
                 <p>
-                  The cost threshold was set at{' '}
-                  <strong className="font-semibold text-slate-900">$5,800/ton</strong>.{' '}
-                  SCR at $3,200/ton was well below this threshold.{' '}
-                  <InlineCite page="52" doc="SIP Appendix B" />
-                  {' '}SNCR and combustion controls were eliminated.{' '}
-                  <InlineCite page="55" doc="SIP Appendix B" />
+                  New Mexico found SCR to be cost effective at{' '}
+                  <strong className="font-semibold text-slate-900">$8,000/ton</strong> and{' '}
+                  <strong className="font-semibold text-slate-900">$9,000/ton</strong>{' '}
+                  for engines A-02 and A-03, respectively.{' '}
+                  <InlineCite page="114" doc="NM Regional Haze SIP" />
                 </p>
               </div>
             </div>
 
-            {/* Q2 — cross-document comparison */}
+            {/* Q2 */}
             <div className="flex items-start gap-2">
               <Avatar initials="JD" color="slate" />
               <div className="rounded-xl rounded-tl-sm bg-slate-100 px-2.5 py-2 text-xs text-slate-700 leading-relaxed">
-                How did EPA's proposed limit differ from what Utah required?
+                Did New Mexico consider other control measures for the Pecos River Compressor Station?
               </div>
             </div>
 
@@ -200,12 +184,10 @@ function MockQueryUI() {
               <Avatar initials="SS" color="green" />
               <div className="relative flex-1 text-xs text-slate-700 leading-relaxed overflow-hidden max-h-12">
                 <p>
-                  Utah's SIP required <strong className="font-semibold text-slate-900">0.07 lb/MMBtu</strong>.{' '}
-                  <InlineCite page="47" doc="Utah Regional Haze SIP" />
-                  {' '}EPA's proposal tightened this to{' '}
-                  <strong className="font-semibold text-slate-900">0.05 lb/MMBtu</strong>,{' '}
-                  <InlineCite page="23" doc="EPA Proposed Rule" />
-                  {' '}citing more recent SCR performance data…
+                  Yes, New Mexico also considered <strong className="font-semibold text-slate-900">replacement</strong> and{' '}
+                  <strong className="font-semibold text-slate-900">electrification</strong> for the Pecos River engines but determined
+                  those controls were not cost-effective.{' '}
+                  <InlineCite page="41" doc="SIP Narrative" />
                 </p>
                 <div className="absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-white to-transparent" />
               </div>
@@ -216,7 +198,7 @@ function MockQueryUI() {
           <div className="border-t border-slate-100 px-3 py-2 bg-white">
             <div className="flex items-center gap-1 mb-1.5 flex-wrap">
               <span className="inline-flex items-center gap-1 rounded-md border border-[#6B7A2A]/30 bg-[#6B7A2A]/8 px-1.5 py-0.5 text-[9px] font-medium text-[#6B7A2A]">
-                Utah Regional Haze SIP
+                NM Regional Haze SIP
                 <svg className="h-2 w-2 text-[#6B7A2A]/60" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                 </svg>
@@ -245,8 +227,8 @@ function MockQueryUI() {
         <div className="w-44 flex-shrink-0 flex flex-col bg-gray-50">
           {/* Viewer header */}
           <div className="border-b border-slate-200 px-2.5 py-2 flex items-center gap-1">
-            <span className="text-[9px] font-medium text-slate-500 truncate">SIP Appendix B</span>
-            <span className="ml-auto text-[9px] font-semibold text-slate-500 flex-shrink-0">p. 52 / 384</span>
+            <span className="text-[8px] font-medium text-slate-500 truncate">NM Regional Haze SIP</span>
+            <span className="ml-auto text-[9px] font-semibold text-slate-500 flex-shrink-0">p. 114 / 3287</span>
           </div>
 
           {/* Simulated PDF page */}
@@ -279,9 +261,44 @@ function MockQueryUI() {
             <TextLine width="w-full" />
             <TextLine width="w-9/12" />
 
+            {/* Mock table */}
+            <div className="mt-1 border border-slate-300 rounded-sm overflow-hidden text-[7px]">
+              <div className="grid grid-cols-3 bg-slate-100 border-b border-slate-300">
+                <div className="px-1 py-0.5 font-semibold text-slate-600 border-r border-slate-300">Engine</div>
+                <div className="px-1 py-0.5 font-semibold text-slate-600 border-r border-slate-300">Control</div>
+                <div className="px-1 py-0.5 font-semibold text-slate-600">$/ton</div>
+              </div>
+              {[
+                { engine: 'A-02', control: 'SCR', cost: '$8,000', highlight: true },
+                { engine: 'A-03', control: 'SCR', cost: '$9,000', highlight: true },
+                { engine: 'A-02', control: 'Repl.', cost: '$23,000', highlight: false },
+              ].map((row) => (
+                <div key={row.engine + row.control} className="grid grid-cols-3 border-b border-slate-200 last:border-0">
+                  <div className="px-1 py-0.5 text-slate-600 border-r border-slate-200">{row.engine}</div>
+                  <div className="px-1 py-0.5 text-slate-600 border-r border-slate-200">{row.control}</div>
+                  <div className="px-1 py-0.5 text-slate-600">{row.cost}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="sm:hidden flex flex-col gap-1.5">
+              <TextLine width="w-full" />
+              <TextLine width="w-10/12" />
+              <TextLine width="w-full" />
+              <TextLine width="w-8/12" />
+              <TextLine width="w-full" />
+              <TextLine width="w-11/12" />
+              <TextLine width="w-full" />
+              <TextLine width="w-9/12" />
+              <TextLine width="w-full" />
+              <TextLine width="w-7/12" />
+              <TextLine width="w-full" />
+              <TextLine width="w-10/12" />
+            </div>
+
             <div className="flex-1" />
             <div className="text-center">
-              <span className="text-[8px] text-slate-300">Page 52</span>
+              <span className="text-[8px] text-slate-300">Page 114</span>
             </div>
           </div>
         </div>
@@ -328,8 +345,8 @@ function NothingMissedSection() {
             Every element, fully searchable
           </h2>
           <p className="mt-3 text-slate-500 max-w-2xl mx-auto">
-            SIP documents are dense with figures, multi-column tables, and footnotes.
-            SIP Squirrel's vision pipeline extracts and indexes them all — nothing gets lost.
+            Regulatory documents are dense with figures, multi-column tables, and footnotes.{' '}
+            Our vision pipeline extracts and indexes them all — nothing gets lost.
           </p>
         </div>
 
@@ -383,7 +400,7 @@ function MockFigureCard() {
       </div>
 
       <div className="border-t border-slate-100 bg-slate-50 px-3 py-2.5">
-        <p className="text-xs font-semibold text-[#1a2e1a]">Figures & Charts</p>
+        <p className="text-sm font-semibold text-[#1a2e1a]">Figures & Charts</p>
         <p className="mt-0.5 text-xs text-slate-500">Charts and diagrams are extracted by a vision pipeline and made fully queryable.</p>
       </div>
     </div>
@@ -399,7 +416,7 @@ function MockTableCard() {
         <svg className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M3 14h18M3 6h18M3 18h18" />
         </svg>
-        <span className="text-[10px] font-medium text-slate-500">Table 5-1 · BART Five-Factor Analysis</span>
+        <span className="text-[10px] font-medium text-slate-500">Table 5-1 · Four-Factor Analysis</span>
       </div>
 
       {/* Table */}
@@ -443,7 +460,7 @@ function MockTableCard() {
       </div>
 
       <div className="border-t border-slate-100 bg-slate-50 px-3 py-2.5">
-        <p className="text-xs font-semibold text-[#1a2e1a]">Complex Tables</p>
+        <p className="text-sm font-semibold text-[#1a2e1a]">Complex Tables</p>
         <p className="mt-0.5 text-xs text-slate-500">Merged cells, multi-level headers, and wide tables are parsed and indexed accurately.</p>
       </div>
     </div>
@@ -469,9 +486,10 @@ function MockFootnotesCard() {
           <strong className="font-semibold">$5,800/ton</strong>{' '}
           (in 2019 dollars) to determine cost-effectiveness for NOₓ controls.
           <sup className="text-[#2B6B2B] font-semibold ml-0.5">3</sup>{' '}
-          This value was inflated from the EPA's $5,000/ton threshold
+          This value was inflated from a $5,000/ton threshold
           <sup className="text-[#2B6B2B] font-semibold ml-0.5">4</sup>{' '}
           using the 2019 CEPCI ratio.
+          <sup className="text-[#2B6B2B] font-semibold ml-0.5">5</sup>
         </p>
 
         {/* Divider + footnotes */}
@@ -490,10 +508,32 @@ function MockFootnotesCard() {
       </div>
 
       <div className="border-t border-slate-100 bg-slate-50 px-3 py-2.5">
-        <p className="text-xs font-semibold text-[#1a2e1a]">Footnotes & References</p>
+        <p className="text-sm font-semibold text-[#1a2e1a]">Footnotes & References</p>
         <p className="mt-0.5 text-xs text-slate-500">Inline citation markers and table footnotes are preserved alongside their source text.</p>
       </div>
     </div>
+  )
+}
+
+// ─── SIP Squirrel Intro ───────────────────────────────────────────────────────
+
+function SipSquirrelIntroSection() {
+  return (
+    <section className="bg-[#f4f8f4] border-b border-[#2B6B2B]/10">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-20 text-center">
+        <p className="text-base tracking-[0.3em] uppercase font-semibold text-[#9a7a1a] mb-4">Introducing</p>
+        <div className="flex items-center justify-center gap-3 mb-5">
+          <img src="/sipsquirrel-logo.png" alt="" className="h-20 w-20 object-contain [mix-blend-mode:multiply]" />
+          <span className="font-lora text-4xl sm:text-5xl font-bold">
+            <span className="text-[#6B7A2A]">SIP</span>
+            <span className="text-[#3D1C02]"> Squirrel</span>
+          </span>
+        </div>
+        <p className="text-lg text-slate-600 max-w-xl mx-auto leading-relaxed">
+          CanopyHub's first research tool — purpose-built for State Implementation Plans (SIPs) and the regulatory documents that surround them.
+        </p>
+      </div>
+    </section>
   )
 }
 
@@ -503,21 +543,21 @@ function HowItWorksSection() {
   const steps = [
     {
       number: '01',
-      title: 'Build your document library',
+      title: 'A library of SIPs are organized and ready',
       description:
-        'Upload PDFs and Excel workbooks once. Group related filings — a SIP, appendices, EPA proposal, and response-to-comments — into a document group. Your library is ready for the whole team.',
+        'SIPs, EPA proposals, final rules, and response-to-comments — grouped by docket and indexed for instant search.',
     },
     {
       number: '02',
-      title: 'Choose your scope and ask',
+      title: 'Scope and query',
       description:
-        'Scope your question to a single document, an entire document group, or a specific subset. Then ask anything in plain English — no special syntax needed.',
+        'Scope your query to a single document, an entire document group, or a specific subset of documents. Ask complex, multi-part questions in plain English, then converse to dig deeper.',
     },
     {
       number: '03',
-      title: 'Get cited answers',
+      title: 'Get a cited response',
       description:
-        'Every answer includes exact page numbers and quoted source text. Click any citation to jump directly to that page in the built-in document viewer.',
+        'Responses can span multiple documents and include many citations. Every citation links to a specific page and highlights the exact quoted passage in the document viewer.',
     },
   ]
 
@@ -526,7 +566,9 @@ function HowItWorksSection() {
       <div className="mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-20">
         <div className="text-center mb-12 sm:mb-16">
           <h2 className="font-lora text-2xl sm:text-3xl font-bold text-[#1a2e1a]">How it works</h2>
-          <p className="mt-3 text-slate-500">Set up your library once. Get cited answers in seconds.</p>
+          <p className="mt-3 text-slate-500 max-w-2xl mx-auto">
+            SIP Squirrel is a research assistant that understands regulatory language — four-factor analyses, Reasonable Progress Goals, response-to-comments — and grounds every response in your actual documents, with citations you can verify. Not keyword search. Not a chatbot that guesses.
+          </p>
         </div>
         <div className="grid gap-10 md:grid-cols-3 md:gap-12">
           {steps.map((step) => (
@@ -539,6 +581,9 @@ function HowItWorksSection() {
             </div>
           ))}
         </div>
+        <p className="mt-12 text-center text-xs text-slate-400 italic max-w-2xl mx-auto">
+          Powered by hybrid semantic search, AI with deep environmental regulatory domain awareness, and a vision pipeline that reads every figure and table in your documents.
+        </p>
       </div>
     </section>
   )
@@ -547,26 +592,6 @@ function HowItWorksSection() {
 // ─── Features ─────────────────────────────────────────────────────────────────
 
 const FEATURES = [
-  {
-    title: 'Plain-English Queries',
-    description:
-      'Ask about facilities, emission controls, four-factor analyses, or any topic in your documents. No special syntax or Boolean operators needed.',
-    icon: (
-      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-      </svg>
-    ),
-  },
-  {
-    title: 'Exact Page Citations',
-    description:
-      'Every answer includes page numbers and quoted source text. Click a citation to jump directly to the page in the built-in document viewer.',
-    icon: (
-      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-      </svg>
-    ),
-  },
   {
     title: 'Domain-Aware Research',
     description:
@@ -590,7 +615,7 @@ const FEATURES = [
   {
     title: 'Excel & Workbook Support',
     description:
-      'Ingest analytical workbooks and emissions inventories alongside PDFs. Sheet data is fully searchable within the same document group.',
+      'Ingest analytical workbooks alongside PDFs. Sheet data is fully searchable within the same document group.',
     icon: (
       <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
@@ -604,6 +629,38 @@ const FEATURES = [
     icon: (
       <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Mobile-Ready',
+    description:
+      'The full SIP Squirrel research experience works beautifully on your phone. Query your documents, follow up, and review citations from anywhere.',
+    icon: (
+      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Multiple Research Threads',
+    comingSoon: true,
+    description:
+      'Save and name your research conversations. Come back to them later, or run several in parallel — one for each facility, filing, or issue you\'re tracking.',
+    icon: (
+      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Voice Queries',
+    comingSoon: true,
+    description:
+      'Speak your query instead of typing it. Hands-free research on the go — ideal for reviewing documents in the field or between meetings.',
+    icon: (
+      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
       </svg>
     ),
   },
@@ -621,13 +678,20 @@ function FeaturesSection() {
         </p>
       </div>
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        {FEATURES.map((feature) => (
+        {FEATURES.map((feature, i) => (
           <div
             key={feature.title}
-            className="group rounded-xl border border-[#2B6B2B]/12 bg-white p-6 shadow-sm hover:shadow-md hover:border-[#2B6B2B]/30 transition-all duration-200"
+            className={`group rounded-xl border border-[#2B6B2B]/12 bg-white p-6 shadow-sm hover:shadow-md hover:border-[#2B6B2B]/30 transition-all duration-200${i === FEATURES.length - 1 ? ' lg:col-start-2' : ''}`}
           >
-            <div className="mb-4 flex h-9 w-9 items-center justify-center rounded-lg bg-[#2B6B2B]/10 text-[#2B6B2B] group-hover:bg-[#2B6B2B]/15 transition-colors">
-              {feature.icon}
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#2B6B2B]/10 text-[#2B6B2B] group-hover:bg-[#2B6B2B]/15 transition-colors">
+                {feature.icon}
+              </div>
+              {feature.comingSoon && (
+                <span className="rounded-full border border-[#C9A227]/40 bg-[#C9A227]/10 px-2.5 py-0.5 text-[10px] font-semibold text-[#9a7a1a] tracking-wide uppercase">
+                  Coming Soon
+                </span>
+              )}
             </div>
             <h3 className="text-sm font-semibold text-[#1a2e1a]">{feature.title}</h3>
             <p className="mt-1.5 text-sm text-slate-500 leading-relaxed">{feature.description}</p>
@@ -651,13 +715,13 @@ function CtaBanner({ navigate }: { navigate: (to: Route) => void }) {
         <img
           src="/logo.png"
           alt=""
-          className="mx-auto mb-6 h-28 w-28 object-contain brightness-0 invert opacity-60"
+          className="mx-auto mb-6 h-28 w-28 object-contain brightness-0 invert opacity-60 [mix-blend-mode:screen]"
         />
         <h2 className="font-lora text-2xl sm:text-3xl font-bold text-white">
-          Your library is ready. Start asking.
+          Start querying and get answers now.
         </h2>
         <p className="mt-4 text-base text-white/50 max-w-md mx-auto leading-relaxed">
-          Your documents are already there. Sign in and get cited answers to any question in seconds.
+          Create an account or sign in to begin.
         </p>
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
           <button
