@@ -136,6 +136,16 @@ class Settings(BaseSettings):
         """Return protected_bundle_ids parsed as a list (comma-separated)."""
         return [item.strip() for item in self.protected_bundle_ids.split(",") if item.strip()]
 
+    # ── Voice Input ───────────────────────────────────────────────────────────
+    # Deepgram Nova-3 streaming for voice query input.
+    # When enabled, GET /api/voice/token issues a short-lived Deepgram token so
+    # the browser can open a WebSocket directly to Deepgram without the audio
+    # passing through our backend.
+    # Requires DEEPGRAM_API_KEY and DEEPGRAM_PROJECT_ID to be set.
+    voice_input_enabled: bool = False
+    deepgram_api_key: str = ""
+    deepgram_project_id: str = ""
+
     # ── Auth ─────────────────────────────────────────────────────────────────
     # AWS Cognito settings. The backend validates RS256 Cognito JWTs and
     # auto-provisions user accounts in PostgreSQL on first login.

@@ -19,8 +19,10 @@
 import { useState, useRef, useEffect } from 'react'
 import type { BundleRecord, DocumentRecord, QualityTier, QueryScope } from '@/types/api'
 import { useTutorial } from '@/context/TutorialContext'
+import { useVoiceInput } from '@/hooks/useVoiceInput'
 import { DocumentMentionPopover } from './DocumentMentionPopover'
 import { TierSelector } from './TierSelector'
+import { VoiceMicButton } from './VoiceMicButton'
 
 interface QueryBarProps {
   documents: DocumentRecord[]
@@ -41,6 +43,8 @@ interface QueryBarProps {
   isQuerying: boolean
   /** When true, adjusts layout for the mobile single-column view. */
   mobile?: boolean
+  /** When true, renders the mic button for voice input (VOICE_INPUT_ENABLED). */
+  voiceEnabled?: boolean
 }
 
 /** Human-readable label for the active scope badge. */
@@ -150,6 +154,7 @@ export function QueryBar({
   onStop,
   isQuerying,
   mobile = false,
+  voiceEnabled = false,
 }: QueryBarProps) {
   const [query, setQuery] = useState('')
   const [mentionState, setMentionState] = useState<{ start: number; filter: string; selectedIndex: number; pos: { x: number; y: number } } | null>(null)
@@ -158,6 +163,37 @@ export function QueryBar({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
   const { pendingInject, clearPendingInject } = useTutorial()
+
+  const [voiceError, setVoiceError] = useState<string | undefined>()
+
+  // Scope IDs for voice keyterm assembly — undefined when scope type doesn't apply.
+  const voiceDocumentId = scope?.type === 'document' ? scope.document_id : undefined
+  const voiceBundleId = scope?.type === 'bundle' ? scope.bundle_id : undefined
+  const voiceDocumentIds = scope?.type === 'documents' ? scope.document_ids : undefined
+
+  // Text already in the box when the user starts a new recording session.
+  // Preserved as a prefix so successive takes append rather than replace.
+  const voiceBaseRef = useRef('')
+
+  const voice = useVoiceInput({
+    documentId: voiceDocumentId,
+    bundleId: voiceBundleId,
+    documentIds: voiceDocumentIds,
+    onInterimTranscript: (text) => {
+      const base = voiceBaseRef.current
+      setQuery(base ? `${base} ${text}` : text)
+    },
+    onFinalTranscript: (text) => {
+      const base = voiceBaseRef.current
+      setQuery(base ? `${base} ${text}` : text)
+    },
+    onError: (msg) => setVoiceError(msg),
+  })
+
+  async function handleVoiceStart() {
+    voiceBaseRef.current = query.trim()
+    await voice.start()
+  }
 
   const scopedDocs = documentsInScope(scope, documents)
 
@@ -412,6 +448,15 @@ export function QueryBar({
             </div>
             </div>{/* end scope badge + textarea column */}
             <div className="flex flex-col items-end justify-end gap-1 self-end">
+              {voiceEnabled && (
+                <VoiceMicButton
+                  state={voice.state}
+                  onStart={handleVoiceStart}
+                  onStop={voice.stop}
+                  errorMessage={voiceError}
+                  disabled={isQuerying}
+                />
+              )}
               {isQuerying ? (
                 <button
                   onClick={onStop}

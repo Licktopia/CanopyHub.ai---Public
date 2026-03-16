@@ -655,7 +655,6 @@ const FEATURES = [
   },
   {
     title: 'Voice Queries',
-    comingSoon: true,
     description:
       'Speak your query instead of typing it. Hands-free research on the go — ideal for reviewing documents in the field or between meetings.',
     icon: (

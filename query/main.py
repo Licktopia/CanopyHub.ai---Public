@@ -34,7 +34,7 @@ if settings.sentry_dsn:
         traces_sample_rate=0.1,
     )
 
-from query.api import agent_api, feedback_api, queries_api
+from query.api import agent_api, feedback_api, queries_api, voice_api
 from shared.auth import require_auth
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
@@ -132,6 +132,7 @@ _auth = [Depends(require_auth)]
 app.include_router(queries_api.router, prefix="/api", dependencies=_auth)
 app.include_router(agent_api.router, prefix="/api", dependencies=_auth)
 app.include_router(feedback_api.router, prefix="/api", dependencies=_auth)
+app.include_router(voice_api.router, prefix="/api", dependencies=_auth)
 
 
 @app.get("/health")
@@ -162,5 +163,6 @@ async def get_config():
 
     return {
         "enable_feedback": settings.enable_feedback,
+        "voice_input_enabled": settings.voice_input_enabled,
         "version": version,
     }

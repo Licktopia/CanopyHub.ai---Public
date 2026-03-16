@@ -12,6 +12,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type { QueryScope } from '@/types/api'
+import { useConfig } from '@/context/ConfigContext'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import { useDocuments } from '@/hooks/useDocuments'
 import { useConversation } from '@/hooks/useConversation'
@@ -77,6 +78,7 @@ interface LayoutProps {
   onStop: () => void
   onClear: () => void
   tutorial: ReturnType<typeof useTutorial>
+  voiceInputEnabled: boolean
 }
 
 // --- Shared state ---
@@ -115,6 +117,7 @@ function AuthenticatedAppInner() {
 
   const { documents, bundles, isLoading: isLoadingDocuments, fetchDocuments, fetchBundles } = useDocuments()
   const { messages, isQuerying, sendMessage, stopQuery, clearConversation } = useConversation()
+  const { voiceInputEnabled } = useConfig()
 
   const [scope, setScope] = useState<QueryScope | null>(null)
 
@@ -167,6 +170,7 @@ function AuthenticatedAppInner() {
     onStop: stopQuery,
     onClear: clearConversation,
     tutorial,
+    voiceInputEnabled,
   }
 
   return (
@@ -192,6 +196,7 @@ function DesktopLayout({
   onStop,
   onClear,
   tutorial,
+  voiceInputEnabled,
 }: LayoutProps) {
   const { viewerState } = usePdfViewer()
   const sidebarRef = usePanelRef()
@@ -262,6 +267,7 @@ function DesktopLayout({
             onSend={onSend}
             onStop={onStop}
             onClear={onClear}
+            voiceEnabled={voiceInputEnabled}
           />
         </Panel>
 
@@ -294,6 +300,7 @@ function MobileLayout({
   onStop,
   onClear,
   tutorial,
+  voiceInputEnabled,
 }: LayoutProps) {
   const { viewerState, closeViewer } = usePdfViewer()
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -356,6 +363,7 @@ function MobileLayout({
           onSend={onSend}
           onStop={onStop}
           isQuerying={isQuerying}
+          voiceEnabled={voiceInputEnabled}
           mobile
         />
       </div>
