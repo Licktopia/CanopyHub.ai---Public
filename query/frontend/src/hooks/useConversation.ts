@@ -1,29 +1,39 @@
 /**
- * Chat conversation state with streaming support for both Query and Agent modes.
+ * Active conversation state with streaming support and API persistence.
  *
- * Message shape is designed with conversation history in mind — the messages[]
- * array can be passed to the backend in Phase 4 with minimal changes.
+ * Each Q&A turn is persisted to the backend after streaming completes.
+ * A new conversation row is created in the DB on the first message of each
+ * session. The frontend can also load a previously-saved conversation via
+ * loadConversation().
  *
- * Streaming flow (Query mode):
- *   1. Append user message immediately
- *   2. Append empty assistant message with isStreaming: true
- *   3. Call streamQuery() → sources event → token events → done event
- *   4. Each token is appended via functional setState to avoid stale closure
- *   5. Done → isStreaming: false
+ * Persistence flow:
+ *   1. sendMessage() called — if no conversationId, kick off createConversation()
+ *      in the background (don't await — streaming starts immediately).
+ *   2. Streaming completes (onDone) — await the conversation creation promise,
+ *      then POST the completed turn via appendMessage().
+ *   3. If it was the first turn, POST /title to generate a Haiku title.
+ *   4. refreshTrigger increments — App.tsx fetches the updated conversation list.
  *
  * Streaming flow (Agent mode):
- *   Same as above, plus:
- *   3a. onToolCall → append {toolName, toolInput, done: false} to toolSteps
- *   3b. onToolResult → update last toolSteps entry: done=true, set resultSummary
- *   3c. onWarning → store warning text; MessageBubble renders it as amber banner
+ *   1. Append user message immediately
+ *   2. Append empty assistant message with isStreaming: true
+ *   3. onToolCall → append {toolName, toolInput, done: false} to toolSteps
+ *   4. onToolResult → update last toolSteps entry: done=true, set resultSummary
+ *   5. onToken → accumulate answer text; detect <citations> cutoff
+ *   6. onSourcesFilter → replace sources, merge quoted_text
+ *   7. onDone → isStreaming: false → save turn to DB
  *
- * Persistence: messages are saved to sessionStorage so they survive tab switches
- * and Chrome's Memory Saver (which suspends background tabs). State clears when
- * the tab is closed or the user explicitly starts a new conversation.
+ * Queueing: if a query arrives while one is already running, it is held in
+ * pendingRef and fired as soon as the current query settles.
  */
 import { useState, useCallback, useRef, useEffect } from 'react'
-import type { QualityTier, SourceChunk, UsageInfo } from '@/types/api'
+import type { QualityTier, SourceChunk, UsageInfo, ConversationDetail } from '@/types/api'
 import { streamAgentQuery, streamQuery } from '@/api/streaming'
+import {
+  createConversation,
+  appendMessage,
+  generateConversationTitle,
+} from '@/api/conversations'
 
 export interface ToolStep {
   toolName: string
@@ -68,7 +78,10 @@ export interface Message {
 
 export interface UseConversation {
   messages: Message[]
+  conversationId: string | null
   isQuerying: boolean
+  /** Increments each time a turn is saved to the DB — watch in App.tsx to refresh sidebar. */
+  refreshTrigger: number
   sendMessage: (
     queryText: string,
     documentId?: string | null,
@@ -78,10 +91,14 @@ export interface UseConversation {
     mentionedDocumentIds?: string[] | null,
   ) => void
   stopQuery: () => void
-  clearConversation: () => void
+  /** Load a previously-saved conversation. Stops any active streaming. */
+  loadConversation: (detail: ConversationDetail) => void
+  /** Start a fresh conversation — clears local state without touching the DB. */
+  newConversation: () => void
 }
 
 const SESSION_KEY = 'sip-conversation'
+const SESSION_CONV_ID_KEY = 'sip-conversation-id'
 
 function loadMessages(): Message[] {
   try {
@@ -101,6 +118,14 @@ function loadMessages(): Message[] {
   }
 }
 
+function loadConversationId(): string | null {
+  try {
+    return sessionStorage.getItem(SESSION_CONV_ID_KEY)
+  } catch {
+    return null
+  }
+}
+
 // Pending call params — queued while another query is in flight.
 type PendingCall = [
   queryText: string,
@@ -113,20 +138,24 @@ type PendingCall = [
 
 export function useConversation(): UseConversation {
   const [messages, setMessages] = useState<Message[]>(loadMessages)
+  const [conversationId, setConversationId] = useState<string | null>(loadConversationId)
   const [isQuerying, setIsQuerying] = useState(false)
+  const [refreshTrigger, setRefreshTrigger] = useState(0)
+
   const abortRef = useRef<AbortController | null>(null)
-  // Stores args for a queued sendMessage call made while isQuerying was true.
   const pendingRef = useRef<PendingCall | null>(null)
-  // Ref copy of isQuerying so sendMessage can read the current value without
-  // going stale inside its useCallback closure.
+
+  // Ref copies so callbacks can read current values without stale closures.
   const isQueryingRef = useRef(false)
   useEffect(() => { isQueryingRef.current = isQuerying }, [isQuerying])
-  // Ref copy of messages so sendMessage can read conversation history without
-  // going stale inside its useCallback closure (same pattern as isQueryingRef).
+
   const messagesRef = useRef<Message[]>(messages)
   useEffect(() => { messagesRef.current = messages }, [messages])
 
-  // Persist messages to sessionStorage whenever they change.
+  const conversationIdRef = useRef<string | null>(conversationId)
+  useEffect(() => { conversationIdRef.current = conversationId }, [conversationId])
+
+  // Persist messages and conversationId to sessionStorage.
   useEffect(() => {
     if (messages.length === 0) {
       sessionStorage.removeItem(SESSION_KEY)
@@ -134,6 +163,14 @@ export function useConversation(): UseConversation {
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(messages))
     }
   }, [messages])
+
+  useEffect(() => {
+    if (!conversationId) {
+      sessionStorage.removeItem(SESSION_CONV_ID_KEY)
+    } else {
+      sessionStorage.setItem(SESSION_CONV_ID_KEY, conversationId)
+    }
+  }, [conversationId])
 
   const sendMessage = useCallback(
     (
@@ -144,9 +181,6 @@ export function useConversation(): UseConversation {
       documentIds?: string[] | null,
       mentionedDocumentIds?: string[] | null,
     ) => {
-      // If a query is already running, queue this call and return.
-      // It will fire automatically once the current query finishes (onDone/onError).
-      // This prevents two agent sessions competing for the same API rate limit.
       if (isQueryingRef.current) {
         pendingRef.current = [queryText, documentId ?? null, bundleId ?? null, agentMode, documentIds ?? null, mentionedDocumentIds ?? null]
         return
@@ -171,9 +205,9 @@ export function useConversation(): UseConversation {
       const assistantMessage: Message = {
         id: assistantId,
         role: 'assistant',
-        query: queryText,      // stored so feedback can include the original query
-        documentId,            // stored so feedback can identify the scoped document
-        bundleId,              // stored so feedback can identify the scoped bundle
+        query: queryText,
+        documentId,
+        bundleId,
         answer: '',
         sources: [],
         isStreaming: true,
@@ -182,17 +216,39 @@ export function useConversation(): UseConversation {
         timestamp: new Date(),
       }
 
+      // Track whether this is the first turn in a new conversation.
+      const priorMessages = messagesRef.current.filter(
+        (m) => !m.isStreaming && !m.error && (m.role === 'user' ? !!m.query : !!m.answer),
+      )
+      const isFirstTurn = priorMessages.length === 0
+
       setMessages((prev) => [...prev, userMessage, assistantMessage])
       setIsQuerying(true)
+
+      // Accumulators for the completed answer and sources (needed for DB save).
+      let answerAccumulator = ''
+      let finalSources: SourceChunk[] = []
+
+      // Kick off conversation creation in background if needed.
+      // Streaming starts immediately — we await this only in onDone before saving.
+      const convIdPromise: Promise<string | null> = conversationIdRef.current
+        ? Promise.resolve(conversationIdRef.current)
+        : ((): Promise<string | null> => {
+            const title = queryText.slice(0, 60)
+            return createConversation(title, bundleId ?? null)
+              .then((id) => {
+                conversationIdRef.current = id
+                setConversationId(id)
+                return id
+              })
+              .catch(() => null)
+          })()
+
+      const qualityTier = (localStorage.getItem('sip-quality-tier') as QualityTier) || undefined
 
       const sharedCallbacks = {
         onSources(sources: SourceChunk[]) {
           setMessages((prev) => {
-            // If the agent answered directly from conversation history (no tool
-            // calls), the backend emits an empty sources list. Fall back to the
-            // most recent prior assistant message that has sources so that
-            // [Excerpt N] references in the answer can still be resolved into
-            // clickable citation badges.
             const effectiveSources = sources.length > 0 ? sources : (
               [...prev].reverse().find(
                 (m) => m.role === 'assistant' && (m.allSources?.length ?? 0) > 0,
@@ -204,12 +260,10 @@ export function useConversation(): UseConversation {
           })
         },
         onSourcesFilter(sources: SourceChunk[]) {
+          finalSources = sources
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== assistantId) return m
-              // Merge quoted_text from filtered sources back into allSources
-              // so that inline badge clicks (which use allSources) also get
-              // the focused quote for PDF highlighting.
               const quoteMap = new Map(
                 sources.filter((s) => s.quoted_text).map((s) => [s.chunk_id, s.quoted_text]),
               )
@@ -224,16 +278,11 @@ export function useConversation(): UseConversation {
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== assistantId) return m
-              // Once we've entered citation-loading mode, ignore further tokens
-              // (they're the <citations> block being streamed as metadata).
               if (m.isLoadingCitations) return m
               const newAnswer = (m.answer ?? '') + content
-              // Once <citations> starts streaming, the visible answer is complete.
-              // Transition to citation-loading state: answer stops updating, the
-              // streaming indicator switches to a citations-loading indicator, and
-              // inline badges are disabled until sources_filter arrives.
               if (newAnswer.includes('<citations>')) {
                 const cleanAnswer = newAnswer.replace(/<citations>[\s\S]*$/gi, '').trimEnd()
+                answerAccumulator = cleanAnswer
                 return {
                   ...m,
                   answer: cleanAnswer,
@@ -242,6 +291,7 @@ export function useConversation(): UseConversation {
                   isLoadingCitations: true,
                 }
               }
+              answerAccumulator = newAnswer
               return { ...m, answer: newAnswer }
             }),
           )
@@ -253,10 +303,28 @@ export function useConversation(): UseConversation {
             ),
           )
           setIsQuerying(false)
-          // Pending call is fired by the useEffect below — do NOT call sendMessage
-          // here. At this point isQueryingRef.current is still true (the ref lags
-          // the state update by one render cycle), so calling sendMessage would
-          // re-queue the pending call instead of executing it.
+
+          // Save turn to DB (fire and forget — don't block UX).
+          const finalAnswer = answerAccumulator
+          void convIdPromise.then(async (convId) => {
+            if (!convId || !finalAnswer) return
+            try {
+              await appendMessage(convId, {
+                query: queryText,
+                answer: finalAnswer,
+                sources: finalSources,
+                quality_tier: qualityTier ?? null,
+                is_agent_mode: agentMode,
+              })
+            } catch {
+              // Non-fatal — conversation is still usable locally.
+            }
+            // Generate a proper title after the first turn (background).
+            if (isFirstTurn) {
+              void generateConversationTitle(convId).catch(() => {})
+            }
+            setRefreshTrigger((t) => t + 1)
+          })
         },
         onError(err: Error) {
           if (err.name === 'AbortError') return
@@ -268,9 +336,7 @@ export function useConversation(): UseConversation {
             ),
           )
           setIsQuerying(false)
-          // Same as onDone — let the useEffect fire the pending call.
         },
-        // Agent-specific callbacks
         onSynthesizing() {
           setMessages((prev) =>
             prev.map((m) => (m.id === assistantId ? { ...m, isSynthesizing: true } : m)),
@@ -280,7 +346,6 @@ export function useConversation(): UseConversation {
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== assistantId) return m
-              // A new tool call means Claude decided to search more — dismiss synthesizing.
               const newStep: ToolStep = { toolName, toolInput, resultSummary: '', done: false }
               return { ...m, isSynthesizing: false, toolSteps: [...(m.toolSteps ?? []), newStep] }
             }),
@@ -291,7 +356,6 @@ export function useConversation(): UseConversation {
             prev.map((m) => {
               if (m.id !== assistantId) return m
               const steps = [...(m.toolSteps ?? [])]
-              // Find the last pending step (done: false) and mark it complete
               const lastPendingIdx = steps.map((s) => s.done).lastIndexOf(false)
               if (lastPendingIdx >= 0) {
                 steps[lastPendingIdx] = { ...steps[lastPendingIdx], resultSummary, done: true }
@@ -313,14 +377,6 @@ export function useConversation(): UseConversation {
       }
 
       if (agentMode) {
-        // Build conversation history from completed prior turns so the agent has
-        // context for follow-up queries. A loose cap of 40 messages (20 Q&A pairs)
-        // prevents absurdly large payloads; the backend does precise token-based
-        // trimming (CONVERSATION_HISTORY_TOKEN_BUDGET) before sending to the LLM.
-        // Uses messagesRef to avoid stale closure.
-        const priorMessages = messagesRef.current.filter(
-          (m) => !m.isStreaming && !m.error && (m.role === 'user' ? !!m.query : !!m.answer),
-        )
         const conversationHistory = priorMessages
           .map((m) => ({
             role: m.role as 'user' | 'assistant',
@@ -328,9 +384,6 @@ export function useConversation(): UseConversation {
           }))
           .filter((m) => m.content.length > 0)
           .slice(-40)
-
-        // Read quality tier from localStorage (written by TierSelector in QueryBar).
-        const qualityTier = (localStorage.getItem('sip-quality-tier') as QualityTier) || undefined
 
         streamAgentQuery(
           {
@@ -364,9 +417,7 @@ export function useConversation(): UseConversation {
     [],
   )
 
-  // Fire any pending queued call once isQuerying is confirmed false.
-  // This runs after the render that flushes setIsQuerying(false), so
-  // isQueryingRef.current is guaranteed to be false when sendMessage executes.
+  // Fire any queued call once isQuerying is confirmed false.
   useEffect(() => {
     if (!isQuerying) {
       const pending = pendingRef.current
@@ -378,9 +429,6 @@ export function useConversation(): UseConversation {
   }, [isQuerying, sendMessage])
 
   const stopQuery = useCallback(() => {
-    // Abort the in-flight fetch. fetchEventSource throws AbortError which is caught
-    // silently in streaming.ts — neither onDone nor onError fires — so we must
-    // clean up isQuerying and isStreaming state here directly.
     pendingRef.current = null
     abortRef.current?.abort()
     setIsQuerying(false)
@@ -391,13 +439,65 @@ export function useConversation(): UseConversation {
     )
   }, [])
 
-  const clearConversation = useCallback(() => {
+  /**
+   * Load a previously-saved conversation from the API.
+   * Stops any active stream and replaces local message state.
+   */
+  const loadConversation = useCallback((detail: ConversationDetail) => {
     abortRef.current?.abort()
     pendingRef.current = null
-    sessionStorage.removeItem(SESSION_KEY)
-    setMessages([])
     setIsQuerying(false)
+
+    const newMessages: Message[] = detail.messages.flatMap((msg) => [
+      {
+        id: `${msg.message_id}-user`,
+        role: 'user' as const,
+        query: msg.query,
+        bundleId: detail.bundle_id,
+        timestamp: new Date(msg.created_at),
+      },
+      {
+        id: msg.message_id,
+        role: 'assistant' as const,
+        query: msg.query,
+        answer: msg.answer,
+        sources: msg.sources,
+        allSources: msg.sources,
+        isStreaming: false,
+        isAgentMode: msg.is_agent_mode,
+        bundleId: detail.bundle_id,
+        timestamp: new Date(msg.created_at),
+      },
+    ])
+
+    conversationIdRef.current = detail.conversation_id
+    setConversationId(detail.conversation_id)
+    setMessages(newMessages)
   }, [])
 
-  return { messages, isQuerying, sendMessage, stopQuery, clearConversation }
+  /**
+   * Start a fresh conversation — clears local state without touching the DB.
+   * The conversation is already persisted; this just resets the UI to empty.
+   */
+  const newConversation = useCallback(() => {
+    abortRef.current?.abort()
+    pendingRef.current = null
+    conversationIdRef.current = null
+    setConversationId(null)
+    setMessages([])
+    setIsQuerying(false)
+    sessionStorage.removeItem(SESSION_KEY)
+    sessionStorage.removeItem(SESSION_CONV_ID_KEY)
+  }, [])
+
+  return {
+    messages,
+    conversationId,
+    isQuerying,
+    refreshTrigger,
+    sendMessage,
+    stopQuery,
+    loadConversation,
+    newConversation,
+  }
 }

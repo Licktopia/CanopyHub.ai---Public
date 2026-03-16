@@ -311,6 +311,52 @@ export interface AppConfig {
   version: string
 }
 
+// ── Conversations ─────────────────────────────────────────────────────────────
+
+export interface ConversationSummary {
+  conversation_id: string
+  title: string
+  message_count: number
+  last_message_at: string | null
+  bundle_id: string | null
+  bundle_title: string | null
+  program: string | null
+  created_at: string
+}
+
+export interface ConversationMessage {
+  message_id: string
+  conversation_id: string
+  turn_index: number
+  query: string
+  answer: string
+  sources: SourceChunk[]
+  is_agent_mode: boolean
+  quality_tier: string | null
+  model: string | null
+  created_at: string
+}
+
+export interface ConversationDetail {
+  conversation_id: string
+  title: string
+  message_count: number
+  bundle_id: string | null
+  bundle_title: string | null
+  program: string | null
+  created_at: string
+  updated_at: string
+  messages: ConversationMessage[]
+  summary?: string | null
+  summary_generated_at?: string | null
+}
+
+export interface ConversationListResponse {
+  conversations: ConversationSummary[]
+  total: number
+  limit: number
+}
+
 // ── Errors ───────────────────────────────────────────────────────────────────
 
 export interface ErrorResponse {

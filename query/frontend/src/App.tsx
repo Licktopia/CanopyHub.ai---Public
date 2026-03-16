@@ -11,11 +11,12 @@
  * accidentally affect the other's behaviour or styling.
  */
 import { useEffect, useRef, useState } from 'react'
-import type { QueryScope } from '@/types/api'
+import type { QueryScope, ConversationSummary } from '@/types/api'
 import { useConfig } from '@/context/ConfigContext'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import { useDocuments } from '@/hooks/useDocuments'
 import { useConversation } from '@/hooks/useConversation'
+import { useConversations } from '@/hooks/useConversations'
 import { useAuth } from '@/hooks/useAuth'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { AuthProvider, useUser } from '@/context/AuthContext'
@@ -31,11 +32,11 @@ import { TutorialOverlay } from '@/components/tutorial/TutorialOverlay'
 import { TutorialWelcomeModal } from '@/components/tutorial/TutorialWelcomeModal'
 import type { Message } from '@/hooks/useConversation'
 import type { BundleRecord, DocumentRecord } from '@/types/api'
+import { getConversation } from '@/api/conversations'
 
 export default function App() {
   const { isLoading, logout } = useAuth()
 
-  // Loading state while checking Cognito session
   if (isLoading) {
     return (
       <div className="flex h-screen items-center justify-center bg-[#faf8f4]">
@@ -47,7 +48,6 @@ export default function App() {
     )
   }
 
-  // If we reach here, Cognito session is valid (useAuth redirects if not)
   return (
     <AuthProvider logout={logout}>
       <AuthenticatedApp />
@@ -74,7 +74,18 @@ interface LayoutProps {
     mentionedDocumentIds?: string[] | null,
   ) => void
   onStop: () => void
-  onClear: () => void
+  onNew: () => void
+  conversationTitle: string | null
+  bundleTitle: string | null
+  // Conversations sidebar
+  conversations: ConversationSummary[]
+  activeConversationId: string | null
+  conversationsLoading: boolean
+  conversationTotal: number
+  conversationLimit: number
+  onSelectConversation: (id: string) => void
+  onDeleteConversation: (id: string) => void
+  onRenameConversation: (id: string, title: string) => void
   tutorial: ReturnType<typeof useTutorial>
   voiceInputEnabled: boolean
 }
@@ -84,8 +95,6 @@ interface LayoutProps {
 function AuthenticatedApp() {
   const { user, isLoadingProfile, markTutorialCompleted } = useUser()
 
-  // Wait for profile fetch so TutorialProvider gets the real tutorial_completed
-  // value instead of undefined (which falls through to localStorage).
   if (isLoadingProfile) {
     return (
       <div className="flex h-screen items-center justify-center bg-[#faf8f4]">
@@ -114,10 +123,43 @@ function AuthenticatedAppInner() {
   const tutorial = useTutorial()
 
   const { documents, bundles, isLoading: isLoadingDocuments, fetchDocuments, fetchBundles } = useDocuments()
-  const { messages, isQuerying, sendMessage, stopQuery, clearConversation } = useConversation()
+  const {
+    messages,
+    conversationId,
+    isQuerying,
+    refreshTrigger,
+    sendMessage,
+    stopQuery,
+    loadConversation,
+    newConversation,
+  } = useConversation()
+  const {
+    conversations,
+    total: conversationTotal,
+    limit: conversationLimit,
+    isLoading: conversationsLoading,
+    fetchConversations,
+    deleteConversation,
+    renameConversation,
+  } = useConversations()
   const { voiceInputEnabled } = useConfig()
 
   const [scope, setScope] = useState<QueryScope | null>(null)
+
+  // Derive display titles from the active conversation + bundles list.
+  const activeConv = conversations.find((c) => c.conversation_id === conversationId)
+  const conversationTitle = activeConv?.title ?? null
+  const bundleTitle = activeConv?.bundle_title ?? null
+
+  // Load data on mount.
+  useEffect(() => {
+    void Promise.all([fetchDocuments(), fetchBundles(), fetchConversations()])
+  }, [fetchDocuments, fetchBundles, fetchConversations])
+
+  // Refresh conversations whenever a turn is saved (refreshTrigger increments).
+  useEffect(() => {
+    if (refreshTrigger > 0) void fetchConversations()
+  }, [refreshTrigger, fetchConversations])
 
   // Track isQuerying transitions to fire notifyAnswerComplete when streaming ends.
   const prevIsQueryingRef = useRef(isQuerying)
@@ -127,10 +169,6 @@ function AuthenticatedAppInner() {
     }
     prevIsQueryingRef.current = isQuerying
   }, [isQuerying]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    void Promise.all([fetchDocuments(), fetchBundles()])
-  }, [fetchDocuments, fetchBundles])
 
   function handleScopeChange(newScope: QueryScope | null) {
     setScope(newScope)
@@ -154,6 +192,34 @@ function AuthenticatedAppInner() {
     sendMessage(query, documentId, bundleId, agentMode, documentIds, mentionedDocumentIds)
   }
 
+  async function handleSelectConversation(id: string) {
+    try {
+      const detail = await getConversation(id)
+      loadConversation(detail)
+      // Update scope to match the conversation's bundle.
+      if (detail.bundle_id) {
+        setScope({ type: 'bundle', bundle_id: detail.bundle_id })
+      } else {
+        setScope(null)
+      }
+    } catch {
+      // If load fails, just ignore — don't break the UI.
+    }
+  }
+
+  function handleNewConversation() {
+    newConversation()
+    // Don't reset scope — user likely wants to continue querying the same bundle.
+  }
+
+  async function handleDeleteConversation(id: string) {
+    await deleteConversation(id)
+    // If we deleted the active conversation, reset to empty state.
+    if (id === conversationId) {
+      newConversation()
+    }
+  }
+
   const layoutProps: LayoutProps = {
     documents,
     bundles,
@@ -164,7 +230,17 @@ function AuthenticatedAppInner() {
     onScopeChange: handleScopeChange,
     onSend: handleSend,
     onStop: stopQuery,
-    onClear: clearConversation,
+    onNew: handleNewConversation,
+    conversationTitle,
+    bundleTitle,
+    conversations,
+    activeConversationId: conversationId,
+    conversationsLoading,
+    conversationTotal,
+    conversationLimit,
+    onSelectConversation: handleSelectConversation,
+    onDeleteConversation: handleDeleteConversation,
+    onRenameConversation: renameConversation,
     tutorial,
     voiceInputEnabled,
   }
@@ -178,7 +254,7 @@ function AuthenticatedAppInner() {
   )
 }
 
-// --- Desktop layout (unchanged) ---
+// --- Desktop layout ---
 
 function DesktopLayout({
   documents,
@@ -190,7 +266,17 @@ function DesktopLayout({
   onScopeChange,
   onSend,
   onStop,
-  onClear,
+  onNew,
+  conversationTitle,
+  bundleTitle,
+  conversations,
+  activeConversationId,
+  conversationsLoading,
+  conversationTotal,
+  conversationLimit,
+  onSelectConversation,
+  onDeleteConversation,
+  onRenameConversation,
   tutorial,
   voiceInputEnabled,
 }: LayoutProps) {
@@ -230,6 +316,15 @@ function DesktopLayout({
             scope={scope}
             onScopeChange={onScopeChange}
             onStartTutorial={tutorial.start}
+            conversations={conversations}
+            activeConversationId={activeConversationId}
+            conversationsLoading={conversationsLoading}
+            conversationTotal={conversationTotal}
+            conversationLimit={conversationLimit}
+            onSelectConversation={onSelectConversation}
+            onNewConversation={onNew}
+            onDeleteConversation={onDeleteConversation}
+            onRenameConversation={onRenameConversation}
           />
         </Panel>
 
@@ -262,7 +357,9 @@ function DesktopLayout({
             onScopeChange={onScopeChange}
             onSend={onSend}
             onStop={onStop}
-            onClear={onClear}
+            onNew={onNew}
+            conversationTitle={conversationTitle}
+            bundleTitle={bundleTitle}
             voiceEnabled={voiceInputEnabled}
           />
         </Panel>
@@ -294,15 +391,23 @@ function MobileLayout({
   onScopeChange,
   onSend,
   onStop,
-  onClear,
+  onNew,
+  conversationTitle,
+  bundleTitle,
+  conversations,
+  activeConversationId,
+  conversationsLoading,
+  conversationTotal,
+  conversationLimit,
+  onSelectConversation,
+  onDeleteConversation,
+  onRenameConversation,
   tutorial,
   voiceInputEnabled,
 }: LayoutProps) {
   const { viewerState, closeViewer } = usePdfViewer()
   const [drawerOpen, setDrawerOpen] = useState(false)
 
-  // Open the sidebar drawer automatically during tutorial steps that spotlight
-  // sidebar content (steps 2–3). Close it at step 4 so the user can type.
   useEffect(() => {
     if (tutorial.step === 2 || tutorial.step === 3) {
       setDrawerOpen(true)
@@ -311,9 +416,6 @@ function MobileLayout({
     }
   }, [tutorial.step])
 
-  // Integrate the PDF overlay with browser history so the system back gesture
-  // (Android edge swipe, browser back button) closes the viewer instead of
-  // navigating away from the app and losing conversation state.
   useEffect(() => {
     if (!viewerState.isOpen) return
     history.pushState({ pdfOpen: true }, '')
@@ -321,16 +423,23 @@ function MobileLayout({
     window.addEventListener('popstate', handlePop)
     return () => {
       window.removeEventListener('popstate', handlePop)
-      // If the viewer was closed via the X button (not a back gesture), pop
-      // the history entry we pushed so the browser stack stays clean.
       if (history.state?.pdfOpen) history.back()
     }
   }, [viewerState.isOpen, closeViewer])
 
-  // Close the drawer automatically when the user picks a scope.
   function handleScopeChange(newScope: QueryScope | null) {
     onScopeChange(newScope)
     if (newScope) setDrawerOpen(false)
+  }
+
+  function handleSelectConversation(id: string) {
+    onSelectConversation(id)
+    setDrawerOpen(false)
+  }
+
+  function handleNewConversation() {
+    onNew()
+    setDrawerOpen(false)
   }
 
   return (
@@ -341,22 +450,42 @@ function MobileLayout({
         <button
           onClick={() => setDrawerOpen(true)}
           className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 active:bg-slate-200"
-          aria-label="Open document library"
+          aria-label="Open sidebar"
         >
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
         <img src="/logo.png" alt="" className="h-7 w-7 object-contain mix-blend-multiply" />
-        <h1 className="font-lora text-lg font-bold leading-none">
-          <span className="text-[#6B7A2A]">SIP</span>
-          <span className="text-[#3D1C02]"> Squirrel</span>
-        </h1>
+        <div className="min-w-0 flex-1">
+          <h1 className="font-lora text-lg font-bold leading-none">
+            <span className="text-[#6B7A2A]">SIP</span>
+            <span className="text-[#3D1C02]"> Squirrel</span>
+          </h1>
+          {conversationTitle && (
+            <p className="truncate text-[10px] text-slate-400 leading-tight">{conversationTitle}</p>
+          )}
+        </div>
+        <button
+          onClick={handleNewConversation}
+          title="New conversation"
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 active:bg-slate-200"
+          aria-label="New conversation"
+        >
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+          </svg>
+        </button>
       </div>
 
       {/* Conversation (fills remaining space) */}
       <div className="min-h-0 flex-1 overflow-hidden">
-        <ConversationThread messages={messages} onClear={onClear} />
+        <ConversationThread
+          messages={messages}
+          onNew={handleNewConversation}
+          conversationTitle={conversationTitle}
+          bundleTitle={bundleTitle}
+        />
       </div>
 
       {/* Query bar — expanded during tutorial step 4 so the typed query is visible */}
@@ -395,12 +524,21 @@ function MobileLayout({
           scope={scope}
           onScopeChange={handleScopeChange}
           onStartTutorial={tutorial.start}
+          conversations={conversations}
+          activeConversationId={activeConversationId}
+          conversationsLoading={conversationsLoading}
+          conversationTotal={conversationTotal}
+          conversationLimit={conversationLimit}
+          onSelectConversation={handleSelectConversation}
+          onNewConversation={handleNewConversation}
+          onDeleteConversation={onDeleteConversation}
+          onRenameConversation={onRenameConversation}
           onClose={() => setDrawerOpen(false)}
+          mobile
         />
       </div>
 
       {/* PDF viewer (full-screen overlay) */}
-      {/* Closed by the X button or the system back gesture (handled via History API above). */}
       {viewerState.isOpen && (
         <div className="fixed inset-0 z-50 flex flex-col bg-white">
           <PdfViewer />

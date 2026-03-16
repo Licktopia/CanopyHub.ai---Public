@@ -24,7 +24,9 @@ interface MainAreaProps {
     mentionedDocumentIds?: string[] | null,
   ) => void
   onStop: () => void
-  onClear: () => void
+  onNew: () => void
+  conversationTitle?: string | null
+  bundleTitle?: string | null
   voiceEnabled?: boolean
 }
 
@@ -37,14 +39,21 @@ export function MainArea({
   onScopeChange,
   onSend,
   onStop,
-  onClear,
+  onNew,
+  conversationTitle,
+  bundleTitle,
   voiceEnabled = false,
 }: MainAreaProps) {
   return (
     <Group orientation="vertical" className="h-full">
 
       <Panel minSize="100px" className="flex flex-col overflow-hidden">
-        <ConversationThread messages={messages} onClear={onClear} />
+        <ConversationThread
+          messages={messages}
+          onNew={onNew}
+          conversationTitle={conversationTitle}
+          bundleTitle={bundleTitle}
+        />
       </Panel>
 
       <Separator className="h-1.5 cursor-row-resize bg-slate-200 transition-colors hover:bg-[#6B7A2A]" />

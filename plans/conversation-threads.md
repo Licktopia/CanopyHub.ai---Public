@@ -300,9 +300,31 @@ The export dialog includes a checkbox:
 - If checked and no summary: Haiku generates it first, then the download starts
 - If unchecked: export proceeds immediately, summary omitted
 
-### JSON export
+### JSON export and local save
 
-`GET /api/conversations/{id}/export?format=json` — full conversation as a JSON file (metadata + all messages + sources). Machine-readable backup for device storage. Import is out of scope for now.
+`GET /api/conversations/{id}/export?format=json` — full conversation as a JSON file (metadata + all messages + sources). Machine-readable backup for device storage.
+
+**"Save to device"** is a one-click shortcut available in the `[···]` action menu and in the limit-reached modal — downloads the JSON instantly without opening the export dialog. No format picker, no summary checkbox. Fastest path for a lawyer archiving a conversation to free up a slot.
+
+The distinction in the UI:
+- **Save to device** — one click, instant JSON download
+- **Export** — opens format picker (PDF / Word / JSON) with optional summary checkbox
+
+### JSON import
+
+Users can restore a previously saved JSON file back into the app. This completes the local backup loop — save to device to free a slot, restore later when needed.
+
+**Backend:** `POST /api/conversations/import` accepts a JSON body matching the `ConversationDetail` schema. The service:
+1. Creates a new conversation (enforces the 25-limit — import counts the same as create)
+2. Inserts all messages in bulk via a single multi-row INSERT
+3. Restores `title`, `bundle_id`, `program`, `summary`, `summary_generated_at` from the file
+4. Returns the new `conversation_id` (fresh UUID — not the original, IDs must be unique per DB)
+
+**Frontend:** "Import conversation" link at the bottom of the sidebar Chats tab, opens a native file picker filtered to `.json`. On selection, reads the file, POSTs to `/api/conversations/import`, refreshes the conversation list, and switches to the restored conversation.
+
+**Validation:** The import endpoint validates the JSON against the expected schema (Pydantic parsing) and returns a clear error if malformed or from an incompatible version.
+
+**What carries over:** title, messages (query + answer + sources), bundle_id, program, summary. Tool steps are preserved in the JSON but not re-imported. If the referenced bundle no longer exists, `bundle_id` is set to NULL — conversation is still fully readable.
 
 ---
 
@@ -328,11 +350,11 @@ The export dialog includes a checkbox:
 
 ---
 
-## Device Backup / JSON Download
+## Device Backup / JSON Download and Import
 
-When at the limit, the "Export & Delete" action in the modal exports to JSON (or PDF/Word — user's choice) then immediately deletes the conversation, freeing the slot. This is the primary path for clearing space.
+**Saving:** "Save to device" in the `[···]` action menu downloads the full conversation as JSON instantly. In the limit-reached modal, "Save & Delete" saves to JSON then immediately deletes the conversation, freeing the slot in one action.
 
-JSON export is also available any time from the action menu for any conversation.
+**Restoring:** "Import conversation" at the bottom of the sidebar Chats tab lets the user load a previously saved JSON file back into the app. The restored conversation counts against the 25-limit like any other.
 
 ---
 
@@ -451,6 +473,39 @@ flowchart TD
     I --> J[Download file]
 ```
 
+### Save to Device and Import
+
+```mermaid
+flowchart TD
+    subgraph Save["Save to Device"]
+        A[User clicks 'Save to device'\nin action menu] --> B[GET /api/conversations/id/export?format=json]
+        B --> C[Browser downloads JSON file]
+    end
+
+    subgraph LimitSave["Save & Delete at Limit"]
+        D[User at limit clicks\n'Save & Delete' in modal] --> E[GET export?format=json]
+        E --> F[Browser downloads JSON]
+        F --> G[DELETE /api/conversations/id]
+        G --> H[Slot freed\nNew conversation created]
+    end
+
+    subgraph Import["Import from Device"]
+        I[User clicks 'Import conversation'\nin sidebar Chats tab] --> J[Native file picker\nfiltered to .json]
+        J --> K[Read file contents]
+        K --> L{Valid schema?}
+        L -- No --> M[Show error:\n'Invalid conversation file']
+        L -- Yes --> N[POST /api/conversations/import]
+        N --> O{At 25-conversation limit?}
+        O -- Yes --> P[Return 409\nShow limit-reached modal]
+        O -- No --> Q[Create conversation\nBulk insert messages]
+        Q --> R{bundle_id still exists?}
+        R -- Yes --> S[Restore with original bundle]
+        R -- No --> T[Set bundle_id to NULL\nConversation still readable]
+        S --> U[Refresh list\nSwitch to restored conversation]
+        T --> U
+    end
+```
+
 ### Summary Lifecycle
 
 ```mermaid
@@ -491,12 +546,15 @@ flowchart LR
 - [ ] Mobile: tab switcher in drawer, bottom sheet action menu
 - [ ] localStorage persistence of `activeConversationId`
 
-### Phase 3 — Export
+### Phase 3 — Export & Import
 - [ ] Backend export endpoint: Jinja2 template + weasyprint (PDF), python-docx (DOCX), JSON
 - [ ] Markdown-to-docx pass for answer text
 - [ ] `[Excerpt N]` → inline `(N)` citation rendering + sources block per answer + appendix
 - [ ] Export dialog in frontend: format picker + optional summary checkbox
-- [ ] "Export & Delete" single action
+- [ ] "Save to device" one-click JSON download in action menu
+- [ ] "Save & Delete" single action in limit-reached modal
+- [ ] `POST /api/conversations/import` backend endpoint (bulk message insert, limit enforced)
+- [ ] Import file picker in sidebar Chats tab ("Import conversation" link)
 
 ### Phase 4 — Summary
 - [ ] `POST /api/conversations/{id}/summary` endpoint
