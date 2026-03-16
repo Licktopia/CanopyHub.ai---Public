@@ -119,6 +119,52 @@ Who can see what with each level of access:
 
 With application-level encryption (future), the "DB credentials" row would change to "Encrypted blobs" for query/response content.
 
+## Logs
+
+### Log Data Inventory
+
+Every place a log is written, and what user-related data it contains:
+
+| Sink | Where | What's logged | User-sensitive data |
+|------|-------|--------------|---------------------|
+| **ECS application logs** | CloudWatch (`/ecs/sip-{query,ingestion,accounts,worker}`) | Model, tier, turn counts, source counts, errors | First 120 chars of **blocked queries only** (guardrail path) — no query text on the normal path |
+| **Uvicorn access logs** | CloudWatch (same log group, separate stream) | HTTP method, URL path, status code, latency | Document/bundle IDs appear as path params; POST body (query text) is **not** logged |
+| **ALB access logs** | S3 (if enabled in ALB settings) | Client IP, request URL, ELB response codes, latency | Client IP addresses; POST body not logged |
+| **`data/logs/usage.jsonl`** | ECS ephemeral disk (lost on task restart); optionally mirrored to CloudWatch via `CLOUDWATCH_COST_LOG_GROUP` | Per-LLM-call: timestamp, model, call_type, tokens, cost, document_id, **query_preview (first 80 chars)** | Partial query text, document_id |
+| **`data/logs/retrieval_rank.jsonl`** | ECS ephemeral disk (lost on task restart); optionally stdout → CloudWatch via `RETRIEVAL_RANK_LOG_SINK=stdout` | Per-retrieved-excerpt: **query_preview (80 chars)**, **tool_query (120 chars)**, document_id, bundle_id, document_name, chunk_id, retrieval rank, cited | Partial query text, internal search strings, document names |
+| **RDS PostgreSQL logs** | CloudWatch (via RDS log exports) | DDL, slow queries, errors | SQL parameters if `log_min_duration_statement` is set — could include document chunk content |
+
+**What is never logged anywhere:** full query text, LLM response/answer content, user email/name, auth tokens, document content.
+
+### Ephemeral vs Persistent Logs
+
+The two local JSONL files (`usage.jsonl`, `retrieval_rank.jsonl`) are written to the ECS task's ephemeral filesystem. They are **lost when the task restarts** unless the ECS task definition mounts them to EFS.
+
+Currently:
+- `CLOUDWATCH_COST_LOG_GROUP` (env var) — if set, usage records are also sent to CloudWatch (persistent). If unset, usage data is ephemeral only.
+- `RETRIEVAL_RANK_LOG_SINK=stdout` (env var) — routes retrieval rank records to CloudWatch instead of the ephemeral file.
+
+### Log Retention Policy
+
+| Log location | Current retention | Recommended action |
+|-------------|-------------------|--------------------|
+| CloudWatch `/ecs/*` application + access logs | Default (never expires) | Set a retention policy — 90 days is reasonable for operational logs |
+| CloudWatch cost log group (`CLOUDWATCH_COST_LOG_GROUP`) | Default (never expires) | Set retention to match your cost analysis window (e.g. 1 year) |
+| ALB access logs (S3) | Depends on S3 lifecycle rule | Add a lifecycle rule; 90 days is typical |
+| RDS logs (CloudWatch) | 1–7 days (RDS default) | Acceptable as-is; raise only if needed for audit |
+| ECS ephemeral JSONL files | Lost on task restart | Accept as ephemeral, or mount EFS if persistence is required |
+
+### What to Do If a User Requests Data Deletion
+
+Logs are the hardest part of a "right to erasure" request. For each sink:
+
+- **CloudWatch app logs** — no user identity present; no action needed
+- **CloudWatch cost/retrieval rank logs** — contain query previews (80 chars) and document_id, but no user identity. Cannot be individually targeted without user_id in the record. No action currently possible without user_id in the record.
+- **ALB access logs (S3)** — contain client IP. Could be used to correlate, but no user identity. Standard practice: no action unless legally required.
+- **RDS logs** — short-lived; rotate naturally within days.
+
+**Gap:** Usage and retrieval rank log records do not include `user_id`. This means query previews in those logs cannot be attributed to or deleted for a specific user. Consider adding `user_id` to both log records if GDPR erasure compliance is required.
+
 ## Current Implementation Status
 
 ### Implemented

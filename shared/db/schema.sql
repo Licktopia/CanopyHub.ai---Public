@@ -20,7 +20,11 @@ CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS bundles (
     bundle_id  TEXT PRIMARY KEY,
     title      TEXT NOT NULL,
-    created_at TEXT NOT NULL  -- ISO-8601 timestamp string
+    created_at TEXT NOT NULL,  -- ISO-8601 timestamp string
+    -- Regulatory program this bundle addresses. Controls per-program domain
+    -- vocabulary (glossary, entity taxonomy, agent system prompts) for all
+    -- queries and ingestion against this bundle.
+    program    TEXT NOT NULL
 );
 
 -- ── Documents ─────────────────────────────────────────────────────────────────
@@ -57,6 +61,11 @@ CREATE TABLE IF NOT EXISTS documents (
     entity_count                  INTEGER, -- total entity mentions after extraction
     -- Per-signal user dismissals: {"zero_text": {"dismissed": true, "note": "..."}}
     quality_notes                 JSONB NOT NULL DEFAULT '{}',
+    -- Structured table of contents extracted at ingestion time.
+    -- Each entry: {"level": int, "title": str, "page": int}
+    -- NULL = no TOC stored (document ingested before this feature, or TOC
+    -- extraction produced no results). Falls back to chunk metadata.
+    toc                           JSONB,
 
     CONSTRAINT fk_documents_bundle
         FOREIGN KEY (bundle_id) REFERENCES bundles(bundle_id)
@@ -100,6 +109,10 @@ CREATE TABLE IF NOT EXISTS chunks (
     file_format      TEXT      NOT NULL DEFAULT 'pdf',
     -- NULL means not in a bundle; non-null mirrors documents.bundle_id.
     bundle_id        TEXT      DEFAULT NULL,
+    -- Full-text search vector. Populated by chunks_fts_trigger on INSERT/UPDATE.
+    -- NULL for chunks ingested before the FTS migration; backfill with:
+    --   UPDATE chunks SET fts_vector = to_tsvector('english', text) WHERE fts_vector IS NULL;
+    fts_vector       tsvector,
 
     CONSTRAINT fk_chunks_document
         FOREIGN KEY (document_id) REFERENCES documents(document_id) ON DELETE CASCADE
@@ -110,6 +123,26 @@ CREATE INDEX IF NOT EXISTS idx_chunks_document_id
 
 CREATE INDEX IF NOT EXISTS idx_chunks_bundle_id
     ON chunks (bundle_id) WHERE bundle_id IS NOT NULL;
+
+-- GIN index for full-text search on fts_vector.
+CREATE INDEX IF NOT EXISTS idx_chunks_fts
+    ON chunks USING GIN (fts_vector);
+
+-- Trigger to keep fts_vector in sync with text on every INSERT or UPDATE.
+-- Uses ts_rank_cd (cover-density ranking) which rewards query terms that
+-- appear near each other — important for legal phrase matching.
+CREATE OR REPLACE FUNCTION chunks_fts_trigger_fn()
+RETURNS trigger AS $$
+BEGIN
+    NEW.fts_vector := to_tsvector('english', coalesce(NEW.text, ''));
+    RETURN NEW;
+END
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER chunks_fts_trigger
+BEFORE INSERT OR UPDATE OF text
+ON chunks
+FOR EACH ROW EXECUTE FUNCTION chunks_fts_trigger_fn();
 
 -- HNSW index for approximate nearest-neighbor vector search.
 -- HNSW is preferred over IVFFlat for variable-size collections:
