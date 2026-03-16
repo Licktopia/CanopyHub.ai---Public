@@ -72,3 +72,19 @@ services:
       - worker
       - --loglevel=info
       - --concurrency=2
+
+  # ── Test database ─────────────────────────────────────────────────────────────
+  # Isolated PostgreSQL instance for the test suite. Runs on port 5433 so it
+  # never touches the dev database on 5432. Set DATABASE_TEST_URL to:
+  #   postgresql://postgres:test@localhost:5433/postgres
+  postgres-test:
+    image: pgvector/pgvector:pg16
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_PASSWORD: test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5

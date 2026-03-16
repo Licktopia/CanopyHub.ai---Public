@@ -129,7 +129,7 @@ def _get_chunk_bundle_id(store: PGVectorStore, document_id: str) -> str | None:
 class TestBundleCRUD:
     def test_create_bundle_returns_record(self, store):
         bundle_id = str(uuid.uuid4())
-        record = store.create_bundle(bundle_id=bundle_id, title="Hawaii 2024 SIP")
+        record = store.create_bundle(bundle_id=bundle_id, title="Hawaii 2024 SIP", program="regional_haze")
 
         assert record.bundle_id == bundle_id
         assert record.title == "Hawaii 2024 SIP"
@@ -143,8 +143,8 @@ class TestBundleCRUD:
     def test_list_bundles_returns_created(self, store):
         bid1 = str(uuid.uuid4())
         bid2 = str(uuid.uuid4())
-        store.create_bundle(bid1, "Bundle A")
-        store.create_bundle(bid2, "Bundle B")
+        store.create_bundle(bid1, "Bundle A", "regional_haze")
+        store.create_bundle(bid2, "Bundle B", "regional_haze")
 
         bundles = store.list_bundles()
         assert len(bundles) == 2
@@ -152,7 +152,7 @@ class TestBundleCRUD:
 
     def test_get_bundle_returns_record(self, store):
         bid = str(uuid.uuid4())
-        store.create_bundle(bid, "Test Bundle")
+        store.create_bundle(bid, "Test Bundle", "regional_haze")
         record = store.get_bundle(bid)
         assert record is not None
         assert record.bundle_id == bid
@@ -162,7 +162,7 @@ class TestBundleCRUD:
 
     def test_delete_bundle_removes_from_table(self, store):
         bid = str(uuid.uuid4())
-        store.create_bundle(bid, "To Delete")
+        store.create_bundle(bid, "To Delete", "regional_haze")
         store.delete_bundle(bid)
 
         assert store.get_bundle(bid) is None
@@ -175,7 +175,7 @@ class TestAssignDocument:
     def test_assign_updates_documents_table(self, store):
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
-        store.create_bundle(bid, "My Bundle")
+        store.create_bundle(bid, "My Bundle", "regional_haze")
         _register(store, doc_id)
 
         store.assign_document_to_bundle(doc_id, bid, "master", "Main SIP", None)
@@ -190,7 +190,7 @@ class TestAssignDocument:
         """bundle_id on chunk rows must be updated when a document is assigned."""
         bid = str(uuid.uuid4())
         doc_id = "doc_assign_test"
-        store.create_bundle(bid, "My Bundle")
+        store.create_bundle(bid, "My Bundle", "regional_haze")
         _register(store, doc_id)
         store.add_chunks([_make_embedded(doc_id, "Legal text about BART")])
 
@@ -202,7 +202,7 @@ class TestAssignDocument:
         bid = str(uuid.uuid4())
         doc1 = str(uuid.uuid4())
         doc2 = str(uuid.uuid4())
-        store.create_bundle(bid, "My Bundle")
+        store.create_bundle(bid, "My Bundle", "regional_haze")
         _register(store, doc1)
         _register(store, doc2)
 
@@ -215,7 +215,7 @@ class TestAssignDocument:
         """Reassigning the same doc as master should not raise."""
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
-        store.create_bundle(bid, "Bundle")
+        store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, doc_id)
 
         store.assign_document_to_bundle(doc_id, bid, "master", None, None)
@@ -226,7 +226,7 @@ class TestAssignDocument:
 
     def test_assign_unregistered_doc_raises(self, store):
         bid = str(uuid.uuid4())
-        store.create_bundle(bid, "Bundle")
+        store.create_bundle(bid, "Bundle", "regional_haze")
 
         with pytest.raises(KeyError):
             store.assign_document_to_bundle("nonexistent", bid, "supporting", None, None)
@@ -234,7 +234,7 @@ class TestAssignDocument:
     def test_supporting_doc_with_description(self, store):
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
-        store.create_bundle(bid, "Bundle")
+        store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, doc_id)
 
         store.assign_document_to_bundle(
@@ -254,7 +254,7 @@ class TestRemoveDocument:
     def test_remove_clears_documents_fields(self, store):
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
-        store.create_bundle(bid, "Bundle")
+        store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, doc_id)
         store.assign_document_to_bundle(doc_id, bid, "master", "Main SIP", None)
 
@@ -269,7 +269,7 @@ class TestRemoveDocument:
         """After removal, chunk bundle_id must be NULL (not the bundle value)."""
         bid = str(uuid.uuid4())
         doc_id = "doc_remove_test"
-        store.create_bundle(bid, "Bundle")
+        store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, doc_id)
         store.add_chunks([_make_embedded(doc_id, "Some text")])
 
@@ -294,8 +294,8 @@ class TestLookupHelpers:
         doc2 = str(uuid.uuid4())
         doc3 = str(uuid.uuid4())
 
-        store.create_bundle(bid, "Bundle 1")
-        store.create_bundle(bid2, "Bundle 2")
+        store.create_bundle(bid, "Bundle 1", "regional_haze")
+        store.create_bundle(bid2, "Bundle 2", "regional_haze")
         _register(store, doc1)
         _register(store, doc2)
         _register(store, doc3)
@@ -308,14 +308,14 @@ class TestLookupHelpers:
 
     def test_get_bundle_document_ids_empty_bundle(self, store):
         bid = str(uuid.uuid4())
-        store.create_bundle(bid, "Empty Bundle")
+        store.create_bundle(bid, "Empty Bundle", "regional_haze")
         assert store.get_bundle_document_ids(bid) == []
 
     def test_get_bundle_master_document_id(self, store):
         bid = str(uuid.uuid4())
         master_id = str(uuid.uuid4())
         appendix_id = str(uuid.uuid4())
-        store.create_bundle(bid, "Bundle")
+        store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, master_id)
         _register(store, appendix_id)
 
@@ -327,7 +327,7 @@ class TestLookupHelpers:
     def test_get_bundle_master_no_master_returns_none(self, store):
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
-        store.create_bundle(bid, "Bundle")
+        store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, doc_id)
         store.assign_document_to_bundle(doc_id, bid, "appendix", None, None)
 
@@ -336,7 +336,7 @@ class TestLookupHelpers:
     def test_get_document_bundle_id(self, store):
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
-        store.create_bundle(bid, "Bundle")
+        store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, doc_id)
         store.assign_document_to_bundle(doc_id, bid, "master", None, None)
 
@@ -355,7 +355,7 @@ class TestBundleHydration:
         bid = str(uuid.uuid4())
         master_id = str(uuid.uuid4())
         appendix_id = str(uuid.uuid4())
-        store.create_bundle(bid, "Hawaii 2024")
+        store.create_bundle(bid, "Hawaii 2024", "regional_haze")
         _register(store, master_id, "hawaii_sip.pdf")
         _register(store, appendix_id, "appendix_a.pdf")
 
@@ -375,7 +375,7 @@ class TestBundleHydration:
     def test_get_bundle_hydrates_docs(self, store):
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
-        store.create_bundle(bid, "Test Bundle")
+        store.create_bundle(bid, "Test Bundle", "regional_haze")
         _register(store, doc_id)
         store.assign_document_to_bundle(doc_id, bid, "supporting", "EPA Proposal", "EPA's 2023 proposal.")
 
@@ -394,7 +394,7 @@ class TestDeleteBundle:
     def test_delete_bundle_keeps_docs_standalone(self, store):
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
-        store.create_bundle(bid, "Bundle")
+        store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, doc_id)
         store.assign_document_to_bundle(doc_id, bid, "master", None, None)
 
@@ -409,7 +409,7 @@ class TestDeleteBundle:
 
     def test_delete_bundle_removes_entry(self, store):
         bid = str(uuid.uuid4())
-        store.create_bundle(bid, "Temp Bundle")
+        store.create_bundle(bid, "Temp Bundle", "regional_haze")
         store.delete_bundle(bid)
 
         assert store.get_bundle(bid) is None
@@ -424,7 +424,7 @@ class TestAbbreviationResolution:
         bid = str(uuid.uuid4())
         master_id = str(uuid.uuid4())
         appendix_id = str(uuid.uuid4())
-        store.create_bundle(bid, "Bundle")
+        store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, master_id, abbreviations={"BART": "Best Available Retrofit Technology"})
         _register(store, appendix_id, abbreviations={"RPG": "Reasonable Progress Goal"})
 
@@ -443,7 +443,7 @@ class TestAbbreviationResolution:
 
     def test_no_master_returns_none(self, store):
         bid = str(uuid.uuid4())
-        store.create_bundle(bid, "Bundle without master")
+        store.create_bundle(bid, "Bundle without master", "regional_haze")
         assert store.get_bundle_master_document_id(bid) is None
 
 
@@ -480,7 +480,7 @@ class TestAddChunksBundleId:
         bid = "bundle-xyz"
         doc_id = "doc_bundle"
         # Must create the bundle and register the doc first (FK constraints)
-        store.create_bundle(bid, "Test Bundle")
+        store.create_bundle(bid, "Test Bundle", "regional_haze")
         _register(store, doc_id, "doc_bundle.pdf")
         store.add_chunks([_make_embedded(doc_id, "Legal text")], bundle_id=bid)
 

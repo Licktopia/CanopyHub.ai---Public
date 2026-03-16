@@ -406,8 +406,8 @@ class TestUpdateQualityNotes:
         store.register_document("doc1", "a.pdf", "Doc A", DocumentType.UNKNOWN.value, 10, 5)
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": True, "note": "expected"}})
         doc = next(d for d in store.list_documents() if d.document_id == "doc1")
-        assert doc.quality_notes["no_toc"]["dismissed"] is True
-        assert doc.quality_notes["no_toc"]["note"] == "expected"
+        assert doc.quality_notes["no_toc"].dismissed is True
+        assert doc.quality_notes["no_toc"].note == "expected"
 
     def test_merge_preserves_existing_signals(self, store):
         """Updating one signal must not overwrite other existing signals."""
@@ -417,7 +417,7 @@ class TestUpdateQualityNotes:
         doc = next(d for d in store.list_documents() if d.document_id == "doc1")
         assert "no_toc" in doc.quality_notes
         assert "vision_errors" in doc.quality_notes
-        assert doc.quality_notes["vision_errors"]["note"] == "1 page"
+        assert doc.quality_notes["vision_errors"].note == "1 page"
 
     def test_update_existing_signal(self, store):
         """Re-updating a signal key merges (overwrites) that key's value."""
@@ -425,8 +425,8 @@ class TestUpdateQualityNotes:
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": True, "note": "first"}})
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": False, "note": "reconsidered"}})
         doc = next(d for d in store.list_documents() if d.document_id == "doc1")
-        assert doc.quality_notes["no_toc"]["dismissed"] is False
-        assert doc.quality_notes["no_toc"]["note"] == "reconsidered"
+        assert doc.quality_notes["no_toc"].dismissed is False
+        assert doc.quality_notes["no_toc"].note == "reconsidered"
 
     def test_raises_for_unknown_document(self, store):
         """update_quality_notes must raise ValueError for a non-existent document."""
@@ -656,7 +656,7 @@ class TestListEntities:
 
     def test_list_entities_bundle_scope(self, store):
         bundle_id = "bundle-abc"
-        store.create_bundle(bundle_id, "Test Bundle")
+        store.create_bundle(bundle_id, "Test Bundle", "regional_haze")
         self._register_and_index(store, "doc1", [("SO2", "pollutants", 3, ["1"])], bundle_id=bundle_id)
         self._register_and_index(store, "doc2", [("NOx", "pollutants", 5, ["2"])])
 

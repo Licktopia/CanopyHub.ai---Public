@@ -4,6 +4,20 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-034 — Section doc-page range reversed for multi-digit page labels
+**Status:** Fixed
+**Discovered:** March 2026, real-DB test suite for `tool_get_document_sections`.
+
+**Symptom:** When a section spans doc pages "3"–"13", the section outline showed "13–3" instead of "3–13". The displayed doc page range was backwards.
+
+**Root cause:** `_sections_from_chunks` in `shared/db/vector_store.py` compared doc page labels using Python string comparison (`<`, `>`). String comparison is lexicographic, so `"13" < "3"` evaluates to `True` (because `"1" < "3"`). This caused the later-arriving chunk with page "13" to be treated as the *start* of the range and the earlier chunk with page "3" as the *end*.
+
+**Fix (`shared/db/vector_store.py`):**
+- Added module-level helper `_doc_page_lt(a, b)` that tries `int(a) < int(b)` first (works for "3" < "13") and falls back to lexicographic comparison for non-numeric labels (Roman numerals, appendix letters like "A-1").
+- Replaced the two `doc_pages[0] < sec["start_doc_page"]` / `doc_pages[-1] > sec["end_doc_page"]` comparisons with `_doc_page_lt()` calls.
+
+---
+
 ## BUG-017 — Standalone footnote blocks silently discarded during PDF parsing
 **Status:** Fixed
 **Discovered:** March 2026, code review of `_is_marginal_text` logic.
