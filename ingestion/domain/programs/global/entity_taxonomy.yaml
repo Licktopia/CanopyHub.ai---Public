@@ -1085,4 +1085,60 @@ entity_types:
       review to ensure that abbreviations are correctly normalized and that any novel
       or rare control technologies are added to the examples list.
 
+  - id: stakeholders
+    name: "Stakeholders"
+    description: >
+      Organizations, companies, tribes, or individuals identified as having a direct
+      interest in the SIP proceeding — including regulated industries, utilities,
+      environmental groups, tribal nations, and public interest organizations. Distinct
+      from agencies (which are governmental) and commenters (which submitted formal
+      comments). Stakeholders may be named in consultation records, meeting summaries,
+      or the SIP narrative without necessarily having submitted comments.
+    extraction_prompt: >
+      Extract all named non-governmental organizations, companies, utilities, tribal
+      nations, industry associations, or advocacy groups identified as stakeholders or
+      interested parties in this text. Do not extract government agencies (those are
+      tracked separately). Do not extract generic references like "industry" or "the
+      public." Return as a JSON list of strings.
+    examples:
+      - "Sierra Club"
+      - "Earthjustice"
+      - "Electric Power Supply Association (EPSA)"
+      - "National Parks Conservation Association"
+      - "Navajo Nation"
+      - "American Lung Association"
+      - "Western Governors' Association"
+
+  - id: commenters
+    name: "Commenters"
+    description: >
+      Entities that submitted formal written comments during the public comment period
+      on a SIP, EPA proposal, or other regulatory action. Particularly important for
+      Response to Comments (RTC) documents, where individual commenters and their
+      specific objections are addressed. Includes industry groups, utilities,
+      environmental organizations, state agencies commenting on other states' SIPs,
+      tribal nations, and private citizens identified by name or organization.
+    extraction_prompt: >
+      Extract all named entities identified as having submitted formal comments during
+      a public comment period — including organizations, companies, agencies, tribes,
+      or named individuals. These typically appear in Response to Comments documents
+      as "Commenter X states..." or in comment summary tables. Return as a JSON list
+      of strings using the commenter's name as it appears in the document.
+    examples:
+      - "Sierra Club"
+      - "Earthjustice"
+      - "National Park Service"
+      - "Navajo Nation Environmental Protection Agency"
+      - "Luminant Generation Company"
+      - "American Coalition for Clean Coal Electricity (ACCCE)"
+      - "Clean Air Task Force"
+    notes: >
+      Commenters are central to RTC documents — a lawyer reviewing EPA's responses
+      needs to quickly find how EPA addressed a specific commenter's objection.
+      The same organization may appear as both a stakeholder and a commenter;
+      extract them in both entity types when both roles are apparent.
+      Commenters are sometimes referenced collectively (e.g., "several industry
+      commenters," "environmental groups," "state commenters") — extract these
+      collective references as-is rather than attempting to enumerate individuals.
+
 

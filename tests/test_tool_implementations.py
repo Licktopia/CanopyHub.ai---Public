@@ -287,7 +287,7 @@ def test_tool_list_documents_scoped_to_document_id(store):
 
 
 def test_tool_list_documents_scoped_to_bundle_id(store):
-    store.create_bundle("bundle-x", "Test Bundle")
+    store.create_bundle("bundle-x", "Test Bundle", "regional_haze")
     store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP", "regional_haze_sip", 250, 400)
     store.register_document("doc-2", "out.pdf", "Other", "regional_haze_sip", 50, 100)
     store.assign_document_to_bundle("doc-1", "bundle-x", "master", None, None)
@@ -314,7 +314,7 @@ def test_tool_list_documents_empty_returns_notice(store):
 
 
 def test_tool_list_documents_includes_bundle_info_when_present(store):
-    store.create_bundle("bundle-xyz", "Test Bundle")
+    store.create_bundle("bundle-xyz", "Test Bundle", "regional_haze")
     store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP", "regional_haze_sip", 250, 400)
     store.assign_document_to_bundle("doc-1", "bundle-xyz", "master", None, None)
     result = tool_list_documents(document_id=None, bundle_id=None, vector_store=store)

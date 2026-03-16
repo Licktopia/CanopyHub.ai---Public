@@ -37,6 +37,7 @@ from pydantic import BaseModel
 from shared.auth import CurrentUser, require_auth
 from shared.config import settings
 from shared.db.vector_store import PGVectorStore
+from query.domain_context import format_keyterms
 
 logger = logging.getLogger(__name__)
 
@@ -49,54 +50,9 @@ _DEEPGRAM_API_BASE = "https://api.deepgram.com/v1"
 # short enough that a leaked token is nearly useless to an attacker.
 _TOKEN_TTL_SECONDS = 30
 
-# ── Static keyterm base ────────────────────────────────────────────────────────
-# Environmental law vocabulary that general-purpose ASR reliably mishears
-# without domain hints. Passed to Deepgram's Keyterm Prompting feature on
-# every session regardless of document scope.
-#
-# NOTE: This list is pending review by the lawyer. Short acronyms are the
-# highest priority — they're most likely to be misrecognized cold. Long-form
-# phrases (e.g. "State Implementation Plan") are lower priority since Deepgram's
-# general training handles multi-word phrases reasonably well.
-#
-# Nova-3 Keyterm Prompting is contextual (no numeric boost weights). Just
-# supply the strings — the model uses them to bias recognition during inference.
-_STATIC_KEYTERMS: list[str] = [
-    # Short acronyms — highest mishear risk
-    "BART",
-    "SIP",
-    "FLM",
-    "RPG",
-    "URP",
-    "NOx",
-    "SO2",
-    "PM2.5",
-    "EPA",
-    "NPS",
-    "tpy",
-    # Units and ratios spoken aloud — easily misrecognized without a hint
-    "Q/d",
-    "Q over d",
-    "Lbs/MMBtu",
-    "pounds per MMBtu",
-    "tons per year",
-    # Domain phrases — people say these in full as often as the acronym
-    "sulfur dioxide",
-    "nitrogen oxides",
-    "particulate matter",
-    "Uniform rate of progress",
-    "glidepath",
-    "Regional Haze",
-    "Best Available Retrofit Technology",
-    "Four-Factor Analysis",
-    "Class I area",
-    "reasonable progress goal",
-    "State Implementation Plan",
-    "visibility impairment",
-    "long-term strategy",
-    "deciview",
-    "Federal Land Manager",
-]
+# Default program used for keyterm loading when no bundle scope is provided.
+# Ensures voice input has useful vocabulary even for standalone document queries.
+_DEFAULT_PROGRAM = "regional_haze"
 
 # Deepgram's documented cap: 100 keyterms / 500 tokens per session.
 _MAX_KEYTERMS = 100
@@ -150,10 +106,25 @@ async def get_voice_token(
         )
 
     token = await _create_deepgram_token()
+
+    # Resolve bundle program for program-aware keyterm loading.
+    program: str = _DEFAULT_PROGRAM
+    if bundle_id is not None or document_id is not None or document_ids:
+        try:
+            store = PGVectorStore()
+            program = _resolve_program(store, document_id, bundle_id, document_ids)
+        except Exception:
+            logger.warning(
+                "Failed to resolve program for voice keyterms — using default %r",
+                _DEFAULT_PROGRAM,
+                exc_info=True,
+            )
+
     keyterms = _assemble_keyterms(
         document_id=document_id,
         bundle_id=bundle_id,
         document_ids=document_ids,
+        program=program,
     )
 
     return VoiceTokenResponse(
@@ -217,15 +188,16 @@ def _assemble_keyterms(
     document_id: UUID | None,
     bundle_id: UUID | None,
     document_ids: list[UUID] | None,
+    program: str = _DEFAULT_PROGRAM,
 ) -> list[str]:
     """
     Assemble the keyterm list for Deepgram Keyterm Prompting.
 
     Combines two layers:
-      1. Static base (_STATIC_KEYTERMS) — environmental law vocabulary always
-         included regardless of document scope.
+      1. Program keyterms (loaded from query/domain/programs/{program}/keyterms.yaml)
+         — environmental law vocabulary for the specific regulatory program.
       2. Dynamic — abbreviation keys fetched from PostgreSQL based on scope,
-         prioritized by mishear risk and deduplicated against the static base.
+         prioritized by mishear risk and deduplicated against the program base.
 
     Abbreviation resolution strategy:
       bundle_id    → master document abbreviations.
@@ -239,8 +211,9 @@ def _assemble_keyterms(
     Returns:
         List of keyterm strings, capped at _MAX_KEYTERMS (Deepgram's limit).
     """
-    keyterms: list[str] = list(_STATIC_KEYTERMS)
-    static_lower = {t.lower() for t in _STATIC_KEYTERMS}
+    base_keyterms = format_keyterms(program)
+    keyterms: list[str] = list(base_keyterms)
+    static_lower = {t.lower() for t in base_keyterms}
     remaining_slots = _MAX_KEYTERMS - len(keyterms)
 
     no_scope = document_id is None and bundle_id is None and not document_ids
@@ -289,6 +262,43 @@ def _assemble_keyterms(
         remaining_slots -= 1
 
     return keyterms
+
+
+def _resolve_program(
+    store: PGVectorStore,
+    document_id: UUID | None,
+    bundle_id: UUID | None,
+    document_ids: list[UUID] | None,
+) -> str:
+    """
+    Resolve the regulatory program for the given document scope.
+
+    Looks up the bundle associated with the scope and returns its program slug.
+    Falls back to _DEFAULT_PROGRAM if no bundle is found or the bundle has no
+    program set.
+    """
+    resolved_bundle_id: str | None = None
+
+    if bundle_id is not None:
+        resolved_bundle_id = str(bundle_id)
+    elif document_id is not None:
+        resolved_bundle_id = store.get_document_bundle_id(str(document_id))
+    elif document_ids:
+        # If all selected documents share one bundle, use that bundle's program.
+        bundle_ids: set[str] = set()
+        for doc_id in document_ids:
+            bid = store.get_document_bundle_id(str(doc_id))
+            if bid:
+                bundle_ids.add(bid)
+        if len(bundle_ids) == 1:
+            resolved_bundle_id = bundle_ids.pop()
+
+    if resolved_bundle_id:
+        bundle = store.get_bundle(resolved_bundle_id)
+        if bundle:
+            return bundle.program
+
+    return _DEFAULT_PROGRAM
 
 
 def _fetch_abbreviations(

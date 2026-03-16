@@ -327,7 +327,7 @@ class TestToolListDocuments:
         assert "appendix_a.pdf" not in result
 
     def test_bundle_scope_returns_only_bundle_members(self, store):
-        store.create_bundle("bun-1", "Test Bundle")
+        store.create_bundle("bun-1", "Test Bundle", "regional_haze")
         store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
         store.register_document("doc-2", "appendix_a.pdf", "Appendix A", "regional_haze_sip", 50, 80)
         store.assign_document_to_bundle("doc-2", "bun-1", "appendix", None, None)
@@ -425,7 +425,7 @@ class TestToolListEntities:
 
     def test_passes_bundle_id_to_vector_store(self, store):
         """Filtering by bundle_id returns only entities from docs in that bundle."""
-        store.create_bundle("bundle-1", "Test Bundle")
+        store.create_bundle("bundle-1", "Test Bundle", "regional_haze")
         self._seed_entity_index(store, "doc-1", [self._entry("AES Hawaii", "facilities", 3, ["1"])])
         store.assign_document_to_bundle("doc-1", "bundle-1", "master", None, None)
         self._seed_entity_index(store, "doc-2", [self._entry("Navajo Plant", "facilities", 2, ["5"])])
@@ -856,6 +856,7 @@ class TestBuildScopeContext:
                     role=None,
                 ),
             ],
+            program="regional_haze",
         )
 
     def test_no_scope_returns_empty_string(self, store):

@@ -34,13 +34,12 @@ if settings.sentry_dsn:
         traces_sample_rate=0.1,
     )
 
-from query.api import agent_api, feedback_api, queries_api, voice_api
+from query.api import agent_api, feedback_api, voice_api
 from shared.auth import require_auth
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
 from query.agent_service import AgentService
 from query.llm import get_llm_client
-from query.query_service import QueryService
 from query.reranker import get_reranker
 from query.retriever import HybridRetriever
 
@@ -86,13 +85,6 @@ async def lifespan(app: FastAPI):
         embedder=embedder,
         reranker=reranker,
     )
-    app.state.query_service = QueryService(
-        retriever=retriever,
-        llm_client=llm_client,
-        vector_store=vector_store,
-    )
-
-    # Phase 4: agentic query brain
     app.state.agent_service = AgentService(
         retriever=retriever,
         llm_client=llm_client,
@@ -129,7 +121,6 @@ app.add_middleware(
 
 # All API routes require a valid Cognito JWT Bearer token.
 _auth = [Depends(require_auth)]
-app.include_router(queries_api.router, prefix="/api", dependencies=_auth)
 app.include_router(agent_api.router, prefix="/api", dependencies=_auth)
 app.include_router(feedback_api.router, prefix="/api", dependencies=_auth)
 app.include_router(voice_api.router, prefix="/api", dependencies=_auth)

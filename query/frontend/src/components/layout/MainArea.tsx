@@ -17,8 +17,6 @@ interface MainAreaProps {
   onScopeChange: (scope: QueryScope | null) => void
   onSend: (
     query: string,
-    templateKey?: string,
-    templateParams?: Record<string, string>,
     documentId?: string | null,
     bundleId?: string | null,
     agentMode?: boolean,

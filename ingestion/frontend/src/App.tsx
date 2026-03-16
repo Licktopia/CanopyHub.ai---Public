@@ -19,6 +19,8 @@ import { DocumentList, DocumentRow } from '@/components/DocumentList'
 import { FilterBar } from '@/components/FilterBar'
 import client, { setActiveAccountId } from '@/api/client'
 import { LANDING_URL } from '@/auth/cognitoConfig'
+import type { ProgramType } from '@/types/api'
+import { PROGRAM_LABELS } from '@/types/api'
 
 export default function App() {
   const { isAuthenticated, isLoading, logout } = useAuth()
@@ -173,6 +175,7 @@ function DocumentManagerApp({ logout, userEmail }: { logout: () => void; userEma
 
   const [creatingBundle, setCreatingBundle] = useState(false)
   const [newBundleTitle, setNewBundleTitle] = useState('')
+  const [newBundleProgram, setNewBundleProgram] = useState<ProgramType>('regional_haze')
   const [searchText, setSearchText] = useState('')
 
   // Search filters on group name — bundles filter first, docs follow their group.
@@ -271,9 +274,10 @@ function DocumentManagerApp({ logout, userEmail }: { logout: () => void; userEma
                   onSubmit={async e => {
                     e.preventDefault()
                     const title = newBundleTitle.trim()
-                    if (title) await createBundle(title)
+                    if (title) await createBundle(title, newBundleProgram)
                     setCreatingBundle(false)
                     setNewBundleTitle('')
+                    setNewBundleProgram('regional_haze')
                   }}
                 >
                   <input
@@ -283,6 +287,15 @@ function DocumentManagerApp({ logout, userEmail }: { logout: () => void; userEma
                     placeholder="Group name…"
                     className="rounded-lg border border-amber-300 px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-400 w-40"
                   />
+                  <select
+                    value={newBundleProgram}
+                    onChange={e => setNewBundleProgram(e.target.value as ProgramType)}
+                    className="rounded-lg border border-amber-300 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-400 bg-white"
+                  >
+                    {(Object.entries(PROGRAM_LABELS) as [ProgramType, string][]).map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
+                  </select>
                   <button
                     type="submit"
                     disabled={!newBundleTitle.trim()}
@@ -292,7 +305,7 @@ function DocumentManagerApp({ logout, userEmail }: { logout: () => void; userEma
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setCreatingBundle(false); setNewBundleTitle('') }}
+                    onClick={() => { setCreatingBundle(false); setNewBundleTitle(''); setNewBundleProgram('regional_haze') }}
                     className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-400 hover:bg-slate-50 transition-colors"
                   >
                     Cancel

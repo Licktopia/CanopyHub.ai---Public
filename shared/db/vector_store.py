@@ -439,28 +439,30 @@ class PGVectorStore:
 
     # ── Bundle Write Operations ────────────────────────────────────────────────
 
-    def create_bundle(self, bundle_id: str, title: str) -> BundleRecord:
+    def create_bundle(self, bundle_id: str, title: str, program: str) -> BundleRecord:
         """
         Create a new empty bundle row.
 
         Args:
             bundle_id: UUID for the new bundle (caller generates it).
             title:     Human-readable name for the bundle.
+            program:   Regulatory program (e.g. 'regional_haze', 'naaqs').
         """
         now = datetime.now(timezone.utc).isoformat()
         with self._cur() as cur:
             cur.execute(
-                "INSERT INTO bundles (bundle_id, title, created_at) VALUES (%s, %s, %s)",
-                (bundle_id, title, now),
+                "INSERT INTO bundles (bundle_id, title, created_at, program) VALUES (%s, %s, %s, %s)",
+                (bundle_id, title, now, program),
             )
         self._db.commit()
-        logger.info("Created bundle %s (%r)", bundle_id, title)
+        logger.info("Created bundle %s (%r, program=%s)", bundle_id, title, program)
         return BundleRecord(
             bundle_id=bundle_id,
             title=title,
             created_at=now,
             master_document_id=None,
             documents=[],
+            program=program,
         )
 
     def delete_bundle(self, bundle_id: str) -> None:
@@ -583,6 +585,22 @@ class PGVectorStore:
             )
         self._db.commit()
         logger.info("Renamed bundle %s to %r", bundle_id, title)
+
+    def update_bundle_program(self, bundle_id: str, program: str) -> None:
+        """
+        Update the regulatory program of a bundle.
+
+        Args:
+            bundle_id: The bundle to update.
+            program:   New program identifier (e.g. 'regional_haze', 'naaqs').
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "UPDATE bundles SET program = %s WHERE bundle_id = %s",
+                (program, bundle_id),
+            )
+        self._db.commit()
+        logger.info("Updated bundle %s program to %r", bundle_id, program)
 
     def remove_document_from_bundle(self, document_id: str) -> None:
         """
@@ -1325,7 +1343,7 @@ class PGVectorStore:
         """
         with self._cur() as cur:
             cur.execute(
-                "SELECT title, created_at FROM bundles WHERE bundle_id = %s",
+                "SELECT title, created_at, program FROM bundles WHERE bundle_id = %s",
                 (bundle_id,),
             )
             bundle_row = cur.fetchone()
@@ -1362,6 +1380,7 @@ class PGVectorStore:
             created_at=bundle_row["created_at"],
             master_document_id=master_doc_id,
             documents=docs,
+            program=bundle_row["program"],
         )
 
 

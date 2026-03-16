@@ -65,16 +65,32 @@ def _make_litellm_response(content: str) -> MagicMock:
     return resp
 
 
+def _entity_types() -> list[dict]:
+    """Return the default (fallback) entity types list from the module cache."""
+    ee_module._load_taxonomy()
+    return ee_module._entity_types_cache[""]
+
+
+def _known_values() -> dict:
+    """Return the default known_values lookup from the module cache."""
+    ee_module._load_taxonomy()
+    return ee_module._known_values_cache[""]
+
+
+def _system_prompt() -> str:
+    """Return the default system prompt from the module cache."""
+    ee_module._load_taxonomy()
+    return ee_module._system_prompt_cache[""]
+
+
 def _all_empty_json() -> str:
     """Return a valid extraction JSON with all entity type keys set to empty lists."""
-    ee_module._load_taxonomy()
-    return json.dumps({et["id"]: [] for et in ee_module._entity_types})
+    return json.dumps({et["id"]: [] for et in _entity_types()})
 
 
 def _json_with(overrides: dict) -> str:
     """Return a valid extraction JSON with the given keys overridden."""
-    ee_module._load_taxonomy()
-    base = {et["id"]: [] for et in ee_module._entity_types}
+    base = {et["id"]: [] for et in _entity_types()}
     base.update(overrides)
     return json.dumps(base)
 
@@ -84,6 +100,9 @@ def _make_bare_extractor() -> EntityExtractor:
     extractor = EntityExtractor.__new__(EntityExtractor)
     extractor._model = "anthropic/claude-haiku-4-5-20251001"
     ee_module._load_taxonomy()
+    extractor._entity_types = ee_module._entity_types_cache[""]
+    extractor._known_values_lookup = ee_module._known_values_cache[""]
+    extractor._system_prompt = ee_module._system_prompt_cache[""]
     return extractor
 
 
@@ -105,51 +124,52 @@ def _make_chunk_mentions(
 # ── Taxonomy Loading ───────────────────────────────────────────────────────────
 
 class TestTaxonomyLoading:
-    """Taxonomy file loads and module-level state is built correctly."""
+    """Taxonomy file loads and per-program cache is built correctly."""
 
     def test_entity_types_populated(self):
-        ee_module._load_taxonomy()
-        assert len(ee_module._entity_types) >= 8
+        assert len(_entity_types()) >= 8
 
     def test_all_entity_types_have_id(self):
-        ee_module._load_taxonomy()
-        for et in ee_module._entity_types:
+        for et in _entity_types():
             assert "id" in et, f"Entity type missing 'id': {et}"
 
     def test_known_values_lookup_built_for_pollutants(self):
-        ee_module._load_taxonomy()
-        assert "pollutants" in ee_module._known_values_lookup
+        assert "pollutants" in _known_values()
         # "so2" (lowercased) should map to the canonical abbreviation
-        assert "so2" in ee_module._known_values_lookup["pollutants"]
+        assert "so2" in _known_values()["pollutants"]
 
     def test_known_values_lookup_built_for_class_i_areas(self):
-        ee_module._load_taxonomy()
-        assert "class_i_areas" in ee_module._known_values_lookup
-        assert len(ee_module._known_values_lookup["class_i_areas"]) > 10
+        assert "class_i_areas" in _known_values()
+        assert len(_known_values()["class_i_areas"]) > 10
 
     def test_open_ended_types_absent_from_lookup(self):
-        ee_module._load_taxonomy()
-        assert "facilities" not in ee_module._known_values_lookup
-        assert "locations" not in ee_module._known_values_lookup
+        assert "facilities" not in _known_values()
+        assert "locations" not in _known_values()
 
     def test_system_prompt_contains_all_entity_type_ids(self):
-        ee_module._load_taxonomy()
-        for et in ee_module._entity_types:
-            assert et["id"] in ee_module._system_prompt, (
+        prompt = _system_prompt()
+        for et in _entity_types():
+            assert et["id"] in prompt, (
                 f"Entity type '{et['id']}' missing from system prompt"
             )
 
     def test_system_prompt_contains_json_return_format(self):
-        ee_module._load_taxonomy()
-        assert "Return format:" in ee_module._system_prompt
-        assert '"facilities"' in ee_module._system_prompt
+        prompt = _system_prompt()
+        assert "Return format:" in prompt
+        assert '"facilities"' in prompt
 
     def test_load_taxonomy_is_idempotent(self):
-        """Calling _load_taxonomy() twice should not raise or double-populate."""
+        """Calling _load_taxonomy() twice should not raise or change the cache."""
         ee_module._load_taxonomy()
-        count_before = len(ee_module._entity_types)
+        count_before = len(ee_module._entity_types_cache[""])
         ee_module._load_taxonomy()
-        assert len(ee_module._entity_types) == count_before
+        assert len(ee_module._entity_types_cache[""]) == count_before
+
+    def test_program_specific_taxonomy_loads(self):
+        """Loading with a known program should populate the program key in cache."""
+        ee_module._load_taxonomy("regional_haze")
+        assert "regional_haze" in ee_module._entity_types_cache
+        assert len(ee_module._entity_types_cache["regional_haze"]) >= 8
 
 
 # ── ParseResponse ──────────────────────────────────────────────────────────────
@@ -173,7 +193,7 @@ class TestParseResponse:
 
     def test_malformed_json_returns_all_empty_lists(self):
         result = self.extractor._parse_response("this is not json", "c1")
-        for et in ee_module._entity_types:
+        for et in _entity_types():
             assert result[et["id"]] == []
 
     def test_missing_key_defaults_to_empty_list(self):

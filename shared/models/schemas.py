@@ -31,6 +31,17 @@ from pydantic import BaseModel, Field
 BundleRole = Literal["master", "appendix", "supporting"]
 
 
+class ProgramType(str, Enum):
+    """
+    The regulatory program a document bundle addresses.
+
+    Controls which domain vocabulary (glossary, keyterms, entity taxonomy,
+    prompt context) is loaded for queries and ingestion on this bundle.
+    """
+    REGIONAL_HAZE = "regional_haze"
+    NAAQS = "naaqs"
+
+
 class QualityTier(str, Enum):
     """
     User-selected quality/cost tier for agent queries.
@@ -340,11 +351,6 @@ class QueryRequest(BaseModel):
     query: str
     document_id: str | None = None      # None = search across all documents
     bundle_id: str | None = None        # Scope query to a bundle (mutually exclusive with document_id)
-    template_key: str | None = None     # Optional pre-built template name (see TemplateID)
-    template_params: dict[str, str] = Field(default_factory=dict)
-    # Placeholder values for the selected template (e.g. {"facility": "AES Hawaii"}).
-    # Required when template_key refers to a parameterised template such as
-    # four_factor_analysis or bart_determination; ignored otherwise.
     n_results: int = Field(default=10, ge=1, le=50)
 
 
@@ -441,11 +447,13 @@ class BundleRecord(BaseModel):
     created_at: str                         # ISO-8601 timestamp string
     master_document_id: str | None = None   # The document with bundle_role == "master"
     documents: list[BundleDocumentEntry] = Field(default_factory=list)
+    program: ProgramType                    # Regulatory program this bundle addresses
 
 
 class CreateBundleRequest(BaseModel):
     """Request body for POST /api/bundles."""
     title: str
+    program: ProgramType
 
 
 class AssignDocumentRequest(BaseModel):
@@ -471,7 +479,8 @@ class UpdateDocumentRequest(BaseModel):
 
 class UpdateBundleRequest(BaseModel):
     """Request body for PATCH /api/bundles/{bundle_id}."""
-    title: str
+    title: str | None = None
+    program: ProgramType | None = None
 
 
 # ── Feedback Schemas ───────────────────────────────────────────────────────────

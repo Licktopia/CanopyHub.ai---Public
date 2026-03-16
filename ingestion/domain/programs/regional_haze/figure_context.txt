@@ -1,0 +1,3 @@
+## Additional Context: Regional Haze SIP Proceedings
+
+These documents are from Regional Haze SIP proceedings under 40 CFR Part 51, Subpart P. Common figure types beyond the standard guidance above include CALPUFF dispersion modeling results quantifying facility visibility impacts (in deciviews) at Class I areas, BART cost-effectiveness curves plotting $/ton against ton/year reductions, Four-Factor Analysis scatter plots, IMPROVE monitoring data trend lines, and URP glidepath comparisons. Specific threshold values that appear as reference lines: the 0.5 dv BART applicability threshold and RPG targets for the 2018–2028 planning period (second planning period).

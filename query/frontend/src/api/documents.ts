@@ -90,8 +90,8 @@ export async function listBundles(): Promise<BundleRecord[]> {
 }
 
 /** Create a new empty bundle. */
-export async function createBundle(title: string): Promise<BundleRecord> {
-  const body: CreateBundleRequest = { title }
+export async function createBundle(title: string, program: CreateBundleRequest['program']): Promise<BundleRecord> {
+  const body: CreateBundleRequest = { title, program }
   const res = await client.post<BundleRecord>('/bundles', body)
   return res.data
 }

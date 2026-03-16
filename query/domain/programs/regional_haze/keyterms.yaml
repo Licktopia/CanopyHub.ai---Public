@@ -1,0 +1,51 @@
+# Regional Haze — Voice ASR Keyterms
+#
+# Environmental law vocabulary that general-purpose ASR reliably mishears
+# without domain hints. Passed to Deepgram's Keyterm Prompting feature on
+# every session scoped to a Regional Haze bundle.
+#
+# Priority: short acronyms are highest — most likely to be misrecognized cold.
+# Multi-word phrases are lower priority (Deepgram handles them reasonably well).
+#
+# Nova-3 Keyterm Prompting is contextual (no numeric boost weights).
+
+keyterms:
+  # Short acronyms — highest mishear risk
+  - BART
+  - SIP
+  - FLM
+  - RPG
+  - URP
+  - NOx
+  - SO2
+  - PM2.5
+  - EPA
+  - NPS
+  - tpy
+  - RTC
+  - RPO
+  - FIP
+  - AQRV
+  # Units and ratios spoken aloud — easily misrecognized without a hint
+  - Q/d
+  - Q over d
+  - Lbs/MMBtu
+  - pounds per MMBtu
+  - tons per year
+  # Domain phrases
+  - sulfur dioxide
+  - nitrogen oxides
+  - particulate matter
+  - Uniform rate of progress
+  - glidepath
+  - Regional Haze
+  - Best Available Retrofit Technology
+  - Four-Factor Analysis
+  - Class I area
+  - reasonable progress goal
+  - State Implementation Plan
+  - visibility impairment
+  - long-term strategy
+  - deciview
+  - Federal Land Manager
+  - response to comments

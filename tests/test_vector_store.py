@@ -656,7 +656,7 @@ class TestListEntities:
 
     def test_list_entities_bundle_scope(self, store):
         bundle_id = "bundle-abc"
-        store.create_bundle(bundle_id, "Test Bundle")
+        store.create_bundle(bundle_id, "Test Bundle", "regional_haze")
         self._register_and_index(store, "doc1", [("SO2", "pollutants", 3, ["1"])], bundle_id=bundle_id)
         self._register_and_index(store, "doc2", [("NOx", "pollutants", 5, ["2"])])
 

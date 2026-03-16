@@ -22,6 +22,7 @@ import type {
   DocumentRecord,
   DocumentType,
   IngestionJob,
+  ProgramType,
   QualitySignalDismissal,
 } from '@/types/api'
 import {
@@ -94,7 +95,7 @@ export interface UseDocuments {
   ) => Promise<void>
   dismissJob: (jobId: string) => void
   remove: (id: string) => Promise<void>
-  createBundle: (title: string) => Promise<BundleRecord>
+  createBundle: (title: string, program: ProgramType) => Promise<BundleRecord>
   removeBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
   updateDocumentName: (documentId: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
   updateBundleTitle: (bundleId: string, title: string) => Promise<void>
@@ -322,8 +323,8 @@ export function useDocuments(): UseDocuments {
     }
   }, [])
 
-  const createBundle = useCallback(async (title: string): Promise<BundleRecord> => {
-    const bundle = await apiCreateBundle(title)
+  const createBundle = useCallback(async (title: string, program: ProgramType): Promise<BundleRecord> => {
+    const bundle = await apiCreateBundle(title, program)
     setBundles(prev => [...prev, bundle])
     return bundle
   }, [])

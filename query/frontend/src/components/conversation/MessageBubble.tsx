@@ -45,15 +45,6 @@ interface MessageBubbleProps {
   message: Message
 }
 
-const TEMPLATE_LABELS: Record<string, string> = {
-  four_factor_analysis: 'Four-Factor Analysis',
-  bart_determination: 'BART Determination',
-  reasonable_progress: 'Reasonable Progress',
-  facility_overview: 'Facility Overview',
-  epa_proposal: 'EPA Proposal',
-  response_to_comments: 'Response to Comments',
-}
-
 const CHUNK_TYPE_STYLE: Record<string, string> = {
   text:               'bg-blue-50   text-blue-700   border-blue-200   hover:bg-blue-100   active:bg-blue-200',
   table:              'bg-amber-50  text-amber-700  border-amber-200  hover:bg-amber-100  active:bg-amber-200',
@@ -737,11 +728,6 @@ export function MessageBubble({ message }: MessageBubbleProps) {
     return (
       <div className="flex justify-end">
         <div className="max-w-[75%]">
-          {message.templateKey && (
-            <p className="mb-1 text-right text-xs text-slate-400">
-              Template: {TEMPLATE_LABELS[message.templateKey] ?? message.templateKey}
-            </p>
-          )}
           <div className="rounded-2xl bg-[#6B7A2A] px-4 py-2.5 text-sm text-white">
             {message.query}
           </div>

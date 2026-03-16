@@ -37,7 +37,7 @@ from shared.models.schemas import (
     UsageInfo,
 )
 from query.llm import CallUsage
-from query.domain_context import format_glossary
+from query.domain_context import format_glossary, format_program_context
 from query.guardrail import OFF_TOPIC_REPLY, is_query_relevant
 from query.prompts import (
     build_agent_system_prompt,
@@ -46,7 +46,7 @@ from query.prompts import (
     get_nudge_prompt,
     get_synthesis_condensed_instruction,
 )
-from query.query_service import _parse_cited_excerpts
+from query.prompts import _parse_cited_excerpts
 from query.tier_config import TierConfig, resolve_tier
 from query.tools.definitions import TOOL_DEFINITIONS
 from query.eval.retrieval_rank_log import log_retrieval_ranks
@@ -668,8 +668,17 @@ class AgentService:
 
         tier = resolve_tier(request.quality_tier)
         self._tier = tier
-        glossary_text = format_glossary()
-        system_prompt = build_agent_system_prompt(glossary_text, quality_tier=request.quality_tier)
+        program: str | None = None
+        if request.bundle_id:
+            bundle = self._vector_store.get_bundle(request.bundle_id)
+            if bundle:
+                program = bundle.program
+        glossary_text = format_glossary(program)
+        prog_context = format_program_context(program)
+        system_prompt = build_agent_system_prompt(
+            glossary_text, quality_tier=request.quality_tier, program_context=prog_context,
+            program=program,
+        )
         tools = TOOL_DEFINITIONS
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
 
@@ -906,8 +915,17 @@ class AgentService:
 
         tier = resolve_tier(request.quality_tier)
         self._tier = tier
-        glossary_text = format_glossary()
-        system_prompt = build_agent_system_prompt(glossary_text, quality_tier=request.quality_tier)
+        program: str | None = None
+        if request.bundle_id:
+            bundle = self._vector_store.get_bundle(request.bundle_id)
+            if bundle:
+                program = bundle.program
+        glossary_text = format_glossary(program)
+        prog_context = format_program_context(program)
+        system_prompt = build_agent_system_prompt(
+            glossary_text, quality_tier=request.quality_tier, program_context=prog_context,
+            program=program,
+        )
         tools = TOOL_DEFINITIONS
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
 

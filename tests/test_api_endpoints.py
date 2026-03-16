@@ -6,7 +6,6 @@ The real app lifespan (DB, embedder, BM25 rebuild) is NOT used — services are
 injected directly so tests run without any database, GPU, or Redis.
 
 Tests cover:
-  - queries_api:   POST /api/query → 200, ValueError → 422, Exception → 500, stream
   - agent_api:     POST /api/agent → 200, ValueError → 422, Exception → 500, stream
   - documents_api: GET /api/documents, DELETE (404/403/204), PATCH (404/200),
                    PUT/DELETE bundle (404/409/200), upload validation,
@@ -49,8 +48,6 @@ from shared.models.schemas import (
     DocumentRecord,
     DocumentType,
     IngestionJobStatus,
-    QueryRequest,
-    QueryResponse,
     SourceChunk,
     UpdateDocumentRequest,
 )
@@ -99,93 +96,9 @@ def _make_bundle_record(bundle_id: str = "bundle-123", title: str = "Hawaii SIP 
         title=title,
         created_at=datetime.now(timezone.utc).isoformat(),
         documents=[],
+        program="regional_haze",
     )
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# queries_api
-# ═══════════════════════════════════════════════════════════════════════════════
-
-
-class TestQueriesApi:
-    """Tests for POST /api/query."""
-
-    @pytest.fixture
-    def mock_service(self):
-        return MagicMock()
-
-    @pytest.fixture
-    def client(self, mock_service):
-        from query.api.queries_api import router, _get_query_service
-
-        app = FastAPI()
-        app.include_router(router, prefix="/api")
-        app.dependency_overrides[_get_query_service] = lambda: mock_service
-        return TestClient(app)
-
-    def _make_query_response(self) -> QueryResponse:
-        return QueryResponse(
-            answer="The document states X on page 5.",
-            sources=[_make_source_chunk()],
-            model="anthropic/claude-sonnet-4-6",
-            query="What is BART?",
-            document_id=None,
-        )
-
-    def test_query_happy_path_returns_200(self, client, mock_service):
-        mock_service.query.return_value = self._make_query_response()
-        response = client.post("/api/query", json={"query": "What is BART?"})
-        assert response.status_code == 200
-
-    def test_query_returns_answer_and_sources(self, client, mock_service):
-        mock_service.query.return_value = self._make_query_response()
-        response = client.post("/api/query", json={"query": "What is BART?"})
-        body = response.json()
-        assert "answer" in body
-        assert "sources" in body
-        assert len(body["sources"]) == 1
-
-    def test_query_value_error_returns_422(self, client, mock_service):
-        mock_service.query.side_effect = ValueError("Invalid template_key 'bad'")
-        response = client.post("/api/query", json={"query": "q"})
-        assert response.status_code == 422
-        assert "Invalid template_key" in response.json()["detail"]
-
-    def test_query_unexpected_exception_returns_500(self, client, mock_service):
-        mock_service.query.side_effect = RuntimeError("DB connection failed")
-        response = client.post("/api/query", json={"query": "q"})
-        assert response.status_code == 500
-
-    def test_query_stream_returns_event_stream(self, client, mock_service):
-        def _gen():
-            yield 'data: {"type": "token", "content": "Hello"}\n\n'
-            yield 'data: {"type": "done"}\n\n'
-
-        mock_service.stream_query.return_value = _gen()
-        response = client.post("/api/query?stream=true", json={"query": "q"})
-        assert response.status_code == 200
-        assert "text/event-stream" in response.headers["content-type"]
-
-    def test_query_stream_no_cache_control(self, client, mock_service):
-        def _gen():
-            yield 'data: {"type": "done"}\n\n'
-
-        mock_service.stream_query.return_value = _gen()
-        response = client.post("/api/query?stream=true", json={"query": "q"})
-        assert response.headers.get("cache-control") == "no-cache"
-
-    def test_query_missing_query_field_returns_422(self, client, mock_service):
-        response = client.post("/api/query", json={})
-        assert response.status_code == 422
-
-    def test_query_passes_body_to_service(self, client, mock_service):
-        mock_service.query.return_value = self._make_query_response()
-        body = {"query": "What is BART?", "document_id": "doc-abc"}
-        client.post("/api/query", json=body)
-        call_args = mock_service.query.call_args
-        req: QueryRequest = call_args.args[0]
-        assert req.query == "What is BART?"
-        assert req.document_id == "doc-abc"
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -530,20 +443,20 @@ class TestBundlesApi:
 
     def test_create_bundle_returns_201(self, client, mock_service):
         mock_service.create_bundle.return_value = _make_bundle_record()
-        response = client.post("/api/bundles", json={"title": "Hawaii SIP Bundle"})
+        response = client.post("/api/bundles", json={"title": "Hawaii SIP Bundle", "program": "regional_haze"})
         assert response.status_code == 201
 
     def test_create_bundle_returns_bundle_record(self, client, mock_service):
         mock_service.create_bundle.return_value = _make_bundle_record(title="Hawaii SIP")
-        response = client.post("/api/bundles", json={"title": "Hawaii SIP"})
+        response = client.post("/api/bundles", json={"title": "Hawaii SIP", "program": "regional_haze"})
         body = response.json()
         assert "bundle_id" in body
         assert body["title"] == "Hawaii SIP"
 
     def test_create_bundle_calls_service_with_title(self, client, mock_service):
         mock_service.create_bundle.return_value = _make_bundle_record()
-        client.post("/api/bundles", json={"title": "My Bundle"})
-        mock_service.create_bundle.assert_called_once_with(title="My Bundle")
+        client.post("/api/bundles", json={"title": "My Bundle", "program": "regional_haze"})
+        mock_service.create_bundle.assert_called_once_with(title="My Bundle", program="regional_haze")
 
     def test_create_bundle_missing_title_returns_422(self, client, mock_service):
         response = client.post("/api/bundles", json={})
@@ -575,16 +488,16 @@ class TestBundlesApi:
 
     def test_update_bundle_success_returns_200(self, client, mock_service):
         mock_service.list_bundles.return_value = [_make_bundle_record("b-1")]
-        mock_service.update_bundle_title.return_value = _make_bundle_record("b-1", "New Title")
+        mock_service.update_bundle.return_value = _make_bundle_record("b-1", "New Title")
         response = client.patch("/api/bundles/b-1", json={"title": "New Title"})
         assert response.status_code == 200
         assert response.json()["title"] == "New Title"
 
     def test_update_bundle_calls_service_with_correct_args(self, client, mock_service):
         mock_service.list_bundles.return_value = [_make_bundle_record("b-1")]
-        mock_service.update_bundle_title.return_value = _make_bundle_record("b-1", "Renamed")
+        mock_service.update_bundle.return_value = _make_bundle_record("b-1", "Renamed")
         client.patch("/api/bundles/b-1", json={"title": "Renamed"})
-        mock_service.update_bundle_title.assert_called_once_with(bundle_id="b-1", title="Renamed")
+        mock_service.update_bundle.assert_called_once_with(bundle_id="b-1", title="Renamed", program=None)
 
     # ── DELETE /api/bundles/{id} ───────────────────────────────────────────────
 

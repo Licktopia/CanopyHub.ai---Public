@@ -33,7 +33,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from shared.auth import CurrentUser, require_auth
-from query.api.voice_api import router, _assemble_keyterms, _fetch_abbreviations, _STATIC_KEYTERMS, _MAX_KEYTERMS
+from query.api.voice_api import router, _assemble_keyterms, _fetch_abbreviations, _DEFAULT_PROGRAM, _MAX_KEYTERMS
+from query.domain_context import format_keyterms
 
 
 # ── Auth helper ───────────────────────────────────────────────────────────────
@@ -189,13 +190,13 @@ class TestAssembleKeyterms:
         result = _assemble_keyterms(
             document_id=None, bundle_id=None, document_ids=None
         )
-        assert result == list(_STATIC_KEYTERMS)
+        assert result == format_keyterms(_DEFAULT_PROGRAM)
 
     def test_static_keyterms_are_always_included(self):
         result = _assemble_keyterms(
             document_id=None, bundle_id=None, document_ids=None
         )
-        for term in _STATIC_KEYTERMS:
+        for term in format_keyterms(_DEFAULT_PROGRAM):
             assert term in result
 
     def test_dynamic_abbrevs_deduplicated_against_static(self):
@@ -255,7 +256,7 @@ class TestAssembleKeyterms:
                 document_id=doc_id, bundle_id=None, document_ids=None
             )
 
-        assert result == list(_STATIC_KEYTERMS)
+        assert result == format_keyterms(_DEFAULT_PROGRAM)
 
     def test_priority_short_caps_before_long_mixed(self):
         """Short all-caps abbreviations (tier 1) should appear before long ones (tier 3)."""
