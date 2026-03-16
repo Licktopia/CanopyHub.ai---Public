@@ -678,7 +678,7 @@ function FeedbackBar({
 
 export function MessageBubble({ message }: MessageBubbleProps) {
   const { openViewer } = usePdfViewer()
-  const { feedbackEnabled } = useConfig()
+  const { feedbackEnabled, showCostInUi } = useConfig()
   const allSources = message.allSources ?? []
   // Ref passed to FeedbackBar so it can detect text selections within the response
   const responseContentRef = useRef<HTMLDivElement>(null)
@@ -805,7 +805,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         </div>
 
         {/* Usage badge — cost + token counts, shown when SHOW_COST_IN_UI=true */}
-        {!message.isStreaming && !message.isLoadingCitations && message.usage != null && (
+        {showCostInUi && !message.isStreaming && !message.isLoadingCitations && message.usage != null && (
           <p className="text-xs text-slate-400 font-mono select-none px-1">
             ${message.usage.cost_usd.toFixed(6)}
             {' · '}

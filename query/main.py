@@ -161,5 +161,6 @@ async def get_config():
     return {
         "enable_feedback": settings.enable_feedback,
         "voice_input_enabled": settings.voice_input_enabled,
+        "show_cost_in_ui": settings.show_cost_in_ui,
         "version": version,
     }

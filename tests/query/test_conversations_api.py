@@ -294,6 +294,44 @@ class TestAppendMessage:
         })
         assert resp.status_code == 404
 
+    def test_passes_tool_steps_usage_warning_to_service(self):
+        """tool_steps, usage, and warning are forwarded from the request to the service."""
+        mock_svc = MagicMock()
+        mock_svc.append_message.return_value = _make_message()
+        client = TestClient(_make_app(mock_svc))
+
+        usage_payload = {
+            "cost_usd": 0.0012,
+            "prompt_tokens": 1500,
+            "completion_tokens": 300,
+            "cache_read_tokens": 200,
+            "cache_write_1h_tokens": 100,
+            "cache_write_5m_tokens": 50,
+            "model": "anthropic/claude-haiku-4-5-20251001",
+        }
+        tool_steps_payload = [
+            {"tool_name": "query_documents", "tool_input": {"query": "BART"}, "result_summary": "3 excerpts found"},
+        ]
+
+        resp = client.post(f"/api/conversations/{CONV_ID}/messages", json={
+            "query": "What are the BART requirements?",
+            "answer": "BART requires SCR.",
+            "quality_tier": "focused",
+            "model": "anthropic/claude-haiku-4-5-20251001",
+            "is_agent_mode": True,
+            "tool_steps": tool_steps_payload,
+            "usage": usage_payload,
+            "warning": "Maximum turns reached.",
+        })
+        assert resp.status_code == 201
+
+        # Verify the service received the new fields in the CreatePayload.
+        payload: ConversationMessageCreate = mock_svc.append_message.call_args.kwargs["payload"]
+        assert payload.tool_steps == tool_steps_payload
+        assert payload.usage is not None
+        assert payload.usage["model"] == "anthropic/claude-haiku-4-5-20251001"
+        assert payload.warning == "Maximum turns reached."
+
 
 class TestGenerateTitle:
     def test_returns_generated_title(self):

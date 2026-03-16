@@ -48,7 +48,7 @@ export interface StreamCallbacks {
   onWarning?: (message: string) => void
   /** Fired when Claude has finished tool calls and is composing the final answer. */
   onSynthesizing?: () => void
-  /** Fired when SHOW_COST_IN_UI=true — contains token counts and cost for the full request. */
+  /** Fired after every response — contains token counts, cost, and model for the full request. */
   onUsage?: (usage: UsageInfo) => void
 }
 
@@ -79,6 +79,7 @@ function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
       cache_read_tokens: payload.cache_read_tokens,
       cache_write_1h_tokens: payload.cache_write_1h_tokens,
       cache_write_5m_tokens: payload.cache_write_5m_tokens,
+      model: payload.model,
     })
   }
 }

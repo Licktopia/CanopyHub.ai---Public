@@ -822,6 +822,69 @@ class TestAgentStreamQuery:
         assert len(filter_event["sources"]) == 1
         assert filter_event["sources"][0]["chunk_id"] == "c1"
 
+    def test_stream_always_emits_usage_event(self, store):
+        """Usage event is emitted on every response regardless of show_cost_in_ui."""
+        chunk = _make_source_chunk(chunk_id="c1")
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
+        answer = "Answer [Excerpt 1]."
+        service, mock_retriever, mock_llm = _make_service(
+            store=store,
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content=answer, tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk]
+        mock_llm.stream_chat.return_value = [answer]
+
+        # Ensure show_cost_in_ui is False — usage must still be emitted.
+        with patch("query.agent_service.settings") as mock_settings:
+            mock_settings.show_cost_in_ui = False
+            mock_settings.retrieval_rank_log_enabled = False
+            mock_settings.retrieval_rank_log_sink = "local"
+            events = self._collect_events(AgentRequest(query="q"), service)
+
+        types = [e["type"] for e in events]
+        assert "usage" in types
+
+    def test_stream_usage_event_contains_model_field(self, store):
+        """Usage event includes the model name used for synthesis."""
+        chunk = _make_source_chunk(chunk_id="c1")
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
+        answer = "Answer [Excerpt 1]."
+        model_name = "anthropic/claude-haiku-4-5-20251001"
+        service, mock_retriever, mock_llm = _make_service(
+            store=store,
+            model_name=model_name,
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content=answer, tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk]
+        mock_llm.stream_chat.return_value = [answer]
+
+        events = self._collect_events(AgentRequest(query="q"), service)
+
+        usage_event = next(e for e in events if e["type"] == "usage")
+        assert "model" in usage_event
+        assert usage_event["model"] == model_name
+
+    def test_stream_direct_answer_emits_usage_event(self, store):
+        """Usage event is emitted even when Claude answers with no tool calls."""
+        chunk = _make_source_chunk(chunk_id="c1")
+        answer = "Direct answer [Excerpt 1]."
+        service, mock_retriever, mock_llm = _make_service(
+            store=store,
+            sources=[chunk],
+            chat_results=[ChatResult(content=answer, tool_calls=[])],
+        )
+        events = self._collect_events(AgentRequest(query="q"), service)
+        types = [e["type"] for e in events]
+        assert "usage" in types
+        usage_event = next(e for e in events if e["type"] == "usage")
+        assert "model" in usage_event
+
 
 # ── Scope context ──────────────────────────────────────────────────────────────
 

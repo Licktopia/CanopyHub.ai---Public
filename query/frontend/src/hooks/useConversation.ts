@@ -33,6 +33,7 @@ import {
   createConversation,
   appendMessage,
   generateConversationTitle,
+  generateSummary,
 } from '@/api/conversations'
 
 export interface ToolStep {
@@ -232,6 +233,8 @@ export function useConversation(): UseConversation {
       // Accumulators for the completed answer and sources (needed for DB save).
       let answerAccumulator = ''
       let finalSources: SourceChunk[] = []
+      let usageAccumulator: UsageInfo | null = null
+      let warningAccumulator: string | null = null
 
       // Kick off conversation creation in background if needed.
       // Streaming starts immediately — we await this only in onDone before saving.
@@ -314,25 +317,39 @@ export function useConversation(): UseConversation {
 
           // Save turn to DB (fire and forget — don't block UX).
           const finalAnswer = answerAccumulator
+          const finalUsage = usageAccumulator
+          const finalWarning = warningAccumulator
           void convIdPromise.then(async (convId) => {
             if (!convId || !finalAnswer) return
+            // Read tool steps from the latest message state (ref is updated after React commit).
+            const finalMsg = messagesRef.current.find((m) => m.id === assistantId)
+            const toolStepsForDb = finalMsg?.toolSteps?.map((s) => ({
+              tool_name: s.toolName,
+              tool_input: s.toolInput,
+              result_summary: s.resultSummary,
+            })) ?? null
             try {
               await appendMessage(convId, {
                 query: queryText,
                 answer: finalAnswer,
                 sources: finalSources,
                 quality_tier: qualityTier ?? null,
+                model: finalUsage?.model ?? null,
                 is_agent_mode: agentMode,
+                tool_steps: toolStepsForDb,
+                usage: finalUsage,
+                warning: finalWarning,
               })
             } catch {
               // Non-fatal — conversation is still usable locally.
             }
-            // Generate a proper title after the first turn (background).
+            // After the first turn: generate a title and an initial summary (background).
             // Refresh twice: once now (placeholder title), once after Haiku title arrives.
             if (isFirstTurn) {
               void generateConversationTitle(convId)
                 .then(() => setRefreshTrigger((t) => t + 1))
                 .catch(() => {})
+              void generateSummary(convId).catch(() => {})
             }
             setRefreshTrigger((t) => t + 1)
           })
@@ -376,11 +393,13 @@ export function useConversation(): UseConversation {
           )
         },
         onWarning(message: string) {
+          warningAccumulator = message
           setMessages((prev) =>
             prev.map((m) => (m.id === assistantId ? { ...m, warning: message } : m)),
           )
         },
         onUsage(usage: UsageInfo) {
+          usageAccumulator = usage
           setMessages((prev) =>
             prev.map((m) => (m.id === assistantId ? { ...m, usage } : m)),
           )
@@ -471,9 +490,9 @@ export function useConversation(): UseConversation {
         id: msg.message_id,
         role: 'assistant' as const,
         query: msg.query,
-        answer: msg.answer,
-        sources: msg.sources,
-        allSources: msg.sources,
+        answer: msg.answer ?? undefined,
+        sources: msg.sources ?? undefined,
+        allSources: msg.sources ?? undefined,
         isStreaming: false,
         isAgentMode: msg.is_agent_mode,
         bundleId: detail.bundle_id,

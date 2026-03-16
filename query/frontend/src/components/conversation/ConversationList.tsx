@@ -63,10 +63,11 @@ interface ActionMenuProps {
   onExportDialog: (conv: ConversationSummary) => void
   onSaveToDevice: (id: string) => void
   onGenerateSummary: (id: string) => void
+  generatingSummary: boolean
   mobile: boolean
 }
 
-function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, onGenerateSummary, mobile }: ActionMenuProps) {
+function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, onGenerateSummary, generatingSummary, mobile }: ActionMenuProps) {
   const [open, setOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [newTitle, setNewTitle] = useState(conv.title)
@@ -170,11 +171,12 @@ function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, 
               </button>
               <button
                 onClick={() => { setOpen(false); onGenerateSummary(conv.conversation_id) }}
-                className="w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
+                disabled={generatingSummary}
+                className="w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
               >
-                {conv.summary
-                  ? (isSummaryStale(conv) ? 'Regenerate summary' : 'Regenerate summary')
-                  : 'Generate summary'}
+                {generatingSummary
+                  ? 'Generating…'
+                  : conv.summary ? 'Regenerate summary' : 'Generate summary'}
               </button>
               <div className="my-0.5 border-t border-slate-100" />
               <button
@@ -222,14 +224,18 @@ export function ConversationList({
 }: ConversationListProps) {
   const [exportTarget, setExportTarget] = useState<ConversationSummary | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
+  const [generatingSummaryFor, setGeneratingSummaryFor] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   async function handleGenerateSummary(id: string) {
+    setGeneratingSummaryFor(id)
     try {
       await generateSummary(id)
-      onImported()  // reuse to refresh the conversation list
+      onImported()
     } catch {
-      // Non-fatal — silently ignore
+      setImportError('Failed to generate summary.')
+    } finally {
+      setGeneratingSummaryFor(null)
     }
   }
 
@@ -354,6 +360,14 @@ export function ConversationList({
                     {conv.title}
                   </p>
                   <p className="mt-0.5 text-[10px] text-slate-400 truncate">
+                    {isSummaryStale(conv) && (
+                      <span
+                        title="Summary is outdated — regenerate from the menu"
+                        className="mr-1 text-amber-400"
+                      >
+                        ↻
+                      </span>
+                    )}
                     {conv.bundle_title
                       ? conv.bundle_title
                       : conv.message_count === 1
@@ -361,14 +375,6 @@ export function ConversationList({
                         : `${conv.message_count} exchanges`}
                     {conv.last_message_at && (
                       <> · {formatTimestamp(conv.last_message_at)}</>
-                    )}
-                    {isSummaryStale(conv) && (
-                      <span
-                        title="Summary is outdated — regenerate from the menu"
-                        className="ml-1 inline-block text-amber-400"
-                      >
-                        ↻
-                      </span>
                     )}
                   </p>
                 </div>
@@ -380,6 +386,7 @@ export function ConversationList({
                   onExportDialog={setExportTarget}
                   onSaveToDevice={handleSaveToDevice}
                   onGenerateSummary={handleGenerateSummary}
+                  generatingSummary={generatingSummaryFor === conv.conversation_id}
                   mobile={mobile}
                 />
               </div>

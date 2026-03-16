@@ -338,6 +338,7 @@ function DesktopLayout({
             onDeleteConversation={onDeleteConversation}
             onRenameConversation={onRenameConversation}
             onImported={onImported}
+            tutorialStep={tutorial.step}
           />
         </Panel>
 
@@ -549,6 +550,7 @@ function MobileLayout({
           onRenameConversation={onRenameConversation}
           onImported={onImported}
           onClose={() => setDrawerOpen(false)}
+          tutorialStep={tutorial.step}
           mobile
         />
       </div>

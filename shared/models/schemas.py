@@ -355,13 +355,14 @@ class QueryRequest(BaseModel):
 
 
 class UsageInfo(BaseModel):
-    """Token usage and cost for a query request. Included when SHOW_COST_IN_UI=true."""
+    """Token usage and cost for a query request. Always emitted after each agent response."""
     cost_usd: float
     prompt_tokens: int
     completion_tokens: int
     cache_read_tokens: int
     cache_write_1h_tokens: int
     cache_write_5m_tokens: int
+    model: str | None = None
 
 
 class QueryResponse(BaseModel):

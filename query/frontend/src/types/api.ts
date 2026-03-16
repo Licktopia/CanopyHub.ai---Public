@@ -162,6 +162,7 @@ export interface UsageInfo {
   cache_read_tokens: number
   cache_write_1h_tokens: number
   cache_write_5m_tokens: number
+  model?: string | null
 }
 
 export interface QueryResponse {
@@ -234,7 +235,7 @@ export interface SseSynthesizingEvent {
   type: 'synthesizing'
 }
 
-/** Emitted after sources_filter, before done — when SHOW_COST_IN_UI=true. */
+/** Emitted after sources_filter, before done — always present. */
 export interface SseUsageEvent {
   type: 'usage'
   cost_usd: number
@@ -243,6 +244,7 @@ export interface SseUsageEvent {
   cache_read_tokens: number
   cache_write_1h_tokens: number
   cache_write_5m_tokens: number
+  model?: string | null
 }
 
 export type SseEvent =
@@ -308,6 +310,7 @@ export interface FeedbackRequest {
 export interface AppConfig {
   enable_feedback: boolean
   voice_input_enabled: boolean
+  show_cost_in_ui: boolean
   version: string
 }
 

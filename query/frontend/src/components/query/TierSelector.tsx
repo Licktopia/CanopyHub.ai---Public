@@ -147,7 +147,7 @@ export function TierSelector({ value, onChange, disabled, fullWidth = false }: T
         ref={btnRef}
         type="button"
         onClick={() => setShowInfo(!showInfo)}
-        className="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-semibold text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+        className="flex h-4 w-4 items-center justify-center rounded-full border border-slate-300/70 text-[10px] font-semibold text-slate-500 hover:border-slate-400 hover:bg-slate-100 hover:text-slate-700"
         title="About research modes"
       >
         i

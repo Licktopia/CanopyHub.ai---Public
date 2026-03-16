@@ -5,7 +5,7 @@
  * and X-Account-Id header on every request.
  */
 import client from './client'
-import type { ConversationDetail, ConversationListResponse, SourceChunk } from '@/types/api'
+import type { ConversationDetail, ConversationListResponse, SourceChunk, UsageInfo } from '@/types/api'
 
 export async function listConversations(): Promise<ConversationListResponse> {
   const res = await client.get<ConversationListResponse>('/conversations')
@@ -43,6 +43,9 @@ export interface AppendMessagePayload {
   quality_tier?: string | null
   model?: string | null
   is_agent_mode?: boolean
+  tool_steps?: Record<string, unknown>[] | null
+  usage?: UsageInfo | null
+  warning?: string | null
 }
 
 export async function appendMessage(
@@ -56,6 +59,9 @@ export async function appendMessage(
     quality_tier: payload.quality_tier ?? null,
     model: payload.model ?? null,
     is_agent_mode: payload.is_agent_mode ?? true,
+    tool_steps: payload.tool_steps ?? null,
+    usage: payload.usage ?? null,
+    warning: payload.warning ?? null,
   })
 }
 

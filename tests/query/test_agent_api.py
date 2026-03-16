@@ -125,3 +125,32 @@ class TestAgentApi:
     def test_agent_missing_query_returns_422(self, client, mock_service):
         response = client.post("/api/agent", json={})
         assert response.status_code == 422
+
+
+# ── /api/config endpoint ───────────────────────────────────────────────────────
+
+
+class TestConfigEndpoint:
+    """Tests for GET /api/config."""
+
+    @pytest.fixture
+    def client(self):
+        from query.main import app
+        return TestClient(app)
+
+    def test_config_returns_200(self, client):
+        response = client.get("/api/config")
+        assert response.status_code == 200
+
+    def test_config_includes_show_cost_in_ui(self, client):
+        response = client.get("/api/config")
+        body = response.json()
+        assert "show_cost_in_ui" in body
+        assert isinstance(body["show_cost_in_ui"], bool)
+
+    def test_config_includes_standard_fields(self, client):
+        response = client.get("/api/config")
+        body = response.json()
+        assert "enable_feedback" in body
+        assert "voice_input_enabled" in body
+        assert "version" in body

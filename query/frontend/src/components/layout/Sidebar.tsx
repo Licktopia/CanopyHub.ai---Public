@@ -38,6 +38,8 @@ interface SidebarProps {
   onClose?: () => void
   /** On mobile the action menu is always visible; on desktop it's hover-only. */
   mobile?: boolean
+  /** Current tutorial step — forces Documents tab active during tutorial steps 2–4. */
+  tutorialStep?: number | null
 }
 
 type Tab = 'chats' | 'documents'
@@ -61,10 +63,21 @@ export function Sidebar({
   onImported,
   onClose,
   mobile = false,
+  tutorialStep,
 }: SidebarProps) {
   const { version } = useConfig()
   const { user, logout } = useUser()
-  const [activeTab, setActiveTab] = useState<Tab>('chats')
+  const [activeTab, setActiveTab] = useState<Tab>('documents')
+
+  // During tutorial steps 2–4 the spotlight targets (document-sidebar,
+  // hawaii-bundle-header) live inside the Documents tab. Force it active so
+  // they are visible and measurable. After the tutorial they stay on Documents,
+  // which is also the correct default for a first-time user.
+  useEffect(() => {
+    if (tutorialStep === 2 || tutorialStep === 3 || tutorialStep === 4) {
+      setActiveTab('documents')
+    }
+  }, [tutorialStep])
   const [menuOpen, setMenuOpen] = useState(false)
   const [editingUsername, setEditingUsername] = useState(false)
   const [newUsername, setNewUsername] = useState('')
@@ -137,16 +150,6 @@ export function Sidebar({
       {/* Tab switcher */}
       <div className="flex shrink-0 border-b border-slate-200/70">
         <button
-          onClick={() => setActiveTab('chats')}
-          className={`flex-1 py-2 text-xs font-medium transition-colors ${
-            activeTab === 'chats'
-              ? 'border-b-2 border-[#6B7A2A] text-[#6B7A2A]'
-              : 'text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          Chats
-        </button>
-        <button
           onClick={() => setActiveTab('documents')}
           className={`flex-1 py-2 text-xs font-medium transition-colors ${
             activeTab === 'documents'
@@ -156,6 +159,16 @@ export function Sidebar({
           data-tutorial-id="document-library"
         >
           Documents
+        </button>
+        <button
+          onClick={() => setActiveTab('chats')}
+          className={`flex-1 py-2 text-xs font-medium transition-colors ${
+            activeTab === 'chats'
+              ? 'border-b-2 border-[#6B7A2A] text-[#6B7A2A]'
+              : 'text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          Chats
         </button>
       </div>
 
