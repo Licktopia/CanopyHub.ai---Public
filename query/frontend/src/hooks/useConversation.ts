@@ -187,11 +187,21 @@ export function useConversation(): UseConversation {
 
       const sharedCallbacks = {
         onSources(sources: SourceChunk[]) {
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantId ? { ...m, sources, allSources: sources } : m,
-            ),
-          )
+          setMessages((prev) => {
+            // If the agent answered directly from conversation history (no tool
+            // calls), the backend emits an empty sources list. Fall back to the
+            // most recent prior assistant message that has sources so that
+            // [Excerpt N] references in the answer can still be resolved into
+            // clickable citation badges.
+            const effectiveSources = sources.length > 0 ? sources : (
+              [...prev].reverse().find(
+                (m) => m.role === 'assistant' && (m.allSources?.length ?? 0) > 0,
+              )?.allSources ?? sources
+            )
+            return prev.map((m) =>
+              m.id === assistantId ? { ...m, sources: effectiveSources, allSources: effectiveSources } : m,
+            )
+          })
         },
         onSourcesFilter(sources: SourceChunk[]) {
           setMessages((prev) =>

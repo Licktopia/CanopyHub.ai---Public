@@ -412,7 +412,7 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
 
         {/* Animated icons sit outside the fading span so they never fade */}
         {isStreaming && !synthesisActive && (
-          <span className="inline-block h-3 w-3 shrink-0 rounded-full border-2 border-slate-200 border-t-emerald-500 animate-spin" aria-hidden />
+          <span className="inline-block h-3 w-3 shrink-0 rounded-full border-2 border-dashed border-emerald-500 animate-spin" aria-hidden />
         )}
         {isStreaming && synthesisActive && (
           <span className="flex shrink-0 items-center gap-px h-3.5" aria-hidden>
@@ -422,10 +422,10 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
           </span>
         )}
         {isLoadingCitations && !isStreaming && (
-          <svg className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-500" viewBox="0 0 24 24" fill="none" aria-hidden>
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
+          <span className="relative flex shrink-0 h-3 w-3" aria-hidden>
+            <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 animate-ping opacity-75" />
+            <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-500" />
+          </span>
         )}
 
         {/* Phrase + flanking icons fade together */}

@@ -210,8 +210,9 @@ function DocumentManagerApp({ logout, userEmail }: { logout: () => void; userEma
       <header className="border-b border-slate-200 bg-white px-6 py-4">
         <div className="mx-auto flex max-w-6xl items-center gap-4">
           <div className="flex items-center gap-3">
+            <img src="/logo.png" alt="SIP Squirrel" className="h-10 w-10 object-contain mix-blend-multiply flex-shrink-0" />
             <div>
-              <h1 className="text-xl font-extrabold leading-tight tracking-tight">
+              <h1 className="font-lora text-xl font-bold leading-tight">
                 <span className="text-[#6B7A2A]">SIP</span>
                 <span className="text-[#3D1C02]"> Squirrel</span>
                 <span className="ml-2 text-base font-semibold text-slate-400">— Document Manager</span>
@@ -223,25 +224,24 @@ function DocumentManagerApp({ logout, userEmail }: { logout: () => void; userEma
           </div>
 
           <div className="ml-auto flex items-center gap-3">
-            {userEmail && (
-              <span className="text-xs text-slate-400">{userEmail}</span>
-            )}
-            <button
+<button
               onClick={logout}
               className="text-xs text-slate-400 hover:text-slate-600 transition-colors"
             >
               Sign out
             </button>
             <a
-              href="https://sipsquirrel.canopyhub.ai"
+              href="https://canopyhub.ai"
               target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 transition-colors"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2"
             >
-              Open Research Assistant
-              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-              </svg>
+              <img src="/canopyhub-logo.png" alt="" className="h-7 w-7 object-contain" />
+              <span className="font-lora text-lg font-bold tracking-tight">
+                <span className="text-[#2B6B2B]">Canopy</span>
+                <span className="text-[#1a2e1a]">Hub</span>
+                <span className="text-[#C9A227]">.ai</span>
+              </span>
             </a>
           </div>
         </div>

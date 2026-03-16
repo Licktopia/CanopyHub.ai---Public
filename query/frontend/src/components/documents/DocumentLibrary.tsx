@@ -161,11 +161,16 @@ function WorkingGroupPicker({
               <li key={b.bundle_id}>
                 <button
                   onMouseDown={(e) => { e.preventDefault(); handleSelect(b) }}
-                  className={`w-full px-2.5 py-1.5 text-left text-xs font-medium hover:bg-[#f0f4e8] ${
+                  className={`flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs font-medium hover:bg-[#f0f4e8] ${
                     b.bundle_id === activeBundleId ? 'bg-[#f0f4e8] text-[#6B7A2A]' : 'text-slate-700'
                   }`}
                 >
-                  {b.title}
+                  <span className="min-w-0 flex-1 truncate">{b.title}</span>
+                  {b.program && PROGRAM_LABELS[b.program] && (
+                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide ${PROGRAM_COLORS[b.program] ?? 'bg-slate-100 text-slate-500'}`}>
+                      {PROGRAM_LABELS[b.program]}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}

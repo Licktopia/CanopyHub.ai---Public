@@ -17,7 +17,11 @@ interface ConversationThreadProps {
   onClear: () => void
 }
 
+const isActivelyStreaming = (messages: Message[]) =>
+  messages.some(m => m.isStreaming && m.isSynthesizing)
+
 export function ConversationThread({ messages, onClear }: ConversationThreadProps) {
+  const streaming = isActivelyStreaming(messages)
   const lastMessageRef = useRef<HTMLDivElement>(null)
   const prevCountRef = useRef(0)
 
@@ -54,18 +58,20 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
         <span className="text-xs font-medium text-slate-400">
           {messages.length > 0 ? `${Math.ceil(messages.length / 2)} exchange${Math.ceil(messages.length / 2) !== 1 ? 's' : ''}` : 'No conversation'}
         </span>
-        {messages.length > 0 && (
-          <button
-            onClick={onClear}
-            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500"
-            title="Clear conversation"
-          >
-            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-            </svg>
-            Clear chat
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {messages.length > 0 && (
+            <button
+              onClick={onClear}
+              className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500"
+              title="Clear conversation"
+            >
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+              Clear chat
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Empty state */}
@@ -82,6 +88,18 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
           </div>
         </div>
       ) : (
+        <div className="relative flex flex-1 flex-col overflow-hidden">
+        {/* Streaming chip — overlays the scroll area at the bottom */}
+        <div
+          className={`absolute bottom-3 left-0 right-0 z-10 flex justify-center transition-all duration-300 pointer-events-none ${
+            streaming ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-500 shadow-sm">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            Writing…
+          </span>
+        </div>
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4 custom-scrollbar">
           {/* Zero-height spacer: gap-4 turns it into 1rem breathing room at top
               without adding padding-top to the scroll container, so sticky top-0
@@ -97,7 +115,9 @@ export function ConversationThread({ messages, onClear }: ConversationThreadProp
             </div>
           ))}
         </div>
+        </div>
       )}
+
     </div>
   )
 }

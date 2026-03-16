@@ -18,6 +18,8 @@
 import { useEffect, useRef, useState, useCallback, type ReactNode } from 'react'
 import { useTutorial, GATE_STEPS, type TutorialStep } from '@/context/TutorialContext'
 
+interface DragStart { startX: number; startY: number; baseX: number; baseY: number }
+
 interface StepConfig {
   /** One or more data-tutorial-id values to spotlight. */
   targetId: string | string[] | null
@@ -145,6 +147,33 @@ export function TutorialOverlay() {
   const { step, advance, exit, pendingInject } = useTutorial()
   const [rects, setRects] = useState<Rect[]>([])
   const rafRef = useRef<number | null>(null)
+
+  // Drag state — offset from auto-calculated position.
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 })
+  const [isDragging, setIsDragging] = useState(false)
+  const dragStartRef = useRef<DragStart | null>(null)
+
+  // Reset drag offset whenever the step changes so each step auto-positions fresh.
+  useEffect(() => { setDragOffset({ x: 0, y: 0 }) }, [step])
+
+  function handleDragPointerDown(e: React.PointerEvent) {
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragStartRef.current = { startX: e.clientX, startY: e.clientY, baseX: dragOffset.x, baseY: dragOffset.y }
+    setIsDragging(true)
+  }
+
+  function handleDragPointerMove(e: React.PointerEvent) {
+    if (!dragStartRef.current) return
+    setDragOffset({
+      x: dragStartRef.current.baseX + (e.clientX - dragStartRef.current.startX),
+      y: dragStartRef.current.baseY + (e.clientY - dragStartRef.current.startY),
+    })
+  }
+
+  function handleDragPointerUp() {
+    dragStartRef.current = null
+    setIsDragging(false)
+  }
 
   const isGate = GATE_STEPS.has(step)
   const config = step ? STEPS[step] : null
@@ -284,50 +313,63 @@ export function TutorialOverlay() {
       <div
         style={{
           position: 'fixed',
-          top: tooltipTop,
-          left: tooltipLeft,
+          top: (typeof tooltipTop === 'number' ? tooltipTop : window.innerHeight / 2) + dragOffset.y,
+          left: (typeof tooltipLeft === 'number' ? tooltipLeft : window.innerWidth / 2) + dragOffset.x,
           transform: tooltipTransform,
           zIndex: 60,
           width: 320,
           pointerEvents: 'auto',
         }}
-        className="rounded-xl bg-white p-5 shadow-2xl ring-1 ring-slate-200"
+        className="rounded-xl bg-white shadow-2xl ring-1 ring-slate-200"
       >
-        {/* Exit button */}
-        <button
-          onClick={exit}
-          title="Exit tutorial"
-          className="absolute right-3 top-3 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+        {/* Drag handle — the entire header area */}
+        <div
+          onPointerDown={handleDragPointerDown}
+          onPointerMove={handleDragPointerMove}
+          onPointerUp={handleDragPointerUp}
+          onPointerCancel={handleDragPointerUp}
+          className={`relative select-none rounded-t-xl px-5 pt-4 pb-2 ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
         >
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
+          {/* Exit button */}
+          <button
+            onClick={exit}
+            onPointerDown={(e) => e.stopPropagation()}
+            title="Exit tutorial"
+            className="absolute right-3 top-3 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
 
-        <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[#6B7A2A]">
-          Step {step} of 9
-        </p>
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[#6B7A2A]">
+            Step {step} of 9
+          </p>
 
-        <h3 className="mb-2 pr-6 text-sm font-bold text-slate-800">{config.title}</h3>
-
-        <div className="text-xs leading-relaxed text-slate-600 whitespace-pre-line">
-          {config.body}
+          <h3 className="mb-0 pr-6 text-sm font-bold text-slate-800">{config.title}</h3>
         </div>
 
-        {config.nextLabel && (
-          <button
-            onClick={advance}
-            className="mt-4 w-full rounded-lg bg-[#6B7A2A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#5a6622]"
-          >
-            {config.nextLabel}
-          </button>
-        )}
+        <div className="px-5 pb-5">
 
-        {isGate && (
-          <p className="mt-3 text-center text-xs text-slate-400 italic">
-            {step === 5 ? 'Waiting for answer to complete…' : 'Waiting for your action…'}
-          </p>
-        )}
+          <div className="text-xs leading-relaxed text-slate-600 whitespace-pre-line">
+            {config.body}
+          </div>
+
+          {config.nextLabel && (
+            <button
+              onClick={advance}
+              className="mt-4 w-full rounded-lg bg-[#6B7A2A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#5a6622]"
+            >
+              {config.nextLabel}
+            </button>
+          )}
+
+          {isGate && (
+            <p className="mt-3 text-center text-xs text-slate-400 italic">
+              {step === 5 ? 'Waiting for answer to complete…' : 'Waiting for your action…'}
+            </p>
+          )}
+        </div>
       </div>
     </>
   )

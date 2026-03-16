@@ -53,7 +53,7 @@ export function VoiceMicButton({
             ? 'Stop recording'
             : 'Start voice input'
       }
-      className={`relative flex h-7 w-7 items-center justify-center rounded-md transition-colors
+      className={`relative flex h-8 w-10 items-center justify-center rounded-md transition-colors
         disabled:cursor-not-allowed disabled:opacity-40
         ${isRecording
           ? 'bg-red-500 text-white hover:bg-red-600'
@@ -70,7 +70,7 @@ export function VoiceMicButton({
       {isRequesting ? (
         /* Spinner */
         <svg
-          className="h-4 w-4 animate-spin"
+          className="h-5 w-5 animate-spin"
           xmlns="http://www.w3.org/2000/svg"
           fill="none"
           viewBox="0 0 24 24"
@@ -86,7 +86,7 @@ export function VoiceMicButton({
       ) : isError ? (
         /* Mic-slash icon */
         <svg
-          className="relative h-4 w-4"
+          className="relative h-5 w-5"
           xmlns="http://www.w3.org/2000/svg"
           viewBox="0 0 24 24"
           fill="none"
@@ -107,7 +107,7 @@ export function VoiceMicButton({
       ) : (
         /* Mic icon (idle + recording) */
         <svg
-          className="relative h-4 w-4"
+          className="relative h-5 w-5"
           xmlns="http://www.w3.org/2000/svg"
           viewBox="0 0 24 24"
           fill="none"
