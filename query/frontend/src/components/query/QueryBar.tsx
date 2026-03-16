@@ -443,7 +443,7 @@ export function QueryBar({
               />
             </div>
             </div>{/* end scope badge + textarea column */}
-            <div className="flex flex-col items-end justify-end gap-1 self-end">
+            <div className="flex flex-col items-end justify-end gap-2 self-end">
               {voiceEnabled && (
                 <VoiceMicButton
                   state={voice.state}

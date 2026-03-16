@@ -70,15 +70,15 @@ export function Sidebar({
   return (
     <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-[#faf8f4] overflow-hidden">
       {/* App header */}
-      <div className="border-b border-slate-200/70 px-4 py-4 flex items-center gap-3">
-        <img src="/logo.png" alt="SIP Squirrel logo" className="h-20 w-20 object-contain flex-shrink-0 mix-blend-multiply" />
+      <div className="border-b border-slate-200/70 px-4 py-3 flex items-center gap-2">
+        <img src="/logo.png" alt="SIP Squirrel logo" className="h-14 w-14 object-contain flex-shrink-0 mix-blend-multiply" />
         <div className="flex-1 min-w-0">
-          <h1 className="font-lora text-xl font-bold leading-tight">
+          <h1 className="font-lora text-base font-bold leading-tight">
             <span className="text-[#6B7A2A]">SIP</span>
             <span className="text-[#3D1C02]"> Squirrel</span>
           </h1>
-          <p className="text-[10px] font-semibold text-[#8B6347] tracking-widest uppercase mt-0.5">
-            Regulatory Document Research Assistant
+          <p className="text-[9px] font-semibold text-[#8B6347] tracking-widest uppercase mt-0.5">
+            Regulatory Document Research
           </p>
         </div>
         <div className="shrink-0 flex items-center gap-1.5">
@@ -116,22 +116,23 @@ export function Sidebar({
       {/* Footer: user info + settings gear + version */}
       <div className="border-t border-slate-100 px-3 py-2 space-y-1">
         {user && (
-          <div className="relative flex items-center justify-between" ref={menuRef}>
-            <div className="min-w-0">
-              {user.username && (
-                <p className="text-[11px] font-medium text-slate-600 truncate" title={user.username}>
-                  {user.username}
+          <div className="relative flex flex-col gap-1.5" ref={menuRef}>
+            <div className="flex items-center justify-between min-w-0">
+              <div className="min-w-0">
+                {user.username && (
+                  <p className="text-[11px] font-medium text-slate-600 truncate" title={user.username}>
+                    {user.username}
+                  </p>
+                )}
+                <p className="text-[10px] text-slate-400 truncate" title={user.email}>
+                  {user.email}
                 </p>
-              )}
-              <p className="text-[10px] text-slate-400 truncate" title={user.email}>
-                {user.email}
-              </p>
-            </div>
-            <button
-              onClick={() => { setMenuOpen(!menuOpen); setEditingUsername(false) }}
-              title="Account settings"
-              className="shrink-0 ml-2 flex h-6 w-6 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
-            >
+              </div>
+              <button
+                onClick={() => { setMenuOpen(!menuOpen); setEditingUsername(false) }}
+                title="Account settings"
+                className="shrink-0 ml-2 flex h-6 w-6 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
+              >
               <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -194,11 +195,25 @@ export function Sidebar({
                 )}
               </div>
             )}
+            </div>{/* end top row */}
+            <div className="flex items-center justify-between">
+              <a
+                href="https://canopyhub.ai"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 opacity-80 hover:opacity-100 transition-opacity"
+              >
+                <img src="/canopyhub-logo.png" alt="" className="h-8 w-8 object-contain -ml-2" />
+                <span className="text-base font-semibold tracking-tight">
+                  <span className="text-[#2B6B2B]">Canopy</span>
+                  <span className="text-[#1a2e1a]">Hub</span>
+                  <span className="text-[#C9A227]">.ai</span>
+                </span>
+              </a>
+              <span className="text-[9px] text-slate-300 select-none">{version ? `v${version}` : ''}</span>
+            </div>
           </div>
         )}
-        <div className="flex items-center justify-end">
-          <span className="text-[9px] text-slate-300 select-none">{version ? `v${version}` : ''}</span>
-        </div>
       </div>
     </aside>
   )
