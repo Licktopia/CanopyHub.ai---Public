@@ -567,3 +567,131 @@ class DocumentEntityIndex(BaseModel):
     entities: list[EntityIndexEntry]
     extracted_at: str
     """ISO 8601 timestamp. Detect stale indexes when a document is re-ingested."""
+
+
+# ── Conversation schemas ───────────────────────────────────────────────────────
+
+class ConversationMessageCreate(BaseModel):
+    """
+    Payload to append a completed Q&A turn to a conversation.
+
+    Sent by the frontend after streaming completes and citations are parsed.
+    The turn_index is assigned by the service layer (current message_count),
+    not by the client, to avoid races.
+    """
+    query: str
+    answer: str
+    sources: list[dict] | None = None
+    """Serialised SourceChunk list — stored as JSONB."""
+    tool_steps: list[dict] | None = None
+    """Serialised agent tool call log — stored as JSONB."""
+    usage: dict | None = None
+    """Serialised UsageInfo — stored as JSONB."""
+    quality_tier: str | None = None
+    model: str | None = None
+    is_agent_mode: bool = True
+    warning: str | None = None
+
+
+class ConversationMessage(BaseModel):
+    """
+    A single Q&A turn as returned by the API.
+
+    created_at is the UTC timestamp of when the turn was saved; the frontend
+    formats it in local time (relative for today, absolute for older turns).
+    """
+    message_id: str
+    conversation_id: str
+    turn_index: int
+    query: str
+    answer: str | None = None
+    sources: list[dict] | None = None
+    tool_steps: list[dict] | None = None
+    usage: dict | None = None
+    quality_tier: str | None = None
+    model: str | None = None
+    is_agent_mode: bool = True
+    warning: str | None = None
+    created_at: str
+    """ISO 8601 UTC timestamp."""
+
+
+class ConversationCreate(BaseModel):
+    """
+    Payload to create a new conversation.
+
+    The conversation is created in the DB when the user sends their first
+    message — not when they click "New conversation". The title is set to
+    the first 60 chars of the first query as a placeholder, then replaced
+    by a Haiku-generated title after the first turn completes.
+    """
+    title: str
+    bundle_id: str | None = None
+    program: str | None = None
+
+
+class ConversationSummary(BaseModel):
+    """
+    Lightweight conversation record for the sidebar list.
+
+    Returned by GET /api/conversations (list endpoint). Does not include
+    the full message list — load that via GET /api/conversations/{id}.
+    """
+    conversation_id: str
+    title: str
+    message_count: int
+    last_message_at: str | None = None
+    """ISO 8601 UTC. None if no messages have been saved yet."""
+    bundle_id: str | None = None
+    bundle_title: str | None = None
+    """Resolved bundle title, joined at query time. None if bundle was deleted."""
+    program: str | None = None
+    summary: str | None = None
+    summary_generated_at: str | None = None
+    """ISO 8601 UTC. Used by the frontend to detect stale summaries."""
+    created_at: str
+
+
+class ConversationDetail(BaseModel):
+    """
+    Full conversation record including all message turns.
+
+    Returned by GET /api/conversations/{id}. Used when loading a conversation
+    into the message thread on switch or page load.
+    """
+    conversation_id: str
+    title: str
+    message_count: int
+    bundle_id: str | None = None
+    bundle_title: str | None = None
+    program: str | None = None
+    summary: str | None = None
+    summary_generated_at: str | None = None
+    created_at: str
+    updated_at: str
+    last_message_at: str | None = None
+    messages: list[ConversationMessage]
+
+
+class ConversationListResponse(BaseModel):
+    """
+    Paginated list of conversations for the sidebar.
+
+    `limit` is always included so the frontend knows the per-user cap
+    and can show the limit-reached flow when total >= limit.
+    """
+    conversations: list[ConversationSummary]
+    total: int
+    limit: int = 25
+
+
+class ConversationTitleUpdate(BaseModel):
+    """Payload for PATCH /api/conversations/{id} — rename only."""
+    title: str
+
+
+class ConversationSummaryResponse(BaseModel):
+    """Response from POST /api/conversations/{id}/summary."""
+    summary: str
+    summary_generated_at: str
+    """ISO 8601 UTC timestamp of when the summary was generated."""

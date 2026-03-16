@@ -1,0 +1,12 @@
+Summarise this legal research conversation in 3–5 sentences.
+
+Cover:
+- What regulatory topic or document was being researched
+- The key findings (specific facilities, requirements, page references if mentioned)
+- Any important conclusions or open questions raised
+
+Write in plain prose — no bullet points, no headings. Be specific and factual.
+If the conversation covers multiple distinct topics, mention each briefly.
+
+Conversation:
+{transcript}
