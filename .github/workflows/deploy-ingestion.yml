@@ -137,12 +137,71 @@ jobs:
           echo "image-uri=${FULL_IMAGE}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
-  # 3a. Deploy the ingestion HTTP service to ECS.
+  # 3. Run database migrations before deploying new tasks.
+  #    See deploy-query.yml for full rationale — same pattern applies here.
+  # ---------------------------------------------------------------------------
+  migrate-db:
+    name: Run Database Migrations
+    runs-on: ubuntu-latest
+    needs: build-and-push
+
+    steps:
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: github-actions-migrate-db
+
+      - name: Run Alembic migrations via ECS Fargate
+        run: |
+          # Pull network configuration from the running ingestion service so the
+          # migration task uses the same VPC subnets and security groups.
+          NET_CONFIG=$(aws ecs describe-services \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --services "${{ env.ECS_SERVICE_INGESTION }}" \
+            --query 'services[0].networkConfiguration' \
+            --output json)
+
+          # Launch a one-off Fargate task using the new ingestion image with
+          # the command overridden to run alembic instead of uvicorn.
+          TASK_ARN=$(aws ecs run-task \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --task-definition "${{ env.TASK_DEF_INGESTION }}" \
+            --launch-type FARGATE \
+            --network-configuration "$NET_CONFIG" \
+            --overrides "{
+              \"containerOverrides\": [{
+                \"name\": \"ingestion\",
+                \"image\": \"${{ secrets.ECR_REGISTRY }}/sip-ingestion:${{ github.sha }}\",
+                \"command\": [\"alembic\", \"upgrade\", \"head\"]
+              }]
+            }" \
+            --query 'tasks[0].taskArn' \
+            --output text)
+
+          echo "Migration task ARN: $TASK_ARN"
+
+          aws ecs wait tasks-stopped \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --tasks "$TASK_ARN"
+
+          EXIT_CODE=$(aws ecs describe-tasks \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' \
+            --output text)
+
+          echo "Migration exit code: $EXIT_CODE"
+          exit "$EXIT_CODE"
+
+  # ---------------------------------------------------------------------------
+  # 4a. Deploy the ingestion HTTP service to ECS.
   # ---------------------------------------------------------------------------
   deploy-ingestion-service:
     name: Deploy Ingestion HTTP Service to ECS
     runs-on: ubuntu-latest
-    needs: build-and-push
+    needs: migrate-db
 
     steps:
       - name: Configure AWS credentials (OIDC)
@@ -176,12 +235,12 @@ jobs:
           wait-for-service-stability: true
 
   # ---------------------------------------------------------------------------
-  # 3b. Deploy the Celery worker to ECS (runs in parallel with 3a).
+  # 4b. Deploy the Celery worker to ECS (runs in parallel with 4a).
   # ---------------------------------------------------------------------------
   deploy-worker:
     name: Deploy Celery Worker to ECS
     runs-on: ubuntu-latest
-    needs: build-and-push
+    needs: migrate-db
 
     steps:
       - name: Configure AWS credentials (OIDC)
@@ -221,7 +280,7 @@ jobs:
   deploy-frontend:
     name: Deploy Ingestion Frontend to Vercel
     runs-on: ubuntu-latest
-    needs: [detect-changes, build-and-push, deploy-ingestion-service, deploy-worker]
+    needs: [detect-changes, build-and-push, migrate-db, deploy-ingestion-service, deploy-worker]
     if: |
       always() &&
       needs.detect-changes.result == 'success' &&

@@ -18,6 +18,39 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-018 — ECS deployment stuck: Alembic `ADD COLUMN` deadlocked by rolling-deploy connection pools
+**Status:** Fixed
+**Discovered:** March 2026, post-merge deployment of PR #99 (`feat/regulatory-programs`).
+
+**Symptom:** After merging, both `sip-query-service` and `sip-ingestion-service` tasks cycled indefinitely. New tasks started, failed ELB health checks, and were killed by ECS with exit code 137 (SIGKILL). CloudWatch logs showed startup stopping at:
+```
+INFO  [alembic.runtime.migration] Running upgrade c3d4e5f6a7b8 -> 4b05dc41c979, add_program_to_bundles
+```
+The `bundles` table was fully locked — no connections from outside could read or write it. The query and ingestion services were stuck unable to complete startup.
+
+**Root cause:** `ADD COLUMN` in PostgreSQL requires an `ACCESS EXCLUSIVE` lock, which conflicts with *all* transaction types including idle connections holding an open `BEGIN`. During ECS rolling deployment:
+1. New tasks start while old tasks are still running
+2. New tasks run `alembic upgrade head` at startup; the migration includes `ADD COLUMN bundles.program` then `UPDATE bundles SET program = 'regional_haze'`
+3. `ADD COLUMN` tries to acquire `ACCESS EXCLUSIVE` on `bundles`
+4. Old tasks have psycopg2 connection pools; psycopg2 issues implicit `BEGIN` on first query and can leave connections **idle-in-transaction** between requests
+5. `ADD COLUMN` queues behind those open transactions and cannot proceed
+6. Once `ACCESS EXCLUSIVE` is queued, PostgreSQL queues all subsequent lock requests behind it — including the old task's own health check read paths
+7. New task startup never completes → ELB health check times out → ECS kills container → retry loop
+
+Additionally, the migration placed a `UPDATE bundles SET program = ... WHERE program IS NULL` backfill *inside* the migration (in `upgrade()`), which held the lock slightly longer than necessary. Even with only 3 rows, the pattern violates the project rule against in-migration backfills.
+
+**Fix — manual recovery:**
+- Identified old query task (`65b1d522...`) as the primary lock holder via `aws ecs describe-tasks`
+- Stopped it explicitly: `aws ecs stop-task --cluster sip-cluster --task <arn> --reason "Blocking Alembic migration lock"`
+- Old ingestion task (`38ed9377...`) was stopped first but the query task (also running old image) continued holding connections
+- Once old tasks were stopped and connection pools drained, new tasks acquired the lock, migration completed, services came healthy
+
+**Fix — prevention:**
+- Added `migrate-db` job to `deploy-query.yml` and `deploy-ingestion.yml` that runs `alembic upgrade head` as a one-off Fargate task *before* updating ECS services. At that point, old tasks are still running but the migration window is short. After the migration completes, new ECS tasks see `alembic_version` already at head and skip it entirely.
+- Never include backfill `UPDATE` statements inside `upgrade()` — do them manually after deployment. See CLAUDE.md migration rules.
+
+---
+
 ## BUG-017 — Standalone footnote blocks silently discarded during PDF parsing
 **Status:** Fixed
 **Discovered:** March 2026, code review of `_is_marginal_text` logic.

@@ -62,7 +62,7 @@ The query frontend (`query/frontend`) supports both desktop and mobile. **When m
 - Any state or props added to `LayoutProps` must be passed to both layouts
 - The `QueryBar` `mobile` prop adjusts internal layout (stacked scope badge + tier selector, no keyboard hints) — if you add new elements to `QueryBar`, check how they look in both modes
 - The PDF viewer uses the History API (`pushState`/`popstate`) on mobile so back gestures close it rather than exiting the app — don't break this
-- The tutorial is disabled on mobile (`!isMobile` gates in `AuthenticatedApp`) — it uses `data-tutorial-id` attributes that assume the desktop layout
+- The tutorial runs on both desktop and mobile. On mobile, `MobileLayout` auto-opens the sidebar drawer for steps 2–3 (sidebar spotlight) and expands the query bar to `h-[55vh]` for step 4 so the typed query is visible. `TutorialOverlay` z-indices are raised above the drawer (z-50) so the dark overlay works correctly.
 
 ## Database Migration Rules
 
@@ -72,6 +72,20 @@ The query frontend (`query/frontend`) supports both desktop and mobile. **When m
 - ❌ `ADD COLUMN ... NOT NULL` with no server-side default — full table rewrite
 - ❌ `ALTER COLUMN ... TYPE ...` — full table rewrite
 - ❌ `ADD CONSTRAINT ... NOT NULL` on existing rows without a prior backfill
+
+**Never include a backfill `UPDATE` inside a migration, even on a small table.** (see BUG-016):
+
+- ❌ `UPDATE table SET col = value WHERE col IS NULL` inside `upgrade()` — keeps the `ACCESS EXCLUSIVE` lock held longer than necessary
+- ✅ Do the backfill manually after deployment (see pattern below)
+
+**`ADD COLUMN` always requires `ACCESS EXCLUSIVE` — be aware of ECS rolling deploy lock contention.** Even an O(1) `ADD COLUMN nullable` takes `ACCESS EXCLUSIVE`, which conflicts with all existing transactions including idle connections in psycopg2 connection pools (psycopg2 issues an implicit `BEGIN` on first use and holds it until committed). During a rolling ECS deploy:
+- Old tasks stay alive while new tasks start
+- New tasks run `alembic upgrade head` at startup
+- If old tasks have idle-in-transaction connections on the target table, `ADD COLUMN` waits indefinitely
+- Once waiting, PostgreSQL queues all subsequent lock requests behind it — including the old task's own health checks
+- The new task's startup never completes → health check times out → ECS kills it → retry loop
+
+**For any migration that includes DDL on a busy table: run `alembic upgrade head` as a CI pre-deploy step before updating ECS services**, while old tasks are still healthy and serving traffic. By the time new tasks start, the migration is a no-op. Add a pre-deploy job to the relevant `deploy-*.yml` workflow (see BUG-016).
 
 **Safe pattern for adding a column with computed data:**
 1. `ADD COLUMN col TYPE` — nullable, no default, no expression. O(1).
