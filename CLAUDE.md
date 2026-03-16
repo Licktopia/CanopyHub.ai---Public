@@ -145,30 +145,41 @@ query/                       # Query service (FastAPI, port 8000)
 ├── reranker.py              # Cross-encoder reranker (Voyage / Local BGE)
 ├── query_service.py         # Query orchestration (retrieve → prompt → LLM)
 ├── agent_service.py         # Agentic query loop (tool-calling, multi-turn)
-├── domain_context.py        # Glossary & abbreviations for prompt injection
+├── guardrail.py             # Off-topic guardrail (rejects non-document queries)
+├── domain_context.py        # Per-program glossary & abbreviations for prompt injection
 ├── templates.py             # Pre-built extraction templates
 ├── prompts.py               # Prompt building & chunk formatting functions
 ├── api/
 │   ├── queries_api.py       # POST /api/query (+ ?stream=true SSE)
 │   ├── agent_api.py         # POST /api/agent (+ ?stream=true SSE)
+│   ├── voice_api.py         # POST /api/voice/transcribe (Deepgram Nova-3)
 │   └── auth_api.py          # POST /api/token
 ├── tools/
 │   ├── definitions.py       # Claude tool schema definitions
 │   └── implementations.py   # Tool implementation functions
 ├── domain/
-│   ├── glossary.yaml        # Environmental law term definitions
-│   └── templates.yaml       # Query template definitions
+│   ├── templates.yaml       # Query template definitions
+│   └── programs/
+│       ├── global/          # Shared base prompts (all programs inherit)
+│       │   ├── agent_system_prompt_{deep,analytical,focused,quick}.txt
+│       │   ├── glossary.yaml
+│       │   └── prompt_sections.yaml
+│       ├── regional_haze/   # Regional Haze program overrides
+│       │   ├── agent_system_prompt_{deep,analytical,focused,quick}.txt
+│       │   ├── glossary.yaml
+│       │   ├── keyterms.yaml
+│       │   └── prompt_context.txt
+│       └── naaqs/           # NAAQS program overrides
+│           ├── agent_system_prompt_{deep,analytical,focused,quick}.txt
+│           ├── glossary.yaml
+│           ├── keyterms.yaml
+│           └── prompt_context.txt
+├── runtime_prompts/         # Non-program-specific runtime prompt fragments
+│   ├── nudge.txt                           # Finish-research nudge (Analytical/Focused tiers)
+│   ├── forced_synthesis.txt                # Forced synthesis when max_turns exhausted
+│   ├── synthesis_condensed_instruction.txt # Instruction for condensed synthesis
+│   └── guardrail_system_prompt.txt         # Off-topic guardrail system prompt
 ├── tier_config.py           # Quality/cost tier definitions (Deep/Analytical/Focused/Quick)
-├── prompts/
-│   ├── system_prompt.txt                    # Base system prompt (lawyer-editable)
-│   ├── agent_system_prompt_deep.txt         # Agent prompt: exhaustive research (up to 15 turns)
-│   ├── agent_system_prompt_analytical.txt   # Agent prompt: thorough research (3–5 tool calls, Sonnet)
-│   ├── agent_system_prompt_focused.txt      # Agent prompt: brief multi-turn research (2–3 tool calls, Haiku)
-│   ├── agent_system_prompt_quick.txt        # Agent prompt: single search + answer
-│   ├── prompt_sections.yaml                 # Reusable prompt components (glossary, abbreviations)
-│   ├── nudge.txt                            # Finish-research nudge (Analytical/Focused tiers)
-│   ├── forced_synthesis.txt                 # Forced synthesis when max_turns exhausted
-│   └── synthesis_condensed_instruction.txt  # Instruction for condensed synthesis
 ├── eval/
 │   ├── evaluator.py         # Evaluation harness
 │   └── retrieval_rank_log.py # Rank logging for retrieval eval
@@ -182,16 +193,31 @@ ingestion/                   # Ingestion service (FastAPI, port 8001)
 ├── pdf_parser.py            # PDF parsing (PyMuPDF + pdfplumber + LLM TOC/abbreviation extraction)
 ├── excel_parser.py          # Excel parsing (openpyxl, two-tier heuristic + Claude layout detection)
 ├── chunker.py               # Section-aware chunking
-├── figure_extractor.py      # Vision pipeline (Claude) for figures/complex tables
-├── entity_extractor.py      # Named entity extraction & indexing
+├── figure_extractor.py      # Vision pipeline (Claude) for figures/complex tables; program-aware prompts
+├── entity_extractor.py      # Named entity extraction & indexing; program-aware taxonomy
 ├── ingestion_service.py     # Orchestration: parse→chunk→extract→embed→store (PDF + Excel)
 ├── api/
 │   ├── documents_api.py     # POST/GET/DELETE /api/documents, job polling
 │   ├── bundles_api.py       # POST/GET/PATCH /api/bundles
 │   └── auth_api.py          # POST /api/token
 ├── domain/
-│   ├── entity_taxonomy.yaml # Entity type definitions (12 types)
-│   └── sip_structure.yaml   # SIP parsing structure hints
+│   └── programs/
+│       ├── global/          # Shared base prompts/taxonomy (all programs)
+│       │   ├── entity_taxonomy.yaml
+│       │   ├── figure_extraction.txt
+│       │   ├── table_extraction.txt
+│       │   ├── document_summary.txt
+│       │   └── sip_structure.yaml
+│       ├── regional_haze/   # Regional Haze program overrides
+│       │   ├── entity_taxonomy.yaml
+│       │   ├── figure_extraction.txt
+│       │   ├── figure_context.txt
+│       │   └── table_extraction.txt
+│       └── naaqs/           # NAAQS program overrides
+│           ├── entity_taxonomy.yaml
+│           ├── figure_extraction.txt
+│           ├── figure_context.txt
+│           └── table_extraction.txt
 ├── scripts/
 │   └── extract_entities.py  # Backfill entity extraction for existing docs
 └── frontend/                # Ingestion React app (Vite, port 5174)
@@ -240,11 +266,12 @@ docker-compose.gpu.yml       # GPU-enabled compose (RTX 4090)
 ### Domain Awareness (Regulatory Knowledge)
 - **We do NOT fine-tune or train models** for environmental law knowledge
 - Instead, domain expertise is encoded across five layers:
-  1. **System Prompt** (`query/prompts/system_prompt.txt`) — Claude's role as a SIP document research assistant
-  2. **Domain Glossary** (`query/domain_context.py`, data in `query/domain/glossary.yaml`) — definitions of BART, Four-Factor Analysis, RPG, FLM, Class I areas, etc., injected into prompts
+  1. **System Prompt** (`query/domain/programs/global/agent_system_prompt_*.txt` + per-program overrides in `regional_haze/` and `naaqs/`) — Claude's research strategy, per-program regulatory context, and citation behavior
+  2. **Domain Glossary** (`query/domain_context.py`, data in `query/domain/programs/{global,regional_haze,naaqs}/glossary.yaml`) — definitions of BART, Four-Factor Analysis, RPG, FLM, Class I areas, etc., injected into prompts; per-program vocabulary loaded based on `bundle.program`
   3. **Query Templates** (`query/templates.py`) — pre-built structured extraction patterns (Four-Factor Analysis, BART Determination, EPA Proposal, Response to Comments, etc.) that guide Claude's output format for common legal analysis tasks
-  4. **Entity Taxonomy** (`ingestion/domain/entity_taxonomy.yaml`) — 12 named entity types (facilities, Class I areas, pollutants, agencies, etc.) extracted at ingestion time and indexed for exhaustive enumeration queries via the agent's `list_entities` tool; this is what handles "list all facilities in this SIP" queries
-  5. **Chunking hints** (`ingestion/domain/sip_structure.yaml`) — patterns for recognizing SIP document structure during parsing
+  4. **Entity Taxonomy** (`ingestion/domain/programs/global/entity_taxonomy.yaml` + per-program overrides) — 12 named entity types (facilities, Class I areas, pollutants, agencies, etc.) extracted at ingestion time and indexed for exhaustive enumeration queries via the agent's `list_entities` tool; this is what handles "list all facilities in this SIP" queries
+  5. **Chunking hints** (`ingestion/domain/programs/global/sip_structure.yaml`) — patterns for recognizing SIP document structure during parsing
+- **Regulatory program** (`ProgramType` enum: `regional_haze`, `naaqs`) is set on each bundle at creation and routes the correct domain vocabulary and prompt context for all queries against that bundle
 - Claude already has substantial environmental law knowledge from training — the prompt layer activates and focuses it
 - **Key principle: the tool extracts information, the lawyer does the legal reasoning**
 
@@ -263,7 +290,8 @@ docker-compose.gpu.yml       # GPU-enabled compose (RTX 4090)
 A **bundle** is a named group of related PDFs that together constitute a single logical filing.
 
 **Key concepts:**
-- **Bundle** — a named container (`bundle_id`, `title`, `created_at`), stored in PostgreSQL `bundles` table
+- **Bundle** — a named container (`bundle_id`, `title`, `program`, `created_at`), stored in PostgreSQL `bundles` table
+- **Program** — `ProgramType` enum (`regional_haze` | `naaqs`) set at bundle creation; routes per-program domain vocabulary, entity taxonomy, and agent system prompts for all queries against this bundle
 - **Master document** — one document per bundle is designated master; holds the single TOC and glossary of abbreviations that applies to the whole filing
 - **Role** — free-text label describing a document's place in the filing (e.g., `"main"`, `"Appendix A — Emissions Inventory"`). Not an enum — lawyers choose their own descriptive labels
 - **Standalone documents** — a document with no bundle assignment (`bundle_id=NULL`) remains fully queryable on its own
@@ -446,7 +474,7 @@ uv run pytest -m "not slow"  # skip slow integration tests
 - [x] Version display in query frontend sidebar (reads from `pyproject.toml` at build time via Vite `define`)
 - [x] Quality/Cost Tiers
   - [x] `QualityTier` enum (deep/analytical/focused/quick) and `TierConfig` dataclass (`query/tier_config.py`)
-  - [x] Per-tier agent system prompts with tailored research strategy (`query/prompts/agent_system_prompt_{deep,analytical,focused,quick}.txt`)
+  - [x] Per-tier agent system prompts with tailored research strategy (`query/domain/programs/global/agent_system_prompt_{deep,analytical,focused,quick}.txt` + per-program overrides)
   - [x] Synthesis condensing (Analytical, Focused): clean `[system, user]` rebuild from `_all_sources`
   - [x] History condensing (Analytical): compact summaries replace older tool results after turn 3
   - [x] Finish-research nudge at turn 3 (Analytical) / turn 2 (Focused)
@@ -467,6 +495,28 @@ uv run pytest -m "not slow"  # skip slow integration tests
   - [x] Accounts service (`accounts/`) with user profile API
   - [x] Landing page frontend (`accounts/frontend/`) at canopyhub.ai
   - [x] `@aws-amplify/auth` (v6) integration in all three frontends
+- [x] Regulatory Programs
+  - [x] `ProgramType` enum (`regional_haze`, `naaqs`) on bundles; `program` column in PostgreSQL `bundles` table
+  - [x] Per-program domain directory structure: `query/domain/programs/{global,regional_haze,naaqs}/`, `ingestion/domain/programs/{global,regional_haze,naaqs}/`
+  - [x] Per-program agent system prompts, glossaries, keyterms, and prompt context loaded based on `bundle.program`
+  - [x] Per-program entity taxonomy and figure/table extraction prompts for ingestion
+  - [x] Ingestion UI shows program selector when creating/editing bundles
+  - [x] Off-topic guardrail (`query/guardrail.py`) rejects non-document queries
+- [x] Voice Input (Deepgram Nova-3)
+  - [x] `POST /api/voice/transcribe` endpoint (`query/api/voice_api.py`)
+  - [x] `VoiceMicButton` component in query bar — tap to record, auto-transcribe on stop
+  - [x] `DEEPGRAM_API_KEY` env var; `ENABLE_VOICE` feature flag
+- [x] PDF Footnote Capture
+  - [x] Split `_is_marginal_text` into `_is_running_header_footer` + `_is_footnote_block`; footnotes buffered and appended to body text instead of discarded
+- [x] Citation & PDF Highlighting Fixes
+  - [x] Anchor-first citation preprocessing (robust `[Source N]` → anchor link normalization)
+  - [x] PDF.js text highlight fixes: compound-word hyphens, multi-page chunk scroll correction, `customTextRenderer` memoization
+- [x] Mobile Tutorial
+  - [x] Tutorial overlay enabled on mobile (removed `!isMobile` gate)
+  - [x] Mobile drawer auto-opens for sidebar spotlight steps; query bar expands during step 4
+- [x] Real PostgreSQL Integration Tests
+  - [x] DB-backed tests reorganized into `tests/ingestion/`, `tests/query/`, `tests/shared/` subdirs
+  - [x] Tests connect to real PostgreSQL (skipped gracefully if DB unavailable); only Voyage/Anthropic/Deepgram are mocked
 
 ### Backlog
 - [ ] Phase 4: Evaluation harness — complete scoring pipeline (`query/eval/evaluator.py` exists; need more test cases + automated scoring)
@@ -481,13 +531,13 @@ When starting work on this project:
 3. `ingestion/pdf_parser.py` — How PDFs are processed (includes LLM-powered TOC and abbreviation extraction)
 4. `ingestion/excel_parser.py` — How Excel files are processed (two-tier heuristic + Claude layout detection)
 5. `ingestion/chunker.py` — How text is split into retrievable chunks
-6. `query/prompts/system_prompt.txt` — System prompt enforcing citation behavior
-7. `query/domain_context.py` — Environmental law glossary injected into prompts
+6. `query/domain/programs/global/agent_system_prompt_focused.txt` — Base agent system prompt (see also per-program overrides)
+7. `query/domain_context.py` — Per-program glossary & abbreviations for prompt injection
 8. `query/templates.py` — Specialized analysis templates (BART, four-factor, etc.)
 9. `query/retriever.py` — The hybrid search pipeline
-10. `query/domain/glossary.yaml` — Environmental law term definitions
-11. `ingestion/domain/entity_taxonomy.yaml` — Named entity types with extraction prompts
-12. `ingestion/entity_extractor.py` — Ingestion-time entity extraction
+10. `query/domain/programs/global/glossary.yaml` — Base environmental law term definitions
+11. `ingestion/domain/programs/global/entity_taxonomy.yaml` — Base entity types with extraction prompts
+12. `ingestion/entity_extractor.py` — Ingestion-time entity extraction (program-aware)
 13. `query/agent_service.py` — Agentic query loop with tool-calling
 14. `query/tier_config.py` — Quality/cost tier definitions and resolution
 15. `shared/db/vector_store.py` — PGVectorStore (PostgreSQL + pgvector)
@@ -500,31 +550,21 @@ When starting work on this project:
 Tests are not an afterthought — they are the verification step that closes out each build task.
 
 ### Test file locations
-All test files live in `tests/`:
-- `tests/test_pdf_parser.py`
-- `tests/test_chunker.py`
-- `tests/test_embedder.py`
-- `tests/test_vector_store.py`
-- `tests/test_ingestion_service.py`
-- `tests/test_entity_extractor.py`
-- `tests/test_figure_extractor.py`
-- `tests/test_llm.py`
-- `tests/test_retriever.py`
-- `tests/test_reranker.py`
-- `tests/test_query_service.py`
-- `tests/test_agent_service.py`
-- `tests/test_prompts.py`
-- `tests/test_domain_context.py`
-- `tests/test_templates.py`
-- `tests/test_tool_definitions.py`
-- `tests/test_tool_implementations.py`
-- `tests/test_tier_config.py`
-- `tests/test_api_endpoints.py`
-- `tests/test_cost_tracker.py`
-- `tests/test_auth.py`
-- `tests/test_bundle_service.py`
-- `tests/test_evaluator.py`
-- `tests/test_stats.py`
+Tests are organized into service subdirectories under `tests/`:
+
+**`tests/ingestion/`** — ingestion service tests
+- `test_pdf_parser.py`, `test_chunker.py`, `test_entity_extractor.py`, `test_figure_extractor.py`
+- `test_ingestion_service.py`, `test_documents_api.py`
+
+**`tests/query/`** — query service tests
+- `test_llm.py`, `test_retriever.py`, `test_reranker.py`, `test_prompts.py`
+- `test_agent_service.py`, `test_agent_api.py`, `test_domain_context.py`
+- `test_templates.py`, `test_tool_definitions.py`, `test_tool_implementations.py`
+- `test_tier_config.py`, `test_evaluator.py`, `test_guardrail.py`, `test_voice_api.py`
+
+**`tests/shared/`** — shared module tests
+- `test_auth.py`, `test_bundle_service.py`, `test_vector_store.py`
+- `test_embedder.py`, `test_cost_tracker.py`, `test_stats.py`
 
 ### Running tests
 ```bash
@@ -535,13 +575,15 @@ uv run pytest
 uv run pytest -m "not slow"
 
 # Run a specific file
-uv run pytest tests/test_pdf_parser.py -v
+uv run pytest tests/ingestion/test_pdf_parser.py -v
+uv run pytest tests/query/test_agent_service.py -v
 ```
 
 ### What makes a good test here
 - Use real SIP document PDFs (place samples in `data/documents/`) — synthetic data won't catch real parsing failures
 - Assert on specifics: exact page numbers, section titles, chunk counts — not just "it didn't crash"
-- Mock external APIs (Voyage, Anthropic) — tests must run without API keys
+- Mock external APIs (Voyage, Anthropic, Deepgram) — tests must run without API keys
+- DB-backed tests (`test_vector_store.py`, `test_bundle_service.py`, etc.) connect to real PostgreSQL; they are skipped gracefully if `TEST_DATABASE_URL` is not set
 - **The most important invariant: every chunk must have accurate `page_numbers` in its metadata**, because the entire citation system depends on it
 
 ## Common Tasks
