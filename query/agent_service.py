@@ -676,7 +676,8 @@ class AgentService:
         glossary_text = format_glossary(program)
         prog_context = format_program_context(program)
         system_prompt = build_agent_system_prompt(
-            glossary_text, quality_tier=request.quality_tier, program_context=prog_context
+            glossary_text, quality_tier=request.quality_tier, program_context=prog_context,
+            program=program,
         )
         tools = TOOL_DEFINITIONS
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
@@ -922,7 +923,8 @@ class AgentService:
         glossary_text = format_glossary(program)
         prog_context = format_program_context(program)
         system_prompt = build_agent_system_prompt(
-            glossary_text, quality_tier=request.quality_tier, program_context=prog_context
+            glossary_text, quality_tier=request.quality_tier, program_context=prog_context,
+            program=program,
         )
         tools = TOOL_DEFINITIONS
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns

@@ -175,21 +175,33 @@ def build_system_prompt(
 # ── Agent system prompt ────────────────────────────────────────────────────────
 
 # Each quality tier has its own agent system prompt file with tailored procedure,
-# efficiency rules, and tool guidance. The role/expertise and citation rules are
-# the same across tiers; the research strategy differs.
+# efficiency rules, and tool guidance. The role/expertise block at the top is
+# program-specific; the research strategy and citation rules are tier-specific.
+#
+# Resolution order for a given (tier, program) pair:
+#   1. query/domain/programs/{program}/agent_system_prompt_{tier}.txt
+#   2. query/prompts/agent_system_prompt_{tier}.txt  (shared fallback)
 _AGENT_PROMPT_DIR = Path(__file__).parent / "prompts"
+_AGENT_PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
 _AGENT_PROMPT_FILES: dict[QualityTier, str] = {
     QualityTier.DEEP: "agent_system_prompt_deep.txt",
     QualityTier.ANALYTICAL: "agent_system_prompt_analytical.txt",
     QualityTier.FOCUSED: "agent_system_prompt_focused.txt",
     QualityTier.QUICK: "agent_system_prompt_quick.txt",
 }
-_agent_system_prompts: dict[QualityTier, str] = {}
+# Cache keyed by "{tier.value}:{program_slug}" — "" for no program.
+_agent_system_prompts: dict[str, str] = {}
 
 
-def _load_agent_system_prompt(tier: QualityTier) -> str:
+def _load_agent_system_prompt(tier: QualityTier, program: str | None = None) -> str:
     """
-    Load the agent system prompt for the given quality tier.
+    Load the agent system prompt for the given quality tier and regulatory program.
+
+    Resolution order:
+      1. query/domain/programs/{program}/agent_system_prompt_{tier}.txt
+         (program-specific expertise header + shared tier research strategy)
+      2. query/prompts/agent_system_prompt_{tier}.txt
+         (shared fallback, used when no program is set or file is absent)
 
     Each tier has its own prompt file with tailored research strategy:
       - deep:       exhaustive multi-turn research, full tool access
@@ -197,25 +209,40 @@ def _load_agent_system_prompt(tier: QualityTier) -> str:
       - focused:    brief multi-turn research, 2–3 tool calls, Haiku synthesis
       - quick:      single search + immediate answer
 
-    Cached at module level after first load per tier.
+    Cached at module level after first load per (tier, program) pair.
 
     Raises:
-        RuntimeError: If the file is missing or unreadable.
+        RuntimeError: If neither the program-specific nor the shared prompt file exists.
     """
-    if tier in _agent_system_prompts:
-        return _agent_system_prompts[tier]
+    cache_key = f"{tier.value}:{program or ''}"
+    if cache_key in _agent_system_prompts:
+        return _agent_system_prompts[cache_key]
 
     filename = _AGENT_PROMPT_FILES[tier]
-    path = _AGENT_PROMPT_DIR / filename
-    if not path.exists():
+
+    if program:
+        program_path = _AGENT_PROGRAMS_DIR / program / filename
+        if program_path.exists():
+            _agent_system_prompts[cache_key] = program_path.read_text(encoding="utf-8").strip()
+            logger.info(
+                "Loaded agent system prompt for %s tier / program %r from %s",
+                tier.value, program, program_path,
+            )
+            return _agent_system_prompts[cache_key]
+
+    shared_path = _AGENT_PROMPT_DIR / filename
+    if not shared_path.exists():
         raise RuntimeError(
-            f"Agent system prompt file not found: {path}\n"
+            f"Agent system prompt file not found: {shared_path}\n"
             f"Expected at prompts/{filename} relative to the query package."
         )
 
-    _agent_system_prompts[tier] = path.read_text(encoding="utf-8").strip()
-    logger.info("Loaded agent system prompt for %s tier from %s", tier.value, path)
-    return _agent_system_prompts[tier]
+    _agent_system_prompts[cache_key] = shared_path.read_text(encoding="utf-8").strip()
+    logger.info(
+        "Loaded agent system prompt for %s tier (shared fallback) from %s",
+        tier.value, shared_path,
+    )
+    return _agent_system_prompts[cache_key]
 
 
 def build_agent_system_prompt(
@@ -224,13 +251,16 @@ def build_agent_system_prompt(
     bundle_context: str | None = None,
     quality_tier: QualityTier = QualityTier.FOCUSED,
     program_context: str = "",
+    program: str | None = None,
 ) -> str:
     """
     Assemble the agent system prompt with domain context for the given tier.
 
     Each tier has its own base prompt file with tailored research strategy.
-    The domain glossary, document abbreviations, optional bundle context, and
-    optional program context are appended as dynamic sections.
+    When a regulatory program is specified, the program-specific prompt file
+    (with program-appropriate expertise header) is loaded in preference to
+    the shared fallback. The domain glossary, document abbreviations, optional
+    bundle context, and optional program context are appended as dynamic sections.
 
     Args:
         domain_glossary:        Formatted global glossary text from format_glossary().
@@ -243,12 +273,15 @@ def build_agent_system_prompt(
         program_context:        Optional program-specific framing paragraph from
                                 domain_context.format_program_context(). Pass ""
                                 for standalone queries.
+        program:                Regulatory program slug (e.g. "regional_haze", "naaqs").
+                                Selects the program-specific agent prompt file.
+                                Falls back to the shared prompt when None or unknown.
 
     Returns:
         Complete agent system prompt ready to pass as the first message.
     """
     sections = _load_prompt_sections()
-    base = _load_agent_system_prompt(quality_tier)
+    base = _load_agent_system_prompt(quality_tier, program=program)
 
     domain_section = sections["domain_reference"].format(
         domain_glossary=domain_glossary or "(none)"
