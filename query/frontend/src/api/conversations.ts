@@ -63,3 +63,43 @@ export async function generateConversationTitle(conversationId: string): Promise
   const res = await client.post<{ title: string }>(`/conversations/${conversationId}/title`)
   return res.data.title
 }
+
+export async function generateSummary(conversationId: string): Promise<{ summary: string; summary_generated_at: string }> {
+  const res = await client.post(`/conversations/${conversationId}/summary`)
+  return res.data
+}
+
+/**
+ * Download a conversation as a file.
+ *
+ * Fetches the export via the authenticated axios client (so the JWT is
+ * included) then triggers a browser file download from the blob.
+ */
+export async function downloadConversation(
+  conversationId: string,
+  format: 'json' | 'pdf' | 'docx',
+  includeSummary: boolean,
+): Promise<void> {
+  const params = new URLSearchParams({ format })
+  if (includeSummary) params.set('include_summary', 'true')
+
+  const res = await client.get(`/conversations/${conversationId}/export?${params}`, {
+    responseType: 'blob',
+  })
+
+  const ext = format === 'docx' ? 'docx' : format === 'pdf' ? 'pdf' : 'json'
+  const filename = `conversation-${conversationId.slice(0, 8)}.${ext}`
+
+  const url = URL.createObjectURL(res.data as Blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+/** Import a conversation from a JSON export file. Returns the new conversation_id. */
+export async function importConversation(data: Record<string, unknown>): Promise<string> {
+  const res = await client.post<{ conversation_id: string }>('/conversations/import', data)
+  return res.data.conversation_id
+}

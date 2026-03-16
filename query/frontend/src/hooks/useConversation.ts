@@ -320,8 +320,11 @@ export function useConversation(): UseConversation {
               // Non-fatal — conversation is still usable locally.
             }
             // Generate a proper title after the first turn (background).
+            // Refresh twice: once now (placeholder title), once after Haiku title arrives.
             if (isFirstTurn) {
-              void generateConversationTitle(convId).catch(() => {})
+              void generateConversationTitle(convId)
+                .then(() => setRefreshTrigger((t) => t + 1))
+                .catch(() => {})
             }
             setRefreshTrigger((t) => t + 1)
           })

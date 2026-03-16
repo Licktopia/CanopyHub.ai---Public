@@ -32,6 +32,7 @@ from shared.config import settings
 from shared.models.schemas import (
     ConversationCreate,
     ConversationDetail,
+    ConversationImport,
     ConversationListResponse,
     ConversationMessage,
     ConversationMessageCreate,
@@ -499,6 +500,118 @@ class ConversationService:
             summary=summary,
             summary_generated_at=generated_at.isoformat(),
         )
+
+    # ── Import ─────────────────────────────────────────────────────────────────
+
+    def import_conversation(
+        self,
+        user_id: str,
+        account_id: str,
+        payload: ConversationImport,
+    ) -> str:
+        """
+        Import a conversation from a JSON export.
+
+        Creates a new conversation row with a fresh UUID and inserts each message
+        from the export. The original conversation_id is ignored — a new one is
+        assigned so imports never collide with existing conversations.
+
+        bundle_id is preserved verbatim; if the bundle was deleted the FK will
+        fail unless we set it to NULL. We catch IntegrityError and retry with
+        bundle_id=NULL so a missing bundle doesn't block the import.
+
+        Counts against the user's conversation limit (raises ValueError if full).
+        """
+        conn = self._connect()
+        try:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # Enforce limit.
+                cur.execute(
+                    "SELECT COUNT(*) AS cnt FROM conversations WHERE user_id = %s",
+                    (user_id,),
+                )
+                if cur.fetchone()["cnt"] >= CONVERSATION_LIMIT:
+                    raise ValueError(
+                        f"Conversation limit of {CONVERSATION_LIMIT} reached. "
+                        "Delete a conversation before importing."
+                    )
+
+                # Create conversation, falling back to null bundle_id on FK miss.
+                try:
+                    cur.execute(
+                        """
+                        INSERT INTO conversations
+                            (user_id, account_id, title, bundle_id, program, summary)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        RETURNING conversation_id
+                        """,
+                        (
+                            user_id,
+                            account_id,
+                            payload.title,
+                            payload.bundle_id,
+                            payload.program,
+                            payload.summary,
+                        ),
+                    )
+                except psycopg2.errors.ForeignKeyViolation:
+                    conn.rollback()
+                    cur.execute(
+                        """
+                        INSERT INTO conversations
+                            (user_id, account_id, title, bundle_id, program, summary)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        RETURNING conversation_id
+                        """,
+                        (user_id, account_id, payload.title, None, payload.program, payload.summary),
+                    )
+                conversation_id = str(cur.fetchone()["conversation_id"])
+
+                # Insert messages in order.
+                for i, msg in enumerate(payload.messages):
+                    cur.execute(
+                        """
+                        INSERT INTO conversation_messages
+                            (conversation_id, turn_index, query, answer, sources,
+                             quality_tier, model, is_agent_mode)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            conversation_id,
+                            i,
+                            msg.get("query", ""),
+                            msg.get("answer", ""),
+                            json.dumps(msg.get("sources") or []),
+                            msg.get("quality_tier"),
+                            msg.get("model"),
+                            msg.get("is_agent_mode", True),
+                        ),
+                    )
+
+                # Update message_count on the conversation.
+                msg_count = len(payload.messages)
+                if msg_count > 0:
+                    cur.execute(
+                        """
+                        UPDATE conversations
+                        SET message_count = %s,
+                            last_message_at = now(),
+                            updated_at = now()
+                        WHERE conversation_id = %s
+                        """,
+                        (msg_count, conversation_id),
+                    )
+            conn.commit()
+        finally:
+            conn.close()
+
+        logger.info(
+            "Imported conversation %s for user %s (%d messages)",
+            conversation_id,
+            user_id,
+            len(payload.messages),
+        )
+        return conversation_id
 
     # ── Export ─────────────────────────────────────────────────────────────────
 

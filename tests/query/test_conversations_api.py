@@ -25,6 +25,7 @@ from shared.models.schemas import (
 )
 from query.api.conversations_api import router
 from query.conversation_service import _truncate_title, _resolve_excerpt_tags
+from shared.models.schemas import ConversationImport
 
 
 # ── Test fixtures ──────────────────────────────────────────────────────────────
@@ -395,3 +396,49 @@ class TestExport:
 
         client.get(f"/api/conversations/{CONV_ID}/export?format=json&include_summary=true")
         mock_svc.generate_summary.assert_not_called()
+
+
+class TestImport:
+    def test_returns_201_with_conversation_id(self):
+        mock_svc = MagicMock()
+        mock_svc.import_conversation.return_value = CONV_ID
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.post("/api/conversations/import", json={
+            "title": "Imported BART Analysis",
+            "bundle_id": None,
+            "messages": [
+                {"query": "What are BART requirements?", "answer": "BART requires analysis.", "is_agent_mode": True},
+            ],
+        })
+        assert resp.status_code == 201
+        assert resp.json()["conversation_id"] == CONV_ID
+
+    def test_calls_service_with_correct_payload(self):
+        mock_svc = MagicMock()
+        mock_svc.import_conversation.return_value = CONV_ID
+        client = TestClient(_make_app(mock_svc))
+
+        client.post("/api/conversations/import", json={
+            "title": "Imported",
+            "bundle_id": "bundle-1",
+            "summary": "Summary text.",
+            "messages": [{"query": "q", "answer": "a"}],
+        })
+        call_kwargs = mock_svc.import_conversation.call_args.kwargs
+        assert call_kwargs["user_id"] == str(USER_ID)
+        assert call_kwargs["account_id"] == str(ACCOUNT_ID)
+        assert isinstance(call_kwargs["payload"], ConversationImport)
+        assert call_kwargs["payload"].title == "Imported"
+        assert call_kwargs["payload"].bundle_id == "bundle-1"
+
+    def test_returns_409_when_limit_reached(self):
+        mock_svc = MagicMock()
+        mock_svc.import_conversation.side_effect = ValueError("Conversation limit of 25 reached.")
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.post("/api/conversations/import", json={
+            "title": "New",
+            "messages": [],
+        })
+        assert resp.status_code == 409

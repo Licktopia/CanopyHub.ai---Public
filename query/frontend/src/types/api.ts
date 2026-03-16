@@ -321,6 +321,8 @@ export interface ConversationSummary {
   bundle_id: string | null
   bundle_title: string | null
   program: string | null
+  summary: string | null
+  summary_generated_at: string | null
   created_at: string
 }
 
@@ -329,11 +331,14 @@ export interface ConversationMessage {
   conversation_id: string
   turn_index: number
   query: string
-  answer: string
-  sources: SourceChunk[]
-  is_agent_mode: boolean
+  answer: string | null
+  sources: SourceChunk[] | null
+  tool_steps: Record<string, unknown>[] | null
+  usage: Record<string, unknown> | null
   quality_tier: string | null
   model: string | null
+  is_agent_mode: boolean
+  warning: string | null
   created_at: string
 }
 

@@ -3,10 +3,15 @@
  *
  * Shows all saved conversations, most-recent-first. The active conversation
  * is highlighted with a left border accent. Each item has a [···] action menu
- * for rename and delete — hover-only on desktop, always visible on mobile.
+ * for rename, export, save to device, and delete — hover-only on desktop,
+ * always visible on mobile.
+ *
+ * Import: a file picker at the top loads a previously-exported JSON file.
  */
 import { useState, useRef, useEffect } from 'react'
 import type { ConversationSummary } from '@/types/api'
+import { downloadConversation, importConversation } from '@/api/conversations'
+import { ExportDialog } from './ExportDialog'
 
 // ── Timestamp formatting ──────────────────────────────────────────────────────
 
@@ -19,7 +24,6 @@ function formatTimestamp(iso: string | null): string {
   const diffHrs = Math.floor(diffMs / 3_600_000)
   const diffDays = Math.floor(diffMs / 86_400_000)
 
-  // Same calendar day → relative
   const isToday =
     date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&
@@ -31,7 +35,6 @@ function formatTimestamp(iso: string | null): string {
     return `${diffHrs}h ago`
   }
 
-  // Yesterday
   const yesterday = new Date(now)
   yesterday.setDate(now.getDate() - 1)
   const isYesterday =
@@ -40,31 +43,28 @@ function formatTimestamp(iso: string | null): string {
     date.getDate() === yesterday.getDate()
   if (isYesterday) return 'yesterday'
 
-  // Within 7 days
   if (diffDays < 7) return `${diffDays}d ago`
-
-  // Older — absolute date
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
 // ── Item action menu ──────────────────────────────────────────────────────────
 
 interface ActionMenuProps {
-  conversationId: string
-  title: string
+  conv: ConversationSummary
   onRename: (id: string, newTitle: string) => void
   onDelete: (id: string) => void
+  onExportDialog: (conv: ConversationSummary) => void
+  onSaveToDevice: (id: string) => void
   mobile: boolean
 }
 
-function ActionMenu({ conversationId, title, onRename, onDelete, mobile }: ActionMenuProps) {
+function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, mobile }: ActionMenuProps) {
   const [open, setOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
-  const [newTitle, setNewTitle] = useState(title)
+  const [newTitle, setNewTitle] = useState(conv.title)
   const menuRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // Close on outside click
   useEffect(() => {
     if (!open) return
     function handle(e: MouseEvent) {
@@ -77,18 +77,17 @@ function ActionMenu({ conversationId, title, onRename, onDelete, mobile }: Actio
     return () => document.removeEventListener('mousedown', handle)
   }, [open])
 
-  // Focus input when rename mode activates
   useEffect(() => {
     if (renaming) {
-      setNewTitle(title)
+      setNewTitle(conv.title)
       setTimeout(() => inputRef.current?.select(), 50)
     }
-  }, [renaming, title])
+  }, [renaming, conv.title])
 
   function handleRenameSubmit() {
     const trimmed = newTitle.trim()
-    if (trimmed && trimmed !== title) {
-      onRename(conversationId, trimmed)
+    if (trimmed && trimmed !== conv.title) {
+      onRename(conv.conversation_id, trimmed)
     }
     setOpen(false)
     setRenaming(false)
@@ -111,7 +110,7 @@ function ActionMenu({ conversationId, title, onRename, onDelete, mobile }: Actio
       </button>
 
       {open && (
-        <div className="absolute right-0 top-6 z-50 w-44 rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+        <div className="absolute right-0 top-6 z-50 w-48 rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
           {renaming ? (
             <div className="px-3 py-2 space-y-1.5">
               <input
@@ -150,7 +149,20 @@ function ActionMenu({ conversationId, title, onRename, onDelete, mobile }: Actio
               </button>
               <div className="my-0.5 border-t border-slate-100" />
               <button
-                onClick={() => { setOpen(false); onDelete(conversationId) }}
+                onClick={() => { setOpen(false); onSaveToDevice(conv.conversation_id) }}
+                className="w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                Save to device (JSON)
+              </button>
+              <button
+                onClick={() => { setOpen(false); onExportDialog(conv) }}
+                className="w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                Export (PDF / Word / JSON)
+              </button>
+              <div className="my-0.5 border-t border-slate-100" />
+              <button
+                onClick={() => { setOpen(false); onDelete(conv.conversation_id) }}
                 className="w-full px-3 py-1.5 text-left text-xs text-red-600 hover:bg-red-50 transition-colors"
               >
                 Delete
@@ -176,6 +188,7 @@ interface ConversationListProps {
   onNew: () => void
   onDelete: (id: string) => void
   onRename: (id: string, title: string) => void
+  onImported: () => void
 }
 
 export function ConversationList({
@@ -189,7 +202,48 @@ export function ConversationList({
   onNew,
   onDelete,
   onRename,
+  onImported,
 }: ConversationListProps) {
+  const [exportTarget, setExportTarget] = useState<ConversationSummary | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  async function handleSaveToDevice(id: string) {
+    try {
+      await downloadConversation(id, 'json', false)
+    } catch {
+      // Silently fail — user sees no download
+    }
+  }
+
+  function handleImportClick() {
+    setImportError(null)
+    fileInputRef.current?.click()
+  }
+
+  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    e.target.value = ''  // reset so same file can be re-selected
+
+    try {
+      const text = await file.text()
+      const data = JSON.parse(text) as Record<string, unknown>
+      if (!data.title || !Array.isArray(data.messages)) {
+        setImportError('Invalid conversation file.')
+        return
+      }
+      await importConversation(data)
+      onImported()
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('limit')) {
+        setImportError('Conversation limit reached. Delete one first.')
+      } else {
+        setImportError('Failed to import. Check the file is a valid export.')
+      }
+    }
+  }
+
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       {/* Section header */}
@@ -197,16 +251,46 @@ export function ConversationList({
         <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
           {total > 0 ? `${total} / ${limit}` : 'Chats'}
         </span>
-        <button
-          onClick={onNew}
-          title="New conversation"
-          className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:border-[#6B7A2A] hover:text-[#6B7A2A] transition-colors"
-        >
-          <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-        </button>
+        <div className="flex items-center gap-1">
+          {/* Import button */}
+          <button
+            onClick={handleImportClick}
+            title="Import from device"
+            className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:border-[#6B7A2A] hover:text-[#6B7A2A] transition-colors"
+          >
+            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+            </svg>
+          </button>
+          {/* New conversation button */}
+          <button
+            onClick={onNew}
+            title="New conversation"
+            className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:border-[#6B7A2A] hover:text-[#6B7A2A] transition-colors"
+          >
+            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+          </button>
+        </div>
       </div>
+
+      {/* Import error */}
+      {importError && (
+        <div className="shrink-0 mx-3 mt-2 rounded-md bg-red-50 px-3 py-2 text-[10px] text-red-600 flex items-start justify-between gap-2">
+          <span>{importError}</span>
+          <button onClick={() => setImportError(null)} className="shrink-0 text-red-400 hover:text-red-600">✕</button>
+        </div>
+      )}
+
+      {/* Hidden file input for import */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json"
+        className="hidden"
+        onChange={(e) => void handleFileChange(e)}
+      />
 
       {/* List */}
       <div className="flex-1 overflow-y-auto custom-scrollbar">
@@ -235,7 +319,6 @@ export function ConversationList({
                 isActive ? 'bg-slate-100' : ''
               }`}
             >
-              {/* Left accent bar for active item */}
               {isActive && (
                 <span className="absolute inset-y-0 left-0 w-0.5 rounded-r bg-[#6B7A2A]" />
               )}
@@ -258,10 +341,11 @@ export function ConversationList({
                 </div>
 
                 <ActionMenu
-                  conversationId={conv.conversation_id}
-                  title={conv.title}
+                  conv={conv}
                   onRename={onRename}
                   onDelete={onDelete}
+                  onExportDialog={setExportTarget}
+                  onSaveToDevice={handleSaveToDevice}
                   mobile={mobile}
                 />
               </div>
@@ -269,6 +353,15 @@ export function ConversationList({
           )
         })}
       </div>
+
+      {/* Export dialog (rendered at root level via portal-like absolute) */}
+      {exportTarget && (
+        <ExportDialog
+          conversationId={exportTarget.conversation_id}
+          hasSummary={!!exportTarget.summary}
+          onClose={() => setExportTarget(null)}
+        />
+      )}
     </div>
   )
 }

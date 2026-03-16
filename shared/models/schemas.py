@@ -695,3 +695,20 @@ class ConversationSummaryResponse(BaseModel):
     summary: str
     summary_generated_at: str
     """ISO 8601 UTC timestamp of when the summary was generated."""
+
+
+class ConversationImport(BaseModel):
+    """
+    Payload for POST /api/conversations/import.
+
+    Accepts the JSON format produced by export_json() (ConversationDetail.model_dump()).
+    A fresh UUID is assigned server-side — the original conversation_id is ignored.
+    bundle_id is stored as-is; the frontend warns if the bundle no longer exists.
+    Counts against the user's per-account conversation limit.
+    """
+    title: str
+    bundle_id: str | None = None
+    program: str | None = None
+    summary: str | None = None
+    messages: list[dict]
+    """Each dict should contain at minimum 'query' and 'answer' keys."""

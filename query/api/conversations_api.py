@@ -26,6 +26,7 @@ from shared.auth import CurrentUser, require_auth
 from shared.models.schemas import (
     ConversationCreate,
     ConversationDetail,
+    ConversationImport,
     ConversationListResponse,
     ConversationMessage,
     ConversationMessageCreate,
@@ -202,6 +203,33 @@ async def generate_title(
         first_query=first_query,
     )
     return {"title": title}
+
+
+# ── Import ─────────────────────────────────────────────────────────────────────
+
+@router.post("/conversations/import", status_code=status.HTTP_201_CREATED)
+async def import_conversation(
+    body: ConversationImport,
+    request: Request,
+    user: CurrentUser = Depends(require_auth),
+) -> dict[str, str]:
+    """
+    Import a conversation from a JSON export.
+
+    Accepts the format produced by GET /api/conversations/{id}/export?format=json.
+    Assigns a fresh conversation_id — the original is ignored.
+    Returns 409 if the user's conversation limit is already reached.
+    """
+    svc = _get_service(request)
+    try:
+        conversation_id = svc.import_conversation(
+            user_id=str(user.user_id),
+            account_id=str(user.account_id),
+            payload=body,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return {"conversation_id": conversation_id}
 
 
 # ── Summary ────────────────────────────────────────────────────────────────────

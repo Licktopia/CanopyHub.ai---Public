@@ -86,6 +86,7 @@ interface LayoutProps {
   onSelectConversation: (id: string) => void
   onDeleteConversation: (id: string) => void
   onRenameConversation: (id: string, title: string) => void
+  onImported: () => void
   tutorial: ReturnType<typeof useTutorial>
   voiceInputEnabled: boolean
 }
@@ -241,6 +242,7 @@ function AuthenticatedAppInner() {
     onSelectConversation: handleSelectConversation,
     onDeleteConversation: handleDeleteConversation,
     onRenameConversation: renameConversation,
+    onImported: () => void fetchConversations(),
     tutorial,
     voiceInputEnabled,
   }
@@ -325,6 +327,7 @@ function DesktopLayout({
             onNewConversation={onNew}
             onDeleteConversation={onDeleteConversation}
             onRenameConversation={onRenameConversation}
+            onImported={onImported}
           />
         </Panel>
 
@@ -533,6 +536,7 @@ function MobileLayout({
           onNewConversation={handleNewConversation}
           onDeleteConversation={onDeleteConversation}
           onRenameConversation={onRenameConversation}
+          onImported={onImported}
           onClose={() => setDrawerOpen(false)}
           mobile
         />
