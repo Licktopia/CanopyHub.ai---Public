@@ -46,7 +46,7 @@ from query.prompts import (
     get_nudge_prompt,
     get_synthesis_condensed_instruction,
 )
-from query.query_service import _parse_cited_excerpts
+from query.prompts import _parse_cited_excerpts
 from query.tier_config import TierConfig, resolve_tier
 from query.tools.definitions import TOOL_DEFINITIONS
 from query.eval.retrieval_rank_log import log_retrieval_ranks

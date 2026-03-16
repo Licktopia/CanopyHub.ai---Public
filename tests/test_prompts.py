@@ -2,7 +2,6 @@
 Tests for app/query/prompts.py
 
 Covers:
-  - build_system_prompt(): correct assembly with/without abbreviations
   - format_chunks_for_prompt(): empty list, single chunk, multiple chunks,
     page number formatting variants
   - build_user_message(): with raw query and sources
@@ -13,7 +12,6 @@ import pytest
 from shared.models.schemas import ChunkType, SourceChunk
 from query.prompts import (
     _format_page_info,
-    build_system_prompt,
     build_user_message,
     format_chunks_for_prompt,
 )
@@ -47,52 +45,6 @@ def _make_chunk(
         chunk_type=chunk_type,
     )
 
-
-# ── build_system_prompt ────────────────────────────────────────────────────────
-
-class TestBuildSystemPrompt:
-    def test_contains_role_description(self):
-        prompt = build_system_prompt(domain_glossary="", document_abbreviations="")
-        assert "legal research assistant" in prompt
-        assert "Clean Air Act" in prompt
-
-    def test_contains_citation_rules(self):
-        prompt = build_system_prompt(domain_glossary="")
-        assert "RULES:" in prompt
-        assert "[Excerpt N]" in prompt
-
-    def test_glossary_injected(self):
-        glossary = "BART (Best Available Retrofit Technology): Required for major sources."
-        prompt = build_system_prompt(domain_glossary=glossary)
-        assert glossary in prompt
-
-    def test_domain_reference_section_present(self):
-        prompt = build_system_prompt(domain_glossary="some glossary text")
-        assert "DOMAIN REFERENCE:" in prompt
-
-    def test_empty_glossary_shows_none_placeholder(self):
-        prompt = build_system_prompt(domain_glossary="")
-        assert "(none)" in prompt
-
-    def test_abbreviations_section_included_when_provided(self):
-        prompt = build_system_prompt(
-            domain_glossary="glossary",
-            document_abbreviations="HRS: Hawaii Revised Statutes",
-        )
-        assert "DOCUMENT-SPECIFIC ABBREVIATIONS:" in prompt
-        assert "HRS: Hawaii Revised Statutes" in prompt
-
-    def test_abbreviations_section_omitted_when_empty(self):
-        prompt = build_system_prompt(domain_glossary="glossary", document_abbreviations="")
-        assert "DOCUMENT-SPECIFIC ABBREVIATIONS:" not in prompt
-
-    def test_abbreviations_section_omitted_by_default(self):
-        prompt = build_system_prompt(domain_glossary="glossary")
-        assert "DOCUMENT-SPECIFIC ABBREVIATIONS:" not in prompt
-
-    def test_returns_string(self):
-        result = build_system_prompt(domain_glossary="test")
-        assert isinstance(result, str)
 
 
 # ── _format_page_info ──────────────────────────────────────────────────────────

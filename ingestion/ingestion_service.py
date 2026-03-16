@@ -513,11 +513,11 @@ class IngestionService:
 
         sample_text = "\n\n".join(c.text for c in text_chunks)[:3000]
         _programs_dir = Path(__file__).parent / "domain" / "programs"
-        _shared_summary_path = Path(__file__).parent / "prompts" / "document_summary.txt"
+        _global_summary_path = _programs_dir / "global" / "document_summary.txt"
         summary_prompt_path = (
             _programs_dir / program / "document_summary.txt"
             if program and (_programs_dir / program / "document_summary.txt").exists()
-            else _shared_summary_path
+            else _global_summary_path
         )
         prompt_template = summary_prompt_path.read_text(encoding="utf-8")
         prompt = prompt_template.format(document_name=document_name, sample_text=sample_text)

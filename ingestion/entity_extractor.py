@@ -79,8 +79,8 @@ _RETRY_BASE_DELAY = 5.0  # seconds
 # Base directory for program-specific taxonomy files.
 _PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
 
-# Fallback taxonomy used when no program-specific file exists.
-_FALLBACK_TAXONOMY_PATH = Path(__file__).parent / "domain" / "entity_taxonomy.yaml"
+# Global fallback taxonomy used when no program-specific file exists.
+_FALLBACK_TAXONOMY_PATH = _PROGRAMS_DIR / "global" / "entity_taxonomy.yaml"
 
 # Per-program caches — keyed by program slug (or "" for the fallback).
 # Avoids reloading the same taxonomy YAML on every EntityExtractor instantiation
@@ -96,7 +96,7 @@ def _load_taxonomy(program: str | None = None) -> None:
 
     Resolution order:
       1. ingestion/domain/programs/{program}/entity_taxonomy.yaml (program-specific)
-      2. ingestion/domain/entity_taxonomy.yaml (shared fallback)
+      2. ingestion/domain/programs/global/entity_taxonomy.yaml (global fallback)
 
     Idempotent per program — safe to call multiple times; only executes once per
     program slug. Called in EntityExtractor.__init__() so the taxonomy is ready

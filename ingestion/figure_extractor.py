@@ -247,11 +247,10 @@ RENDER_BATCH_SIZE = 10
 MAX_RETRIES = 5
 RETRY_BASE_DELAY = 5.0  # seconds
 
-# Shared (fallback) prompt paths — used when no program-specific prompt exists.
-_SHARED_PROMPTS_DIR = Path(__file__).parent / "prompts"
+# Program directories — global/ is the fallback when no program-specific prompt exists.
 _PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
-_FIGURE_PROMPT_PATH = _SHARED_PROMPTS_DIR / "figure_extraction.txt"
-_TABLE_PROMPT_PATH  = _SHARED_PROMPTS_DIR / "table_extraction.txt"
+_FIGURE_PROMPT_PATH = _PROGRAMS_DIR / "global" / "figure_extraction.txt"
+_TABLE_PROMPT_PATH  = _PROGRAMS_DIR / "global" / "table_extraction.txt"
 
 # Per-program prompt caches — keyed by program slug ("" = shared fallback).
 _figure_prompt_cache: dict[str, str] = {}
@@ -263,8 +262,8 @@ def _load_figure_prompt(program: str | None = None) -> str:
     Load the figure extraction prompt for a regulatory program.
 
     Looks for ingestion/domain/programs/{program}/figure_extraction.txt first,
-    falling back to ingestion/prompts/figure_extraction.txt for unknown programs
-    or when no program is specified.  Results are cached per program slug.
+    falling back to ingestion/domain/programs/global/figure_extraction.txt for
+    unknown programs or when no program is specified. Results are cached per program slug.
 
     Raises:
         RuntimeError: If neither the program-specific nor the shared prompt file exists.
@@ -284,11 +283,11 @@ def _load_figure_prompt(program: str | None = None) -> str:
     if not _FIGURE_PROMPT_PATH.exists():
         raise RuntimeError(
             f"Figure extraction prompt not found: {_FIGURE_PROMPT_PATH}\n"
-            "Expected at ingestion/prompts/figure_extraction.txt relative to the project root."
+            "Expected at ingestion/domain/programs/global/figure_extraction.txt relative to the project root."
         )
 
     prompt = _FIGURE_PROMPT_PATH.read_text(encoding="utf-8").strip()
-    logger.info("Loaded figure extraction prompt (shared fallback) from %s", _FIGURE_PROMPT_PATH)
+    logger.info("Loaded figure extraction prompt (global fallback) from %s", _FIGURE_PROMPT_PATH)
     _figure_prompt_cache[cache_key] = prompt
     return prompt
 
@@ -298,8 +297,8 @@ def _load_table_prompt(program: str | None = None) -> str:
     Load the table extraction prompt for a regulatory program.
 
     Looks for ingestion/domain/programs/{program}/table_extraction.txt first,
-    falling back to ingestion/prompts/table_extraction.txt.  Results are cached
-    per program slug.
+    falling back to ingestion/domain/programs/global/table_extraction.txt.
+    Results are cached per program slug.
 
     Raises:
         RuntimeError: If neither the program-specific nor the shared prompt file exists.
@@ -319,11 +318,11 @@ def _load_table_prompt(program: str | None = None) -> str:
     if not _TABLE_PROMPT_PATH.exists():
         raise RuntimeError(
             f"Table extraction prompt not found: {_TABLE_PROMPT_PATH}\n"
-            "Expected at ingestion/prompts/table_extraction.txt relative to the project root."
+            "Expected at ingestion/domain/programs/global/table_extraction.txt relative to the project root."
         )
 
     prompt = _TABLE_PROMPT_PATH.read_text(encoding="utf-8").strip()
-    logger.info("Loaded table extraction prompt (shared fallback) from %s", _TABLE_PROMPT_PATH)
+    logger.info("Loaded table extraction prompt (global fallback) from %s", _TABLE_PROMPT_PATH)
     _table_prompt_cache[cache_key] = prompt
     return prompt
 
