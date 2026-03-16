@@ -1,12 +1,11 @@
 """
-Tests for FastAPI API route handlers.
+Tests for ingestion API route handlers: documents_api and bundles_api.
 
 All tests use FastAPI's TestClient with mocked services and bypassed JWT auth.
-The real app lifespan (DB, embedder, BM25 rebuild) is NOT used — services are
-injected directly so tests run without any database, GPU, or Redis.
+The real app lifespan (DB, embedder, Redis) is NOT used — services are injected
+directly so tests run without any database, GPU, or Redis.
 
 Tests cover:
-  - agent_api:     POST /api/agent → 200, ValueError → 422, Exception → 500, stream
   - documents_api: GET /api/documents, DELETE (404/403/204), PATCH (404/200),
                    PUT/DELETE bundle (404/409/200), upload validation,
                    _celery_result_to_response state mapping
@@ -39,7 +38,6 @@ def _fake_document_manager() -> CurrentUser:
     )
 
 from shared.models.schemas import (
-    AgentResponse,
     AssignDocumentRequest,
     BundleRecord,
     BundleRole,
@@ -98,83 +96,6 @@ def _make_bundle_record(bundle_id: str = "bundle-123", title: str = "Hawaii SIP 
         documents=[],
         program="regional_haze",
     )
-
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# agent_api
-# ═══════════════════════════════════════════════════════════════════════════════
-
-
-class TestAgentApi:
-    """Tests for POST /api/agent."""
-
-    @pytest.fixture
-    def mock_service(self):
-        return MagicMock()
-
-    @pytest.fixture
-    def client(self, mock_service):
-        from query.api.agent_api import router, _get_agent_service
-
-        app = FastAPI()
-        app.include_router(router, prefix="/api")
-        app.dependency_overrides[_get_agent_service] = lambda: mock_service
-        return TestClient(app)
-
-    def _make_agent_response(self) -> AgentResponse:
-        return AgentResponse(
-            answer="BART for AES Hawaii requires SCR.",
-            sources=[_make_source_chunk()],
-            tool_calls=[],
-            model="anthropic/claude-sonnet-4-6",
-            query="What is BART for AES Hawaii?",
-            document_id=None,
-            turns_used=2,
-        )
-
-    def test_agent_happy_path_returns_200(self, client, mock_service):
-        mock_service.query.return_value = self._make_agent_response()
-        response = client.post("/api/agent", json={"query": "What is BART for AES Hawaii?"})
-        assert response.status_code == 200
-
-    def test_agent_returns_answer_and_sources(self, client, mock_service):
-        mock_service.query.return_value = self._make_agent_response()
-        response = client.post("/api/agent", json={"query": "q"})
-        body = response.json()
-        assert "answer" in body
-        assert "sources" in body
-
-    def test_agent_value_error_returns_422(self, client, mock_service):
-        mock_service.query.side_effect = ValueError("bad param")
-        response = client.post("/api/agent", json={"query": "q"})
-        assert response.status_code == 422
-
-    def test_agent_unexpected_exception_returns_500(self, client, mock_service):
-        mock_service.query.side_effect = RuntimeError("LLM failure")
-        response = client.post("/api/agent", json={"query": "q"})
-        assert response.status_code == 500
-
-    def test_agent_stream_returns_event_stream(self, client, mock_service):
-        def _gen():
-            yield 'data: {"type": "done"}\n\n'
-
-        mock_service.stream_query.return_value = _gen()
-        response = client.post("/api/agent?stream=true", json={"query": "q"})
-        assert response.status_code == 200
-        assert "text/event-stream" in response.headers["content-type"]
-
-    def test_agent_stream_no_cache_control(self, client, mock_service):
-        def _gen():
-            yield 'data: {"type": "done"}\n\n'
-
-        mock_service.stream_query.return_value = _gen()
-        response = client.post("/api/agent?stream=true", json={"query": "q"})
-        assert response.headers.get("cache-control") == "no-cache"
-
-    def test_agent_missing_query_returns_422(self, client, mock_service):
-        response = client.post("/api/agent", json={})
-        assert response.status_code == 422
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
