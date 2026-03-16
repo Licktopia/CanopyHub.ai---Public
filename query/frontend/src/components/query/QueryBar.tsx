@@ -31,8 +31,6 @@ interface QueryBarProps {
   onScopeChange: (scope: QueryScope | null) => void
   onSend: (
     query: string,
-    templateKey?: string,
-    templateParams?: Record<string, string>,
     documentId?: string | null,
     bundleId?: string | null,
     agentMode?: boolean,
@@ -254,8 +252,6 @@ export function QueryBar({
 
     onSend(
       trimmed,
-      undefined,
-      undefined,
       documentId,
       bundleId,
       true,

@@ -167,6 +167,15 @@ class IngestionService:
 
         is_excel = file_path.suffix.lower() == ".xlsx"
 
+        # Resolve the regulatory program for this document. If the document is
+        # being assigned to a bundle, the bundle's program controls which entity
+        # taxonomy and figure context are used during ingestion.
+        program: str | None = None
+        if bundle_id:
+            bundle = self._vector_store.get_bundle(bundle_id)
+            if bundle:
+                program = bundle.program
+
         def report(status: str, label: str, progress: int = 0, total: int = 0) -> None:
             if on_progress:
                 on_progress(status, label, progress, total)
@@ -217,7 +226,7 @@ class IngestionService:
         # Auto-generate a summary from the first text chunks when not overridden.
         if description is None and settings.summary_generation_enabled:
             report("summarising", "Generating document summary…")
-            description = self._generate_summary(chunks, document_name)
+            description = self._generate_summary(chunks, document_name, program=program)
 
         # ── Steps 3 & 4: Extract figures and complex tables (PDF only) ────────
         # Excel documents have no images or complex PDF tables — skip the vision
@@ -250,6 +259,7 @@ class IngestionService:
                 on_progress=lambda p, t: report(
                     "extracting_figures", f"Extracting figures: page {p} / {t}", p, t
                 ),
+                program=program,
             )
             logger.info("[3/%d] Extracted %d figure chunks (%d errors)", _total_steps, len(figure_chunks), figure_error_count)
 
@@ -269,6 +279,7 @@ class IngestionService:
                 on_progress=lambda p, t: report(
                     "extracting_tables", f"Extracting tables: page {p} / {t}", p, t
                 ),
+                program=program,
             )
             logger.info("[4/%d] Extracted %d table description chunks (%d errors)", _total_steps, len(table_description_chunks), table_error_count)
 
@@ -283,9 +294,15 @@ class IngestionService:
         # logged and skipped — ingestion is never blocked by entity extraction.
         entity_index = None
         if self._entity_extractor is not None:
+            # Use a program-specific extractor if the document belongs to a bundle
+            # with a known program. EntityExtractor(program) is cheap after the first
+            # load because the taxonomy is cached at module level per program.
+            active_extractor = (
+                EntityExtractor(program) if program else self._entity_extractor
+            )
             logger.info("[5/%d] Extracting entities from %d chunks", _total_steps, len(all_chunks))
             report("extracting_entities", f"Extracting entities from {len(all_chunks):,} chunks…")
-            all_chunks, entity_index = self._entity_extractor.extract(
+            all_chunks, entity_index = active_extractor.extract(
                 all_chunks,
                 on_progress=lambda done, total: report(
                     "extracting_entities",
@@ -460,6 +477,7 @@ class IngestionService:
         self,
         chunks: list[DocumentChunk],
         document_name: str,
+        program: str | None = None,
     ) -> str | None:
         """
         Generate a 1-2 sentence summary of the document using the first text chunks.
@@ -471,6 +489,8 @@ class IngestionService:
         Args:
             chunks:        All chunks produced by the Chunker.
             document_name: Human-readable name used in the prompt for context.
+            program:       Regulatory program slug. Controls which document_summary.txt
+                           prompt is used. Falls back to the shared prompt when None.
 
         Returns:
             A 1-2 sentence summary string, or None if generation fails.
@@ -492,7 +512,14 @@ class IngestionService:
         import litellm  # noqa: PLC0415 — imported here to keep top-level ingestion_service free of optional LLM deps
 
         sample_text = "\n\n".join(c.text for c in text_chunks)[:3000]
-        prompt_template = (Path(__file__).parent / "prompts" / "document_summary.txt").read_text()
+        _programs_dir = Path(__file__).parent / "domain" / "programs"
+        _global_summary_path = _programs_dir / "global" / "document_summary.txt"
+        summary_prompt_path = (
+            _programs_dir / program / "document_summary.txt"
+            if program and (_programs_dir / program / "document_summary.txt").exists()
+            else _global_summary_path
+        )
+        prompt_template = summary_prompt_path.read_text(encoding="utf-8")
         prompt = prompt_template.format(document_name=document_name, sample_text=sample_text)
         try:
             response = litellm.completion(
@@ -511,33 +538,44 @@ class IngestionService:
             logger.exception("Summary generation failed for %r — skipping", document_name)
             return None
 
-    def update_bundle_title(self, bundle_id: str, title: str) -> BundleRecord:
+    def update_bundle(
+        self, bundle_id: str, title: str | None = None, program: str | None = None
+    ) -> BundleRecord:
         """
-        Rename a bundle.
+        Update a bundle's title and/or regulatory program.
 
         Args:
-            bundle_id: The bundle to rename.
-            title:     New display title.
+            bundle_id: The bundle to update.
+            title:     New display title, or None to leave unchanged.
+            program:   New program identifier, or None to leave unchanged.
 
         Returns:
             Updated BundleRecord.
         """
-        self._vector_store.update_bundle_title(bundle_id=bundle_id, title=title)
+        if title is not None:
+            self._vector_store.update_bundle_title(bundle_id=bundle_id, title=title)
+        if program is not None:
+            self._vector_store.update_bundle_program(bundle_id=bundle_id, program=program)
         bundles = self._vector_store.list_bundles()
         return next(b for b in bundles if b.bundle_id == bundle_id)
 
-    def create_bundle(self, title: str) -> BundleRecord:
+    def update_bundle_title(self, bundle_id: str, title: str) -> BundleRecord:
+        """Rename a bundle. Kept for backward compatibility — prefer update_bundle()."""
+        return self.update_bundle(bundle_id=bundle_id, title=title)
+
+    def create_bundle(self, title: str, program: str) -> BundleRecord:
         """
         Create a new empty bundle.
 
         Args:
-            title: Human-readable name for the bundle (e.g. "Hawaii 2024 Regional Haze SIP").
+            title:   Human-readable name for the bundle (e.g. "Hawaii 2024 Regional Haze SIP").
+            program: Regulatory program identifier (e.g. 'regional_haze', 'naaqs').
 
         Returns:
             The newly created BundleRecord.
         """
         bundle_id = str(uuid.uuid4())
-        return self._vector_store.create_bundle(bundle_id=bundle_id, title=title)
+        return self._vector_store.create_bundle(bundle_id=bundle_id, title=title, program=program)
 
     def list_bundles(self) -> list[BundleRecord]:
         """

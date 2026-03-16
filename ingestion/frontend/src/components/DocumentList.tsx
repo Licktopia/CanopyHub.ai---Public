@@ -115,6 +115,14 @@ const BUNDLE_ROLE_COLORS: Record<string, string> = {
   appendix:   'bg-teal-100 text-teal-700',
   supporting: 'bg-purple-100 text-purple-700',
 }
+const PROGRAM_LABELS: Record<string, string> = {
+  regional_haze: 'Regional Haze',
+  naaqs:         'NAAQS',
+}
+const PROGRAM_COLORS: Record<string, string> = {
+  regional_haze: 'bg-blue-100 text-blue-700',
+  naaqs:         'bg-emerald-100 text-emerald-700',
+}
 
 // ── Single document row ────────────────────────────────────────────────────────
 
@@ -609,14 +617,24 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
             className="min-w-0 flex-1 rounded border border-blue-300 px-1 py-0.5 text-sm font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400"
           />
         ) : (
-          <span
-            className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-700 cursor-pointer hover:text-blue-600 transition-colors"
-            title={`${bundle.title} — click to rename`}
-            onClick={() => setEditingTitle(true)}
-          >
-            {bundle.title}
-            <span className="ml-1 font-normal text-slate-400">({memberDocs.length})</span>
-          </span>
+          <>
+            <span
+              className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-700 cursor-pointer hover:text-blue-600 transition-colors"
+              title={`${bundle.title} — click to rename`}
+              onClick={() => setEditingTitle(true)}
+            >
+              {bundle.title}
+              <span className="ml-1 font-normal text-slate-400">({memberDocs.length})</span>
+            </span>
+            {bundle.program && PROGRAM_LABELS[bundle.program] && (
+              <span className={cn(
+                'shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide',
+                PROGRAM_COLORS[bundle.program] ?? 'bg-slate-100 text-slate-500',
+              )}>
+                {PROGRAM_LABELS[bundle.program]}
+              </span>
+            )}
+          </>
         )}
         {isDragOver && (
           <span className="shrink-0 rounded-md bg-amber-200 px-2 py-0.5 text-xs font-medium text-amber-700">

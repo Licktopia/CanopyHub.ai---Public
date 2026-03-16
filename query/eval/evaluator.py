@@ -35,7 +35,7 @@ import yaml
 
 if TYPE_CHECKING:
     from shared.models.schemas import SourceChunk
-    from query.query_service import QueryService
+    from query.agent_service import AgentService
     from query.retriever import HybridRetriever
 
 logger = logging.getLogger(__name__)
@@ -68,9 +68,6 @@ class TestCase:
     query: str
     document_id: str | None = None
     n_results: int = 10
-    template_key: str | None = None
-    template_params: dict[str, str] = field(default_factory=dict)
-
     # Retrieval quality checks.
     # expected_chunk_ids: specific chunk IDs that should appear in top-n.
     # expected_pages: doc page numbers (as integers) where relevant content lives.
@@ -290,16 +287,16 @@ class EvalRunner:
 
     Args:
         retriever: Configured HybridRetriever instance.
-        query_service: Optional QueryService. Required for full mode.
+        agent_service: Optional AgentService. Required for full mode.
     """
 
     def __init__(
         self,
         retriever: HybridRetriever,
-        query_service: QueryService | None = None,
+        agent_service: AgentService | None = None,
     ) -> None:
         self._retriever = retriever
-        self._query_service = query_service
+        self._agent_service = agent_service
 
     def run_retrieval(self, test_case: TestCase) -> EvalResult:
         """
@@ -340,12 +337,12 @@ class EvalRunner:
             EvalResult with both retrieval and answer metrics populated.
 
         Raises:
-            RuntimeError: If no QueryService was provided at construction.
+            RuntimeError: If no AgentService was provided at construction.
         """
-        if self._query_service is None:
+        if self._agent_service is None:
             raise RuntimeError(
-                "QueryService is required for full-mode evaluation. "
-                "Pass query_service= when constructing EvalRunner."
+                "AgentService is required for full-mode evaluation. "
+                "Pass agent_service= when constructing EvalRunner."
             )
 
         retrieval_result = self.run_retrieval(test_case)
@@ -353,16 +350,13 @@ class EvalRunner:
             return retrieval_result
 
         try:
-            from shared.models.schemas import QueryRequest
+            from shared.models.schemas import AgentRequest
 
-            request = QueryRequest(
+            request = AgentRequest(
                 query=test_case.query,
                 document_id=test_case.document_id,
-                n_results=test_case.n_results,
-                template_key=test_case.template_key,
-                template_params=test_case.template_params,
             )
-            response = self._query_service.query(request)
+            response = self._agent_service.query(request)
         except Exception as exc:
             logger.exception("LLM call failed for test case %s", test_case.id)
             return EvalResult(
@@ -496,12 +490,12 @@ def print_report(results: list[EvalResult]) -> None:
 # ── CLI entry point ───────────────────────────────────────────────────────────
 
 
-def _build_stack() -> tuple[HybridRetriever, QueryService]:
+def _build_stack() -> tuple[HybridRetriever, AgentService]:
     """Boot the same service stack as the FastAPI server for standalone use."""
     from shared.db.vector_store import PGVectorStore
     from shared.embedder.embedder import get_embedder
+    from query.agent_service import AgentService
     from query.llm import get_llm_client
-    from query.query_service import QueryService
     from query.retriever import HybridRetriever
 
     vector_store = PGVectorStore()
@@ -511,12 +505,12 @@ def _build_stack() -> tuple[HybridRetriever, QueryService]:
         embedder=embedder,
     )
     llm_client = get_llm_client()
-    query_service = QueryService(
+    agent_service = AgentService(
         retriever=retriever,
         llm_client=llm_client,
         vector_store=vector_store,
     )
-    return retriever, query_service
+    return retriever, agent_service
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -565,11 +559,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     print(f"Loading stack (embedder may take a few seconds)…")
-    retriever, query_service = _build_stack()
+    retriever, agent_service = _build_stack()
 
     runner = EvalRunner(
         retriever=retriever,
-        query_service=query_service if args.mode == "full" else None,
+        agent_service=agent_service if args.mode == "full" else None,
     )
 
     results = runner.run_all(test_cases, mode=args.mode)

@@ -76,43 +76,65 @@ _RETRY_BASE_DELAY = 5.0  # seconds
 
 # ── Taxonomy loading ───────────────────────────────────────────────────────────
 
-_TAXONOMY_PATH = (
-    Path(__file__).parent / "domain" / "entity_taxonomy.yaml"
-)
+# Base directory for program-specific taxonomy files.
+_PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
 
-# Module-level state — loaded once, reused across all EntityExtractor instances.
-# Same pattern as domain_context.py / prompts.py.
-_entity_types: list[dict] = []
+# Global fallback taxonomy used when no program-specific file exists.
+_FALLBACK_TAXONOMY_PATH = _PROGRAMS_DIR / "global" / "entity_taxonomy.yaml"
 
-# Maps entity_type_id -> {alias_lower: canonical_name}.
-# Only populated for types that have a known_values list; open-ended types
-# (facilities, locations) are absent — normalization returns None for those.
-_known_values_lookup: dict[str, dict[str, str]] = {}
-
-# Cached system prompt string — built once from the taxonomy at load time.
-_system_prompt: str = ""
-
-_taxonomy_loaded: bool = False
+# Per-program caches — keyed by program slug (or "" for the fallback).
+# Avoids reloading the same taxonomy YAML on every EntityExtractor instantiation
+# while supporting multiple programs in the same worker process.
+_entity_types_cache: dict[str, list[dict]] = {}
+_known_values_cache: dict[str, dict[str, dict[str, str]]] = {}
+_system_prompt_cache: dict[str, str] = {}
 
 
-def _load_taxonomy() -> None:
+def _load_taxonomy(program: str | None = None) -> None:
     """
-    Load entity_taxonomy.yaml and build the normalization lookup + system prompt.
+    Load entity taxonomy for the given program and build normalization lookup + system prompt.
 
-    Idempotent — safe to call multiple times; only executes on the first call.
-    Called in EntityExtractor.__init__() so the taxonomy is ready before any
-    extraction calls are made.
+    Resolution order:
+      1. ingestion/domain/programs/{program}/entity_taxonomy.yaml (program-specific)
+      2. ingestion/domain/programs/global/entity_taxonomy.yaml (global fallback)
+
+    Idempotent per program — safe to call multiple times; only executes once per
+    program slug. Called in EntityExtractor.__init__() so the taxonomy is ready
+    before any extraction calls are made.
     """
-    global _entity_types, _known_values_lookup, _system_prompt, _taxonomy_loaded
-    if _taxonomy_loaded:
+    cache_key = program or ""
+    if cache_key in _entity_types_cache:
         return
 
-    with _TAXONOMY_PATH.open(encoding="utf-8") as f:
+    # Resolve taxonomy file path.
+    path: Path | None = None
+    if program:
+        candidate = _PROGRAMS_DIR / program / "entity_taxonomy.yaml"
+        if candidate.exists():
+            path = candidate
+
+    if path is None:
+        if _FALLBACK_TAXONOMY_PATH.exists():
+            path = _FALLBACK_TAXONOMY_PATH
+        else:
+            logger.warning(
+                "No entity taxonomy found for program=%r and no fallback at %s — "
+                "entity extraction will be disabled",
+                program,
+                _FALLBACK_TAXONOMY_PATH,
+            )
+            _entity_types_cache[cache_key] = []
+            _known_values_cache[cache_key] = {}
+            _system_prompt_cache[cache_key] = ""
+            return
+
+    with path.open(encoding="utf-8") as f:
         data = yaml.safe_load(f)
 
-    _entity_types = data.get("entity_types", [])
+    entity_types: list[dict] = data.get("entity_types", [])
+    known_values_lookup: dict[str, dict[str, str]] = {}
 
-    for et in _entity_types:
+    for et in entity_types:
         eid = et["id"]
         known = et.get("known_values")
         if not known:
@@ -139,26 +161,30 @@ def _load_taxonomy() -> None:
                 if full_name:
                     lookup[full_name.lower()] = canonical
 
-        _known_values_lookup[eid] = lookup
+        known_values_lookup[eid] = lookup
 
-    _system_prompt = _build_system_prompt_text()
-    _taxonomy_loaded = True
+    _entity_types_cache[cache_key] = entity_types
+    _known_values_cache[cache_key] = known_values_lookup
+    _system_prompt_cache[cache_key] = _build_system_prompt_text(entity_types)
+
     logger.info(
-        "EntityExtractor: taxonomy loaded — %d entity types, %d with known_values",
-        len(_entity_types),
-        len(_known_values_lookup),
+        "EntityExtractor: taxonomy loaded for program=%r (%s) — %d entity types, %d with known_values",
+        program,
+        path,
+        len(entity_types),
+        len(known_values_lookup),
     )
 
 
-def _build_system_prompt_text() -> str:
+def _build_system_prompt_text(entity_types: list[dict]) -> str:
     """
-    Build the extraction system prompt from the loaded taxonomy.
+    Build the extraction system prompt from a loaded taxonomy.
 
     Generating the prompt from the YAML keeps it automatically in sync when
     new entity types are added — no manual prompt updates needed.
     """
     entity_lines: list[str] = []
-    for et in _entity_types:
+    for et in entity_types:
         # Use extraction_prompt if available, otherwise fall back to description.
         # Full guidance text is preserved — the previous 200-char truncation was
         # cutting off extraction instructions mid-sentence and degrading quality.
@@ -167,7 +193,7 @@ def _build_system_prompt_text() -> str:
         entity_lines.append(f"- {et['id']}: {guidance}")
 
     entity_block = "\n".join(entity_lines)
-    empty_keys = ",\n".join(f'  "{et["id"]}": []' for et in _entity_types)
+    empty_keys = ",\n".join(f'  "{et["id"]}": []' for et in entity_types)
 
     return f"""You are a named entity extractor for environmental regulatory documents.
 
@@ -178,7 +204,7 @@ Extract named entities of these types from the document text provided:
 Rules:
 - Extract only proper names — never generic references ("the facility", "air pollutants", "the agency")
 - For pollutants, use standard abbreviations (SO2, NOx, PM2.5, PM10, VOC, NH3, CO)
-- Return ONLY valid JSON with exactly these {len(_entity_types)} keys
+- Return ONLY valid JSON with exactly these {len(entity_types)} keys
 - Use empty lists [] for entity types not present in the text
 
 Return format:
@@ -203,8 +229,18 @@ class EntityExtractor:
     Do not create a new instance per document or per request.
     """
 
-    def __init__(self) -> None:
-        _load_taxonomy()  # Idempotent — no-op after first call
+    def __init__(self, program: str | None = None) -> None:
+        """
+        Args:
+            program: Regulatory program slug (e.g. "regional_haze", "naaqs").
+                     Determines which entity_taxonomy.yaml is loaded. Pass None
+                     to use the shared fallback taxonomy.
+        """
+        _load_taxonomy(program)  # Idempotent per program
+        cache_key = program or ""
+        self._entity_types = _entity_types_cache[cache_key]
+        self._known_values_lookup = _known_values_cache[cache_key]
+        self._system_prompt = _system_prompt_cache[cache_key]
         self._model = settings.model_light
         # LiteLLM reads ANTHROPIC_API_KEY from os.environ. pydantic-settings
         # loads .env into Python attributes but does NOT export to os.environ.
@@ -319,7 +355,7 @@ class EntityExtractor:
                 "role": "system",
                 "content": [{
                     "type": "text",
-                    "text": _system_prompt,
+                    "text": self._system_prompt,
                     "cache_control": _CACHE_CONTROL_5M,
                 }],
             },
@@ -395,10 +431,10 @@ class EntityExtractor:
                 chunk_id,
                 exc,
             )
-            return {et["id"]: [] for et in _entity_types}
+            return {et["id"]: [] for et in self._entity_types}
 
         result: dict[str, list[str]] = {}
-        for et in _entity_types:
+        for et in self._entity_types:
             eid = et["id"]
             raw_list = parsed.get(eid, [])
             if not isinstance(raw_list, list):
@@ -427,7 +463,7 @@ class EntityExtractor:
         Returns:
             Canonical name string, or None if no match.
         """
-        lookup = _known_values_lookup.get(entity_type)
+        lookup = self._known_values_lookup.get(entity_type)
         if lookup is None:
             return None
         return lookup.get(raw_name.lower())

@@ -1,21 +1,16 @@
 """
 Prompt assembly for SIP document analysis queries.
 
-The full prompt sent to the LLM is assembled from three layers:
+The full prompt sent to the LLM is assembled from two layers:
 
-  1. Role + citation rules (loaded from data/domain/system_prompt.txt) — Claude's
-     expertise, what it is allowed to say, and the citation format it must follow.
-     This file is the primary place for the lawyer to tune Claude's behaviour.
-
-  2. Domain context (injected at query time) — the global regulatory glossary
+  1. Domain context (injected at query time) — the global regulatory glossary
      (BART, Four-Factor Analysis, etc.) from domain_context.py, plus any
      document-specific abbreviations fetched from the registry. Both are
      embedded in the system prompt so Claude has vocabulary before reading
      the excerpts.
 
-  3. User message (dynamic per query) — retrieved document excerpts formatted
-     with source markers, followed by the user's question (or a rendered
-     template from templates.py).
+  2. User message (dynamic per query) — retrieved document excerpts formatted
+     with source markers, followed by the user's question.
 
 Keeping prompt assembly here means:
   - The LLM client (llm.py) stays thin — it only handles API calls.
@@ -28,6 +23,7 @@ Citation format enforced by the rules:
 """
 
 import logging
+import re
 from pathlib import Path
 
 import yaml
@@ -36,49 +32,13 @@ from shared.models.schemas import QualityTier, SourceChunk
 
 logger = logging.getLogger(__name__)
 
-# ── System prompt base ─────────────────────────────────────────────────────────
-
-# The lawyer-editable role description and rules live here.
-# Edit this file to change how Claude approaches SIP document analysis.
-# Restart the server to pick up changes.
-_SYSTEM_PROMPT_PATH = Path(__file__).parent / "prompts" / "system_prompt.txt"
-
-# Module-level cache — loaded once at first call, reused on every query.
-_system_prompt_base: str | None = None
-
-
-def _load_system_prompt() -> str:
-    """
-    Load the system prompt base text from data/prompts/system_prompt.txt.
-
-    Cached at module level after first load so file I/O happens once per
-    server process (same pattern as domain_context._load_glossary).
-
-    Raises:
-        RuntimeError: If the file is missing or unreadable. The server will
-                      not start cleanly without a valid system prompt.
-    """
-    global _system_prompt_base
-    if _system_prompt_base is not None:
-        return _system_prompt_base
-
-    if not _SYSTEM_PROMPT_PATH.exists():
-        raise RuntimeError(
-            f"System prompt file not found: {_SYSTEM_PROMPT_PATH}\n"
-            "Expected at data/prompts/system_prompt.txt relative to the project root."
-        )
-
-    _system_prompt_base = _SYSTEM_PROMPT_PATH.read_text(encoding="utf-8").strip()
-    logger.info("Loaded system prompt from %s", _SYSTEM_PROMPT_PATH)
-    return _system_prompt_base
-
 
 # ── Prompt sections ────────────────────────────────────────────────────────────
 
 # Dynamic sections appended to both the query and agent system prompts.
 # Wording lives in data/prompts/prompt_sections.yaml so it can be edited
 # without touching Python code. Restart the server to pick up changes.
-_PROMPT_SECTIONS_PATH = Path(__file__).parent / "prompts" / "prompt_sections.yaml"
+_PROMPT_SECTIONS_PATH = Path(__file__).parent / "domain" / "programs" / "global" / "prompt_sections.yaml"
 _prompt_sections: dict | None = None
 
 
@@ -109,77 +69,36 @@ def _load_prompt_sections() -> dict:
     return _prompt_sections
 
 
-def build_system_prompt(
-    domain_glossary: str,
-    document_abbreviations: str = "",
-    bundle_context: str | None = None,
-) -> str:
-    """
-    Assemble the system prompt from the role/rules file plus dynamic context.
-
-    The base text (role description + RULES) is loaded from
-    data/domain/system_prompt.txt. The domain glossary, document abbreviations,
-    and optional bundle context are appended as separate sections so the lawyer
-    can edit the base text without touching Python code.
-
-    The domain_glossary and document_abbreviations strings come from
-    domain_context.format_glossary() and domain_context.format_document_abbreviations()
-    respectively. Keeping them as strings (not raw dicts) means this function
-    is easy to test without loading files.
-
-    Args:
-        domain_glossary:        Formatted global glossary text. Pass an empty
-                                string if the glossary is unavailable.
-        document_abbreviations: Formatted per-document abbreviation text. Pass
-                                an empty string if there are no document-specific
-                                abbreviations (e.g. standalone query with no
-                                registered abbreviations).
-        bundle_context:         Optional pre-formatted block describing each
-                                supporting document's role and description.
-                                Injected so Claude knows the provenance of
-                                each cited document. Pass None for non-bundle queries.
-
-    Returns:
-        Complete system prompt string ready to pass as the "system" role message.
-    """
-    sections = _load_prompt_sections()
-    base = _load_system_prompt()
-
-    domain_section = sections["domain_reference"].format(
-        domain_glossary=domain_glossary or "(none)"
-    )
-
-    abbrev_section = ""
-    if document_abbreviations:
-        abbrev_section = sections["document_abbreviations"].format(
-            document_abbreviations=document_abbreviations
-        )
-
-    bundle_section = ""
-    if bundle_context:
-        bundle_section = sections["bundle_context"].format(bundle_context=bundle_context)
-
-    return base + domain_section + abbrev_section + bundle_section
-
 
 # ── Agent system prompt ────────────────────────────────────────────────────────
 
 # Each quality tier has its own agent system prompt file with tailored procedure,
-# efficiency rules, and tool guidance. The role/expertise and citation rules are
-# the same across tiers; the research strategy differs.
-_AGENT_PROMPT_DIR = Path(__file__).parent / "prompts"
+# efficiency rules, and tool guidance. The role/expertise block at the top is
+# program-specific; the research strategy and citation rules are tier-specific.
+#
+# Resolution order for a given (tier, program) pair:
+#   1. query/domain/programs/{program}/agent_system_prompt_{tier}.txt
+#   2. query/domain/programs/global/agent_system_prompt_{tier}.txt  (global fallback)
+_AGENT_PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
 _AGENT_PROMPT_FILES: dict[QualityTier, str] = {
     QualityTier.DEEP: "agent_system_prompt_deep.txt",
     QualityTier.ANALYTICAL: "agent_system_prompt_analytical.txt",
     QualityTier.FOCUSED: "agent_system_prompt_focused.txt",
     QualityTier.QUICK: "agent_system_prompt_quick.txt",
 }
-_agent_system_prompts: dict[QualityTier, str] = {}
+# Cache keyed by "{tier.value}:{program_slug}" — "" for no program.
+_agent_system_prompts: dict[str, str] = {}
 
 
-def _load_agent_system_prompt(tier: QualityTier) -> str:
+def _load_agent_system_prompt(tier: QualityTier, program: str | None = None) -> str:
     """
-    Load the agent system prompt for the given quality tier.
+    Load the agent system prompt for the given quality tier and regulatory program.
+
+    Resolution order:
+      1. query/domain/programs/{program}/agent_system_prompt_{tier}.txt
+         (program-specific expertise header + shared tier research strategy)
+      2. query/prompts/agent_system_prompt_{tier}.txt
+         (shared fallback, used when no program is set or file is absent)
 
     Each tier has its own prompt file with tailored research strategy:
       - deep:       exhaustive multi-turn research, full tool access
@@ -187,25 +106,40 @@ def _load_agent_system_prompt(tier: QualityTier) -> str:
       - focused:    brief multi-turn research, 2–3 tool calls, Haiku synthesis
       - quick:      single search + immediate answer
 
-    Cached at module level after first load per tier.
+    Cached at module level after first load per (tier, program) pair.
 
     Raises:
-        RuntimeError: If the file is missing or unreadable.
+        RuntimeError: If neither the program-specific nor the shared prompt file exists.
     """
-    if tier in _agent_system_prompts:
-        return _agent_system_prompts[tier]
+    cache_key = f"{tier.value}:{program or ''}"
+    if cache_key in _agent_system_prompts:
+        return _agent_system_prompts[cache_key]
 
     filename = _AGENT_PROMPT_FILES[tier]
-    path = _AGENT_PROMPT_DIR / filename
-    if not path.exists():
+
+    if program:
+        program_path = _AGENT_PROGRAMS_DIR / program / filename
+        if program_path.exists():
+            _agent_system_prompts[cache_key] = program_path.read_text(encoding="utf-8").strip()
+            logger.info(
+                "Loaded agent system prompt for %s tier / program %r from %s",
+                tier.value, program, program_path,
+            )
+            return _agent_system_prompts[cache_key]
+
+    global_path = _AGENT_PROGRAMS_DIR / "global" / filename
+    if not global_path.exists():
         raise RuntimeError(
-            f"Agent system prompt file not found: {path}\n"
-            f"Expected at prompts/{filename} relative to the query package."
+            f"Agent system prompt file not found: {global_path}\n"
+            f"Expected at domain/programs/global/{filename} relative to the query package."
         )
 
-    _agent_system_prompts[tier] = path.read_text(encoding="utf-8").strip()
-    logger.info("Loaded agent system prompt for %s tier from %s", tier.value, path)
-    return _agent_system_prompts[tier]
+    _agent_system_prompts[cache_key] = global_path.read_text(encoding="utf-8").strip()
+    logger.info(
+        "Loaded agent system prompt for %s tier (global fallback) from %s",
+        tier.value, global_path,
+    )
+    return _agent_system_prompts[cache_key]
 
 
 def build_agent_system_prompt(
@@ -213,13 +147,17 @@ def build_agent_system_prompt(
     document_abbreviations: str = "",
     bundle_context: str | None = None,
     quality_tier: QualityTier = QualityTier.FOCUSED,
+    program_context: str = "",
+    program: str | None = None,
 ) -> str:
     """
     Assemble the agent system prompt with domain context for the given tier.
 
     Each tier has its own base prompt file with tailored research strategy.
-    The domain glossary, document abbreviations, and optional bundle context
-    are appended as dynamic sections.
+    When a regulatory program is specified, the program-specific prompt file
+    (with program-appropriate expertise header) is loaded in preference to
+    the shared fallback. The domain glossary, document abbreviations, optional
+    bundle context, and optional program context are appended as dynamic sections.
 
     Args:
         domain_glossary:        Formatted global glossary text from format_glossary().
@@ -229,12 +167,18 @@ def build_agent_system_prompt(
                                 when the agent is scoped to a bundle.
         quality_tier:           The quality tier for this request. Determines which
                                 base prompt file is loaded.
+        program_context:        Optional program-specific framing paragraph from
+                                domain_context.format_program_context(). Pass ""
+                                for standalone queries.
+        program:                Regulatory program slug (e.g. "regional_haze", "naaqs").
+                                Selects the program-specific agent prompt file.
+                                Falls back to the shared prompt when None or unknown.
 
     Returns:
         Complete agent system prompt ready to pass as the first message.
     """
     sections = _load_prompt_sections()
-    base = _load_agent_system_prompt(quality_tier)
+    base = _load_agent_system_prompt(quality_tier, program=program)
 
     domain_section = sections["domain_reference"].format(
         domain_glossary=domain_glossary or "(none)"
@@ -250,19 +194,23 @@ def build_agent_system_prompt(
     if bundle_context:
         bundle_section = sections["bundle_context"].format(bundle_context=bundle_context)
 
-    return base + domain_section + abbrev_section + bundle_section
+    prog_section = ""
+    if program_context:
+        prog_section = sections["program_context"].format(program_context=program_context)
+
+    return base + domain_section + abbrev_section + bundle_section + prog_section
 
 
 # ── Agent tier prompts ────────────────────────────────────────────────────────
 
-_PROMPTS_DIR = Path(__file__).parent / "prompts"
+_RUNTIME_PROMPTS_DIR = Path(__file__).parent / "runtime_prompts"
 _prompt_cache: dict[str, str] = {}
 
 
 def _load_prompt(filename: str) -> str:
     """Load and cache a prompt text file from the prompts directory."""
     if filename not in _prompt_cache:
-        path = _PROMPTS_DIR / filename
+        path = _RUNTIME_PROMPTS_DIR / filename
         _prompt_cache[filename] = path.read_text(encoding="utf-8").strip()
     return _prompt_cache[filename]
 
@@ -280,6 +228,182 @@ def get_synthesis_condensed_instruction() -> str:
 def get_forced_synthesis_instruction() -> str:
     """Return the instruction used when max_turns is exhausted."""
     return _load_prompt("forced_synthesis.txt")
+
+
+# ── Citation parsing ───────────────────────────────────────────────────────────
+
+# Multi-stage citation extraction:
+#   Stage A: match [Excerpt(s) ...] bracket and capture everything inside it so
+#            multi-number forms ("12, 13", "12 and 13", "12/13") are handled by
+#            extracting every \d+ from the captured bracket content.
+#   Stage B: match bare (#source-N) anchors the model occasionally emits.
+#   Stage C: match ]](#source-N) — markdown link variant where the model wraps
+#            a citation in [text](#source-N).
+#   Stage D: match bare "p. X" or "p. X–Y" page references the model emits
+#            without any #source-N anchor, and resolve them to source indices
+#            using a page-number reverse index.
+_EXCERPT_BRACKET_RE = re.compile(r'\[Excerpts?\s+([^\]]+)\]', re.IGNORECASE)
+_SOURCE_ANCHOR_RE = re.compile(r'\(#source-(\d+)\)', re.IGNORECASE)
+_MARKDOWN_SOURCE_RE = re.compile(r'\]\(#source-(\d+)\)', re.IGNORECASE)
+_BARE_PAGE_RE = re.compile(r'(?<!\[)(?<!\()p{1,2}\.\s+(\d+)(?:[–\-](\d+))?', re.IGNORECASE)
+
+# Matches the <citations>...</citations> block emitted after the answer.
+_CITATIONS_BLOCK_RE = re.compile(
+    r'\s*<citations>\s*(.*?)\s*</citations>\s*',
+    re.DOTALL | re.IGNORECASE,
+)
+# Matches a single line inside the <citations> block: [Excerpt N]: "quoted text"
+_CITATION_LINE_RE = re.compile(
+    r'\[Excerpt\s+(\d+)\]\s*:\s*"(.+?)"',
+    re.IGNORECASE,
+)
+
+
+def _strip_citations_block(answer: str) -> tuple[str, str | None]:
+    """Strip the <citations> block from the answer, returning (clean_answer, raw_block)."""
+    m = _CITATIONS_BLOCK_RE.search(answer)
+    if not m:
+        return answer, None
+    clean = answer[:m.start()] + answer[m.end():]
+    return clean.rstrip(), m.group(1)
+
+
+def _parse_citation_quotes(
+    raw_block: str | None,
+    sources: list[SourceChunk],
+) -> dict[int, str]:
+    """
+    Parse the <citations> block content into {0-indexed source index: quoted_text}.
+
+    Validates each quote against the chunk's text using word overlap. At least 75%
+    of the quote's words must appear in the chunk to pass validation. This catches
+    hallucinated quotes while tolerating minor rephrasing, punctuation differences,
+    or word order changes that Claude sometimes introduces even when instructed to
+    copy verbatim.
+    """
+    if not raw_block:
+        return {}
+
+    quotes: dict[int, str] = {}
+    for line_match in _CITATION_LINE_RE.finditer(raw_block):
+        excerpt_num = int(line_match.group(1))
+        quoted_text = line_match.group(2).strip()
+        idx = excerpt_num - 1  # Convert 1-indexed to 0-indexed
+
+        if idx < 0 or idx >= len(sources):
+            logger.debug(
+                "_parse_citation_quotes: excerpt %d out of bounds (have %d sources), skipping",
+                excerpt_num, len(sources),
+            )
+            continue
+
+        # Validate: at least 75% of the quote's words must appear in the chunk.
+        chunk_words = set(re.findall(r'\w+', sources[idx].text.lower()))
+        quote_words = re.findall(r'\w+', quoted_text.lower())
+        if not quote_words:
+            continue
+        overlap = sum(1 for w in quote_words if w in chunk_words)
+        ratio = overlap / len(quote_words)
+        if ratio < 0.75:
+            logger.debug(
+                "_parse_citation_quotes: quote for excerpt %d has only %.0f%% word overlap, discarding",
+                excerpt_num, ratio * 100,
+            )
+            continue
+
+        quotes[idx] = quoted_text
+
+    logger.info("_parse_citation_quotes: validated %d/%d quotes",
+                len(quotes), len(list(_CITATION_LINE_RE.finditer(raw_block))))
+    return quotes
+
+
+def _parse_cited_excerpts(
+    answer: str,
+    sources: list[SourceChunk],
+) -> tuple[str, list[SourceChunk]]:
+    """
+    Parse citations from the answer: strip the <citations> block, extract
+    verbatim quotes, filter to only cited sources, and attach quoted_text.
+
+    Returns (clean_answer, used_sources) where clean_answer has the <citations>
+    block removed and each used source has quoted_text populated when available.
+
+    Safe fallback: if no citations are found — either because Claude didn't
+    follow the format or the answer is a "no information found" reply — all
+    sources are returned so the lawyer always has access to the full evidence set.
+    """
+    clean_answer, raw_block = _strip_citations_block(answer)
+    quotes = _parse_citation_quotes(raw_block, sources)
+
+    matches: list[str] = []
+
+    # Stage A: extract all digit sequences from every [Excerpt(s) ...] bracket.
+    for bracket_match in _EXCERPT_BRACKET_RE.finditer(clean_answer):
+        matches.extend(re.findall(r'\d+', bracket_match.group(1)))
+
+    # Stage B: bare (#source-N) anchors.
+    for anchor_match in _SOURCE_ANCHOR_RE.finditer(clean_answer):
+        matches.append(anchor_match.group(1))
+
+    # Stage C: markdown link variant ]](#source-N).
+    for md_match in _MARKDOWN_SOURCE_RE.finditer(clean_answer):
+        matches.append(md_match.group(1))
+
+    # Stage D: bare "p. X" or "p. X–Y" page references without #source-N.
+    if sources:
+        page_index: dict[int, list[int]] = {}
+        for i, src in enumerate(sources):
+            for pg in src.page_numbers:
+                page_index.setdefault(pg, []).append(i + 1)
+
+        for page_match in _BARE_PAGE_RE.finditer(clean_answer):
+            start_pg = int(page_match.group(1))
+            end_pg = int(page_match.group(2)) if page_match.group(2) else None
+
+            candidates = page_index.get(start_pg, [])
+            if len(candidates) == 1:
+                matches.append(str(candidates[0]))
+            elif len(candidates) > 1 and end_pg is not None:
+                filtered = [
+                    idx for idx in candidates
+                    if end_pg in sources[idx - 1].page_numbers
+                ]
+                if len(filtered) == 1:
+                    matches.append(str(filtered[0]))
+
+    if not matches:
+        logger.warning(
+            "_parse_cited_excerpts: no citation markers in answer; returning all %d sources",
+            len(sources),
+        )
+        return clean_answer, sources
+
+    cited_indices = {int(n) - 1 for n in matches}
+
+    used: list[SourceChunk] = []
+    for i, s in enumerate(sources):
+        if i in cited_indices:
+            if i in quotes:
+                s = s.model_copy(update={"quoted_text": quotes[i]})
+            used.append(s)
+
+    if not used:
+        logger.warning(
+            "_parse_cited_excerpts: cited indices %s are all out of bounds (only %d sources); "
+            "returning all sources",
+            cited_indices,
+            len(sources),
+        )
+        return clean_answer, sources
+
+    logger.info(
+        "_parse_cited_excerpts: %d/%d sources cited, %d with quotes",
+        len(used),
+        len(sources),
+        sum(1 for s in used if s.quoted_text),
+    )
+    return clean_answer, used
 
 
 # ── Chunk formatting ───────────────────────────────────────────────────────────
@@ -353,29 +477,20 @@ def _format_page_info(chunk: SourceChunk) -> str:
 def build_user_message(
     query: str,
     sources: list[SourceChunk],
-    template_text: str | None = None,
 ) -> str:
     """
     Assemble the user-turn message: document excerpts followed by the question.
 
-    The question is either the raw user query or a rendered template string
-    (from templates.py). Templates expand a short user request ("summarize
-    BART for facility X") into a structured multi-part extraction task. Either
-    way, the excerpts block comes first so Claude reads the evidence before
-    the question.
+    The excerpts block comes first so Claude reads the evidence before the
+    question.
 
     Args:
-        query:         The user's raw question. Used as-is when template_text
-                       is None; preserved as the original intent label otherwise.
-        sources:       Retrieved SourceChunk objects from HybridRetriever.
-        template_text: Optional fully-rendered template string from templates.py.
-                       When provided, replaces the raw query as the question sent
-                       to Claude.
+        query:   The user's raw question.
+        sources: Retrieved SourceChunk objects from HybridRetriever.
 
     Returns:
         Complete user message string.
     """
     chunks_block = format_chunks_for_prompt(sources)
-    question = template_text if template_text else query
 
-    return f"DOCUMENT EXCERPTS:\n{chunks_block}\n\nUSER QUERY:\n{question}"
+    return f"DOCUMENT EXCERPTS:\n{chunks_block}\n\nUSER QUERY:\n{query}"

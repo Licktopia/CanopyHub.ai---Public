@@ -24,7 +24,7 @@ import litellm
 
 from shared.config import settings
 
-_PROMPTS_DIR = Path(__file__).parent / "prompts"
+_PROMPTS_DIR = Path(__file__).parent / "runtime_prompts"
 
 logger = logging.getLogger(__name__)
 

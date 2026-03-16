@@ -27,6 +27,15 @@ import { TocModal } from './TocModal'
 import { useTutorial } from '@/context/TutorialContext'
 import { usePdfViewer } from '@/context/PdfViewerContext'
 
+const PROGRAM_LABELS: Record<string, string> = {
+  regional_haze: 'Regional Haze',
+  naaqs:         'NAAQS',
+}
+const PROGRAM_COLORS: Record<string, string> = {
+  regional_haze: 'bg-blue-100 text-blue-700',
+  naaqs:         'bg-emerald-100 text-emerald-700',
+}
+
 /** Download a document file via the authenticated API client and trigger a save dialog. */
 async function downloadFile(documentId: string, filename: string) {
   const res = await client.get(`/documents/${documentId}/file`, { responseType: 'blob' })
@@ -75,8 +84,8 @@ function WorkingGroupPicker({
 
   const filtered = useMemo(() => {
     const q = inputValue.toLowerCase()
-    if (!q) return bundles
-    return bundles.filter((b) => b.title.toLowerCase().includes(q))
+    const list = q ? bundles.filter((b) => b.title.toLowerCase().includes(q)) : bundles
+    return [...list].sort((a, b) => a.title.localeCompare(b.title))
   }, [bundles, inputValue])
 
   function handleSelect(bundle: BundleRecord) {
@@ -104,16 +113,38 @@ function WorkingGroupPicker({
         >
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
         </svg>
-        <input
-          type="text"
-          value={inputValue}
-          onChange={(e) => { setInputValue(e.target.value); setOpen(true) }}
-          onFocus={() => setOpen(true)}
-          placeholder="Search groups…"
-          className="w-full rounded-md border border-slate-200 bg-white py-1.5 pl-7 pr-6 text-xs font-medium text-slate-700 placeholder-slate-400 focus:border-[#6B7A2A] focus:outline-none focus:ring-1 focus:ring-[#6B7A2A]"
-        />
+
+        {/* Selected display — shown when a bundle is chosen and the dropdown is closed */}
+        {activeBundle && !open ? (
+          <button
+            onClick={() => { setInputValue(''); setOpen(true) }}
+            className="flex w-full items-center gap-1.5 rounded-md border border-slate-200 bg-white py-1.5 pl-7 pr-6 text-left"
+          >
+            <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700">
+              {activeBundle.title}
+            </span>
+            {activeBundle.program && PROGRAM_LABELS[activeBundle.program] && (
+              <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide ${PROGRAM_COLORS[activeBundle.program] ?? 'bg-slate-100 text-slate-500'}`}>
+                {PROGRAM_LABELS[activeBundle.program]}
+              </span>
+            )}
+          </button>
+        ) : (
+          <input
+            type="text"
+            value={inputValue}
+            onChange={(e) => { setInputValue(e.target.value); setOpen(true) }}
+            onFocus={() => setOpen(true)}
+            onClick={() => setOpen(true)}
+            placeholder="Search groups…"
+            className="w-full rounded-md border border-slate-200 bg-white py-1.5 pl-7 pr-6 text-xs font-medium text-slate-700 placeholder-slate-400 focus:border-[#6B7A2A] focus:outline-none focus:ring-1 focus:ring-[#6B7A2A]"
+            // eslint-disable-next-line jsx-a11y/no-autofocus
+            autoFocus
+          />
+        )}
+
         {/* Clear button */}
-        {(inputValue || activeBundleId) && (
+        {(activeBundle || inputValue) && (
           <button
             onMouseDown={(e) => { e.preventDefault(); handleClear() }}
             className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
@@ -527,6 +558,17 @@ export function DocumentLibrary({
     onScopeChange(null)
   }
 
+  // When the tutorial ends, keep the Hawaii bundle visible by setting it as the
+  // active working group so the user isn't left with an empty sidebar.
+  const prevTutorialActiveRef = useRef(isTutorialActive)
+  useEffect(() => {
+    if (prevTutorialActiveRef.current && !isTutorialActive) {
+      const hawaiiBundle = bundles.find((b) => b.title.toLowerCase().includes('hawaii'))
+      if (hawaiiBundle) setActiveBundleId(hawaiiBundle.bundle_id)
+    }
+    prevTutorialActiveRef.current = isTutorialActive
+  }, [isTutorialActive, bundles])
+
   // If the active bundle is removed from the list (deleted), clear it.
   useEffect(() => {
     if (activeBundleId && !bundles.find((b) => b.bundle_id === activeBundleId)) {
@@ -569,7 +611,7 @@ export function DocumentLibrary({
   }
 
   return (
-    <div data-tutorial-id="document-sidebar" className="flex-1 overflow-y-auto">
+    <div data-tutorial-id="document-sidebar" className="flex-1 overflow-y-auto pr-3">
       {/* Working group picker — visible whenever bundles exist, including during tutorial */}
       {bundles.length > 0 && (
         <div data-tutorial-id="working-group-picker">

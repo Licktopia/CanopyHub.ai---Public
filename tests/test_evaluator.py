@@ -1,7 +1,7 @@
 """
 Tests for app/eval/evaluator.py
 
-All tests are unit tests — retriever and query service are mocked.
+All tests are unit tests — retriever and agent service are mocked.
 No vector store, BM25 index, or LLM calls are made.
 
 Tests cover:
@@ -432,26 +432,28 @@ def test_run_retrieval_error_returns_error_result() -> None:
 
 def test_run_full_no_service_raises() -> None:
     runner = EvalRunner(retriever=_make_retriever([]))
-    with pytest.raises(RuntimeError, match="QueryService is required"):
+    with pytest.raises(RuntimeError, match="AgentService is required"):
         runner.run_full(_make_test_case())
 
 
 def test_run_full_happy_path() -> None:
-    from shared.models.schemas import QueryResponse
+    from shared.models.schemas import AgentResponse
 
     sources = [_make_source("doc_0001")]
     retriever = _make_retriever(sources)
 
     mock_service = MagicMock()
-    mock_service.query.return_value = QueryResponse(
+    mock_service.query.return_value = AgentResponse(
         answer="The BART determination for AES Hawaii is confirmed on page 42.",
         sources=sources,
+        tool_calls=[],
         model="anthropic/claude-sonnet-4-6",
         query="What is BART for AES Hawaii?",
         document_id=None,
+        turns_used=1,
     )
 
-    runner = EvalRunner(retriever=retriever, query_service=mock_service)
+    runner = EvalRunner(retriever=retriever, agent_service=mock_service)
     tc = _make_test_case(
         expected_chunk_ids=["doc_0001"],
         expected_answer_contains=["BART", "AES Hawaii"],
@@ -471,7 +473,7 @@ def test_run_full_propagates_retrieval_error() -> None:
     retriever = MagicMock()
     retriever.retrieve.side_effect = RuntimeError("DB error")
     mock_service = MagicMock()
-    runner = EvalRunner(retriever=retriever, query_service=mock_service)
+    runner = EvalRunner(retriever=retriever, agent_service=mock_service)
 
     result = runner.run_full(_make_test_case())
 
@@ -484,7 +486,7 @@ def test_run_full_llm_error_after_retrieval() -> None:
     retriever = _make_retriever(sources)
     mock_service = MagicMock()
     mock_service.query.side_effect = RuntimeError("LLM timeout")
-    runner = EvalRunner(retriever=retriever, query_service=mock_service)
+    runner = EvalRunner(retriever=retriever, agent_service=mock_service)
 
     result = runner.run_full(_make_test_case())
 
@@ -518,19 +520,21 @@ def test_run_all_retrieval_mode() -> None:
 
 
 def test_run_all_full_mode_calls_service() -> None:
-    from shared.models.schemas import QueryResponse
+    from shared.models.schemas import AgentResponse
 
     sources = [_make_source()]
     retriever = _make_retriever(sources)
     mock_service = MagicMock()
-    mock_service.query.return_value = QueryResponse(
+    mock_service.query.return_value = AgentResponse(
         answer="Answer text.",
         sources=sources,
+        tool_calls=[],
         model="model",
         query="q",
         document_id=None,
+        turns_used=1,
     )
-    runner = EvalRunner(retriever=retriever, query_service=mock_service)
+    runner = EvalRunner(retriever=retriever, agent_service=mock_service)
 
     cases = [_make_test_case("tc001"), _make_test_case("tc002")]
     results = runner.run_all(cases, mode="full")
