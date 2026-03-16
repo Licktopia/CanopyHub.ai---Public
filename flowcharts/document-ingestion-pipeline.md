@@ -94,9 +94,11 @@ so the frontend progress bar stays responsive.
 | `ingestion/pdf_parser.py` | PDF parsing (PyMuPDF + pdfplumber + LLM TOC/abbrev) |
 | `ingestion/excel_parser.py` | Excel parsing (openpyxl, two-tier heuristic + Claude) |
 | `ingestion/chunker.py` | Section-aware chunking |
-| `ingestion/figure_extractor.py` | Vision pipeline (figures + complex tables) |
-| `ingestion/entity_extractor.py` | Named entity extraction (12 types) |
+| `ingestion/figure_extractor.py` | Vision pipeline (figures + complex tables); loads per-program prompts |
+| `ingestion/entity_extractor.py` | Named entity extraction (12 types); loads per-program taxonomy |
 | `shared/embedder/embedder.py` | VoyageEmbedder |
 | `shared/db/vector_store.py` | PostgreSQL storage (chunks + document registry) |
-| `ingestion/domain/entity_taxonomy.yaml` | 12 entity type definitions |
-| `ingestion/domain/sip_structure.yaml` | SIP structure hints for parsing |
+| `ingestion/domain/programs/global/entity_taxonomy.yaml` | Default 12 entity type definitions |
+| `ingestion/domain/programs/global/sip_structure.yaml` | SIP structure hints for parsing |
+| `ingestion/domain/programs/{program}/entity_taxonomy.yaml` | Program-specific entity overrides (`regional_haze`, `naaqs`) |
+| `ingestion/domain/programs/{program}/figure_extraction.txt` | Program-specific figure extraction prompt |

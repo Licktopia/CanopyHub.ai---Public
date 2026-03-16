@@ -38,6 +38,7 @@ flowchart TD
 
     DQB --> DTIER["TierSelector\nDeep / Analytical / Focused / Quick\nlocalStorage: sip-quality-tier"]
     DQB --> DMPOP["DocumentMentionPopover\n@ typed → filter docs in scope\nkeyboard nav (↑↓ Enter Esc)"]
+    DQB --> DMIC["VoiceMicButton\ntap → record audio (MediaRecorder)\nstop → POST /api/voice/transcribe\ntranscript → textarea"]
 
     MOBILE --> MNAV["Top nav bar\nhamburger → open drawer\napp title"]
     MOBILE --> MCT["ConversationThread (same component)"]
@@ -167,13 +168,13 @@ flowchart TD
 
     subgraph Diff["Key differences: Desktop vs. Mobile"]
         direction TB
-        R1["Tutorial\nDesktop: TutorialOverlay + TutorialWelcomeModal rendered\nMobile: both suppressed (!isMobile gate in AuthenticatedApp)"]
+        R1["Tutorial\nBoth: TutorialOverlay + TutorialWelcomeModal rendered\nMobile extra: drawer auto-opens for steps 2–3 (sidebar spotlight)\nMobile extra: query bar expands to h-[55vh] during step 4\nMobile extra: TutorialOverlay z-indices raised above z-50 drawer"]
         R2["Sidebar\nDesktop: persistent panel (collapsible)\nMobile: slide-out drawer (hidden by default)"]
         R3["PDF viewer\nDesktop: third panel, opens inline alongside conversation\nMobile: full-screen overlay, uses History API for back gesture"]
         R4["QueryBar layout\nDesktop: scope badge + TierSelector side-by-side, keyboard hints shown\nMobile: scope badge above TierSelector (flex-col), keyboard hints hidden"]
-        R5["QueryBar height\nDesktop: resizable (drag handle, 28% default)\nMobile: fixed h-44"]
+        R5["QueryBar height\nDesktop: resizable (drag handle, 28% default)\nMobile: h-44 normally · h-[55vh] during tutorial step 4"]
         R6["Scope close\nDesktop: ✕ button in scope badge\nMobile: same, plus drawer auto-closes when scope is picked"]
-        R7["data-tutorial-id attributes\nUsed by TutorialOverlay to position spotlights:\n'conversation-area' on ConversationThread\n'query-input' on textarea\n'send-button' on Send button\nOnly relevant on desktop — tutorial never runs on mobile"]
+        R7["data-tutorial-id attributes\nUsed by TutorialOverlay to position spotlights:\n'conversation-area' on ConversationThread\n'query-input' on textarea\n'send-button' on Send button\nUsed on both desktop and mobile"]
     end
 ```
 
@@ -194,6 +195,7 @@ flowchart TD
 | `src/components/query/QueryBar.tsx` | Scope badge, TierSelector, @mention popover, textarea, send/stop |
 | `src/components/query/TierSelector.tsx` | Deep/Analytical/Focused/Quick toggle; persists to localStorage |
 | `src/components/query/DocumentMentionPopover.tsx` | @ mention document picker |
+| `src/components/query/VoiceMicButton.tsx` | Tap-to-record mic; POSTs audio to `/api/voice/transcribe`; inserts transcript into textarea |
 | `src/components/pdf/PdfViewer.tsx` | PDF.js iframe + text highlighter |
 | `src/components/tutorial/TutorialOverlay.tsx` | Step spotlight overlay (desktop only) |
 | `src/context/PdfViewerContext.tsx` | Viewer state — avoids prop-drilling through MessageBubble → SourceCard |

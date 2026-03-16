@@ -11,6 +11,9 @@ form one logical filing (e.g. "Hawaii 2024 Regional Haze SIP").
 
 ```
 Bundle
+├── program             ← ProgramType enum: regional_haze | naaqs
+│                           routes per-program glossary, entity taxonomy,
+│                           agent system prompts, and figure/table extraction
 ├── master document     ← one per bundle; its TOC and abbreviations apply to all
 ├── appendix document
 ├── appendix document
@@ -19,6 +22,7 @@ Bundle
 
 Rules:
 - Every bundle has exactly **one** master document
+- Every bundle has exactly **one** program (`regional_haze` or `naaqs`)
 - A document belongs to at most **one** bundle at a time
 - Standalone documents (`bundle_id = NULL`) are fully queryable on their own
 - `bundle_id` is stored on every **chunk row** — bundle-scoped vector search
