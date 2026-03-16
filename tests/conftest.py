@@ -63,17 +63,31 @@ def _unit_vec(*components: float) -> list[float]:
 @pytest.fixture(scope="session")
 def db_url() -> str:
     """
-    Return the test database URL, skipping the entire session if unset.
+    Return the test database URL, skipping the entire session if unset or unreachable.
 
     Set DATABASE_TEST_URL before running tests:
       export DATABASE_TEST_URL="postgresql://postgres:test@localhost:5433/postgres"
+
+    If the URL is set but the database is not reachable (e.g. the Docker container
+    is not running), the session skips gracefully rather than erroring out.
     """
+    import psycopg2
+
     url = os.environ.get("DATABASE_TEST_URL", "")
     if not url:
         pytest.skip(
             "DATABASE_TEST_URL not set — skipping DB-backed tests. "
             "Start the dev stack (docker compose ... up) and set DATABASE_TEST_URL "
             "to postgresql://postgres:test@localhost:5433/postgres to enable."
+        )
+    try:
+        conn = psycopg2.connect(url)
+        conn.close()
+    except psycopg2.OperationalError as exc:
+        pytest.skip(
+            f"DATABASE_TEST_URL is set but the database is unreachable ({exc}). "
+            "Start the test database: docker compose -f docker-compose.yml "
+            "-f docker-compose.dev.yml up -d postgres-test"
         )
     return url
 
