@@ -326,15 +326,20 @@ class FigureExtractor:
         pdf_path: Path,
         parsed_doc: ParsedDocument,
         on_progress: "Callable[[int, int], None] | None" = None,
+        program_context: str = "",
     ) -> tuple[list[DocumentChunk], int]:
         """
         Extract descriptions of all data-bearing figures in the PDF.
 
         Args:
-            pdf_path:    Path to the PDF file on disk.
-            parsed_doc:  Already-parsed document, used for page metadata
-                         (section titles and printed page numbers).
-            on_progress: Optional callback(current, total) called after each page.
+            pdf_path:        Path to the PDF file on disk.
+            parsed_doc:      Already-parsed document, used for page metadata
+                             (section titles and printed page numbers).
+            on_progress:     Optional callback(current, total) called after each page.
+            program_context: Optional program-specific appendix appended to the
+                             base figure extraction prompt (e.g. notes about NAAQS
+                             vs. Regional Haze figure types). Does not invalidate the
+                             Anthropic prompt cache if identical across calls within a job.
 
         Returns:
             Tuple of (chunks, error_count) where chunks is one DocumentChunk per
@@ -345,6 +350,13 @@ class FigureExtractor:
         # Build a lookup: pdf_page_number → {section_title, doc_page_number}
         # from the blocks the parser already extracted for each page.
         page_meta = self._build_page_meta(parsed_doc)
+
+        # Build the full figure extraction prompt once per document so it is
+        # consistent across all pages (same prompt → same Anthropic cache entry).
+        base_prompt = _load_figure_prompt()
+        figure_prompt = (
+            f"{base_prompt}\n\n{program_context}" if program_context else base_prompt
+        )
 
         # Find pages that contain image blocks (as identified by the PDF parser).
         image_pages = sorted({
@@ -372,7 +384,7 @@ class FigureExtractor:
 
         def _call_vision(page_num: int, img_bytes: bytes) -> tuple[int, list[dict], bool]:
             try:
-                return page_num, self._extract_page_figures(img_bytes, page_num), False
+                return page_num, self._extract_page_figures(img_bytes, page_num, figure_prompt), False
             except Exception as exc:
                 logger.warning("Figure extraction failed on page %d: %s", page_num, exc)
                 return page_num, [], True
@@ -436,7 +448,9 @@ class FigureExtractor:
 
     # ── Internal helpers ───────────────────────────────────────────────────────
 
-    def _extract_page_figures(self, img_bytes: bytes, page_num: int) -> list[dict]:
+    def _extract_page_figures(
+        self, img_bytes: bytes, page_num: int, prompt: str | None = None
+    ) -> list[dict]:
         """
         Send a pre-rendered page PNG to Claude Vision for figure extraction.
 
@@ -449,23 +463,30 @@ class FigureExtractor:
         prompt caching actually fires (BUG-015). For non-Anthropic models,
         falls back to LiteLLM.
 
+        Args:
+            img_bytes: Pre-rendered page PNG bytes.
+            page_num:  1-based PDF page number (for logging only).
+            prompt:    Full extraction prompt. Defaults to the base figure prompt
+                       from figure_extraction.txt when not provided.
+
         Returns a list of figure dicts with keys: figure_label, figure_type,
         caption, description. Returns an empty list if Vision finds no
         data-bearing figures or if the JSON response cannot be parsed.
         """
         img_b64 = base64.standard_b64encode(img_bytes).decode()
         model = settings.model_light
+        effective_prompt = prompt if prompt is not None else _load_figure_prompt()
 
         if _is_anthropic_model(model):
             raw, usage = _call_anthropic_vision_direct(
-                img_b64, _load_figure_prompt(), model, max_tokens=2000, page_num=page_num
+                img_b64, effective_prompt, model, max_tokens=2000, page_num=page_num
             )
             cost_tracker.record(usage, model=model, call_type=CALL_TYPE_FIGURE_EXTRACTION)
             logger.info("Page %d Vision response:\n%s", page_num, raw)
             return self._parse_figure_json(raw, page_num)
 
         # Non-Anthropic models: LiteLLM path
-        messages = _build_vision_call_args(img_b64, _load_figure_prompt(), model)
+        messages = _build_vision_call_args(img_b64, effective_prompt, model)
 
         for attempt in range(MAX_RETRIES):
             try:

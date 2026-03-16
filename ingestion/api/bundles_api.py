@@ -56,8 +56,8 @@ async def create_bundle(
     _dm=Depends(require_document_manager),
 ) -> BundleRecord:
     """Create a new empty bundle."""
-    bundle = service.create_bundle(title=body.title)
-    logger.info("Created bundle %s (%r)", bundle.bundle_id, bundle.title)
+    bundle = service.create_bundle(title=body.title, program=body.program.value)
+    logger.info("Created bundle %s (%r, program=%s)", bundle.bundle_id, bundle.title, body.program)
     return bundle
 
 
@@ -95,7 +95,11 @@ async def update_bundle(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Bundle {bundle_id!r} not found.",
         )
-    return service.update_bundle_title(bundle_id=bundle_id, title=body.title)
+    return service.update_bundle(
+        bundle_id=bundle_id,
+        title=body.title,
+        program=body.program.value if body.program else None,
+    )
 
 
 @router.delete(

@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING
 
 from shared.config import settings
 from shared.models.schemas import QueryRequest, QueryResponse, SourceChunk, UsageInfo
-from query.domain_context import format_document_abbreviations, format_glossary
+from query.domain_context import format_document_abbreviations, format_glossary, format_program_context
 from query.prompts import build_system_prompt, build_user_message
 from query.templates import render_template
 
@@ -358,15 +358,26 @@ class QueryService:
             ValueError: If template_key is invalid or required params are missing.
         """
         abbreviations = self._resolve_abbreviations(request, sources)
-        glossary_text = format_glossary()
+
+        # Resolve bundle program for program-aware glossary and context injection.
+        program: str | None = None
+        if request.bundle_id:
+            bundle = self._vector_store.get_bundle(request.bundle_id)
+            if bundle:
+                program = bundle.program
+
+        glossary_text = format_glossary(program)
         abbrev_text = format_document_abbreviations(abbreviations)
+        prog_context = format_program_context(program)
 
         # Build the bundle context block for supporting documents (bundle queries only)
         bundle_context: str | None = None
         if request.bundle_id:
             bundle_context = _build_bundle_context(request.bundle_id, self._vector_store)
 
-        system_prompt = build_system_prompt(glossary_text, abbrev_text, bundle_context)
+        system_prompt = build_system_prompt(
+            glossary_text, abbrev_text, bundle_context, program_context=prog_context
+        )
 
         # Render the template if one was requested. render_template() raises
         # ValueError for unknown template IDs or missing required params —

@@ -1,0 +1,302 @@
+# Domain Entity Taxonomy for NAAQS SIP Document Analysis
+#
+# Defines the named entity types that appear in NAAQS SIPs and related
+# EPA documents. Used for ingestion-time entity extraction and query routing.
+#
+# NOTE: This taxonomy was generated best-effort and should be reviewed by the lawyer.
+# Populate known_values incrementally as documents are ingested.
+#
+# ── Schema ───────────────────────────────────────────────────────────────────
+#
+# id:                string — snake_case identifier used in metadata and code.
+# name:              string — human-readable label.
+# description:       string — what this entity type covers.
+# extraction_prompt: string — instruction fragment given to the Light model.
+# examples:          list[string] — representative values from real documents.
+# known_values:      list — for types with enumerable value sets.
+# notes:             string — guidance for the lawyer. Optional.
+#
+# ─────────────────────────────────────────────────────────────────────────────
+
+entity_types:
+
+  - id: facilities
+    name: "Facilities / Emission Sources"
+    description: >
+      Named industrial facilities or emission sources subject to permit limits,
+      NNSR review, RACT requirements, or other regulatory review in NAAQS SIP documents.
+    extraction_prompt: >
+      Extract all named industrial facilities, power plants, manufacturing plants, or
+      specific emission sources mentioned in this text. Include the full name as it
+      appears. Do not include generic references like "the facility" or "the source."
+      Return as a JSON list of strings.
+    examples:
+      - "Memphis Light Gas and Water Division"
+      - "Tennessee Valley Authority"
+      - "Volkswagen Chattanooga Assembly Plant"
+      - "U.S. Steel Gary Works"
+      - "Huntington Beach Generating Station"
+
+  - id: nonattainment_areas
+    name: "Nonattainment Areas"
+    description: >
+      Geographic areas designated by EPA as failing to meet one or more NAAQS.
+      Includes the area name and the pollutant(s) for which it is designated
+      nonattainment. Area names follow EPA's official designation format.
+    extraction_prompt: >
+      Extract all named nonattainment area designations mentioned in this text.
+      Include the area name and the pollutant if stated together (e.g., "Los Angeles-
+      South Coast Air Basin PM2.5 nonattainment area"). Do not extract generic references
+      like "the nonattainment area." Return as a JSON list of strings.
+    examples:
+      - "Los Angeles-South Coast Air Basin PM2.5 nonattainment area"
+      - "San Joaquin Valley ozone nonattainment area"
+      - "Chicago-Naperville, IL-IN-WI PM2.5 nonattainment area"
+      - "Memphis, TN-MS-AR SO2 nonattainment area"
+      - "Houston-Galveston-Brazoria, TX ozone nonattainment area"
+    notes: >
+      NAAQS nonattainment areas have official EPA-designated names. Include the pollutant
+      in the entity name when it appears in close proximity to the area name in the text.
+
+  - id: monitoring_sites
+    name: "Air Quality Monitoring Sites"
+    description: >
+      Named air quality monitoring stations (FRM/FEM monitors, PAMS sites, CASTNET sites)
+      referenced in ambient data analyses, design value calculations, and attainment
+      demonstrations.
+    extraction_prompt: >
+      Extract all named air quality monitoring stations or sites mentioned in this text.
+      Include the full site name or ID as it appears (e.g., "Rubidoux monitoring station,"
+      "Site AQS 06-065-8001"). Return as a JSON list of strings.
+    examples:
+      - "Rubidoux monitoring station"
+      - "Azusa monitoring station"
+      - "South Dekalb monitoring site"
+      - "Jefferson County, AL monitor"
+
+  - id: pollutants
+    name: "Criteria Pollutants"
+    description: >
+      The six NAAQS criteria pollutants and their standard variants referenced in
+      nonattainment designations, attainment demonstrations, and control analyses.
+    extraction_prompt: >
+      Extract all specific pollutant names or abbreviations mentioned in this text in
+      the context of NAAQS standards, emission limits, or attainment designations.
+      Return as a JSON list of strings.
+    examples:
+      - "PM2.5"
+      - "PM10"
+      - "ozone"
+      - "SO2"
+      - "NO2"
+      - "CO"
+      - "lead"
+    known_values:
+      - abbreviation: "PM2.5"
+        full_name: "fine particulate matter"
+        aliases: ["particulate matter 2.5", "fine PM"]
+      - abbreviation: "PM10"
+        full_name: "coarse particulate matter"
+        aliases: ["particulate matter 10", "coarse PM"]
+      - abbreviation: "ozone"
+        full_name: "ozone"
+        aliases: ["O3", "8-hour ozone", "ground-level ozone"]
+      - abbreviation: "SO2"
+        full_name: "sulfur dioxide"
+        aliases: ["sulfur dioxide", "1-hour SO2"]
+      - abbreviation: "NO2"
+        full_name: "nitrogen dioxide"
+        aliases: ["nitrogen dioxide", "annual NO2"]
+      - abbreviation: "CO"
+        full_name: "carbon monoxide"
+        aliases: ["carbon monoxide"]
+      - abbreviation: "Pb"
+        full_name: "lead"
+        aliases: ["lead", "airborne lead"]
+      - abbreviation: "NOx"
+        full_name: "nitrogen oxides"
+        aliases: ["nitrogen oxides", "NOX"]
+      - abbreviation: "VOC"
+        full_name: "volatile organic compounds"
+        aliases: ["volatile organic compounds", "VOCs", "hydrocarbons"]
+
+  - id: agencies
+    name: "Regulatory Agencies"
+    description: >
+      Federal, state, and local regulatory agencies that authored, reviewed, or acted
+      on documents in this NAAQS SIP proceeding.
+    extraction_prompt: >
+      Extract all named government agencies (federal, state, tribal, or local air agencies)
+      mentioned in this text. Include the full agency name as it appears. Return as a
+      JSON list of strings.
+    examples:
+      - "EPA Region 9"
+      - "California Air Resources Board"
+      - "South Coast Air Quality Management District"
+      - "Tennessee Department of Environment and Conservation"
+      - "Chicago Department of Public Health"
+    known_values:
+      - abbreviation: "EPA"
+        full_name: "Environmental Protection Agency"
+        aliases: ["U.S. EPA", "US EPA"]
+      - abbreviation: "CARB"
+        full_name: "California Air Resources Board"
+        aliases: ["Air Resources Board"]
+      - abbreviation: "SCAQMD"
+        full_name: "South Coast Air Quality Management District"
+        aliases: ["South Coast AQMD"]
+
+  - id: control_measures
+    name: "Control Measures / Technologies"
+    description: >
+      Named emission control measures, technologies, or programs evaluated or required
+      in RACM/RACT analyses, NNSR permits, or SIP control strategies. Includes both
+      specific technology names and named programs.
+    extraction_prompt: >
+      Extract all named emission control technologies, measures, or regulatory programs
+      referenced in this text as applicable to specific source categories. Examples: SCR,
+      SNCR, wet scrubber, RACT, LAER, BACT, reformulated gasoline, stage II vapor recovery,
+      enhanced vehicle inspection and maintenance (I/M). Return as a JSON list of strings.
+    examples:
+      - "selective catalytic reduction (SCR)"
+      - "wet limestone scrubber"
+      - "reformulated gasoline program"
+      - "enhanced I/M program"
+      - "low-sulfur diesel requirements"
+
+  - id: design_values
+    name: "Design Values / Ambient Concentrations"
+    description: >
+      Specific ambient air quality measurements or design value calculations used to
+      determine attainment or nonattainment status. Typically includes a numeric value,
+      unit, averaging period, and monitoring location.
+    extraction_prompt: >
+      Extract any specific ambient air quality design values or concentration measurements
+      stated in this text, including the numeric value, unit (µg/m³, ppb, ppm), averaging
+      period, and associated monitor or area name. Example: "2022 design value of 11.2 µg/m³
+      at the Rubidoux monitor." Return as a JSON list of strings.
+    examples:
+      - "2022 design value of 11.2 µg/m³ (annual PM2.5) at Rubidoux"
+      - "24-hour PM2.5 design value of 34.7 µg/m³"
+      - "8-hour ozone design value of 73 ppb at Azusa"
+      - "2020-2022 SO2 design value of 48 ppb"
+
+  - id: source_categories
+    name: "Source Categories"
+    description: >
+      Broad emission source categories used in emission inventories, RACM/RACT analyses,
+      and RFP demonstrations. Includes sector-level groupings.
+    extraction_prompt: >
+      Extract all named emission source categories or sectors referenced in emission
+      inventory tables or control measure analyses. Do not extract generic terms like
+      "emissions" or "sources." Return as a JSON list of strings.
+    examples:
+      - "electric generating units (EGUs)"
+      - "on-road mobile sources"
+      - "non-road mobile sources"
+      - "area sources"
+      - "point sources"
+      - "biogenic sources"
+      - "stationary combustion"
+      - "industrial processes"
+    known_values:
+      - "electric generating units"
+      - "EGUs"
+      - "on-road mobile"
+      - "non-road mobile"
+      - "area sources"
+      - "point sources"
+      - "biogenic"
+      - "stationary combustion"
+      - "industrial processes"
+      - "oil and gas"
+      - "solvent use"
+      - "waste disposal"
+
+  - id: regulatory_citations
+    name: "Regulatory Citations"
+    description: >
+      Specific Clean Air Act statutory citations (USC) and EPA regulatory citations (CFR)
+      that are central to the legal analysis in the document. Captures the exact citation
+      string when it appears in reference to a requirement or authority.
+    extraction_prompt: >
+      Extract all specific Clean Air Act statutory citations (e.g., "42 USC 7502(c)")
+      and federal regulatory citations (e.g., "40 CFR 51.1004") that appear in this text.
+      Return as a JSON list of strings containing only the citation itself (not surrounding text).
+    examples:
+      - "42 USC 7502(c)(1)"
+      - "40 CFR 51.1004"
+      - "CAA section 172(c)(2)"
+      - "40 CFR Part 70"
+      - "CAA section 182(b)(1)"
+
+  - id: attainment_dates
+    name: "Attainment Dates / Milestone Years"
+    description: >
+      Specific statutory or regulatory attainment deadlines, RFP milestone years, and
+      planning horizon years referenced in the SIP.
+    extraction_prompt: >
+      Extract all specific attainment deadline dates or milestone years mentioned in this
+      text in the context of NAAQS compliance (e.g., "attainment by 2026," "2026 milestone
+      year," "2032 attainment date"). Return as a JSON list of strings.
+    examples:
+      - "attainment date of December 31, 2026"
+      - "2025 RFP milestone"
+      - "2032 attainment deadline"
+      - "Serious area attainment deadline"
+
+  - id: stakeholders
+    name: "Stakeholders"
+    description: >
+      Organizations, companies, tribes, or individuals identified as having a direct
+      interest in the NAAQS SIP proceeding — including regulated industries, utilities,
+      environmental groups, tribal nations, and public interest organizations. Distinct
+      from agencies (which are governmental) and commenters (which submitted formal
+      comments). Stakeholders may be named in consultation records, meeting summaries,
+      or the SIP narrative without necessarily having submitted comments.
+    extraction_prompt: >
+      Extract all named non-governmental organizations, companies, utilities, tribal
+      nations, industry associations, or advocacy groups identified as stakeholders or
+      interested parties in this text. Do not extract government agencies (those are
+      tracked separately). Do not extract generic references like "industry" or "the
+      public." Return as a JSON list of strings.
+    examples:
+      - "Sierra Club"
+      - "Earthjustice"
+      - "American Lung Association"
+      - "American Trucking Associations"
+      - "Alliance of Automobile Manufacturers"
+      - "National Association of Manufacturers"
+      - "Clean Air Task Force"
+
+  - id: commenters
+    name: "Commenters"
+    description: >
+      Entities that submitted formal written comments during the public comment period
+      on a NAAQS SIP, EPA proposal, or other regulatory action. Particularly important
+      for Response to Comments (RTC) documents, where individual commenters and their
+      specific objections are addressed. Includes industry groups, utilities,
+      environmental organizations, state agencies, tribal nations, and private citizens
+      identified by name or organization.
+    extraction_prompt: >
+      Extract all named entities identified as having submitted formal comments during
+      a public comment period — including organizations, companies, agencies, tribes,
+      or named individuals. These typically appear in Response to Comments documents
+      as "Commenter X states..." or in comment summary tables. Return as a JSON list
+      of strings using the commenter's name as it appears in the document.
+    examples:
+      - "Sierra Club"
+      - "Earthjustice"
+      - "American Lung Association"
+      - "National Association of Manufacturers"
+      - "Alliance of Automobile Manufacturers"
+      - "Clean Air Task Force"
+      - "Tennessee Valley Authority"
+    notes: >
+      Commenters are central to RTC documents — a lawyer reviewing EPA's responses
+      needs to quickly find how EPA addressed a specific commenter's objection.
+      The same organization may appear as both a stakeholder and a commenter;
+      extract them in both entity types when both roles are apparent.
+      Commenters are sometimes referenced collectively (e.g., "several industry
+      commenters," "environmental groups," "state commenters") — extract these
+      collective references as-is rather than attempting to enumerate individuals.

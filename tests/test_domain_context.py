@@ -1,10 +1,13 @@
 """
-Tests for app/query/domain_context.py
+Tests for query/domain_context.py
 
 Covers:
   - format_glossary(): loads real glossary YAML, formats entries correctly
+  - format_glossary(program): loads program-specific glossary
+  - format_program_context(): loads program-specific context paragraph
+  - format_keyterms(): loads program-specific keyterms
   - format_document_abbreviations(): formatting with empty/single/multi inputs
-  - Graceful degradation when glossary file is absent
+  - Graceful degradation when files are absent
 """
 
 import query.domain_context as dc
@@ -12,16 +15,18 @@ import query.domain_context as dc
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
-def _reset_cache() -> None:
-    """Reset the module-level glossary cache so tests don't bleed into each other."""
-    dc._glossary_terms = None
+def _reset_caches() -> None:
+    """Reset module-level caches so tests don't bleed into each other."""
+    dc._glossary_cache.clear()
+    dc._prompt_context_cache.clear()
+    dc._keyterms_cache.clear()
 
 
-# ── format_glossary ────────────────────────────────────────────────────────────
+# ── format_glossary (no program — fallback path) ───────────────────────────────
 
 class TestFormatGlossary:
     def setup_method(self):
-        _reset_cache()
+        _reset_caches()
 
     def test_returns_nonempty_string(self):
         """Glossary file exists in the repo — should produce non-empty output."""
@@ -30,8 +35,8 @@ class TestFormatGlossary:
         assert len(result) > 0
 
     def test_contains_known_terms(self):
+        # These terms are defined in the fallback glossary.yaml (regional haze)
         result = dc.format_glossary()
-        # These terms are defined in data/domain/glossary.yaml
         assert "BART" in result
         assert "SIP" in result
         assert "FLM" in result
@@ -40,13 +45,11 @@ class TestFormatGlossary:
     def test_full_name_included_in_parentheses(self):
         """Terms with a full_name field should show it in parentheses."""
         result = dc.format_glossary()
-        # BART has full_name: "Best Available Retrofit Technology"
         assert "BART (Best Available Retrofit Technology)" in result
 
     def test_term_without_full_name_has_no_empty_parens(self):
         """Terms without a full_name should not produce empty parentheses."""
         result = dc.format_glossary()
-        # "Four-Factor Analysis" has no full_name in the YAML
         assert "Four-Factor Analysis:" in result
         assert "Four-Factor Analysis ():" not in result
 
@@ -59,14 +62,15 @@ class TestFormatGlossary:
     def test_cache_is_reused(self):
         """Second call should not reload from disk — the cache object is reused."""
         dc.format_glossary()
-        first_cache = dc._glossary_terms
+        first_cache = dc._glossary_cache.get(None)
         dc.format_glossary()
-        assert dc._glossary_terms is first_cache
+        assert dc._glossary_cache.get(None) is first_cache
 
     def test_missing_glossary_file_returns_empty_string(self, tmp_path, monkeypatch):
-        """Should degrade gracefully when glossary.yaml is missing."""
-        monkeypatch.setattr(dc, "_GLOSSARY_PATH", tmp_path / "nonexistent.yaml")
-        _reset_cache()
+        """Should degrade gracefully when all glossary files are missing."""
+        monkeypatch.setattr(dc, "_FALLBACK_GLOSSARY_PATH", tmp_path / "nonexistent.yaml")
+        monkeypatch.setattr(dc, "_PROGRAMS_DIR", tmp_path / "programs")
+        _reset_caches()
         result = dc.format_glossary()
         assert result == ""
 
@@ -74,13 +78,14 @@ class TestFormatGlossary:
         """A glossary YAML with an empty terms list should return empty string."""
         glossary_file = tmp_path / "glossary.yaml"
         glossary_file.write_text("terms: []\n", encoding="utf-8")
-        monkeypatch.setattr(dc, "_GLOSSARY_PATH", glossary_file)
-        _reset_cache()
+        monkeypatch.setattr(dc, "_FALLBACK_GLOSSARY_PATH", glossary_file)
+        monkeypatch.setattr(dc, "_PROGRAMS_DIR", tmp_path / "programs")
+        _reset_caches()
         result = dc.format_glossary()
         assert result == ""
 
-    def test_custom_glossary_formats_correctly(self, tmp_path, monkeypatch):
-        """Custom YAML with known content should produce the expected output."""
+    def test_custom_fallback_glossary_formats_correctly(self, tmp_path, monkeypatch):
+        """Custom fallback YAML should produce the expected output."""
         glossary_file = tmp_path / "glossary.yaml"
         glossary_file.write_text(
             "terms:\n"
@@ -91,12 +96,110 @@ class TestFormatGlossary:
             "    definition: State plan submitted to EPA.\n",
             encoding="utf-8",
         )
-        monkeypatch.setattr(dc, "_GLOSSARY_PATH", glossary_file)
-        _reset_cache()
+        monkeypatch.setattr(dc, "_FALLBACK_GLOSSARY_PATH", glossary_file)
+        monkeypatch.setattr(dc, "_PROGRAMS_DIR", tmp_path / "programs")
+        _reset_caches()
         result = dc.format_glossary()
         lines = result.splitlines()
         assert lines[0] == "BART (Best Available Retrofit Technology): Required for major sources."
         assert lines[1] == "SIP: State plan submitted to EPA."
+
+
+# ── format_glossary(program) ───────────────────────────────────────────────────
+
+class TestFormatGlossaryWithProgram:
+    def setup_method(self):
+        _reset_caches()
+
+    def test_regional_haze_program_returns_nonempty(self):
+        """The regional_haze program glossary file should exist and load."""
+        result = dc.format_glossary("regional_haze")
+        assert len(result) > 0
+        assert "BART" in result
+
+    def test_naaqs_program_returns_nonempty(self):
+        """The naaqs program glossary file should exist and load."""
+        result = dc.format_glossary("naaqs")
+        assert len(result) > 0
+        assert "NAAQS" in result
+
+    def test_unknown_program_falls_back_to_shared_glossary(self):
+        """Unknown program should fall back to the shared glossary.yaml."""
+        result = dc.format_glossary("unknown_program")
+        # Falls back to the shared glossary which contains BART
+        assert "BART" in result
+
+    def test_program_specific_glossary_uses_program_dir(self, tmp_path, monkeypatch):
+        """When a program-specific file exists, it should be preferred over fallback."""
+        programs_dir = tmp_path / "programs"
+        rh_dir = programs_dir / "regional_haze"
+        rh_dir.mkdir(parents=True)
+        glossary_file = rh_dir / "glossary.yaml"
+        glossary_file.write_text(
+            "terms:\n"
+            "  - term: TESTTERM\n"
+            "    definition: Program-specific test term.\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(dc, "_PROGRAMS_DIR", programs_dir)
+        monkeypatch.setattr(dc, "_FALLBACK_GLOSSARY_PATH", tmp_path / "fallback.yaml")
+        _reset_caches()
+        result = dc.format_glossary("regional_haze")
+        assert "TESTTERM" in result
+
+    def test_program_caches_separately_from_none(self):
+        """Program-specific glossary should be cached under its own key."""
+        dc.format_glossary()
+        dc.format_glossary("regional_haze")
+        assert None in dc._glossary_cache
+        assert "regional_haze" in dc._glossary_cache
+
+
+# ── format_program_context ─────────────────────────────────────────────────────
+
+class TestFormatProgramContext:
+    def setup_method(self):
+        _reset_caches()
+
+    def test_regional_haze_returns_nonempty(self):
+        result = dc.format_program_context("regional_haze")
+        assert len(result) > 0
+        assert "Regional Haze" in result
+
+    def test_naaqs_returns_nonempty(self):
+        result = dc.format_program_context("naaqs")
+        assert len(result) > 0
+        assert "NAAQS" in result
+
+    def test_none_returns_empty(self):
+        assert dc.format_program_context(None) == ""
+
+    def test_unknown_program_returns_empty(self):
+        result = dc.format_program_context("nonexistent_program")
+        assert result == ""
+
+
+# ── format_keyterms ────────────────────────────────────────────────────────────
+
+class TestFormatKeyterms:
+    def setup_method(self):
+        _reset_caches()
+
+    def test_regional_haze_returns_list(self):
+        result = dc.format_keyterms("regional_haze")
+        assert isinstance(result, list)
+        assert len(result) > 0
+        assert "BART" in result
+
+    def test_naaqs_returns_list(self):
+        result = dc.format_keyterms("naaqs")
+        assert isinstance(result, list)
+        assert len(result) > 0
+        assert "NAAQS" in result
+
+    def test_unknown_program_returns_empty_list(self):
+        result = dc.format_keyterms("unknown_program")
+        assert result == []
 
 
 # ── format_document_abbreviations ─────────────────────────────────────────────

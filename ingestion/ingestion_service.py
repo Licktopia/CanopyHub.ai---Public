@@ -71,6 +71,36 @@ from shared.models.schemas import (
 
 logger = logging.getLogger(__name__)
 
+# ── Program-aware ingestion helpers ───────────────────────────────────────────
+
+_PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
+_figure_context_cache: dict[str, str] = {}
+
+
+def _load_program_figure_context(program: str | None) -> str:
+    """
+    Load the program-specific figure context text for appending to the figure
+    extraction prompt.
+
+    Returns an empty string if no program is set or if the file does not exist.
+    Cached after first load.
+    """
+    if not program:
+        return ""
+    if program in _figure_context_cache:
+        return _figure_context_cache[program]
+
+    path = _PROGRAMS_DIR / program / "figure_context.txt"
+    if not path.exists():
+        logger.debug("No figure_context.txt for program=%r at %s", program, path)
+        _figure_context_cache[program] = ""
+        return ""
+
+    text = path.read_text(encoding="utf-8").strip()
+    _figure_context_cache[program] = text
+    logger.info("Loaded figure context for program=%r from %s", program, path)
+    return text
+
 
 class IngestionService:
     """
@@ -167,6 +197,15 @@ class IngestionService:
 
         is_excel = file_path.suffix.lower() == ".xlsx"
 
+        # Resolve the regulatory program for this document. If the document is
+        # being assigned to a bundle, the bundle's program controls which entity
+        # taxonomy and figure context are used during ingestion.
+        program: str | None = None
+        if bundle_id:
+            bundle = self._vector_store.get_bundle(bundle_id)
+            if bundle and bundle.program:
+                program = bundle.program
+
         def report(status: str, label: str, progress: int = 0, total: int = 0) -> None:
             if on_progress:
                 on_progress(status, label, progress, total)
@@ -250,6 +289,7 @@ class IngestionService:
                 on_progress=lambda p, t: report(
                     "extracting_figures", f"Extracting figures: page {p} / {t}", p, t
                 ),
+                program_context=_load_program_figure_context(program),
             )
             logger.info("[3/%d] Extracted %d figure chunks (%d errors)", _total_steps, len(figure_chunks), figure_error_count)
 
@@ -283,9 +323,15 @@ class IngestionService:
         # logged and skipped — ingestion is never blocked by entity extraction.
         entity_index = None
         if self._entity_extractor is not None:
+            # Use a program-specific extractor if the document belongs to a bundle
+            # with a known program. EntityExtractor(program) is cheap after the first
+            # load because the taxonomy is cached at module level per program.
+            active_extractor = (
+                EntityExtractor(program) if program else self._entity_extractor
+            )
             logger.info("[5/%d] Extracting entities from %d chunks", _total_steps, len(all_chunks))
             report("extracting_entities", f"Extracting entities from {len(all_chunks):,} chunks…")
-            all_chunks, entity_index = self._entity_extractor.extract(
+            all_chunks, entity_index = active_extractor.extract(
                 all_chunks,
                 on_progress=lambda done, total: report(
                     "extracting_entities",
@@ -511,33 +557,44 @@ class IngestionService:
             logger.exception("Summary generation failed for %r — skipping", document_name)
             return None
 
-    def update_bundle_title(self, bundle_id: str, title: str) -> BundleRecord:
+    def update_bundle(
+        self, bundle_id: str, title: str | None = None, program: str | None = None
+    ) -> BundleRecord:
         """
-        Rename a bundle.
+        Update a bundle's title and/or regulatory program.
 
         Args:
-            bundle_id: The bundle to rename.
-            title:     New display title.
+            bundle_id: The bundle to update.
+            title:     New display title, or None to leave unchanged.
+            program:   New program identifier, or None to leave unchanged.
 
         Returns:
             Updated BundleRecord.
         """
-        self._vector_store.update_bundle_title(bundle_id=bundle_id, title=title)
+        if title is not None:
+            self._vector_store.update_bundle_title(bundle_id=bundle_id, title=title)
+        if program is not None:
+            self._vector_store.update_bundle_program(bundle_id=bundle_id, program=program)
         bundles = self._vector_store.list_bundles()
         return next(b for b in bundles if b.bundle_id == bundle_id)
 
-    def create_bundle(self, title: str) -> BundleRecord:
+    def update_bundle_title(self, bundle_id: str, title: str) -> BundleRecord:
+        """Rename a bundle. Kept for backward compatibility — prefer update_bundle()."""
+        return self.update_bundle(bundle_id=bundle_id, title=title)
+
+    def create_bundle(self, title: str, program: str) -> BundleRecord:
         """
         Create a new empty bundle.
 
         Args:
-            title: Human-readable name for the bundle (e.g. "Hawaii 2024 Regional Haze SIP").
+            title:   Human-readable name for the bundle (e.g. "Hawaii 2024 Regional Haze SIP").
+            program: Regulatory program identifier (e.g. 'regional_haze', 'naaqs').
 
         Returns:
             The newly created BundleRecord.
         """
         bundle_id = str(uuid.uuid4())
-        return self._vector_store.create_bundle(bundle_id=bundle_id, title=title)
+        return self._vector_store.create_bundle(bundle_id=bundle_id, title=title, program=program)
 
     def list_bundles(self) -> list[BundleRecord]:
         """

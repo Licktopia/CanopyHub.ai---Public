@@ -1,0 +1,55 @@
+# NAAQS — Voice ASR Keyterms
+#
+# Environmental law vocabulary that general-purpose ASR reliably mishears
+# without domain hints. Passed to Deepgram's Keyterm Prompting feature on
+# every session scoped to a NAAQS bundle.
+#
+# NOTE: This list was generated best-effort and should be reviewed by the lawyer.
+
+keyterms:
+  # Short acronyms — highest mishear risk
+  - NAAQS
+  - SIP
+  - NOx
+  - SO2
+  - PM2.5
+  - PM10
+  - CO
+  - ozone
+  - EPA
+  - tpy
+  - RTC
+  - FIP
+  - NAA
+  - SRR
+  - NNSR
+  - RACM
+  - RACT
+  - MACT
+  - CAA
+  - CFR
+  # Units spoken aloud
+  - micrograms per cubic meter
+  - parts per billion
+  - parts per million
+  - tons per year
+  # Domain phrases
+  - National Ambient Air Quality Standards
+  - nonattainment area
+  - attainment demonstration
+  - reasonable further progress
+  - reasonably available control measures
+  - reasonably available control technology
+  - new source review
+  - prevention of significant deterioration
+  - State Implementation Plan
+  - Federal Implementation Plan
+  - emission inventory
+  - conformity determination
+  - maintenance plan
+  - redesignation request
+  - sulfur dioxide
+  - nitrogen oxides
+  - particulate matter
+  - carbon monoxide
+  - lead

@@ -31,6 +31,17 @@ from pydantic import BaseModel, Field
 BundleRole = Literal["master", "appendix", "supporting"]
 
 
+class ProgramType(str, Enum):
+    """
+    The regulatory program a document bundle addresses.
+
+    Controls which domain vocabulary (glossary, keyterms, entity taxonomy,
+    prompt context) is loaded for queries and ingestion on this bundle.
+    """
+    REGIONAL_HAZE = "regional_haze"
+    NAAQS = "naaqs"
+
+
 class QualityTier(str, Enum):
     """
     User-selected quality/cost tier for agent queries.
@@ -441,11 +452,13 @@ class BundleRecord(BaseModel):
     created_at: str                         # ISO-8601 timestamp string
     master_document_id: str | None = None   # The document with bundle_role == "master"
     documents: list[BundleDocumentEntry] = Field(default_factory=list)
+    program: ProgramType | None = None      # Regulatory program this bundle addresses
 
 
 class CreateBundleRequest(BaseModel):
     """Request body for POST /api/bundles."""
     title: str
+    program: ProgramType
 
 
 class AssignDocumentRequest(BaseModel):
@@ -471,7 +484,8 @@ class UpdateDocumentRequest(BaseModel):
 
 class UpdateBundleRequest(BaseModel):
     """Request body for PATCH /api/bundles/{bundle_id}."""
-    title: str
+    title: str | None = None
+    program: ProgramType | None = None
 
 
 # ── Feedback Schemas ───────────────────────────────────────────────────────────

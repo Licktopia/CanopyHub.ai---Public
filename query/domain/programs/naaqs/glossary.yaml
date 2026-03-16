@@ -1,0 +1,139 @@
+# NAAQS — Domain Glossary
+# Definitions injected into Claude's system prompt for NAAQS SIP analysis.
+# NOTE: This glossary was generated best-effort and should be reviewed by the lawyer.
+
+terms:
+  - term: NAAQS
+    full_name: National Ambient Air Quality Standards
+    definition: >
+      Federal air quality standards set by EPA under 42 USC 7409 establishing maximum
+      allowable concentrations of six criteria pollutants in ambient air: particulate matter
+      (PM2.5, PM10), ozone (O3), carbon monoxide (CO), sulfur dioxide (SO2), nitrogen
+      dioxide (NO2), and lead (Pb). Primary standards protect public health; secondary
+      standards protect public welfare.
+
+  - term: SIP
+    full_name: State Implementation Plan
+    definition: >
+      A state's federally enforceable plan submitted to EPA describing how the state will
+      achieve or maintain compliance with NAAQS. For nonattainment areas, the SIP must
+      include an attainment demonstration, RACM/RACT analysis, reasonable further progress
+      milestones, and contingency measures.
+
+  - term: Nonattainment Area
+    full_name: NAA
+    definition: >
+      A geographic area designated by EPA as failing to meet one or more NAAQS. States
+      with nonattainment areas must submit SIP revisions with enforceable measures to
+      achieve attainment by applicable statutory deadlines.
+
+  - term: Attainment Demonstration
+    definition: >
+      A modeling analysis demonstrating that planned control measures will reduce
+      ambient concentrations of the relevant pollutant to at or below the NAAQS level
+      by the attainment date. Required for most nonattainment area SIPs.
+
+  - term: RACM
+    full_name: Reasonably Available Control Measures
+    definition: >
+      All available and reasonable control measures that a state must implement to
+      reduce emissions in a nonattainment area and make reasonable further progress
+      toward attainment. A broader concept than RACT, applying to stationary, mobile,
+      and area source categories.
+
+  - term: RACT
+    full_name: Reasonably Available Control Technology
+    definition: >
+      The lowest emission limitation that a particular source is capable of meeting
+      by application of control technology that is reasonably available considering
+      technological and economic feasibility. Required for existing major sources in
+      nonattainment areas.
+
+  - term: RFP
+    full_name: Reasonable Further Progress
+    definition: >
+      Annual incremental reductions in emissions of the relevant pollutant that are
+      sufficient to provide for attainment of the NAAQS by the applicable attainment date.
+      Required element of nonattainment area SIPs under 42 USC 7502(c)(2).
+
+  - term: NNSR
+    full_name: Nonattainment New Source Review
+    definition: >
+      A preconstruction permit program under Clean Air Act Part D that applies to
+      new major stationary sources and major modifications in nonattainment areas.
+      Requires lowest achievable emission rate (LAER) and emission offsets.
+
+  - term: LAER
+    full_name: Lowest Achievable Emission Rate
+    definition: >
+      The most stringent emission limitation achieved in practice by any similar source
+      or in any applicable SIP, whichever is more stringent. Required for major sources
+      subject to NNSR permitting in nonattainment areas.
+
+  - term: PSD
+    full_name: Prevention of Significant Deterioration
+    definition: >
+      A preconstruction permit program under Clean Air Act Part C applying to new major
+      stationary sources and major modifications in attainment and unclassifiable areas.
+      Requires BACT analysis and increment consumption review.
+
+  - term: BACT
+    full_name: Best Available Control Technology
+    definition: >
+      An emissions limitation based on the maximum degree of reduction achievable,
+      taking into account energy, environmental, and economic impacts. Required for
+      major sources subject to PSD permitting.
+
+  - term: Maintenance Plan
+    definition: >
+      A SIP revision required for areas seeking redesignation to attainment status,
+      demonstrating the area can maintain compliance with the NAAQS for at least
+      10 years after redesignation.
+
+  - term: Redesignation
+    definition: >
+      The process by which EPA changes an area's designation from nonattainment to
+      attainment upon a state's demonstration that the area has measured attainment
+      and meets other statutory criteria including an approved maintenance plan.
+
+  - term: Conformity
+    definition: >
+      A Clean Air Act requirement under 42 USC 7506 that federal actions in nonattainment
+      and maintenance areas must conform to the applicable SIP. Transportation conformity
+      applies to federally funded transportation plans and projects.
+
+  - term: FIP
+    full_name: Federal Implementation Plan
+    definition: >
+      An EPA-developed implementation plan that the agency issues when a state fails to
+      submit an adequate SIP. EPA may promulgate a FIP after disapproving a state's
+      SIP submission.
+
+  - term: EPA Proposal
+    definition: >
+      An EPA notice of proposed rulemaking proposing to approve, partially approve and
+      disapprove, or disapprove a state's SIP submission. Published in the Federal Register
+      with a public comment period.
+
+  - term: EPA Final Rule / Final Action
+    definition: >
+      EPA's final decision on a SIP submission, issued after considering public comments
+      on the proposal. Typically includes a Response to Comments (RTC) document.
+
+  - term: RTC
+    full_name: Response to Comments
+    definition: >
+      The document in which EPA responds to public comments received on a proposed rule.
+      Often published alongside or as part of the final rule.
+
+  - term: EPA
+    full_name: Environmental Protection Agency
+    definition: >
+      The federal agency that sets and enforces the NAAQS and reviews state implementation
+      plans to ensure they meet Clean Air Act requirements.
+
+  - term: tpy
+    full_name: tons per year
+    definition: >
+      The total amount of a certain pollutant that a facility, or specific unit or piece
+      of equipment at a facility, emits annually.

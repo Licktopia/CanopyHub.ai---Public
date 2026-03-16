@@ -113,14 +113,16 @@ def build_system_prompt(
     domain_glossary: str,
     document_abbreviations: str = "",
     bundle_context: str | None = None,
+    program_context: str = "",
 ) -> str:
     """
     Assemble the system prompt from the role/rules file plus dynamic context.
 
     The base text (role description + RULES) is loaded from
     data/domain/system_prompt.txt. The domain glossary, document abbreviations,
-    and optional bundle context are appended as separate sections so the lawyer
-    can edit the base text without touching Python code.
+    optional bundle context, and optional program context are appended as
+    separate sections so the lawyer can edit the base text without touching
+    Python code.
 
     The domain_glossary and document_abbreviations strings come from
     domain_context.format_glossary() and domain_context.format_document_abbreviations()
@@ -138,6 +140,10 @@ def build_system_prompt(
                                 supporting document's role and description.
                                 Injected so Claude knows the provenance of
                                 each cited document. Pass None for non-bundle queries.
+        program_context:        Optional program-specific framing paragraph from
+                                domain_context.format_program_context(). Injected
+                                after the glossary so Claude knows which regulatory
+                                framework applies. Pass "" for standalone queries.
 
     Returns:
         Complete system prompt string ready to pass as the "system" role message.
@@ -159,7 +165,11 @@ def build_system_prompt(
     if bundle_context:
         bundle_section = sections["bundle_context"].format(bundle_context=bundle_context)
 
-    return base + domain_section + abbrev_section + bundle_section
+    prog_section = ""
+    if program_context:
+        prog_section = sections["program_context"].format(program_context=program_context)
+
+    return base + domain_section + abbrev_section + bundle_section + prog_section
 
 
 # ── Agent system prompt ────────────────────────────────────────────────────────
@@ -213,13 +223,14 @@ def build_agent_system_prompt(
     document_abbreviations: str = "",
     bundle_context: str | None = None,
     quality_tier: QualityTier = QualityTier.FOCUSED,
+    program_context: str = "",
 ) -> str:
     """
     Assemble the agent system prompt with domain context for the given tier.
 
     Each tier has its own base prompt file with tailored research strategy.
-    The domain glossary, document abbreviations, and optional bundle context
-    are appended as dynamic sections.
+    The domain glossary, document abbreviations, optional bundle context, and
+    optional program context are appended as dynamic sections.
 
     Args:
         domain_glossary:        Formatted global glossary text from format_glossary().
@@ -229,6 +240,9 @@ def build_agent_system_prompt(
                                 when the agent is scoped to a bundle.
         quality_tier:           The quality tier for this request. Determines which
                                 base prompt file is loaded.
+        program_context:        Optional program-specific framing paragraph from
+                                domain_context.format_program_context(). Pass ""
+                                for standalone queries.
 
     Returns:
         Complete agent system prompt ready to pass as the first message.
@@ -250,7 +264,11 @@ def build_agent_system_prompt(
     if bundle_context:
         bundle_section = sections["bundle_context"].format(bundle_context=bundle_context)
 
-    return base + domain_section + abbrev_section + bundle_section
+    prog_section = ""
+    if program_context:
+        prog_section = sections["program_context"].format(program_context=program_context)
+
+    return base + domain_section + abbrev_section + bundle_section + prog_section
 
 
 # ── Agent tier prompts ────────────────────────────────────────────────────────

@@ -20,16 +20,25 @@ export interface BundleDocumentEntry {
   description: string | null
 }
 
+export type ProgramType = 'regional_haze' | 'naaqs'
+
+export const PROGRAM_LABELS: Record<ProgramType, string> = {
+  regional_haze: 'Regional Haze',
+  naaqs: 'NAAQS',
+}
+
 export interface BundleRecord {
   bundle_id: string
   title: string
   created_at: string
   master_document_id: string | null
   documents: BundleDocumentEntry[]
+  program: ProgramType | null
 }
 
 export interface CreateBundleRequest {
   title: string
+  program: ProgramType
 }
 
 export interface AssignDocumentRequest {

@@ -12,3 +12,5 @@ domain_reference: "\n\nDOMAIN REFERENCE:\n{domain_glossary}"
 document_abbreviations: "\n\nDOCUMENT-SPECIFIC ABBREVIATIONS:\n{document_abbreviations}"
 
 bundle_context: "\n\nRELATED DOCUMENTS IN THIS FILING:\nThe following documents are part of the same SIP proceeding and may be cited in the excerpts below:\n{bundle_context}"
+
+program_context: "\n\n{program_context}"

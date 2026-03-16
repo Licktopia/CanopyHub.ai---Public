@@ -2,7 +2,8 @@
  * Modal for creating bundles and assigning documents to them.
  */
 import { useState } from 'react'
-import type { AssignDocumentRequest, BundleRecord, BundleRole, DocumentRecord } from '@/types/api'
+import type { AssignDocumentRequest, BundleRecord, BundleRole, DocumentRecord, ProgramType } from '@/types/api'
+import { PROGRAM_LABELS } from '@/types/api'
 
 const ROLE_LABELS: Record<BundleRole, string> = {
   master:     'Master (main SIP document)',
@@ -14,7 +15,7 @@ interface BundleManagerProps {
   documents: DocumentRecord[]
   bundles: BundleRecord[]
   onClose: () => void
-  onCreateBundle: (title: string) => Promise<BundleRecord>
+  onCreateBundle: (title: string, program: ProgramType) => Promise<BundleRecord>
   onAssignToBundle: (documentId: string, req: AssignDocumentRequest) => Promise<void>
 }
 
@@ -26,6 +27,7 @@ export function BundleManager({
   onAssignToBundle,
 }: BundleManagerProps) {
   const [newBundleTitle, setNewBundleTitle] = useState('')
+  const [newBundleProgram, setNewBundleProgram] = useState<ProgramType>('regional_haze')
   const [isCreating, setIsCreating] = useState(false)
 
   const [selectedDocId, setSelectedDocId] = useState('')
@@ -41,8 +43,9 @@ export function BundleManager({
     if (!newBundleTitle.trim()) return
     setIsCreating(true)
     try {
-      const bundle = await onCreateBundle(newBundleTitle.trim())
+      const bundle = await onCreateBundle(newBundleTitle.trim(), newBundleProgram)
       setNewBundleTitle('')
+      setNewBundleProgram('regional_haze')
       setSelectedBundleId(bundle.bundle_id)
     } finally {
       setIsCreating(false)
@@ -98,6 +101,15 @@ export function BundleManager({
                 placeholder="e.g. Hawaii 2024 Regional Haze SIP"
                 className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 placeholder-slate-400 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100"
               />
+              <select
+                value={newBundleProgram}
+                onChange={(e) => setNewBundleProgram(e.target.value as ProgramType)}
+                className="rounded-lg border border-slate-200 px-2 py-2 text-sm text-slate-700 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100 bg-white"
+              >
+                {(Object.entries(PROGRAM_LABELS) as [ProgramType, string][]).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
               <button
                 onClick={() => void handleCreateBundle()}
                 disabled={!newBundleTitle.trim() || isCreating}
