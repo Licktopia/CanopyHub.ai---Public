@@ -2,8 +2,10 @@
 Tests for ingestion/ingestion_service.py.
 
 Structure:
-  TestIngestionService          — unit tests using mocked dependencies (no GPU, no disk I/O)
-  TestIngestionServiceEntityExtraction — entity extraction step unit tests
+  TestIngestionService          — unit tests; parser/chunker/figure extractor/embedder
+                                  are mocked, PGVectorStore is real (test DB)
+  TestIngestionServiceEntityExtraction — entity extraction step tests; same mock
+                                  strategy, PGVectorStore is real
   TestIngestionIntegration      — slow end-to-end test with real PDF + real embedder
 
 The ingestion service unit tests use pytest's monkeypatch and MagicMock to replace
@@ -100,14 +102,8 @@ class TestIngestionService:
       - PDFParser.parse → returns a hand-crafted ParsedDocument (no file I/O)
       - Chunker.chunk → returns a fixed list of DocumentChunks (no tokenization)
       - BaseEmbedder.embed_chunks → returns fake EmbeddedChunks (no GPU)
-      - PGVectorStore → MagicMock (records calls)
+      - PGVectorStore → real (backed by test DB via `store` fixture)
     """
-
-    @pytest.fixture
-    def mock_vector_store(self):
-        store = MagicMock()
-        store.list_documents.return_value = []
-        return store
 
     @pytest.fixture
     def mock_embedder(self):
@@ -120,9 +116,9 @@ class TestIngestionService:
         return embedder
 
     @pytest.fixture
-    def service(self, mock_vector_store, mock_embedder):
+    def service(self, store, mock_embedder):
         return IngestionService(
-            vector_store=mock_vector_store,
+            vector_store=store,
             embedder=mock_embedder,
         )
 
@@ -143,7 +139,7 @@ class TestIngestionService:
             patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
             patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
         ):
-            result = service.ingest_document(sample_pdf, document_name="Test SIP")
+            result = service.ingest_document(sample_pdf, document_name="Test SIP", document_id="doc1")
 
         assert isinstance(result, DocumentUploadResponse)
         assert result.filename == "test.pdf"
@@ -152,8 +148,8 @@ class TestIngestionService:
         assert result.status == "ingested"
         assert result.document_id  # non-empty UUID
 
-    def test_ingest_calls_pipeline_in_order(self, service, sample_pdf, mock_vector_store, mock_embedder):
-        """Verify that all pipeline steps are called in order."""
+    def test_ingest_calls_pipeline_in_order(self, service, sample_pdf, mock_embedder):
+        """Verify that all pipeline steps are called in order and DB state is correct."""
         parsed = _make_parsed_doc()
         chunks = [_make_chunk(chunk_index=i) for i in range(2)]
 
@@ -163,7 +159,7 @@ class TestIngestionService:
             patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)) as mock_fig,
             patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)) as mock_tbl,
         ):
-            service.ingest_document(sample_pdf)
+            result = service.ingest_document(sample_pdf, document_id="doc1")
 
         mock_parse.assert_called_once()
         mock_chunk.assert_called_once_with(parsed)
@@ -171,8 +167,11 @@ class TestIngestionService:
         mock_tbl.assert_called_once()
         mock_embedder.embed_chunks.assert_called_once()
         assert mock_embedder.embed_chunks.call_args[0][0] == chunks
-        mock_vector_store.add_chunks.assert_called_once()
-        mock_vector_store.register_document.assert_called_once()
+
+        # Verify DB state via the real store
+        docs = service._vector_store.list_documents()
+        assert len(docs) == 1
+        assert docs[0].chunk_count == len(chunks)
 
     def test_ingest_document_name_defaults_to_filename_stem(self, service, sample_pdf):
         parsed = _make_parsed_doc()
@@ -184,7 +183,7 @@ class TestIngestionService:
             patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
             patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
         ):
-            result = service.ingest_document(sample_pdf)  # no document_name
+            result = service.ingest_document(sample_pdf, document_id="doc1")  # no document_name
 
         assert result.document_name == "test"  # stem of "test.pdf"
 
@@ -204,16 +203,15 @@ class TestIngestionService:
         ):
             service.ingest_document(
                 sample_pdf,
+                document_id="doc1",
                 document_type=DocumentType.EPA_PROPOSAL,
             )
 
         _, kwargs = mock_parse.call_args
         assert kwargs["document_type"] == DocumentType.EPA_PROPOSAL
 
-    def test_quality_signals_passed_to_register_document(
-        self, service, sample_pdf, mock_vector_store
-    ):
-        """register_document() must receive computed quality signal columns."""
+    def test_quality_signals_passed_to_register_document(self, service, sample_pdf, store):
+        """register_document() must store computed quality signal columns in the DB."""
         parsed = _make_parsed_doc()
         # Two chunks with known text lengths and section_titles for predictable metrics.
         chunks = [_make_chunk(chunk_index=i, text="A" * 100) for i in range(2)]
@@ -224,36 +222,52 @@ class TestIngestionService:
             patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
             patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
         ):
-            service.ingest_document(sample_pdf)
+            result = service.ingest_document(sample_pdf, document_id="doc1")
 
-        _, kwargs = mock_vector_store.register_document.call_args
-        assert kwargs["avg_chars_per_chunk"] == 100
-        assert kwargs["section_title_coverage"] == 1.0  # all chunks have section_title="Test Section"
-        assert kwargs["vision_chunk_count"] == 0
-        assert kwargs["figure_extraction_error_count"] == 0
-        assert kwargs["entity_count"] is None  # no entity extractor
+        docs = store.list_documents()
+        assert len(docs) == 1
+        doc = docs[0]
+        assert doc.avg_chars_per_chunk == 100
+        assert doc.section_title_coverage == 1.0  # all chunks have section_title="Test Section"
+        assert doc.vision_chunk_count == 0
+        assert doc.figure_extraction_error_count == 0
+        assert doc.entity_count is None  # no entity extractor
         # has_toc and table_count come from ParsedDocument defaults
-        assert kwargs["has_toc"] is False
-        assert kwargs["table_count"] == 0
+        assert doc.has_toc is False
+        assert doc.table_count == 0
 
-    def test_delete_delegates_to_vector_store(self, service, mock_vector_store):
-        service.delete_document("doc123")
-        mock_vector_store.delete_document.assert_called_once_with("doc123")
+    def test_delete_delegates_to_vector_store(self, service, sample_pdf, store):
+        """After ingest + delete, list_documents() should return empty."""
+        parsed = _make_parsed_doc()
+        chunks = [_make_chunk()]
 
-    def test_list_documents_delegates_to_vector_store(self, service, mock_vector_store):
-        expected = [
-            DocumentRecord(
-                document_id="d1",
-                filename="sip.pdf",
-                document_type=DocumentType.REGIONAL_HAZE_SIP,
-                page_count=100,
-                chunk_count=250,
-            )
-        ]
-        mock_vector_store.list_documents.return_value = expected
+        # Ingest a document first so there is something to delete
+        with (
+            patch.object(service._parser, "parse", return_value=parsed),
+            patch.object(service._chunker, "chunk", return_value=chunks),
+            patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
+        ):
+            result = service.ingest_document(sample_pdf, document_id="doc1")
+
+        doc_id = result.document_id
+        service.delete_document(doc_id)
+        assert store.list_documents() == []
+
+    def test_list_documents_delegates_to_vector_store(self, service, store):
+        """list_documents() should return documents registered in the real store."""
+        store.register_document(
+            document_id="d1",
+            filename="sip.pdf",
+            document_name="Test SIP",
+            document_type="regional_haze_sip",
+            page_count=100,
+            chunk_count=250,
+        )
         result = service.list_documents()
-        assert result == expected
-        mock_vector_store.list_documents.assert_called_once()
+        assert len(result) == 1
+        assert result[0].document_id == "d1"
+        assert result[0].filename == "sip.pdf"
 
 
 # ── Entity Extraction Integration in Ingestion Service ─────────────────────────
@@ -262,16 +276,10 @@ class TestIngestionServiceEntityExtraction:
     """
     Tests for the entity extraction step in IngestionService.
 
-    Uses the same mock strategy as TestIngestionService — all heavy dependencies
-    are replaced with MagicMocks. The EntityExtractor is also mocked so no LLM
-    API calls are made.
+    Uses the same mock strategy as TestIngestionService — parser, chunker,
+    figure extractor, and embedder are mocked. PGVectorStore is real (test DB).
+    The EntityExtractor is also mocked so no LLM API calls are made.
     """
-
-    @pytest.fixture
-    def mock_vector_store(self):
-        store = MagicMock()
-        store.list_documents.return_value = []
-        return store
 
     @pytest.fixture
     def mock_embedder(self):
@@ -297,6 +305,14 @@ class TestIngestionServiceEntityExtraction:
         return extractor
 
     @pytest.fixture
+    def service(self, store, mock_embedder, mock_entity_extractor):
+        return IngestionService(
+            vector_store=store,
+            embedder=mock_embedder,
+            entity_extractor=mock_entity_extractor,
+        )
+
+    @pytest.fixture
     def sample_pdf(self, tmp_path):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-1.4 placeholder")
@@ -311,74 +327,50 @@ class TestIngestionServiceEntityExtraction:
             patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
             patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
         ):
-            return service.ingest_document(sample_pdf)
+            return service.ingest_document(sample_pdf, document_id="doc1")
 
     def test_entity_extractor_not_called_when_none(
-        self, mock_vector_store, mock_embedder, sample_pdf
+        self, store, mock_embedder, sample_pdf
     ):
-        """When no entity_extractor is injected, store_entity_index is never called."""
+        """When no entity_extractor is injected, no entity index is stored."""
         service = IngestionService(
-            vector_store=mock_vector_store,
+            vector_store=store,
             embedder=mock_embedder,
             entity_extractor=None,
         )
-        self._run_ingest(service, sample_pdf)
-        mock_vector_store.store_entity_index.assert_not_called()
+        result = self._run_ingest(service, sample_pdf)
+        assert store.get_entity_index(result.document_id) is None
 
     def test_entity_extractor_called_with_assembled_chunks(
-        self, mock_vector_store, mock_embedder, mock_entity_extractor, sample_pdf
+        self, service, mock_entity_extractor, sample_pdf
     ):
         """entity_extractor.extract() must be called once with all assembled chunks."""
-        service = IngestionService(
-            vector_store=mock_vector_store,
-            embedder=mock_embedder,
-            entity_extractor=mock_entity_extractor,
-        )
         self._run_ingest(service, sample_pdf, chunk_count=3)
         mock_entity_extractor.extract.assert_called_once()
         chunks_arg = mock_entity_extractor.extract.call_args[0][0]
         assert len(chunks_arg) == 3
 
     def test_entity_index_stored_in_vector_store(
-        self, mock_vector_store, mock_embedder, mock_entity_extractor, sample_pdf
+        self, service, store, sample_pdf
     ):
-        """store_entity_index() must be called once when entity extraction is enabled."""
-        service = IngestionService(
-            vector_store=mock_vector_store,
-            embedder=mock_embedder,
-            entity_extractor=mock_entity_extractor,
-        )
-        self._run_ingest(service, sample_pdf)
-        mock_vector_store.store_entity_index.assert_called_once()
+        """After ingest, get_entity_index() should return a non-None index."""
+        result = self._run_ingest(service, sample_pdf)
+        assert store.get_entity_index(result.document_id) is not None
 
     def test_entity_index_stored_after_register_document(
-        self, mock_vector_store, mock_embedder, mock_entity_extractor, sample_pdf
+        self, service, sample_pdf
     ):
-        """store_entity_index() must be called after register_document() — required ordering."""
-        call_order = []
-        mock_vector_store.register_document.side_effect = lambda *a, **kw: call_order.append("register")
-        mock_vector_store.store_entity_index.side_effect = lambda *a, **kw: call_order.append("store_index")
-
-        service = IngestionService(
-            vector_store=mock_vector_store,
-            embedder=mock_embedder,
-            entity_extractor=mock_entity_extractor,
-        )
-        self._run_ingest(service, sample_pdf)
-
-        assert call_order.index("register") < call_order.index("store_index"), (
-            "store_entity_index() must be called after register_document()"
-        )
+        """
+        With a real DB, store_entity_index() raises KeyError if register_document()
+        hasn't been called first. A successful ingest proves the ordering is correct.
+        """
+        result = self._run_ingest(service, sample_pdf)
+        assert result.status == "ingested"
 
     def test_ingest_result_correct_when_entity_extraction_enabled(
-        self, mock_vector_store, mock_embedder, mock_entity_extractor, sample_pdf
+        self, service, sample_pdf
     ):
         """Response chunk count should be correct when entity extraction is enabled."""
-        service = IngestionService(
-            vector_store=mock_vector_store,
-            embedder=mock_embedder,
-            entity_extractor=mock_entity_extractor,
-        )
         result = self._run_ingest(service, sample_pdf, chunk_count=5)
         assert result.chunk_count == 5
         assert result.status == "ingested"

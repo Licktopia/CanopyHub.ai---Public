@@ -1,12 +1,15 @@
 """
 Tests for app/query/query_service.py
 
-All tests are unit tests — retriever, LLM client, and vector store are mocked.
 Tests cover:
   - QueryService.query(): happy path, sources in response, model name, template
     rendering, template error propagation, retriever args pass-through
   - QueryService.stream_query(): SSE event format, sources-first ordering,
     token events, done event, template param injection
+
+The retriever and LLM client are mocked. PGVectorStore is real (backed by the
+test database via the `store` fixture from conftest.py). Tests that exercise
+abbreviation lookup register documents in the real store first.
 """
 
 import json
@@ -45,16 +48,16 @@ def _make_source_chunk(
 
 def _make_service(
     *,
+    store,
     sources: list[SourceChunk] | None = None,
     answer: str = "The document states X on page 5.",
     model_name: str = "anthropic/claude-sonnet-4-6",
-    abbreviations: dict[str, str] | None = None,
     stream_tokens: list[str] | None = None,
-) -> tuple[QueryService, MagicMock, MagicMock, MagicMock]:
+) -> tuple[QueryService, MagicMock, MagicMock]:
     """
-    Build a QueryService with mocked dependencies.
+    Build a QueryService with mocked retriever and LLM, but a real PGVectorStore.
 
-    Returns (service, mock_retriever, mock_llm, mock_vector_store).
+    Returns (service, mock_retriever, mock_llm).
     """
     if sources is None:
         sources = [_make_source_chunk()]
@@ -77,66 +80,63 @@ def _make_service(
         cache_write_5m_tokens=0,
     )
 
-    mock_vector_store = MagicMock()
-    mock_vector_store.get_documents_abbreviations.return_value = abbreviations or {}
-
     service = QueryService(
         retriever=mock_retriever,
         llm_client=mock_llm,
-        vector_store=mock_vector_store,
+        vector_store=store,
     )
-    return service, mock_retriever, mock_llm, mock_vector_store
+    return service, mock_retriever, mock_llm
 
 
 # ── query() ────────────────────────────────────────────────────────────────────
 
 class TestQuery:
-    def test_returns_query_response(self):
-        service, _, _, _ = _make_service()
+    def test_returns_query_response(self, store):
+        service, _, _ = _make_service(store=store)
         req = QueryRequest(query="What are the BART limits?")
         result = service.query(req)
         assert isinstance(result, QueryResponse)
 
-    def test_answer_in_response(self):
-        service, _, _, _ = _make_service(answer="BART limit is 0.1 lb/MMBtu.")
+    def test_answer_in_response(self, store):
+        service, _, _ = _make_service(store=store, answer="BART limit is 0.1 lb/MMBtu.")
         req = QueryRequest(query="What is the BART limit?")
         result = service.query(req)
         assert result.answer == "BART limit is 0.1 lb/MMBtu."
 
-    def test_sources_in_response(self):
+    def test_sources_in_response(self, store):
         chunks = [_make_source_chunk(chunk_id="doc_0001"), _make_source_chunk(chunk_id="doc_0002")]
-        service, _, _, _ = _make_service(sources=chunks)
+        service, _, _ = _make_service(store=store, sources=chunks)
         req = QueryRequest(query="test")
         result = service.query(req)
         assert len(result.sources) == 2
         assert result.sources[0].chunk_id == "doc_0001"
 
-    def test_model_name_in_response(self):
-        service, _, _, _ = _make_service(model_name="anthropic/claude-sonnet-4-6")
+    def test_model_name_in_response(self, store):
+        service, _, _ = _make_service(store=store, model_name="anthropic/claude-sonnet-4-6")
         req = QueryRequest(query="test")
         result = service.query(req)
         assert result.model == "anthropic/claude-sonnet-4-6"
 
-    def test_query_text_in_response(self):
-        service, _, _, _ = _make_service()
+    def test_query_text_in_response(self, store):
+        service, _, _ = _make_service(store=store)
         req = QueryRequest(query="What facilities are covered?")
         result = service.query(req)
         assert result.query == "What facilities are covered?"
 
-    def test_document_id_in_response(self):
-        service, _, _, _ = _make_service()
+    def test_document_id_in_response(self, store):
+        service, _, _ = _make_service(store=store)
         req = QueryRequest(query="test", document_id="doc-123")
         result = service.query(req)
         assert result.document_id == "doc-123"
 
-    def test_none_document_id_in_response(self):
-        service, _, _, _ = _make_service()
+    def test_none_document_id_in_response(self, store):
+        service, _, _ = _make_service(store=store)
         req = QueryRequest(query="test")
         result = service.query(req)
         assert result.document_id is None
 
-    def test_retriever_called_with_correct_args(self):
-        service, mock_retriever, _, _ = _make_service()
+    def test_retriever_called_with_correct_args(self, store):
+        service, mock_retriever, _ = _make_service(store=store)
         req = QueryRequest(query="BART limits?", document_id="doc-abc", n_results=15)
         service.query(req)
         mock_retriever.retrieve.assert_called_once_with(
@@ -146,24 +146,44 @@ class TestQuery:
             bundle_id=None,
         )
 
-    def test_vector_store_called_with_retrieved_doc_ids(self):
+    def test_abbreviations_fetched_for_retrieved_docs(self, store):
+        """Abbreviations from all retrieved documents should appear in the system prompt."""
+        store.register_document(
+            document_id="doc-1",
+            filename="sip1.pdf",
+            document_name="Hawaii SIP",
+            document_type="regional_haze_sip",
+            page_count=100,
+            chunk_count=10,
+            abbreviations={"SIP": "State Implementation Plan"},
+        )
+        store.register_document(
+            document_id="doc-2",
+            filename="sip2.pdf",
+            document_name="EPA Proposal",
+            document_type="epa_proposal",
+            page_count=50,
+            chunk_count=5,
+            abbreviations={"BART": "Best Available Retrofit Technology"},
+        )
         chunks = [
             _make_source_chunk(document_id="doc-1"),
             _make_source_chunk(document_id="doc-2", chunk_id="doc_0002"),
         ]
-        service, _, _, mock_vs = _make_service(sources=chunks)
+        service, _, mock_llm = _make_service(store=store, sources=chunks)
         service.query(QueryRequest(query="test"))
-        called_ids = mock_vs.get_documents_abbreviations.call_args[0][0]
-        assert set(called_ids) == {"doc-1", "doc-2"}
+        system_prompt = mock_llm.query.call_args[0][0]
+        assert "SIP" in system_prompt
+        assert "BART" in system_prompt
 
-    def test_llm_query_called_with_heavy_tier_default(self):
-        service, _, mock_llm, _ = _make_service()
+    def test_llm_query_called_with_heavy_tier_default(self, store):
+        service, _, mock_llm = _make_service(store=store)
         service.query(QueryRequest(query="test"))
         # query() is called without explicit tier — implementation defaults to "heavy"
         mock_llm.query.assert_called_once()
 
-    def test_with_template_key(self):
-        service, _, mock_llm, _ = _make_service()
+    def test_with_template_key(self, store):
+        service, _, mock_llm = _make_service(store=store)
         req = QueryRequest(
             query="BART summary",
             template_key="bart_determination",
@@ -175,8 +195,8 @@ class TestQuery:
         assert "AES Hawaii" in user_message
         assert "BART" in user_message
 
-    def test_template_missing_param_raises_value_error(self):
-        service, _, _, _ = _make_service()
+    def test_template_missing_param_raises_value_error(self, store):
+        service, _, _ = _make_service(store=store)
         req = QueryRequest(
             query="BART summary",
             template_key="bart_determination",
@@ -186,23 +206,31 @@ class TestQuery:
         with pytest.raises(ValueError, match="facility"):
             service.query(req)
 
-    def test_unknown_template_key_raises_value_error(self):
-        service, _, _, _ = _make_service()
+    def test_unknown_template_key_raises_value_error(self, store):
+        service, _, _ = _make_service(store=store)
         req = QueryRequest(query="test", template_key="nonexistent_template")
         with pytest.raises(ValueError):
             service.query(req)
 
-    def test_no_sources_still_calls_llm(self):
+    def test_no_sources_still_calls_llm(self, store):
         """With zero retrieved chunks, the LLM should still be called."""
-        service, _, mock_llm, _ = _make_service(sources=[])
+        service, _, mock_llm = _make_service(store=store, sources=[])
         service.query(QueryRequest(query="test"))
         mock_llm.query.assert_called_once()
 
-    def test_abbreviations_injected_into_system_prompt(self):
+    def test_abbreviations_injected_into_system_prompt(self, store):
         """Document abbreviations should appear in the system prompt."""
-        service, _, mock_llm, _ = _make_service(
-            abbreviations={"HRS": "Hawaii Revised Statutes"}
+        store.register_document(
+            document_id="doc-1",
+            filename="test.pdf",
+            document_name="Hawaii SIP",
+            document_type="regional_haze_sip",
+            page_count=100,
+            chunk_count=10,
+            abbreviations={"HRS": "Hawaii Revised Statutes"},
         )
+        chunks = [_make_source_chunk(document_id="doc-1")]
+        service, _, mock_llm = _make_service(store=store, sources=chunks)
         service.query(QueryRequest(query="test"))
         system_prompt = mock_llm.query.call_args[0][0]
         assert "HRS" in system_prompt
@@ -221,15 +249,15 @@ class TestStreamQuery:
             parsed.append(payload)
         return parsed
 
-    def test_first_event_is_sources(self):
+    def test_first_event_is_sources(self, store):
         chunks = [_make_source_chunk()]
-        service, _, _, _ = _make_service(sources=chunks, stream_tokens=["Hello"])
+        service, _, _ = _make_service(store=store, sources=chunks, stream_tokens=["Hello"])
         events = self._collect_events(list(service.stream_query(QueryRequest(query="test"))))
         assert events[0]["type"] == "sources"
 
-    def test_sources_event_contains_chunks(self):
+    def test_sources_event_contains_chunks(self, store):
         chunks = [_make_source_chunk(chunk_id="c1"), _make_source_chunk(chunk_id="c2")]
-        service, _, _, _ = _make_service(sources=chunks, stream_tokens=["x"])
+        service, _, _ = _make_service(store=store, sources=chunks, stream_tokens=["x"])
         events = self._collect_events(list(service.stream_query(QueryRequest(query="test"))))
         source_event = events[0]
         assert source_event["type"] == "sources"
@@ -237,26 +265,26 @@ class TestStreamQuery:
         chunk_ids = [s["chunk_id"] for s in source_event["sources"]]
         assert "c1" in chunk_ids
 
-    def test_token_events_follow_sources(self):
-        service, _, _, _ = _make_service(stream_tokens=["The ", "limit"])
+    def test_token_events_follow_sources(self, store):
+        service, _, _ = _make_service(store=store, stream_tokens=["The ", "limit"])
         events = self._collect_events(list(service.stream_query(QueryRequest(query="test"))))
         token_events = [e for e in events if e["type"] == "token"]
         assert len(token_events) == 2
         assert token_events[0]["content"] == "The "
         assert token_events[1]["content"] == "limit"
 
-    def test_last_event_is_done(self):
-        service, _, _, _ = _make_service(stream_tokens=["hi"])
+    def test_last_event_is_done(self, store):
+        service, _, _ = _make_service(store=store, stream_tokens=["hi"])
         events = self._collect_events(list(service.stream_query(QueryRequest(query="test"))))
         assert events[-1]["type"] == "done"
 
-    def test_event_order_sources_then_tokens_then_done(self):
+    def test_event_order_sources_then_tokens_then_done(self, store):
         # Expected order: sources → token(s) → sources_filter → [usage?] → done
         # sources_filter is emitted after all tokens so the frontend can update
         # the source panel to only the excerpts Claude actually cited.
         # A 'usage' event may appear between sources_filter and done when
         # settings.show_cost_in_ui is True (controlled by SHOW_COST_IN_UI in .env).
-        service, _, _, _ = _make_service(stream_tokens=["a", "b"])
+        service, _, _ = _make_service(store=store, stream_tokens=["a", "b"])
         events = self._collect_events(list(service.stream_query(QueryRequest(query="test"))))
         types = [e["type"] for e in events]
         assert types[0] == "sources"
@@ -267,8 +295,8 @@ class TestStreamQuery:
         # Only 'usage' (optional) and 'done' may follow sources_filter
         assert set(types[sf_idx + 1:]) <= {"usage", "done"}
 
-    def test_stream_with_template(self):
-        service, _, mock_llm, _ = _make_service(stream_tokens=["answer"])
+    def test_stream_with_template(self, store):
+        service, _, mock_llm = _make_service(store=store, stream_tokens=["answer"])
         req = QueryRequest(
             query="BART?",
             template_key="bart_determination",
@@ -279,8 +307,8 @@ class TestStreamQuery:
         user_message = mock_llm.stream_query.call_args[0][1]
         assert "AES Hawaii" in user_message
 
-    def test_stream_template_missing_param_raises(self):
-        service, _, _, _ = _make_service()
+    def test_stream_template_missing_param_raises(self, store):
+        service, _, _ = _make_service(store=store)
         req = QueryRequest(
             query="test",
             template_key="bart_determination",
@@ -289,8 +317,8 @@ class TestStreamQuery:
         with pytest.raises(ValueError, match="facility"):
             list(service.stream_query(req))
 
-    def test_stream_retriever_called_correctly(self):
-        service, mock_retriever, _, _ = _make_service()
+    def test_stream_retriever_called_correctly(self, store):
+        service, mock_retriever, _ = _make_service(store=store)
         req = QueryRequest(query="test", document_id="doc-1", n_results=20)
         list(service.stream_query(req))
         mock_retriever.retrieve.assert_called_once_with(
@@ -300,8 +328,8 @@ class TestStreamQuery:
             bundle_id=None,
         )
 
-    def test_sse_data_is_valid_json(self):
-        service, _, _, _ = _make_service(stream_tokens=["tok1", "tok2"])
+    def test_sse_data_is_valid_json(self, store):
+        service, _, _ = _make_service(store=store, stream_tokens=["tok1", "tok2"])
         for line in service.stream_query(QueryRequest(query="test")):
             assert line.startswith("data: ")
             json_part = line[len("data: "):].strip()
