@@ -423,104 +423,10 @@ uv run pytest
 uv run pytest -m "not slow"  # skip slow integration tests
 ```
 
-## Current Phase
+## Backlog
 
-**Phase 5 COMPLETE — Production deployment on AWS ECS.** Multi-tenancy with AWS Cognito auth is complete. Remaining open items are in the backlog below.
-
-### Completed Phases
-- [x] Phase 1: Document Ingestion Pipeline
-- [x] Phase 2: Query Engine & Claude Integration
-- [x] Phase 3: React Frontend
-- [x] Phase 4: Refinement & Evaluation
-  - [x] Reranking layer (`query/reranker.py`)
-  - [x] Agentic Query Brain (`query/agent_service.py`) — 6 tools, multi-turn, max 20 turns
-  - [x] Entity Extraction and Indexing (`ingestion/entity_extractor.py`) — 12 entity types
-  - [x] Vision pipeline for figures & complex tables (`ingestion/figure_extractor.py`)
-  - [x] voyage-law-2 embeddings (`VoyageEmbedder`)
-  - [x] Cost tracking (`shared/cost/tracker.py`, CloudWatch integration)
-  - [x] JWT authentication (`shared/auth.py`)
-  - [x] Tutorial overlay for first-time users
-- [x] Phase 5: Cloud Deployment
-  - [x] Microservices refactor: query service + ingestion service + Celery worker
-  - [x] PostgreSQL + pgvector (migrated from ChromaDB)
-  - [x] PostgreSQL FTS (replaced BM25/rank_bm25; `tsvector` generated column + GIN index)
-  - [x] Alembic migrations
-  - [x] Celery + Redis background jobs
-  - [x] Docker (3 Dockerfiles + 3 docker-compose files)
-  - [x] AWS ECS deployment (3 services)
-  - [x] GitHub Actions CI/CD (test + deploy-query + deploy-ingestion + version-check)
-  - [x] Dual frontends (query app @ 5173, ingestion app @ 5174)
-- [x] Ingestion UI Overhaul
-  - [x] Multi-file upload queue with per-file progress bars
-  - [x] Persistent job state (close and return later)
-  - [x] Filter/search by state, document type, date, free-text name
-  - [x] Drag-drop bundle assignment + working group picker
-  - [x] Ingestion quality signals (8 signals, inline dismissal panel, `quality_notes` jsonb)
-  - [x] `PATCH /api/documents/{id}/quality` endpoint for per-signal dismissals
-- [x] Lawyer Feedback Loop
-  - [x] Thumbs up/down + flag-answer UI in query frontend
-  - [x] `POST /api/feedback` endpoint (query service)
-  - [x] `feedback` PostgreSQL table
-  - [x] `ENABLE_FEEDBACK` env var feature flag
-- [x] Excel Ingestion
-  - [x] `ExcelParser` with two-tier heuristic + Claude layout detection (`ingestion/excel_parser.py`)
-  - [x] `file_format` column on `chunks` table (Alembic migration) — propagated through vector store, retriever, and `SourceChunk` to frontend
-  - [x] Ingestion service routes `.xlsx` → `ExcelParser`, skips vision pipeline
-  - [x] API + both frontends accept `.xlsx` uploads; query frontend renders Excel-specific source cards
-- [x] LLM-Powered PDF Parsing Improvements
-  - [x] LLM-based TOC extraction with coverage threshold (fixes documents with useless embedded TOCs)
-  - [x] LLM-based abbreviation extraction via Haiku with heuristic fallback
-  - [x] Enhanced doc page number extraction for "Page N" and "- N -" footer formats
-- [x] Version display in query frontend sidebar (reads from `pyproject.toml` at build time via Vite `define`)
-- [x] Quality/Cost Tiers
-  - [x] `QualityTier` enum (deep/analytical/focused/quick) and `TierConfig` dataclass (`query/tier_config.py`)
-  - [x] Per-tier agent system prompts with tailored research strategy (`query/domain/programs/global/agent_system_prompt_{deep,analytical,focused,quick}.txt` + per-program overrides)
-  - [x] Synthesis condensing (Analytical, Focused): clean `[system, user]` rebuild from `_all_sources`
-  - [x] History condensing (Analytical): compact summaries replace older tool results after turn 3
-  - [x] Finish-research nudge at turn 3 (Analytical) / turn 2 (Focused)
-  - [x] `get_page`/`get_surrounding_context` → `_all_sources` for citation at synthesis
-  - [x] Frontend `TierSelector` component with localStorage persistence
-  - [x] Quick tier: no conversation history, no max-turns warning, Haiku synthesis
-  - [x] Focused tier: 3 turns, Haiku synthesis, conversation history, affordable follow-ups
-  - [x] Retrieval rank log records `quality_tier` for per-tier analysis
-- [x] TOC Viewer
-  - [x] Hierarchical TOC display in both query and ingestion frontends
-  - [x] `has_toc` flag on document metadata for labeling
-  - [x] Excel sheet-name TOC support
-- [x] Multi-Tenancy & Cognito Auth
-  - [x] AWS Cognito User Pool replacing shared-password JWT auth
-  - [x] Auto-provisioning of users, accounts, and account_users in PostgreSQL
-  - [x] Role-based access (`is_document_manager` flag for ingestion UI)
-  - [x] `X-Account-Id` header for multi-account support
-  - [x] Accounts service (`accounts/`) with user profile API
-  - [x] Landing page frontend (`accounts/frontend/`) at canopyhub.ai
-  - [x] `@aws-amplify/auth` (v6) integration in all three frontends
-- [x] Regulatory Programs
-  - [x] `ProgramType` enum (`regional_haze`, `naaqs`) on bundles; `program` column in PostgreSQL `bundles` table
-  - [x] Per-program domain directory structure: `query/domain/programs/{global,regional_haze,naaqs}/`, `ingestion/domain/programs/{global,regional_haze,naaqs}/`
-  - [x] Per-program agent system prompts, glossaries, keyterms, and prompt context loaded based on `bundle.program`
-  - [x] Per-program entity taxonomy and figure/table extraction prompts for ingestion
-  - [x] Ingestion UI shows program selector when creating/editing bundles
-  - [x] Off-topic guardrail (`query/guardrail.py`) rejects non-document queries
-- [x] Voice Input (Deepgram Nova-3)
-  - [x] `POST /api/voice/transcribe` endpoint (`query/api/voice_api.py`)
-  - [x] `VoiceMicButton` component in query bar — tap to record, auto-transcribe on stop
-  - [x] `DEEPGRAM_API_KEY` env var; `ENABLE_VOICE` feature flag
-- [x] PDF Footnote Capture
-  - [x] Split `_is_marginal_text` into `_is_running_header_footer` + `_is_footnote_block`; footnotes buffered and appended to body text instead of discarded
-- [x] Citation & PDF Highlighting Fixes
-  - [x] Anchor-first citation preprocessing (robust `[Source N]` → anchor link normalization)
-  - [x] PDF.js text highlight fixes: compound-word hyphens, multi-page chunk scroll correction, `customTextRenderer` memoization
-- [x] Mobile Tutorial
-  - [x] Tutorial overlay enabled on mobile (removed `!isMobile` gate)
-  - [x] Mobile drawer auto-opens for sidebar spotlight steps; query bar expands during step 4
-- [x] Real PostgreSQL Integration Tests
-  - [x] DB-backed tests reorganized into `tests/ingestion/`, `tests/query/`, `tests/shared/` subdirs
-  - [x] Tests connect to real PostgreSQL (skipped gracefully if DB unavailable); only Voyage/Anthropic/Deepgram are mocked
-
-### Backlog
-- [ ] Phase 4: Evaluation harness — complete scoring pipeline (`query/eval/evaluator.py` exists; need more test cases + automated scoring)
-- [ ] Phase 4: Retrieval rank evaluation — analyze `data/logs/retrieval_rank.jsonl` to tune n_results
+- [ ] Evaluation harness — complete scoring pipeline (`query/eval/evaluator.py` exists; need more test cases + automated scoring)
+- [ ] Retrieval rank evaluation — analyze `data/logs/retrieval_rank.jsonl` to tune n_results
 - [ ] Phase 6: MCP Server Integration — expose tools for Claude Desktop / Claude Code
 
 ## Key Files to Understand
@@ -633,15 +539,6 @@ Multi-tenant user accounts are now implemented. The `users`, `accounts`, and `ac
 - **Celery workers are already stateless** — tasks instantiate fresh dependencies per execution; scales horizontally without changes
 - **Cognito auth is in place** — RS256 JWT validation with auto-provisioning; role-based access via `is_document_manager` flag on `account_users`
 
-## Architecture Notes
-
-The three services share code via `shared/` but deploy independently. This means:
-- `query/` — retrieval + LLM generation; serves the lawyer's query UI
-- `ingestion/` — PDF + Excel processing + job queue; serves the document management UI
-- `accounts/` — user profile management; serves the landing page (auth UI)
-- `shared/` — config, models, DB layer, embedder, cost tracking, auth; compiled into all containers
-- All three services have their own React frontend in `*/frontend/`
-- New services (e.g., an MCP server) can import from `shared/` and the service modules without duplicating logic
 
 ## Git Conventions
 

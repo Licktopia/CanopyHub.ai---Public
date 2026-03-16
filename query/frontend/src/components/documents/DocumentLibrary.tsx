@@ -432,15 +432,15 @@ function BundleSection({
           >
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
           </svg>
-          <span
-            className={`min-w-0 flex-1 truncate text-sm font-semibold ${
-              isBundleSelected ? 'text-green-700' : 'text-slate-700'
-            }`}
-            title={bundle.title}
-          >
-            {bundle.title}
+          <span className="flex min-w-0 flex-1 items-baseline" title={bundle.title}>
+            <span className={`truncate text-sm font-semibold ${isBundleSelected ? 'text-green-700' : 'text-slate-700'}`}>
+              {bundle.title}
+            </span>
+            <span className={`ml-1 shrink-0 text-[10px] ${isBundleSelected ? 'text-green-600' : 'text-slate-400'}`}>
+              ({orderedDocs.reduce((sum, d) => sum + (d.page_count ?? 0), 0)}p)
+            </span>
           </span>
-          <span className={`shrink-0 text-xs ${isBundleSelected ? 'text-green-600 font-medium' : 'text-slate-400'}`}>
+          <span className={`shrink-0 text-sm ${isBundleSelected ? 'text-green-600 font-medium' : 'text-slate-400'}`}>
             ({orderedDocs.length})
           </span>
         </button>

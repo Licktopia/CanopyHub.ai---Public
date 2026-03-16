@@ -328,6 +328,7 @@ export function TutorialOverlay() {
           onPointerMove={handleDragPointerMove}
           onPointerUp={handleDragPointerUp}
           onPointerCancel={handleDragPointerUp}
+          style={{ touchAction: 'none' }}
           className={`relative select-none rounded-t-xl px-5 pt-4 pb-2 ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
         >
           {/* Exit button */}
