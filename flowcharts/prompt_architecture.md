@@ -91,6 +91,136 @@ flowchart TD
 
 ---
 
+## Example — Regional Haze SIP Ingestion
+
+**Scenario:** A user uploads `Hawaii_Regional_Haze_SIP_2024.pdf` into a bundle tagged `program = regional_haze`.
+
+### File resolution at ingestion time
+
+| Step | Lookup path | Resolved file |
+|------|-------------|---------------|
+| Figure prompt | `programs/regional_haze/figure_extraction.txt` → ✅ exists | `ingestion/domain/programs/regional_haze/figure_extraction.txt` |
+| Table prompt | `programs/regional_haze/table_extraction.txt` → ✅ exists | `ingestion/domain/programs/regional_haze/table_extraction.txt` |
+| Document summary | `programs/regional_haze/document_summary.txt` → ✅ exists | `ingestion/domain/programs/regional_haze/document_summary.txt` |
+| Entity taxonomy | `programs/regional_haze/entity_taxonomy.yaml` → ✅ exists | `ingestion/domain/programs/regional_haze/entity_taxonomy.yaml` |
+
+All four use regional-haze-specific files — the global fallbacks are not reached.
+
+### What entity extraction sees
+
+The entity taxonomy loaded for this document defines types like `FACILITY`, `CLASS_I_AREA`, `POLLUTANT`, `BART_SOURCE`, `CONTROL_TECHNOLOGY`, etc. The system prompt sent to Haiku for each batch of 10 chunks looks like:
+
+```
+You are extracting named entities from Regional Haze SIP documents.
+
+Entity types to extract:
+  FACILITY — Industrial facilities subject to BART or four-factor analysis
+  CLASS_I_AREA — Mandatory Class I federal areas (national parks, wilderness areas)
+  POLLUTANT — Air pollutants addressed in the SIP (NOx, SO2, PM10, PM2.5, etc.)
+  ...
+
+For each chunk, return a JSON list of { entity_type, entity_name, ... }.
+```
+
+---
+
+## Example — Regional Haze SIP Query (Focused tier)
+
+**Scenario:** User has selected the Hawaii Regional Haze bundle and asks:
+> *"What is the BART determination for Puna Power Plant?"*
+
+### File resolution at query time
+
+| Component | Lookup path | Resolved file |
+|-----------|-------------|---------------|
+| Agent base prompt | `programs/regional_haze/agent_system_prompt_focused.txt` → ✅ exists | `query/domain/programs/regional_haze/agent_system_prompt_focused.txt` |
+| Glossary | `programs/regional_haze/glossary.yaml` → ✅ exists | `query/domain/programs/regional_haze/glossary.yaml` |
+| Program context | `programs/regional_haze/prompt_context.txt` → ✅ exists | `query/domain/programs/regional_haze/prompt_context.txt` |
+| Prompt sections | always global | `query/domain/programs/global/prompt_sections.yaml` |
+
+### Assembled system prompt (structure)
+
+```
+[Base prompt — regional_haze / focused]
+You are a legal research assistant specializing in Clean Air Act compliance
+and State Implementation Plans (SIPs), particularly Regional Haze SIPs.
+You have particular expertise in: BART determinations, Four-Factor Analysis,
+reasonable progress goals, ...
+
+You are in FOCUSED research mode. You have a few turns to gather evidence...
+
+CITATION RULES: ...
+
+DOMAIN REFERENCE:
+SIP: A state's plan for implementing Clean Air Act requirements, submitted to
+EPA for approval. Regional Haze SIPs must address BART, reasonable progress...
+BART: An analysis of potential emission reduction measures evaluated against
+the five statutory BART factors under 42 USC 7491(g)(2)...
+Four-Factor Analysis: An analysis of potential emission reduction measures
+evaluated against the four statutory "reasonable progress" factors...
+Class I Area: ...
+
+DOCUMENT-SPECIFIC ABBREVIATIONS:
+HREMD: Hawaii Regional Emissions Monitoring Database
+PUNA: Puna Power Plant (geothermal facility, Hawaii County)
+...
+
+RELATED DOCUMENTS IN THIS FILING:
+The following documents are part of the same SIP proceeding and may be cited
+in the excerpts below:
+- Hawaii Regional Haze SIP 2024 [master] — document_id: abc123
+- Appendix A — Emissions Inventory [appendix] — document_id: def456
+...
+
+REGULATORY PROGRAM CONTEXT:
+REGULATORY PROGRAM: Regional Haze
+These documents concern Regional Haze State Implementation Plans (SIPs) under
+42 USC 7491 and 40 CFR 51.308-309. Key analytical frameworks in these
+documents include BART determinations, Four-Factor Analysis for reasonable
+progress, and long-term strategies to reduce visibility impairment at Class I
+areas (national parks and wilderness areas)...
+```
+
+### Entities at query time
+
+Named entities extracted during ingestion surface in two ways:
+
+- **Chunk metadata** — each excerpt returned by `query_documents` carries `entity_mentions` (e.g. `FACILITY: Puna Power Plant`, `POLLUTANT: SO₂`, `CLASS_I_AREA: Hawaii Volcanoes National Park`). The agent sees these alongside the chunk text and can use them to sharpen follow-up queries.
+- **`list_entities` tool** — for broader questions ("list all BART sources in this SIP"), the agent calls `list_entities(entity_type="FACILITY")` directly against the entity index built at ingestion time, without needing to search chunks.
+
+For the Puna BART query the agent goes straight to `query_documents` (the facility name is already known), but the returned excerpts will still carry entity metadata confirming `BART_SOURCE: Puna Power Plant`.
+
+### Agent loop trace (Focused, max 3 turns)
+
+```
+Turn 1 — tool call:
+  query_documents("Puna Power Plant BART determination emission limits control technology")
+  → returns Excerpts 1–8 covering the BART analysis section
+     each excerpt includes entity_mentions, e.g.:
+       FACILITY: Puna Power Plant
+       POLLUTANT: SO₂, H₂S
+       CLASS_I_AREA: Hawaii Volcanoes National Park
+
+Turn 2 — tool call (nudge injected before this turn):
+  [System note: You have used 2 of 3 research steps. Call finish_research now
+   unless critical information is clearly still missing...]
+
+  query_documents("Puna Power Plant BART NOx SO2 emission limits selected technology")
+  → returns Excerpts 9–12 with the final BART determination table
+
+Turn 3 — tool call:
+  finish_research()
+  → triggers synthesis
+
+Synthesis (condensed):
+  Rebuild as clean [system, user] from _all_sources (Excerpts 1–12)
+  + "INSTRUCTION: The research phase is complete — all relevant excerpts are
+     provided above. Write your final cited answer now. Do NOT call any tools."
+  → Final LLM call → streamed answer with inline [Excerpt N] citations
+```
+
+---
+
 ## Query Prompts
 
 All queries go through `AgentService`. The prompt is assembled in two stages: **system prompt construction** at the start of each request, and **runtime injections** during the agent loop.
