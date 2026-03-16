@@ -78,11 +78,11 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, on
       )}
 
       <div className="min-w-0 flex-1">
-        <p className={`truncate text-xs font-medium italic ${
+        <p className={`flex items-baseline min-w-0 text-xs font-medium italic ${
           isSelected ? 'text-blue-700' : isChecked ? 'text-green-700' : 'text-slate-700'
         }`} title={doc.role || doc.document_name || doc.filename}>
-          {doc.role || doc.document_name || doc.filename}
-          <span className={`ml-1 not-italic font-normal ${
+          <span className="truncate">{doc.role || doc.document_name || doc.filename}</span>
+          <span className={`ml-1 shrink-0 not-italic font-normal text-[10px] ${
             isSelected ? 'text-blue-500' : isChecked ? 'text-green-600' : 'text-slate-400'
           }`}>
             ({doc.page_count}p{label ? ` · ${label}` : ''})
