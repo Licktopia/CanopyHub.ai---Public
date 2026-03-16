@@ -5,6 +5,14 @@
 
 // ── Enums ────────────────────────────────────────────────────────────────────
 
+/** Regulatory program a bundle is associated with. */
+export type ProgramType = 'regional_haze' | 'naaqs'
+
+export const PROGRAM_LABELS: Record<ProgramType, string> = {
+  regional_haze: 'Regional Haze',
+  naaqs: 'NAAQS',
+}
+
 export type DocumentType =
   | 'regional_haze_sip'
   | 'epa_proposal'
@@ -41,10 +49,12 @@ export interface BundleRecord {
   /** document_id of the master document, or null if none designated. */
   master_document_id: string | null
   documents: BundleDocumentEntry[]
+  program: ProgramType
 }
 
 export interface CreateBundleRequest {
   title: string
+  program: ProgramType
 }
 
 export interface AssignDocumentRequest {

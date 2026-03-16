@@ -33,7 +33,7 @@ export interface BundleRecord {
   created_at: string
   master_document_id: string | null
   documents: BundleDocumentEntry[]
-  program: ProgramType | null
+  program: ProgramType
 }
 
 export interface CreateBundleRequest {

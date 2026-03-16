@@ -866,6 +866,7 @@ class TestBuildScopeContext:
                     role=None,
                 ),
             ],
+            program="regional_haze",
         )
 
     def test_no_scope_returns_empty_string(self):

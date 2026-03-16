@@ -99,6 +99,7 @@ def _make_bundle_record(bundle_id: str = "bundle-123", title: str = "Hawaii SIP 
         title=title,
         created_at=datetime.now(timezone.utc).isoformat(),
         documents=[],
+        program="regional_haze",
     )
 
 

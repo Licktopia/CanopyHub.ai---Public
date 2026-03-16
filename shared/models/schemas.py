@@ -452,7 +452,7 @@ class BundleRecord(BaseModel):
     created_at: str                         # ISO-8601 timestamp string
     master_document_id: str | None = None   # The document with bundle_role == "master"
     documents: list[BundleDocumentEntry] = Field(default_factory=list)
-    program: ProgramType | None = None      # Regulatory program this bundle addresses
+    program: ProgramType                    # Regulatory program this bundle addresses
 
 
 class CreateBundleRequest(BaseModel):

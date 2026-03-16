@@ -203,7 +203,7 @@ class IngestionService:
         program: str | None = None
         if bundle_id:
             bundle = self._vector_store.get_bundle(bundle_id)
-            if bundle and bundle.program:
+            if bundle:
                 program = bundle.program
 
         def report(status: str, label: str, progress: int = 0, total: int = 0) -> None:

@@ -295,7 +295,7 @@ def _resolve_program(
 
     if resolved_bundle_id:
         bundle = store.get_bundle(resolved_bundle_id)
-        if bundle and bundle.program:
+        if bundle:
             return bundle.program
 
     return _DEFAULT_PROGRAM
