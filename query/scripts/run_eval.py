@@ -194,15 +194,11 @@ def _run_case(tc: dict, service: QueryService) -> None:
     query = tc["query"]
     document_id = tc.get("document_id")
     n_results = tc.get("n_results", 10)
-    template_key = tc.get("template_key")
-    template_params = tc.get("template_params") or {}
 
     print(f"\n{_hr('═')}")
     print(f"  [{tc_id}]  {description}")
     print(_hr("═"))
     print(f"\n  Query: {query}")
-    if template_key:
-        print(f"  Template: {template_key}  params={template_params}")
     print(f"  n_results: {n_results}  |  doc_filter: {document_id or '(all)'}")
     print(f"\n  {_hr('·')}")
     print("  Querying… (this may take a few seconds)")
@@ -213,8 +209,6 @@ def _run_case(tc: dict, service: QueryService) -> None:
             query=query,
             document_id=document_id,
             n_results=n_results,
-            template_key=template_key,
-            template_params=template_params,
         )
         response = service.query(request)
     except Exception as exc:

@@ -5,8 +5,8 @@ Provides three types of context injected into every query prompt:
 
   1. Program glossary — regulatory terms and definitions for the specific
      regulatory program (regional_haze, naaqs). Loaded from
-     query/domain/programs/{program}/glossary.yaml. Falls back to the shared
-     query/domain/glossary.yaml for programs with no dedicated glossary or when
+     query/domain/programs/{program}/glossary.yaml. Falls back to the global
+     query/domain/programs/global/glossary.yaml for programs with no dedicated glossary or when
      program is unspecified.
 
   2. Program context — a short framing paragraph describing the regulatory
@@ -38,8 +38,8 @@ logger = logging.getLogger(__name__)
 # Base directory for program-specific domain files.
 _PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
 
-# Fallback glossary used when no program-specific file exists.
-_FALLBACK_GLOSSARY_PATH = Path(__file__).parent / "domain" / "glossary.yaml"
+# Global glossary used when no program-specific file exists.
+_FALLBACK_GLOSSARY_PATH = _PROGRAMS_DIR / "global" / "glossary.yaml"
 
 # Module-level caches — keyed by program string (or None for fallback).
 _glossary_cache: dict[str | None, list[dict]] = {}
@@ -55,7 +55,7 @@ def _load_glossary(program: str | None) -> list[dict]:
 
     Resolution order:
       1. query/domain/programs/{program}/glossary.yaml (if program is set and file exists)
-      2. query/domain/glossary.yaml (shared fallback)
+      2. query/domain/programs/global/glossary.yaml (global fallback)
 
     Returns the cached list on subsequent calls. Logs a warning and returns an
     empty list if no glossary file is found, so the rest of the prompt still

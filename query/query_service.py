@@ -16,10 +16,9 @@ Pipeline (for each query):
        c. document_id in request + doc is standalone → use that doc's abbreviations
        d. Neither set → merge abbreviations from the retrieved chunks' doc IDs
   3. Build the system prompt (global glossary + document abbreviations + optional bundle context)
-  4. Render a template if template_key is provided; otherwise use the raw query
-  5. Build the user message (formatted excerpts + question/template)
-  6. Call the LLM — blocking (query) or streaming (stream_query)
-  7. Return QueryResponse or yield SSE-formatted event strings
+  4. Build the user message (formatted excerpts + question)
+  5. Call the LLM — blocking (query) or streaming (stream_query)
+  6. Return QueryResponse or yield SSE-formatted event strings
 
 Bundle context (step 3):
   When a bundle query is made, the system prompt includes a "BUNDLE SUPPORTING DOCUMENTS"
@@ -42,7 +41,6 @@ from shared.config import settings
 from shared.models.schemas import QueryRequest, QueryResponse, SourceChunk, UsageInfo
 from query.domain_context import format_document_abbreviations, format_glossary, format_program_context
 from query.prompts import build_system_prompt, build_user_message
-from query.templates import render_template
 
 if TYPE_CHECKING:
     from shared.db.vector_store import PGVectorStore
@@ -346,16 +344,13 @@ class QueryService:
         prompt assembly logic is not duplicated.
 
         Args:
-            request: The incoming QueryRequest (query text, template, params).
+            request: The incoming QueryRequest (query text and scope).
             sources: Retrieved source chunks from HybridRetriever. Used to
                      determine which document abbreviations to inject and to
                      populate the "DOCUMENT EXCERPTS" block.
 
         Returns:
             (system_prompt, user_message) ready to pass to the LLM client.
-
-        Raises:
-            ValueError: If template_key is invalid or required params are missing.
         """
         abbreviations = self._resolve_abbreviations(request, sources)
 
@@ -379,19 +374,9 @@ class QueryService:
             glossary_text, abbrev_text, bundle_context, program_context=prog_context
         )
 
-        # Render the template if one was requested. render_template() raises
-        # ValueError for unknown template IDs or missing required params —
-        # callers should let this propagate as a 422 response.
-        template_text: str | None = None
-        if request.template_key:
-            template_text = render_template(
-                request.template_key, **request.template_params
-            )
-
         user_message = build_user_message(
             query=request.query,
             sources=sources,
-            template_text=template_text,
         )
         return system_prompt, user_message
 
@@ -411,7 +396,6 @@ class QueryService:
             QueryResponse with the LLM's answer and all retrieved source chunks.
 
         Raises:
-            ValueError: If template_key is invalid or required params are missing.
             Any exception raised by the retriever or LLM client.
         """
         sources = self._retriever.retrieve(
@@ -484,7 +468,6 @@ class QueryService:
             SSE-formatted strings ready to send to the browser.
 
         Raises:
-            ValueError: If template_key is invalid or required params are missing.
             Any exception raised by the retriever or LLM client.
         """
         sources = self._retriever.retrieve(

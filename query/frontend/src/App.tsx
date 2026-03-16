@@ -67,8 +67,6 @@ interface LayoutProps {
   onScopeChange: (scope: QueryScope | null) => void
   onSend: (
     query: string,
-    templateKey?: string,
-    templateParams?: Record<string, string>,
     documentId?: string | null,
     bundleId?: string | null,
     agentMode?: boolean,
@@ -146,8 +144,6 @@ function AuthenticatedAppInner() {
 
   function handleSend(
     query: string,
-    templateKey?: string,
-    templateParams?: Record<string, string>,
     documentId?: string | null,
     bundleId?: string | null,
     agentMode?: boolean,
@@ -155,7 +151,7 @@ function AuthenticatedAppInner() {
     mentionedDocumentIds?: string[] | null,
   ) {
     tutorial.notifyQuerySubmitted()
-    sendMessage(query, templateKey, templateParams, documentId, bundleId, agentMode, documentIds, mentionedDocumentIds)
+    sendMessage(query, documentId, bundleId, agentMode, documentIds, mentionedDocumentIds)
   }
 
   const layoutProps: LayoutProps = {

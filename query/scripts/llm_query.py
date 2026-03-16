@@ -24,7 +24,6 @@ from shared.models.schemas import QueryRequest
 from query.llm import get_llm_client
 from query.query_service import QueryService
 from query.retriever import HybridRetriever
-from query.templates import list_templates
 
 
 def _hr(char: str = "─", width: int = 72) -> str:
@@ -41,30 +40,6 @@ def _print_sources(sources) -> None:
         if len(s.text) > 200:
             snippet += "…"
         print(f"      {snippet}")
-
-
-def _pick_template() -> tuple[str | None, dict[str, str]]:
-    """Prompt the user to optionally select a query template."""
-    templates = list_templates()
-    print("\n  Templates (press Enter to skip, or enter number):")
-    for i, t in enumerate(templates, 1):
-        print(f"    {i}. {t.name} — {t.description}")
-
-    choice = input("  template> ").strip()
-    if not choice:
-        return None, {}
-
-    if not choice.isdigit() or not (1 <= int(choice) <= len(templates)):
-        print("  Invalid choice — running free-form query.")
-        return None, {}
-
-    template = templates[int(choice) - 1]
-    params: dict[str, str] = {}
-    for param in template.params:
-        value = input(f"  {param}> ").strip()
-        params[param] = value
-
-    return template.template_id, params
 
 
 def main() -> None:
@@ -142,14 +117,10 @@ def main() -> None:
         n_str = input("  n_results [10]> ").strip()
         n_results = int(n_str) if n_str.isdigit() else 10
 
-        template_key, template_params = _pick_template()
-
         print(f"\n{_hr()}")
         print(f"  Query      : {query}")
         print(f"  Doc filter : {document_id[:8] + '…' if document_id else '(all)'}")
         print(f"  n_results  : {n_results}")
-        if template_key:
-            print(f"  Template   : {template_key}  params={template_params}")
         print(_hr())
         print("  Retrieving + querying Claude… (this may take a few seconds)")
         print(_hr())
@@ -159,13 +130,8 @@ def main() -> None:
                 query=query,
                 document_id=document_id,
                 n_results=n_results,
-                template_key=template_key,
-                template_params=template_params,
             )
             response = service.query(request)
-        except ValueError as exc:
-            print(f"\n  ✗ Bad request: {exc}\n")
-            continue
         except Exception as exc:
             print(f"\n  ✗ Error: {exc}\n")
             continue

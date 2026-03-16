@@ -49,7 +49,6 @@ export interface Message {
   allSources?: SourceChunk[]
   isStreaming?: boolean
   error?: string
-  templateKey?: string
   documentId?: string | null
   bundleId?: string | null
   timestamp: Date
@@ -72,8 +71,6 @@ export interface UseConversation {
   isQuerying: boolean
   sendMessage: (
     queryText: string,
-    templateKey?: string,
-    templateParams?: Record<string, string>,
     documentId?: string | null,
     bundleId?: string | null,
     agentMode?: boolean,
@@ -107,8 +104,6 @@ function loadMessages(): Message[] {
 // Pending call params — queued while another query is in flight.
 type PendingCall = [
   queryText: string,
-  templateKey: string | undefined,
-  templateParams: Record<string, string> | undefined,
   documentId: string | null | undefined,
   bundleId: string | null | undefined,
   agentMode: boolean,
@@ -143,8 +138,6 @@ export function useConversation(): UseConversation {
   const sendMessage = useCallback(
     (
       queryText: string,
-      templateKey?: string,
-      templateParams?: Record<string, string>,
       documentId?: string | null,
       bundleId?: string | null,
       agentMode = false,
@@ -155,7 +148,7 @@ export function useConversation(): UseConversation {
       // It will fire automatically once the current query finishes (onDone/onError).
       // This prevents two agent sessions competing for the same API rate limit.
       if (isQueryingRef.current) {
-        pendingRef.current = [queryText, templateKey, templateParams, documentId ?? null, bundleId ?? null, agentMode, documentIds ?? null, mentionedDocumentIds ?? null]
+        pendingRef.current = [queryText, documentId ?? null, bundleId ?? null, agentMode, documentIds ?? null, mentionedDocumentIds ?? null]
         return
       }
 
@@ -170,7 +163,6 @@ export function useConversation(): UseConversation {
         id: userId,
         role: 'user',
         query: queryText,
-        templateKey,
         documentId,
         bundleId,
         timestamp: new Date(),
@@ -349,8 +341,6 @@ export function useConversation(): UseConversation {
         streamQuery(
           {
             query: queryText,
-            template_key: templateKey ?? null,
-            template_params: templateParams ?? {},
             document_id: documentId ?? null,
             bundle_id: bundleId ?? null,
           },

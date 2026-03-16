@@ -146,12 +146,6 @@ class TestQueriesApi:
         assert "sources" in body
         assert len(body["sources"]) == 1
 
-    def test_query_value_error_returns_422(self, client, mock_service):
-        mock_service.query.side_effect = ValueError("Invalid template_key 'bad'")
-        response = client.post("/api/query", json={"query": "q"})
-        assert response.status_code == 422
-        assert "Invalid template_key" in response.json()["detail"]
-
     def test_query_unexpected_exception_returns_500(self, client, mock_service):
         mock_service.query.side_effect = RuntimeError("DB connection failed")
         response = client.post("/api/query", json={"query": "q"})

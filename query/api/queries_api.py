@@ -63,7 +63,6 @@ def _get_query_service(request: Request) -> QueryService:
                 "Streaming (?stream=1): text/event-stream with sources/token/done events."
             )
         },
-        422: {"model": ErrorResponse, "description": "Invalid template ID or missing params"},
         500: {"model": ErrorResponse, "description": "Retrieval or LLM failure"},
     },
 )
@@ -97,12 +96,6 @@ async def query_documents(
 
     try:
         result = await asyncio.to_thread(service.query, body)
-    except ValueError as exc:
-        # Invalid template_key or missing template params
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        )
     except Exception as exc:
         logger.exception("Query pipeline failed: %s", exc)
         raise HTTPException(

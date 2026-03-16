@@ -68,9 +68,6 @@ class TestCase:
     query: str
     document_id: str | None = None
     n_results: int = 10
-    template_key: str | None = None
-    template_params: dict[str, str] = field(default_factory=dict)
-
     # Retrieval quality checks.
     # expected_chunk_ids: specific chunk IDs that should appear in top-n.
     # expected_pages: doc page numbers (as integers) where relevant content lives.
@@ -359,8 +356,6 @@ class EvalRunner:
                 query=test_case.query,
                 document_id=test_case.document_id,
                 n_results=test_case.n_results,
-                template_key=test_case.template_key,
-                template_params=test_case.template_params,
             )
             response = self._query_service.query(request)
         except Exception as exc:

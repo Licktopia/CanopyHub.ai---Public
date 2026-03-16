@@ -14,8 +14,7 @@ The full prompt sent to the LLM is assembled from three layers:
      the excerpts.
 
   3. User message (dynamic per query) — retrieved document excerpts formatted
-     with source markers, followed by the user's question (or a rendered
-     template from templates.py).
+     with source markers, followed by the user's question.
 
 Keeping prompt assembly here means:
   - The LLM client (llm.py) stays thin — it only handles API calls.
@@ -41,7 +40,7 @@ logger = logging.getLogger(__name__)
 # The lawyer-editable role description and rules live here.
 # Edit this file to change how Claude approaches SIP document analysis.
 # Restart the server to pick up changes.
-_SYSTEM_PROMPT_PATH = Path(__file__).parent / "prompts" / "system_prompt.txt"
+_SYSTEM_PROMPT_PATH = Path(__file__).parent / "domain" / "programs" / "global" / "system_prompt.txt"
 
 # Module-level cache — loaded once at first call, reused on every query.
 _system_prompt_base: str | None = None
@@ -180,8 +179,7 @@ def build_system_prompt(
 #
 # Resolution order for a given (tier, program) pair:
 #   1. query/domain/programs/{program}/agent_system_prompt_{tier}.txt
-#   2. query/prompts/agent_system_prompt_{tier}.txt  (shared fallback)
-_AGENT_PROMPT_DIR = Path(__file__).parent / "prompts"
+#   2. query/domain/programs/global/agent_system_prompt_{tier}.txt  (global fallback)
 _AGENT_PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
 _AGENT_PROMPT_FILES: dict[QualityTier, str] = {
     QualityTier.DEEP: "agent_system_prompt_deep.txt",
@@ -230,17 +228,17 @@ def _load_agent_system_prompt(tier: QualityTier, program: str | None = None) -> 
             )
             return _agent_system_prompts[cache_key]
 
-    shared_path = _AGENT_PROMPT_DIR / filename
-    if not shared_path.exists():
+    global_path = _AGENT_PROGRAMS_DIR / "global" / filename
+    if not global_path.exists():
         raise RuntimeError(
-            f"Agent system prompt file not found: {shared_path}\n"
-            f"Expected at prompts/{filename} relative to the query package."
+            f"Agent system prompt file not found: {global_path}\n"
+            f"Expected at domain/programs/global/{filename} relative to the query package."
         )
 
-    _agent_system_prompts[cache_key] = shared_path.read_text(encoding="utf-8").strip()
+    _agent_system_prompts[cache_key] = global_path.read_text(encoding="utf-8").strip()
     logger.info(
-        "Loaded agent system prompt for %s tier (shared fallback) from %s",
-        tier.value, shared_path,
+        "Loaded agent system prompt for %s tier (global fallback) from %s",
+        tier.value, global_path,
     )
     return _agent_system_prompts[cache_key]
 
@@ -404,29 +402,20 @@ def _format_page_info(chunk: SourceChunk) -> str:
 def build_user_message(
     query: str,
     sources: list[SourceChunk],
-    template_text: str | None = None,
 ) -> str:
     """
     Assemble the user-turn message: document excerpts followed by the question.
 
-    The question is either the raw user query or a rendered template string
-    (from templates.py). Templates expand a short user request ("summarize
-    BART for facility X") into a structured multi-part extraction task. Either
-    way, the excerpts block comes first so Claude reads the evidence before
-    the question.
+    The excerpts block comes first so Claude reads the evidence before the
+    question.
 
     Args:
-        query:         The user's raw question. Used as-is when template_text
-                       is None; preserved as the original intent label otherwise.
-        sources:       Retrieved SourceChunk objects from HybridRetriever.
-        template_text: Optional fully-rendered template string from templates.py.
-                       When provided, replaces the raw query as the question sent
-                       to Claude.
+        query:   The user's raw question.
+        sources: Retrieved SourceChunk objects from HybridRetriever.
 
     Returns:
         Complete user message string.
     """
     chunks_block = format_chunks_for_prompt(sources)
-    question = template_text if template_text else query
 
-    return f"DOCUMENT EXCERPTS:\n{chunks_block}\n\nUSER QUERY:\n{question}"
+    return f"DOCUMENT EXCERPTS:\n{chunks_block}\n\nUSER QUERY:\n{query}"

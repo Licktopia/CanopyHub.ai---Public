@@ -351,11 +351,6 @@ class QueryRequest(BaseModel):
     query: str
     document_id: str | None = None      # None = search across all documents
     bundle_id: str | None = None        # Scope query to a bundle (mutually exclusive with document_id)
-    template_key: str | None = None     # Optional pre-built template name (see TemplateID)
-    template_params: dict[str, str] = Field(default_factory=dict)
-    # Placeholder values for the selected template (e.g. {"facility": "AES Hawaii"}).
-    # Required when template_key refers to a parameterised template such as
-    # four_factor_analysis or bart_determination; ignored otherwise.
     n_results: int = Field(default=10, ge=1, le=50)
 
 

@@ -152,8 +152,6 @@ export interface QueryRequest {
   query: string
   document_id?: string | null
   bundle_id?: string | null
-  template_key?: string | null
-  template_params?: Record<string, string>
   n_results?: number
 }
 

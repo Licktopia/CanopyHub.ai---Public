@@ -5,7 +5,7 @@ Covers:
   - build_system_prompt(): correct assembly with/without abbreviations
   - format_chunks_for_prompt(): empty list, single chunk, multiple chunks,
     page number formatting variants
-  - build_user_message(): with raw query and with template_text override
+  - build_user_message(): with raw query and sources
 """
 
 import pytest
@@ -192,20 +192,9 @@ class TestBuildUserMessage:
         result = build_user_message(query="What BART limits apply?", sources=[])
         assert "USER QUERY:" in result
 
-    def test_raw_query_used_when_no_template(self):
+    def test_raw_query_in_output(self):
         result = build_user_message(query="What BART limits apply?", sources=[])
         assert "What BART limits apply?" in result
-
-    def test_template_text_overrides_raw_query(self):
-        template = "For facility X, extract: 1. Pollutants addressed..."
-        result = build_user_message(
-            query="BART summary",
-            sources=[],
-            template_text=template,
-        )
-        assert template in result
-        # Raw query string should NOT appear as the question when template is provided
-        assert "BART summary" not in result.split("USER QUERY:")[1]
 
     def test_chunks_appear_before_query(self):
         chunk = _make_chunk(text="BART analysis text.")

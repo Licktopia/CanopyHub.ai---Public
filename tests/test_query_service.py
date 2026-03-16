@@ -3,10 +3,10 @@ Tests for app/query/query_service.py
 
 All tests are unit tests — retriever, LLM client, and vector store are mocked.
 Tests cover:
-  - QueryService.query(): happy path, sources in response, model name, template
-    rendering, template error propagation, retriever args pass-through
+  - QueryService.query(): happy path, sources in response, model name,
+    retriever args pass-through
   - QueryService.stream_query(): SSE event format, sources-first ordering,
-    token events, done event, template param injection
+    token events, done event
 """
 
 import json
@@ -162,36 +162,6 @@ class TestQuery:
         # query() is called without explicit tier — implementation defaults to "heavy"
         mock_llm.query.assert_called_once()
 
-    def test_with_template_key(self):
-        service, _, mock_llm, _ = _make_service()
-        req = QueryRequest(
-            query="BART summary",
-            template_key="bart_determination",
-            template_params={"facility": "AES Hawaii"},
-        )
-        service.query(req)
-        # The user message passed to the LLM should contain the template text
-        user_message = mock_llm.query.call_args[0][1]
-        assert "AES Hawaii" in user_message
-        assert "BART" in user_message
-
-    def test_template_missing_param_raises_value_error(self):
-        service, _, _, _ = _make_service()
-        req = QueryRequest(
-            query="BART summary",
-            template_key="bart_determination",
-            # Missing required "facility" param
-            template_params={},
-        )
-        with pytest.raises(ValueError, match="facility"):
-            service.query(req)
-
-    def test_unknown_template_key_raises_value_error(self):
-        service, _, _, _ = _make_service()
-        req = QueryRequest(query="test", template_key="nonexistent_template")
-        with pytest.raises(ValueError):
-            service.query(req)
-
     def test_no_sources_still_calls_llm(self):
         """With zero retrieved chunks, the LLM should still be called."""
         service, _, mock_llm, _ = _make_service(sources=[])
@@ -266,28 +236,6 @@ class TestStreamQuery:
         assert all(t == "token" for t in types[1:sf_idx])
         # Only 'usage' (optional) and 'done' may follow sources_filter
         assert set(types[sf_idx + 1:]) <= {"usage", "done"}
-
-    def test_stream_with_template(self):
-        service, _, mock_llm, _ = _make_service(stream_tokens=["answer"])
-        req = QueryRequest(
-            query="BART?",
-            template_key="bart_determination",
-            template_params={"facility": "AES Hawaii"},
-        )
-        list(service.stream_query(req))
-        mock_llm.stream_query.assert_called_once()
-        user_message = mock_llm.stream_query.call_args[0][1]
-        assert "AES Hawaii" in user_message
-
-    def test_stream_template_missing_param_raises(self):
-        service, _, _, _ = _make_service()
-        req = QueryRequest(
-            query="test",
-            template_key="bart_determination",
-            template_params={},
-        )
-        with pytest.raises(ValueError, match="facility"):
-            list(service.stream_query(req))
 
     def test_stream_retriever_called_correctly(self):
         service, mock_retriever, _, _ = _make_service()
