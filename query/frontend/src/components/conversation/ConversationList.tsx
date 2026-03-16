@@ -10,7 +10,7 @@
  */
 import { useState, useRef, useEffect } from 'react'
 import type { ConversationSummary } from '@/types/api'
-import { downloadConversation, importConversation } from '@/api/conversations'
+import { downloadConversation, importConversation, generateSummary } from '@/api/conversations'
 import { ExportDialog } from './ExportDialog'
 
 // ── Timestamp formatting ──────────────────────────────────────────────────────
@@ -47,6 +47,13 @@ function formatTimestamp(iso: string | null): string {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+function isSummaryStale(conv: ConversationSummary): boolean {
+  if (!conv.summary || !conv.last_message_at || !conv.summary_generated_at) return false
+  return conv.last_message_at > conv.summary_generated_at
+}
+
 // ── Item action menu ──────────────────────────────────────────────────────────
 
 interface ActionMenuProps {
@@ -55,10 +62,11 @@ interface ActionMenuProps {
   onDelete: (id: string) => void
   onExportDialog: (conv: ConversationSummary) => void
   onSaveToDevice: (id: string) => void
+  onGenerateSummary: (id: string) => void
   mobile: boolean
 }
 
-function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, mobile }: ActionMenuProps) {
+function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, onGenerateSummary, mobile }: ActionMenuProps) {
   const [open, setOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [newTitle, setNewTitle] = useState(conv.title)
@@ -160,6 +168,14 @@ function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, 
               >
                 Export (PDF / Word / JSON)
               </button>
+              <button
+                onClick={() => { setOpen(false); onGenerateSummary(conv.conversation_id) }}
+                className="w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                {conv.summary
+                  ? (isSummaryStale(conv) ? 'Regenerate summary' : 'Regenerate summary')
+                  : 'Generate summary'}
+              </button>
               <div className="my-0.5 border-t border-slate-100" />
               <button
                 onClick={() => { setOpen(false); onDelete(conv.conversation_id) }}
@@ -207,6 +223,15 @@ export function ConversationList({
   const [exportTarget, setExportTarget] = useState<ConversationSummary | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  async function handleGenerateSummary(id: string) {
+    try {
+      await generateSummary(id)
+      onImported()  // reuse to refresh the conversation list
+    } catch {
+      // Non-fatal — silently ignore
+    }
+  }
 
   async function handleSaveToDevice(id: string) {
     try {
@@ -337,6 +362,14 @@ export function ConversationList({
                     {conv.last_message_at && (
                       <> · {formatTimestamp(conv.last_message_at)}</>
                     )}
+                    {isSummaryStale(conv) && (
+                      <span
+                        title="Summary is outdated — regenerate from the menu"
+                        className="ml-1 inline-block text-amber-400"
+                      >
+                        ↻
+                      </span>
+                    )}
                   </p>
                 </div>
 
@@ -346,6 +379,7 @@ export function ConversationList({
                   onDelete={onDelete}
                   onExportDialog={setExportTarget}
                   onSaveToDevice={handleSaveToDevice}
+                  onGenerateSummary={handleGenerateSummary}
                   mobile={mobile}
                 />
               </div>

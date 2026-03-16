@@ -82,6 +82,9 @@ export interface UseConversation {
   isQuerying: boolean
   /** Increments each time a turn is saved to the DB — watch in App.tsx to refresh sidebar. */
   refreshTrigger: number
+  /** True when the API rejected conversation creation with 409 (limit reached). */
+  limitReached: boolean
+  dismissLimitReached: () => void
   sendMessage: (
     queryText: string,
     documentId?: string | null,
@@ -141,6 +144,7 @@ export function useConversation(): UseConversation {
   const [conversationId, setConversationId] = useState<string | null>(loadConversationId)
   const [isQuerying, setIsQuerying] = useState(false)
   const [refreshTrigger, setRefreshTrigger] = useState(0)
+  const [limitReached, setLimitReached] = useState(false)
 
   const abortRef = useRef<AbortController | null>(null)
   const pendingRef = useRef<PendingCall | null>(null)
@@ -241,7 +245,11 @@ export function useConversation(): UseConversation {
                 setConversationId(id)
                 return id
               })
-              .catch(() => null)
+              .catch((err: unknown) => {
+                const status = (err as { response?: { status?: number } })?.response?.status
+                if (status === 409) setLimitReached(true)
+                return null
+              })
           })()
 
       const qualityTier = (localStorage.getItem('sip-quality-tier') as QualityTier) || undefined
@@ -493,11 +501,15 @@ export function useConversation(): UseConversation {
     sessionStorage.removeItem(SESSION_CONV_ID_KEY)
   }, [])
 
+  const dismissLimitReached = useCallback(() => setLimitReached(false), [])
+
   return {
     messages,
     conversationId,
     isQuerying,
     refreshTrigger,
+    limitReached,
+    dismissLimitReached,
     sendMessage,
     stopQuery,
     loadConversation,

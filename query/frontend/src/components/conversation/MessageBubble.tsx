@@ -45,6 +45,15 @@ interface MessageBubbleProps {
   message: Message
 }
 
+/** Format a message timestamp: just time if today, date + time otherwise. */
+function formatMessageTime(date: Date): string {
+  const now = new Date()
+  const isToday = date.toDateString() === now.toDateString()
+  const timeStr = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  if (isToday) return timeStr
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ' + timeStr
+}
+
 const CHUNK_TYPE_STYLE: Record<string, string> = {
   text:               'bg-blue-50   text-blue-700   border-blue-200   hover:bg-blue-100   active:bg-blue-200',
   table:              'bg-amber-50  text-amber-700  border-amber-200  hover:bg-amber-100  active:bg-amber-200',
@@ -731,6 +740,9 @@ export function MessageBubble({ message }: MessageBubbleProps) {
           <div className="rounded-2xl bg-[#6B7A2A] px-4 py-2.5 text-sm text-white">
             {message.query}
           </div>
+          <p className="mt-0.5 text-right text-[10px] text-slate-400 select-none">
+            {formatMessageTime(message.timestamp)}
+          </p>
         </div>
       </div>
     )
@@ -814,6 +826,13 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         {/* Feedback bar — thumbs + flag-answer — shown when ENABLE_FEEDBACK=true */}
         {feedbackEnabled && !message.isStreaming && !message.isLoadingCitations && !message.error && !!message.answer && (
           <FeedbackBar message={message} containerRef={responseContentRef} />
+        )}
+
+        {/* Message timestamp — shown after streaming completes */}
+        {!message.isStreaming && !message.isLoadingCitations && (
+          <p className="mt-0.5 px-1 text-[10px] text-slate-400 select-none">
+            {formatMessageTime(message.timestamp)}
+          </p>
         )}
       </div>
     </div>

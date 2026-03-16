@@ -33,6 +33,7 @@ import { TutorialWelcomeModal } from '@/components/tutorial/TutorialWelcomeModal
 import type { Message } from '@/hooks/useConversation'
 import type { BundleRecord, DocumentRecord } from '@/types/api'
 import { getConversation } from '@/api/conversations'
+import { ConversationLimitModal } from '@/components/conversation/ConversationLimitModal'
 
 export default function App() {
   const { isLoading, logout } = useAuth()
@@ -129,6 +130,8 @@ function AuthenticatedAppInner() {
     conversationId,
     isQuerying,
     refreshTrigger,
+    limitReached,
+    dismissLimitReached,
     sendMessage,
     stopQuery,
     loadConversation,
@@ -252,6 +255,12 @@ function AuthenticatedAppInner() {
       {isMobile ? <MobileLayout {...layoutProps} /> : <DesktopLayout {...layoutProps} />}
       <TutorialOverlay />
       {tutorial.showWelcomeModal && <TutorialWelcomeModal />}
+      {limitReached && (
+        <ConversationLimitModal
+          limit={conversationLimit}
+          onDismiss={dismissLimitReached}
+        />
+      )}
     </>
   )
 }
@@ -279,6 +288,7 @@ function DesktopLayout({
   onSelectConversation,
   onDeleteConversation,
   onRenameConversation,
+  onImported,
   tutorial,
   voiceInputEnabled,
 }: LayoutProps) {
@@ -405,6 +415,7 @@ function MobileLayout({
   onSelectConversation,
   onDeleteConversation,
   onRenameConversation,
+  onImported,
   tutorial,
   voiceInputEnabled,
 }: LayoutProps) {
