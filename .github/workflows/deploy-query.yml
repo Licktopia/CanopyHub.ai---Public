@@ -139,7 +139,32 @@ jobs:
           role-session-name: github-actions-migrate-db
 
       - name: Run Alembic migrations via ECS Fargate
+        env:
+          NEW_IMAGE: ${{ secrets.ECR_REGISTRY }}/sip-analyzer:${{ github.sha }}
         run: |
+          # containerOverrides does not support image overrides at run time.
+          # Register a new task definition revision with the new image, then
+          # run a one-off task from it with only the command overridden.
+
+          aws ecs describe-task-definition \
+            --task-definition "${{ env.TASK_DEF_QUERY }}" \
+            --query taskDefinition \
+            | jq --arg img "$NEW_IMAGE" \
+                 'del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                      .placementConstraints, .compatibilities,
+                      .registeredAt, .registeredBy)
+                  | .containerDefinitions |= map(
+                      if .name == "query" then .image = $img else . end
+                    )' \
+            > task-def-migrate.json
+
+          NEW_TASK_DEF_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file://task-def-migrate.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+
+          echo "Migration task def: $NEW_TASK_DEF_ARN"
+
           # Pull network configuration from the running query service so the
           # migration task uses the same VPC subnets and security groups.
           NET_CONFIG=$(aws ecs describe-services \
@@ -148,31 +173,21 @@ jobs:
             --query 'services[0].networkConfiguration' \
             --output json)
 
-          # Launch a one-off Fargate task using the new image with the command
-          # overridden to run alembic instead of uvicorn.
           TASK_ARN=$(aws ecs run-task \
             --cluster "${{ env.ECS_CLUSTER }}" \
-            --task-definition "${{ env.TASK_DEF_QUERY }}" \
+            --task-definition "$NEW_TASK_DEF_ARN" \
             --launch-type FARGATE \
             --network-configuration "$NET_CONFIG" \
-            --overrides "{
-              \"containerOverrides\": [{
-                \"name\": \"query\",
-                \"image\": \"${{ secrets.ECR_REGISTRY }}/sip-analyzer:${{ github.sha }}\",
-                \"command\": [\"alembic\", \"upgrade\", \"head\"]
-              }]
-            }" \
+            --overrides '{"containerOverrides": [{"name": "query", "command": ["alembic", "upgrade", "head"]}]}' \
             --query 'tasks[0].taskArn' \
             --output text)
 
           echo "Migration task ARN: $TASK_ARN"
 
-          # Wait up to 10 minutes for the task to finish.
           aws ecs wait tasks-stopped \
             --cluster "${{ env.ECS_CLUSTER }}" \
             --tasks "$TASK_ARN"
 
-          # Propagate the container exit code so a failed migration fails the job.
           EXIT_CODE=$(aws ecs describe-tasks \
             --cluster "${{ env.ECS_CLUSTER }}" \
             --tasks "$TASK_ARN" \
