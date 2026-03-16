@@ -1,25 +1,22 @@
 # =============================================================================
-# test.yml -- CI checks on every push and pull request.
+# test.yml -- CI checks on pull requests to main.
 #
 # Jobs:
-#   test            — pytest fast suite (Python 3.11 + 3.12)
+#   test            — pytest suite (Python 3.11 + 3.12) with real PostgreSQL
 #   frontend-build  — tsc + vite build for both React frontends
 #   alembic-heads   — fail if multiple migration heads exist (merge conflict)
 #
-# Only fast (non-slow) tests run here — the slow tests require a live database,
-# real API keys, and actual PDF fixtures and are not suited for CI. They are
-# marked with @pytest.mark.slow and excluded via -m "not slow".
+# Slow tests (real API keys, actual PDF fixtures) are marked @pytest.mark.slow
+# and excluded via -m "not slow".
 #
-# No AWS credentials or external services are needed: all fast tests mock
-# the vector store, embedder, LLM, and reranker at the boundary.
+# A pgvector/pgvector:pg16 service container is provided so that DB-backed
+# tests hit a real PostgreSQL instance rather than mocks. Only the embedder
+# (Voyage) and LLM (Anthropic) remain mocked.
 # =============================================================================
 
 name: Tests
 
 on:
-  push:
-    branches-ignore:
-      - main        # merges to main go through a PR; the PR run is sufficient
   pull_request:
     branches:
       - main
@@ -33,6 +30,19 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Checkout repository
@@ -55,6 +65,7 @@ jobs:
           # Tests that need real keys are marked @pytest.mark.slow and excluded.
           ANTHROPIC_API_KEY: "sk-test-placeholder"
           VOYAGE_API_KEY: "test-placeholder"
+          DATABASE_TEST_URL: "postgresql://postgres:test@localhost:5432/postgres"
         run: uv run pytest -m "not slow" --tb=short -q
 
   frontend-build:

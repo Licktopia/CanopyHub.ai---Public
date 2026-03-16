@@ -97,6 +97,20 @@ def _row_to_chunk(row: dict) -> DocumentChunk:
     return DocumentChunk(text=row["text"], metadata=meta)
 
 
+def _doc_page_lt(a: str, b: str) -> bool:
+    """
+    Compare two doc page labels for ordering.
+
+    Doc page labels are strings (e.g. "3", "13", "A-1"). Try numeric comparison
+    first so "3" < "13" works correctly; fall back to lexicographic comparison
+    for non-numeric labels like Roman numerals or appendix letters.
+    """
+    try:
+        return int(a) < int(b)
+    except (ValueError, TypeError):
+        return a < b
+
+
 # ── PGVectorStore ─────────────────────────────────────────────────────────────
 
 class PGVectorStore:
@@ -1127,9 +1141,9 @@ class PGVectorStore:
                     sec["start_page"] = min(sec["start_page"], min(page_nums))
                     sec["end_page"] = max(sec["end_page"], max(page_nums))
                 if doc_pages:
-                    if sec["start_doc_page"] is None or doc_pages[0] < sec["start_doc_page"]:
+                    if sec["start_doc_page"] is None or _doc_page_lt(doc_pages[0], sec["start_doc_page"]):
                         sec["start_doc_page"] = doc_pages[0]
-                    if sec["end_doc_page"] is None or doc_pages[-1] > sec["end_doc_page"]:
+                    if sec["end_doc_page"] is None or _doc_page_lt(sec["end_doc_page"], doc_pages[-1]):
                         sec["end_doc_page"] = doc_pages[-1]
 
         return sorted(sections.values(), key=lambda s: s["start_page"])
