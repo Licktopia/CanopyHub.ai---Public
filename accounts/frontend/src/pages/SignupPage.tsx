@@ -92,6 +92,7 @@ export function SignupPage({ navigate }: SignupPageProps) {
                 onChange={(e) => setName(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 placeholder-slate-400 focus:border-[#6B7A2A]/60 focus:outline-none focus:ring-1 focus:ring-[#6B7A2A]/30"
                 placeholder="Choose a username"
+                autoFocus
                 required
               />
             </div>
@@ -107,7 +108,6 @@ export function SignupPage({ navigate }: SignupPageProps) {
                 onChange={(e) => setEmail(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 placeholder-slate-400 focus:border-[#6B7A2A]/60 focus:outline-none focus:ring-1 focus:ring-[#6B7A2A]/30"
                 placeholder="you@example.com"
-                autoFocus
                 required
               />
             </div>

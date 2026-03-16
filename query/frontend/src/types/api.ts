@@ -299,6 +299,7 @@ export interface FeedbackRequest {
 /** Runtime config returned by GET /api/config. */
 export interface AppConfig {
   enable_feedback: boolean
+  voice_input_enabled: boolean
   version: string
 }
 

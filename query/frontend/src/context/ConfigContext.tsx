@@ -14,13 +14,15 @@ import axios from 'axios'
 
 interface ConfigContextValue {
   feedbackEnabled: boolean
+  voiceInputEnabled: boolean
   version: string
 }
 
-const ConfigContext = createContext<ConfigContextValue>({ feedbackEnabled: false, version: '' })
+const ConfigContext = createContext<ConfigContextValue>({ feedbackEnabled: false, voiceInputEnabled: false, version: '' })
 
 export function ConfigProvider({ children }: { children: React.ReactNode }) {
   const [feedbackEnabled, setFeedbackEnabled] = useState(false)
+  const [voiceInputEnabled, setVoiceInputEnabled] = useState(false)
   const [version, setVersion] = useState('')
 
   useEffect(() => {
@@ -28,6 +30,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
       .get<AppConfig>('/api/config')
       .then((res) => {
         setFeedbackEnabled(res.data.enable_feedback)
+        setVoiceInputEnabled(res.data.voice_input_enabled)
         setVersion(res.data.version)
       })
       .catch(() => {
@@ -36,7 +39,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   return (
-    <ConfigContext.Provider value={{ feedbackEnabled, version }}>
+    <ConfigContext.Provider value={{ feedbackEnabled, voiceInputEnabled, version }}>
       {children}
     </ConfigContext.Provider>
   )

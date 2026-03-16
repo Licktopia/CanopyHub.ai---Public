@@ -27,6 +27,7 @@ interface MainAreaProps {
   ) => void
   onStop: () => void
   onClear: () => void
+  voiceEnabled?: boolean
 }
 
 export function MainArea({
@@ -39,6 +40,7 @@ export function MainArea({
   onSend,
   onStop,
   onClear,
+  voiceEnabled = false,
 }: MainAreaProps) {
   return (
     <Group orientation="vertical" className="h-full">
@@ -59,6 +61,7 @@ export function MainArea({
           onStop={onStop}
           isQuerying={isQuerying}
           mobile={false}
+          voiceEnabled={voiceEnabled}
         />
       </Panel>
 
