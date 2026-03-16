@@ -8,7 +8,7 @@ export function TutorialWelcomeModal() {
   const { start, dismissWelcomeModal } = useTutorial()
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50">
       <div className="mx-4 w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl">
         <div className="mb-6 text-center">
           <img src="/logo.png" alt="SIP Squirrel" className="mx-auto mb-4 h-24 w-24 object-contain" />

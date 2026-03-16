@@ -81,26 +81,27 @@ export function Sidebar({
             Regulatory Document Research Assistant
           </p>
         </div>
-        {onClose ? (
-          <button
-            onClick={onClose}
-            title="Close"
-            className="shrink-0 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-slate-400 hover:border-slate-400 hover:text-slate-600 transition-colors"
-            aria-label="Close document library"
-          >
-            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        ) : (
+        <div className="shrink-0 flex items-center gap-1.5">
           <button
             onClick={onStartTutorial}
             title="Start tutorial"
-            className="shrink-0 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-xs font-bold text-slate-400 hover:border-blue-400 hover:text-blue-500 transition-colors"
+            className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-xs font-bold text-slate-400 hover:border-blue-400 hover:text-blue-500 transition-colors"
           >
             ?
           </button>
-        )}
+          {onClose && (
+            <button
+              onClick={onClose}
+              title="Close"
+              className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-slate-400 hover:border-slate-400 hover:text-slate-600 transition-colors"
+              aria-label="Close document library"
+            >
+              <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Document library (scrollable, read-only scope selector) */}

@@ -172,8 +172,8 @@ function AuthenticatedAppInner() {
   return (
     <>
       {isMobile ? <MobileLayout {...layoutProps} /> : <DesktopLayout {...layoutProps} />}
-      {!isMobile && <TutorialOverlay />}
-      {!isMobile && tutorial.showWelcomeModal && <TutorialWelcomeModal />}
+      <TutorialOverlay />
+      {tutorial.showWelcomeModal && <TutorialWelcomeModal />}
     </>
   )
 }
@@ -301,6 +301,16 @@ function MobileLayout({
   const { viewerState, closeViewer } = usePdfViewer()
   const [drawerOpen, setDrawerOpen] = useState(false)
 
+  // Open the sidebar drawer automatically during tutorial steps that spotlight
+  // sidebar content (steps 2–3). Close it at step 4 so the user can type.
+  useEffect(() => {
+    if (tutorial.step === 2 || tutorial.step === 3) {
+      setDrawerOpen(true)
+    } else if (tutorial.step === 4) {
+      setDrawerOpen(false)
+    }
+  }, [tutorial.step])
+
   // Integrate the PDF overlay with browser history so the system back gesture
   // (Android edge swipe, browser back button) closes the viewer instead of
   // navigating away from the app and losing conversation state.
@@ -349,8 +359,8 @@ function MobileLayout({
         <ConversationThread messages={messages} onClear={onClear} />
       </div>
 
-      {/* Query bar (fixed height at bottom) */}
-      <div className="h-44 shrink-0">
+      {/* Query bar — expanded during tutorial step 4 so the typed query is visible */}
+      <div className={`shrink-0 ${tutorial.step === 4 ? 'h-[55vh]' : 'h-44'}`}>
         <QueryBar
           documents={documents}
           bundles={bundles}
