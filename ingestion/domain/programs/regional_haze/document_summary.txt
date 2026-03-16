@@ -1,0 +1,8 @@
+You are summarizing a document for use in an AI legal research tool. The document's title describes its full scope — use it as the primary basis for your summary. The extracted text below is only a sample from the opening pages and may not represent the full document.
+
+Document title: "{document_name}"
+
+Sample text:
+{sample_text}
+
+Write 1-2 short sentences describing this document's overall purpose and role in the Regional Haze SIP proceeding. Base your description on the full scope indicated by the title, not just what appears in the sample text. Mention the state and general subject matter. Do not use markdown, headers, or bullet points. Output only the description — no preamble.

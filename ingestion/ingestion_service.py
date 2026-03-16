@@ -71,36 +71,6 @@ from shared.models.schemas import (
 
 logger = logging.getLogger(__name__)
 
-# ── Program-aware ingestion helpers ───────────────────────────────────────────
-
-_PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
-_figure_context_cache: dict[str, str] = {}
-
-
-def _load_program_figure_context(program: str | None) -> str:
-    """
-    Load the program-specific figure context text for appending to the figure
-    extraction prompt.
-
-    Returns an empty string if no program is set or if the file does not exist.
-    Cached after first load.
-    """
-    if not program:
-        return ""
-    if program in _figure_context_cache:
-        return _figure_context_cache[program]
-
-    path = _PROGRAMS_DIR / program / "figure_context.txt"
-    if not path.exists():
-        logger.debug("No figure_context.txt for program=%r at %s", program, path)
-        _figure_context_cache[program] = ""
-        return ""
-
-    text = path.read_text(encoding="utf-8").strip()
-    _figure_context_cache[program] = text
-    logger.info("Loaded figure context for program=%r from %s", program, path)
-    return text
-
 
 class IngestionService:
     """
@@ -256,7 +226,7 @@ class IngestionService:
         # Auto-generate a summary from the first text chunks when not overridden.
         if description is None and settings.summary_generation_enabled:
             report("summarising", "Generating document summary…")
-            description = self._generate_summary(chunks, document_name)
+            description = self._generate_summary(chunks, document_name, program=program)
 
         # ── Steps 3 & 4: Extract figures and complex tables (PDF only) ────────
         # Excel documents have no images or complex PDF tables — skip the vision
@@ -289,7 +259,7 @@ class IngestionService:
                 on_progress=lambda p, t: report(
                     "extracting_figures", f"Extracting figures: page {p} / {t}", p, t
                 ),
-                program_context=_load_program_figure_context(program),
+                program=program,
             )
             logger.info("[3/%d] Extracted %d figure chunks (%d errors)", _total_steps, len(figure_chunks), figure_error_count)
 
@@ -309,6 +279,7 @@ class IngestionService:
                 on_progress=lambda p, t: report(
                     "extracting_tables", f"Extracting tables: page {p} / {t}", p, t
                 ),
+                program=program,
             )
             logger.info("[4/%d] Extracted %d table description chunks (%d errors)", _total_steps, len(table_description_chunks), table_error_count)
 
@@ -506,6 +477,7 @@ class IngestionService:
         self,
         chunks: list[DocumentChunk],
         document_name: str,
+        program: str | None = None,
     ) -> str | None:
         """
         Generate a 1-2 sentence summary of the document using the first text chunks.
@@ -517,6 +489,8 @@ class IngestionService:
         Args:
             chunks:        All chunks produced by the Chunker.
             document_name: Human-readable name used in the prompt for context.
+            program:       Regulatory program slug. Controls which document_summary.txt
+                           prompt is used. Falls back to the shared prompt when None.
 
         Returns:
             A 1-2 sentence summary string, or None if generation fails.
@@ -538,7 +512,14 @@ class IngestionService:
         import litellm  # noqa: PLC0415 — imported here to keep top-level ingestion_service free of optional LLM deps
 
         sample_text = "\n\n".join(c.text for c in text_chunks)[:3000]
-        prompt_template = (Path(__file__).parent / "prompts" / "document_summary.txt").read_text()
+        _programs_dir = Path(__file__).parent / "domain" / "programs"
+        _shared_summary_path = Path(__file__).parent / "prompts" / "document_summary.txt"
+        summary_prompt_path = (
+            _programs_dir / program / "document_summary.txt"
+            if program and (_programs_dir / program / "document_summary.txt").exists()
+            else _shared_summary_path
+        )
+        prompt_template = summary_prompt_path.read_text(encoding="utf-8")
         prompt = prompt_template.format(document_name=document_name, sample_text=sample_text)
         try:
             response = litellm.completion(

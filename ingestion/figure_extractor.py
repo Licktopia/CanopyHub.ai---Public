@@ -247,65 +247,85 @@ RENDER_BATCH_SIZE = 10
 MAX_RETRIES = 5
 RETRY_BASE_DELAY = 5.0  # seconds
 
-# Paths to prompt text files.
-# Keeping prompts in files (not hardcoded strings) makes them easy to edit
-# without touching code — same pattern as the system prompt.
-_FIGURE_PROMPT_PATH = Path(__file__).parent / "prompts" / "figure_extraction.txt"
-_TABLE_PROMPT_PATH  = Path(__file__).parent / "prompts" / "table_extraction.txt"
+# Shared (fallback) prompt paths — used when no program-specific prompt exists.
+_SHARED_PROMPTS_DIR = Path(__file__).parent / "prompts"
+_PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
+_FIGURE_PROMPT_PATH = _SHARED_PROMPTS_DIR / "figure_extraction.txt"
+_TABLE_PROMPT_PATH  = _SHARED_PROMPTS_DIR / "table_extraction.txt"
 
-# Module-level caches — loaded once on first use.
-_figure_extraction_prompt: str | None = None
-_table_extraction_prompt: str | None = None
+# Per-program prompt caches — keyed by program slug ("" = shared fallback).
+_figure_prompt_cache: dict[str, str] = {}
+_table_prompt_cache: dict[str, str] = {}
 
 
-def _load_figure_prompt() -> str:
+def _load_figure_prompt(program: str | None = None) -> str:
     """
-    Load the figure extraction prompt from data/prompts/figure_extraction.txt.
+    Load the figure extraction prompt for a regulatory program.
 
-    Cached at module level after first load so file I/O happens once per
-    process, consistent with the system prompt loading pattern.
+    Looks for ingestion/domain/programs/{program}/figure_extraction.txt first,
+    falling back to ingestion/prompts/figure_extraction.txt for unknown programs
+    or when no program is specified.  Results are cached per program slug.
 
     Raises:
-        RuntimeError: If the prompt file is missing or unreadable.
+        RuntimeError: If neither the program-specific nor the shared prompt file exists.
     """
-    global _figure_extraction_prompt
-    if _figure_extraction_prompt is not None:
-        return _figure_extraction_prompt
+    cache_key = program or ""
+    if cache_key in _figure_prompt_cache:
+        return _figure_prompt_cache[cache_key]
+
+    if program:
+        program_path = _PROGRAMS_DIR / program / "figure_extraction.txt"
+        if program_path.exists():
+            prompt = program_path.read_text(encoding="utf-8").strip()
+            logger.info("Loaded figure extraction prompt for %r from %s", program, program_path)
+            _figure_prompt_cache[cache_key] = prompt
+            return prompt
 
     if not _FIGURE_PROMPT_PATH.exists():
         raise RuntimeError(
             f"Figure extraction prompt not found: {_FIGURE_PROMPT_PATH}\n"
-            "Expected at data/prompts/figure_extraction.txt relative to the project root."
+            "Expected at ingestion/prompts/figure_extraction.txt relative to the project root."
         )
 
-    _figure_extraction_prompt = _FIGURE_PROMPT_PATH.read_text(encoding="utf-8").strip()
-    logger.info("Loaded figure extraction prompt from %s", _FIGURE_PROMPT_PATH)
-    return _figure_extraction_prompt
+    prompt = _FIGURE_PROMPT_PATH.read_text(encoding="utf-8").strip()
+    logger.info("Loaded figure extraction prompt (shared fallback) from %s", _FIGURE_PROMPT_PATH)
+    _figure_prompt_cache[cache_key] = prompt
+    return prompt
 
 
-def _load_table_prompt() -> str:
+def _load_table_prompt(program: str | None = None) -> str:
     """
-    Load the table extraction prompt from data/prompts/table_extraction.txt.
+    Load the table extraction prompt for a regulatory program.
 
-    Cached at module level after first load so file I/O happens once per
-    process, consistent with the figure prompt loading pattern.
+    Looks for ingestion/domain/programs/{program}/table_extraction.txt first,
+    falling back to ingestion/prompts/table_extraction.txt.  Results are cached
+    per program slug.
 
     Raises:
-        RuntimeError: If the prompt file is missing or unreadable.
+        RuntimeError: If neither the program-specific nor the shared prompt file exists.
     """
-    global _table_extraction_prompt
-    if _table_extraction_prompt is not None:
-        return _table_extraction_prompt
+    cache_key = program or ""
+    if cache_key in _table_prompt_cache:
+        return _table_prompt_cache[cache_key]
+
+    if program:
+        program_path = _PROGRAMS_DIR / program / "table_extraction.txt"
+        if program_path.exists():
+            prompt = program_path.read_text(encoding="utf-8").strip()
+            logger.info("Loaded table extraction prompt for %r from %s", program, program_path)
+            _table_prompt_cache[cache_key] = prompt
+            return prompt
 
     if not _TABLE_PROMPT_PATH.exists():
         raise RuntimeError(
             f"Table extraction prompt not found: {_TABLE_PROMPT_PATH}\n"
-            "Expected at data/prompts/table_extraction.txt relative to the project root."
+            "Expected at ingestion/prompts/table_extraction.txt relative to the project root."
         )
 
-    _table_extraction_prompt = _TABLE_PROMPT_PATH.read_text(encoding="utf-8").strip()
-    logger.info("Loaded table extraction prompt from %s", _TABLE_PROMPT_PATH)
-    return _table_extraction_prompt
+    prompt = _TABLE_PROMPT_PATH.read_text(encoding="utf-8").strip()
+    logger.info("Loaded table extraction prompt (shared fallback) from %s", _TABLE_PROMPT_PATH)
+    _table_prompt_cache[cache_key] = prompt
+    return prompt
 
 
 class FigureExtractor:
@@ -326,20 +346,19 @@ class FigureExtractor:
         pdf_path: Path,
         parsed_doc: ParsedDocument,
         on_progress: "Callable[[int, int], None] | None" = None,
-        program_context: str = "",
+        program: str | None = None,
     ) -> tuple[list[DocumentChunk], int]:
         """
         Extract descriptions of all data-bearing figures in the PDF.
 
         Args:
-            pdf_path:        Path to the PDF file on disk.
-            parsed_doc:      Already-parsed document, used for page metadata
-                             (section titles and printed page numbers).
-            on_progress:     Optional callback(current, total) called after each page.
-            program_context: Optional program-specific appendix appended to the
-                             base figure extraction prompt (e.g. notes about NAAQS
-                             vs. Regional Haze figure types). Does not invalidate the
-                             Anthropic prompt cache if identical across calls within a job.
+            pdf_path:    Path to the PDF file on disk.
+            parsed_doc:  Already-parsed document, used for page metadata
+                         (section titles and printed page numbers).
+            on_progress: Optional callback(current, total) called after each page.
+            program:     Regulatory program slug (e.g. "regional_haze", "naaqs").
+                         Controls which figure extraction prompt is loaded. Falls
+                         back to the shared prompt when None or unknown.
 
         Returns:
             Tuple of (chunks, error_count) where chunks is one DocumentChunk per
@@ -351,12 +370,10 @@ class FigureExtractor:
         # from the blocks the parser already extracted for each page.
         page_meta = self._build_page_meta(parsed_doc)
 
-        # Build the full figure extraction prompt once per document so it is
-        # consistent across all pages (same prompt → same Anthropic cache entry).
-        base_prompt = _load_figure_prompt()
-        figure_prompt = (
-            f"{base_prompt}\n\n{program_context}" if program_context else base_prompt
-        )
+        # Load the program-specific (or shared) figure extraction prompt once per
+        # document so it is consistent across all pages — same prompt string means
+        # the same Anthropic prompt cache entry fires for every page.
+        figure_prompt = _load_figure_prompt(program)
 
         # Find pages that contain image blocks (as identified by the PDF parser).
         image_pages = sorted({
@@ -617,6 +634,7 @@ class FigureExtractor:
         pdf_path: Path,
         parsed_doc: ParsedDocument,
         on_progress: "Callable[[int, int], None] | None" = None,
+        program: str | None = None,
     ) -> tuple[list[DocumentChunk], int]:
         """
         Extract structured descriptions of complex tables using Claude Vision.
@@ -637,6 +655,8 @@ class FigureExtractor:
             parsed_doc:  Already-parsed document (source of is_complex_table flags
                          and page metadata).
             on_progress: Optional callback(current, total) called after each page.
+            program:     Regulatory program slug. Controls which table extraction
+                         prompt is loaded. Falls back to shared prompt when None.
 
         Returns:
             Tuple of (chunks, error_count) where chunks is one DocumentChunk per
@@ -644,6 +664,7 @@ class FigureExtractor:
             vision calls that failed after retries.
         """
         page_meta = self._build_page_meta(parsed_doc)
+        table_prompt = _load_table_prompt(program)
 
         complex_table_pages = sorted({
             b.page_number
@@ -669,7 +690,7 @@ class FigureExtractor:
 
         def _call_vision(page_num: int, img_bytes: bytes) -> tuple[int, list[dict], bool]:
             try:
-                return page_num, self._extract_page_tables(img_bytes, page_num), False
+                return page_num, self._extract_page_tables(img_bytes, page_num, table_prompt), False
             except Exception as exc:
                 logger.warning("Table vision extraction failed on page %d: %s", page_num, exc)
                 return page_num, [], True
@@ -729,7 +750,9 @@ class FigureExtractor:
         )
         return all_table_chunks, error_count
 
-    def _extract_page_tables(self, img_bytes: bytes, page_num: int) -> list[dict]:
+    def _extract_page_tables(
+        self, img_bytes: bytes, page_num: int, prompt: str | None = None
+    ) -> list[dict]:
         """
         Send a pre-rendered page PNG to Claude Vision for table extraction.
 
@@ -744,23 +767,30 @@ class FigureExtractor:
         LiteLLM) to preserve cache_control on the system prompt (BUG-015).
         For non-Anthropic models, falls back to LiteLLM.
 
+        Args:
+            img_bytes: Pre-rendered page PNG bytes.
+            page_num:  1-based PDF page number (for logging only).
+            prompt:    Full extraction prompt. Defaults to the base table prompt
+                       from table_extraction.txt when not provided.
+
         Returns a list of table dicts with keys: table_label, caption, data.
         Returns an empty list if Vision finds no tables or JSON parsing fails.
         """
         img_b64 = base64.standard_b64encode(img_bytes).decode()
         model = settings.model_light
+        effective_prompt = prompt if prompt is not None else _load_table_prompt()
 
         if _is_anthropic_model(model):
             # tables can be verbose — allow more tokens than figures
             raw, usage = _call_anthropic_vision_direct(
-                img_b64, _load_table_prompt(), model, max_tokens=4000, page_num=page_num
+                img_b64, effective_prompt, model, max_tokens=4000, page_num=page_num
             )
             cost_tracker.record(usage, model=model, call_type=CALL_TYPE_TABLE_EXTRACTION)
             logger.info("Page %d table Vision response:\n%s", page_num, raw)
             return self._parse_table_json(raw, page_num)
 
         # Non-Anthropic models: LiteLLM path
-        messages = _build_vision_call_args(img_b64, _load_table_prompt(), model)
+        messages = _build_vision_call_args(img_b64, effective_prompt, model)
 
         for attempt in range(MAX_RETRIES):
             try:
