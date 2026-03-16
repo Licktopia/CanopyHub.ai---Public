@@ -135,6 +135,8 @@ function getSpotRects(ids: string[]): Rect[] {
     const el = document.querySelector(`[data-tutorial-id="${id}"]`)
     if (!el) return []
     const r = el.getBoundingClientRect()
+    // Skip elements that are fully off-screen (e.g. closed mobile drawer).
+    if (r.right < 0 || r.bottom < 0 || r.left > window.innerWidth || r.top > window.innerHeight) return []
     return [{ top: r.top - PAD, left: r.left - PAD, width: r.width + PAD * 2, height: r.height + PAD * 2 }]
   })
 }
@@ -192,23 +194,32 @@ export function TutorialOverlay() {
   const tooltipBelow = !primary || spaceBelow > 180
   const noRoom = primary !== null && !positionRight && spaceBelow <= 180 && spaceAbove < 200
 
-  const tooltipTop = primary
-    ? positionRight
-      ? Math.max(12, Math.min(window.innerHeight - 220, primary.top + primary.height / 2))
-      : noRoom
-        ? window.innerHeight / 2
-        : (tooltipBelow ? primary.top + primary.height + 12 : primary.top - 12)
-    : '50%'
+  // Step 3 on mobile: the sidebar drawer is open and the bundle header is near
+  // the top of the drawer. Pin the tooltip to the bottom so it doesn't obscure
+  // the spotlit element the user needs to tap.
+  const pinToBottom = step === 3 && primary !== null && primary.top < window.innerHeight * 0.5
+
+  const tooltipTop = pinToBottom
+    ? window.innerHeight - 280
+    : primary
+      ? positionRight
+        ? Math.max(12, Math.min(window.innerHeight - 220, primary.top + primary.height / 2))
+        : noRoom
+          ? window.innerHeight / 2
+          : (tooltipBelow ? primary.top + primary.height + 12 : primary.top - 12)
+      : '50%'
   const tooltipLeft = primary
     ? positionRight
       ? primary.left + primary.width + 12
       : Math.max(12, Math.min(window.innerWidth - 340, primary.left))
     : '50%'
-  const tooltipTransform = primary
-    ? positionRight || noRoom
-      ? 'translateY(-50%)'
-      : (tooltipBelow ? undefined : 'translateY(-100%)')
-    : 'translate(-50%, -50%)'
+  const tooltipTransform = pinToBottom
+    ? undefined
+    : primary
+      ? positionRight || noRoom
+        ? 'translateY(-50%)'
+        : (tooltipBelow ? undefined : 'translateY(-100%)')
+      : 'translate(-50%, -50%)'
 
   const W = window.innerWidth
   const H = window.innerHeight
@@ -218,15 +229,20 @@ export function TutorialOverlay() {
       {/* Dark overlay + spotlights — only for steps 1–4 */}
       {overlayActive && (
         <>
-          {/* Pointer-events layer: blocks clicks on non-gate steps */}
+          {/* Pointer-events layer: blocks clicks on non-gate steps.
+              z-[55] sits above the mobile sidebar drawer (z-50) so the overlay
+              covers the drawer on non-gate steps. Gate steps use pointerEvents:none
+              so users can still interact with the spotlighted drawer content. */}
           <div
-            className="fixed inset-0 z-40"
+            className="fixed inset-0 z-[55]"
             style={{ pointerEvents: isGate ? 'none' : 'auto' }}
           />
 
-          {/* SVG overlay: single dark layer with transparent holes for each spotlight */}
+          {/* SVG overlay: single dark layer with transparent holes for each spotlight.
+              zIndex 56 > drawer z-50, so the dark layer covers the drawer; spotlight
+              cutouts (mask) reveal drawer content through the transparent holes. */}
           <svg
-            style={{ position: 'fixed', inset: 0, zIndex: 41, pointerEvents: 'none' }}
+            style={{ position: 'fixed', inset: 0, zIndex: 56, pointerEvents: 'none' }}
             width={W}
             height={H}
           >
@@ -271,7 +287,7 @@ export function TutorialOverlay() {
           top: tooltipTop,
           left: tooltipLeft,
           transform: tooltipTransform,
-          zIndex: 50,
+          zIndex: 60,
           width: 320,
           pointerEvents: 'auto',
         }}
