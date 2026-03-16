@@ -152,7 +152,7 @@ function AuthenticatedApp({ logout }: { logout: () => void }) {
 
 // --- Main document manager UI ---
 
-function DocumentManagerApp({ logout, userEmail }: { logout: () => void; userEmail: string | null }) {
+function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string | null }) {
   const {
     documents,
     bundles,
