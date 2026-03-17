@@ -130,7 +130,13 @@ def store(db_url: str, _apply_test_migrations: None) -> PGVectorStore:
     # Rollback any aborted transaction left by a failing test before cleanup.
     s._db.rollback()
     with s._db.cursor() as cur:
-        cur.execute("TRUNCATE TABLE chunks, documents, bundles CASCADE")
+        # DELETE (not TRUNCATE ... CASCADE) so that ON DELETE SET NULL on
+        # conversations.bundle_id fires correctly and conversations are NOT
+        # wiped — TRUNCATE CASCADE ignores ON DELETE actions and truncates
+        # every dependent table, including conversations and messages.
+        cur.execute("DELETE FROM chunks")
+        cur.execute("DELETE FROM documents")
+        cur.execute("DELETE FROM bundles")
     s._db.commit()
     s.close()
 

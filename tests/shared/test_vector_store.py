@@ -68,7 +68,9 @@ def store(db_url: str) -> "PGVectorStore":
     s = PGVectorStore(dsn=db_url)
     yield s
     with s._db.cursor() as cur:
-        cur.execute("TRUNCATE TABLE chunks, documents, bundles CASCADE")
+        cur.execute("DELETE FROM chunks")
+        cur.execute("DELETE FROM documents")
+        cur.execute("DELETE FROM bundles")
     s._db.commit()
     s.close()
 
@@ -592,7 +594,9 @@ class TestEntityIndex:
             assert recovered.entities[0].mention_count == 12
             # Cleanup
             with s2._db.cursor() as cur:
-                cur.execute("TRUNCATE TABLE chunks, documents, bundles CASCADE")
+                cur.execute("DELETE FROM chunks")
+                cur.execute("DELETE FROM documents")
+                cur.execute("DELETE FROM bundles")
             s2._db.commit()
         finally:
             s2.close()
