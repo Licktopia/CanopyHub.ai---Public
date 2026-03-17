@@ -81,6 +81,12 @@ def main() -> None:
         logger.info("Nothing to do.")
         return
 
+    # Fetch bundle membership for all docs in one query so we can use the
+    # human-readable role label ("Appendix A — Emissions Inventory") as the
+    # document_name context in the summary prompt instead of the raw filename.
+    doc_ids = [d.document_id for d in to_process]
+    bundle_membership = vector_store.get_bundle_membership_for_documents(doc_ids)
+
     for i, doc in enumerate(to_process, 1):
         logger.info("[%d/%d] %s — %s", i, len(to_process), doc.document_id[:8], doc.filename)
 
@@ -93,7 +99,9 @@ def main() -> None:
             logger.info("  [dry-run] would generate summary from %d chunks", len(chunks))
             continue
 
-        summary = generate_summary(chunks, doc.filename)
+        membership = bundle_membership.get(doc.document_id)
+        document_name = (membership[2] if membership and membership[2] else None) or doc.filename
+        summary = generate_summary(chunks, document_name)
         if summary:
             vector_store.update_document_metadata(doc.document_id, description=summary)
             logger.info("  Summary: %s", summary[:100])
