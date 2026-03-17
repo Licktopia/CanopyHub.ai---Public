@@ -431,23 +431,38 @@ class PGVectorStore:
 
     # ── Bundle Write Operations ────────────────────────────────────────────────
 
-    def create_bundle(self, bundle_id: str, title: str, program: str) -> BundleRecord:
+    def create_bundle(
+        self,
+        bundle_id: str,
+        title: str,
+        program: str,
+        is_draft: bool = False,
+        predecessor_bundle_id: str | None = None,
+    ) -> BundleRecord:
         """
         Create a new empty bundle row.
 
         Args:
-            bundle_id: UUID for the new bundle (caller generates it).
-            title:     Human-readable name for the bundle.
-            program:   Regulatory program (e.g. 'regional_haze', 'naaqs').
+            bundle_id:            UUID for the new bundle (caller generates it).
+            title:                Human-readable name for the bundle.
+            program:              Regulatory program (e.g. 'regional_haze', 'naaqs').
+            is_draft:             When True, the bundle is hidden from the query app
+                                  until promoted via promote_bundle().
+            predecessor_bundle_id: bundle_id this draft will supersede on promotion.
         """
         now = datetime.now(timezone.utc).isoformat()
         with self._cur() as cur:
             cur.execute(
-                "INSERT INTO bundles (bundle_id, title, created_at, program) VALUES (%s, %s, %s, %s)",
-                (bundle_id, title, now, program),
+                """
+                INSERT INTO bundles (bundle_id, title, created_at, program, is_draft, predecessor_bundle_id)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (bundle_id, title, now, program, is_draft, predecessor_bundle_id),
             )
         self._db.commit()
-        logger.info("Created bundle %s (%r, program=%s)", bundle_id, title, program)
+        logger.info(
+            "Created bundle %s (%r, program=%s, is_draft=%s)", bundle_id, title, program, is_draft
+        )
         return BundleRecord(
             bundle_id=bundle_id,
             title=title,
@@ -456,6 +471,8 @@ class PGVectorStore:
             documents=[],
             program=program,
             version=1,
+            is_draft=is_draft,
+            predecessor_bundle_id=predecessor_bundle_id,
         )
 
     def delete_bundle(self, bundle_id: str) -> None:
@@ -953,7 +970,11 @@ class PGVectorStore:
             for row in rows
         ]
 
-    def list_bundles(self, include_superseded: bool = False) -> list[BundleRecord]:
+    def list_bundles(
+        self,
+        include_superseded: bool = False,
+        include_drafts: bool = False,
+    ) -> list[BundleRecord]:
         """
         Return bundles, each hydrated with their member documents.
 
@@ -963,14 +984,18 @@ class PGVectorStore:
                 conversation flow should always use the default so users are
                 naturally routed to the latest version. Pass True to show the
                 archived view in the ingestion UI.
+            include_drafts: When True, draft bundles (is_draft = true) are
+                included. Should only be True in the ingestion UI — the query
+                app must never expose drafts to lawyers.
         """
+        conditions = []
+        if not include_superseded:
+            conditions.append("superseded_at IS NULL")
+        if not include_drafts:
+            conditions.append("is_draft = false")
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         with self._cur() as cur:
-            if include_superseded:
-                cur.execute("SELECT bundle_id FROM bundles ORDER BY bundle_id")
-            else:
-                cur.execute(
-                    "SELECT bundle_id FROM bundles WHERE superseded_at IS NULL ORDER BY bundle_id"
-                )
+            cur.execute(f"SELECT bundle_id FROM bundles {where} ORDER BY bundle_id")
             bundle_ids = [row["bundle_id"] for row in cur.fetchall()]
         return [self._build_bundle_record(bid) for bid in bundle_ids]
 
@@ -1157,6 +1182,42 @@ class PGVectorStore:
             "Bundle %s superseded by %s (new version %d)",
             old_bundle_id, new_bundle_id, new_version,
         )
+
+    def promote_bundle(self, draft_bundle_id: str) -> BundleRecord:
+        """
+        Promote a draft bundle to live status.
+
+        - Clears is_draft on the draft bundle.
+        - If predecessor_bundle_id is set, calls supersede_bundle() so the
+          predecessor is archived and the new bundle's version is incremented.
+
+        Raises:
+            KeyError:   draft bundle not found.
+            ValueError: bundle is not a draft.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT is_draft, predecessor_bundle_id FROM bundles WHERE bundle_id = %s",
+                (draft_bundle_id,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise KeyError(f"Bundle {draft_bundle_id!r} not found.")
+            if not row["is_draft"]:
+                raise ValueError(f"Bundle {draft_bundle_id!r} is not a draft.")
+            predecessor_id = row["predecessor_bundle_id"]
+
+            cur.execute(
+                "UPDATE bundles SET is_draft = false WHERE bundle_id = %s",
+                (draft_bundle_id,),
+            )
+        self._db.commit()
+
+        if predecessor_id:
+            self.supersede_bundle(predecessor_id, draft_bundle_id)
+
+        logger.info("Promoted draft bundle %s (predecessor=%s)", draft_bundle_id, predecessor_id)
+        return self._build_bundle_record(draft_bundle_id)
 
     def list_expired_bundles(self, cutoff: datetime) -> list[str]:
         """
@@ -1507,7 +1568,8 @@ class PGVectorStore:
         with self._cur() as cur:
             cur.execute(
                 """
-                SELECT title, created_at, program, version, superseded_at, superseded_by
+                SELECT title, created_at, program, version, superseded_at, superseded_by,
+                       is_draft, predecessor_bundle_id
                 FROM bundles WHERE bundle_id = %s
                 """,
                 (bundle_id,),
@@ -1552,6 +1614,8 @@ class PGVectorStore:
             version=bundle_row["version"],
             superseded_at=superseded_at.isoformat() if superseded_at else None,
             superseded_by=bundle_row["superseded_by"],
+            is_draft=bundle_row["is_draft"],
+            predecessor_bundle_id=bundle_row["predecessor_bundle_id"],
         )
 
 

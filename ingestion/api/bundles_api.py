@@ -56,8 +56,16 @@ async def create_bundle(
     _dm=Depends(require_document_manager),
 ) -> BundleRecord:
     """Create a new empty bundle."""
-    bundle = service.create_bundle(title=body.title, program=body.program.value)
-    logger.info("Created bundle %s (%r, program=%s)", bundle.bundle_id, bundle.title, body.program)
+    bundle = service.create_bundle(
+        title=body.title,
+        program=body.program.value,
+        is_draft=body.is_draft,
+        predecessor_bundle_id=body.predecessor_bundle_id,
+    )
+    logger.info(
+        "Created bundle %s (%r, program=%s, is_draft=%s)",
+        bundle.bundle_id, bundle.title, body.program, body.is_draft,
+    )
     return bundle
 
 
@@ -66,8 +74,9 @@ async def create_bundle(
     response_model=list[BundleRecord],
     summary="List document bundles",
     description=(
-        "Returns active bundles (superseded_at IS NULL) by default. "
-        "Pass ?include_superseded=true to include archived bundles."
+        "Returns active non-draft bundles by default. "
+        "Pass ?include_superseded=true to include archived bundles. "
+        "Pass ?include_drafts=true to include draft bundles (ingestion UI only)."
     ),
 )
 async def list_bundles(
@@ -75,10 +84,14 @@ async def list_bundles(
         default=False,
         description="Include superseded (archived) bundles in the response.",
     ),
+    include_drafts: bool = Query(
+        default=False,
+        description="Include draft bundles (only for the ingestion UI).",
+    ),
     service: IngestionService = Depends(_get_service),
 ) -> list[BundleRecord]:
     """Return bundles with member documents."""
-    return service.list_bundles(include_superseded=include_superseded)
+    return service.list_bundles(include_superseded=include_superseded, include_drafts=include_drafts)
 
 
 @router.patch(
@@ -96,7 +109,7 @@ async def update_bundle(
     _dm=Depends(require_document_manager),
 ) -> BundleRecord:
     """Rename a bundle."""
-    bundles = service.list_bundles(include_superseded=True)
+    bundles = service.list_bundles(include_superseded=True, include_drafts=True)
     if not any(b.bundle_id == bundle_id for b in bundles):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -155,6 +168,34 @@ async def supersede_bundle(
         ) from exc
 
 
+@router.post(
+    "/{bundle_id}/promote",
+    response_model=BundleRecord,
+    summary="Promote a draft bundle to live",
+    description=(
+        "Clears is_draft on the bundle so it becomes visible in the query app. "
+        "If the bundle has a predecessor_bundle_id set, that bundle is automatically "
+        "superseded (archived) and the new bundle's version is incremented."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Bundle not found"},
+        409: {"model": ErrorResponse, "description": "Bundle is not a draft"},
+    },
+)
+async def promote_bundle(
+    bundle_id: str,
+    service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
+) -> BundleRecord:
+    """Promote a draft bundle to live status."""
+    try:
+        return service.promote_bundle(draft_bundle_id=bundle_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
 @router.delete(
     "/{bundle_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -177,7 +218,7 @@ async def delete_bundle(
     _dm=Depends(require_document_manager),
 ) -> None:
     """Delete a bundle, optionally deleting all its member documents."""
-    bundles = service.list_bundles(include_superseded=True)
+    bundles = service.list_bundles(include_superseded=True, include_drafts=True)
     if not any(b.bundle_id == bundle_id for b in bundles):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -35,6 +35,7 @@ import {
   deleteBundle as apiDeleteBundle,
   updateBundle as apiUpdateBundle,
   supersedeBundle as apiSupersedeBundle,
+  promoteBundle as apiPromoteBundle,
   assignDocumentToBundle,
   removeDocumentFromBundle,
   updateDocumentQualityNotes,
@@ -94,8 +95,9 @@ export interface UseDocuments {
   ) => Promise<void>
   dismissJob: (jobId: string) => void
   remove: (id: string) => Promise<void>
-  createBundle: (title: string, program: ProgramType) => Promise<BundleRecord>
+  createBundle: (title: string, program: ProgramType, isDraft?: boolean, predecessorBundleId?: string) => Promise<BundleRecord>
   removeBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
+  promoteBundle: (bundleId: string) => Promise<BundleRecord>
   updateDocumentName: (documentId: string, fields: { document_name?: string }) => Promise<void>
   updateBundleTitle: (bundleId: string, title: string) => Promise<void>
   supersedeBundle: (oldBundleId: string, newBundleId: string) => Promise<BundleRecord>
@@ -139,7 +141,7 @@ export function useDocuments(): UseDocuments {
 
   const fetchBundles = useCallback(async () => {
     try {
-      const buns = await listBundles()
+      const buns = await listBundles(true)  // include_drafts=true for ingestion UI
       setBundles(buns)
     } catch (err) {
       console.error('Failed to fetch bundles:', err)
@@ -322,15 +324,28 @@ export function useDocuments(): UseDocuments {
     }
   }, [])
 
-  const createBundle = useCallback(async (title: string, program: ProgramType): Promise<BundleRecord> => {
-    const bundle = await apiCreateBundle(title, program)
+  const createBundle = useCallback(async (
+    title: string,
+    program: ProgramType,
+    isDraft = false,
+    predecessorBundleId?: string,
+  ): Promise<BundleRecord> => {
+    const bundle = await apiCreateBundle(title, program, isDraft, predecessorBundleId)
     setBundles(prev => [...prev, bundle])
     return bundle
   }, [])
 
+  const promoteBundle = useCallback(async (bundleId: string): Promise<BundleRecord> => {
+    const promoted = await apiPromoteBundle(bundleId)
+    // Refresh full bundle list: predecessor is now superseded, draft is now live.
+    const buns = await listBundles(true)
+    setBundles(buns)
+    return promoted
+  }, [])
+
   const removeBundle = useCallback(async (bundleId: string, deleteDocuments: boolean) => {
     await apiDeleteBundle(bundleId, deleteDocuments)
-    const [docs, buns] = await Promise.all([listDocuments(), listBundles()])
+    const [docs, buns] = await Promise.all([listDocuments(), listBundles(true)])
     setDocuments(docs)
     setBundles(buns)
   }, [])
@@ -403,6 +418,7 @@ export function useDocuments(): UseDocuments {
     remove,
     createBundle,
     removeBundle,
+    promoteBundle,
     updateDocumentName,
     updateBundleTitle,
     supersedeBundle,

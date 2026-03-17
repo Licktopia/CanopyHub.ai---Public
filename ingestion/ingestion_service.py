@@ -566,32 +566,58 @@ class IngestionService:
         """Rename a bundle. Kept for backward compatibility — prefer update_bundle()."""
         return self.update_bundle(bundle_id=bundle_id, title=title)
 
-    def create_bundle(self, title: str, program: str) -> BundleRecord:
+    def create_bundle(
+        self,
+        title: str,
+        program: str,
+        is_draft: bool = False,
+        predecessor_bundle_id: str | None = None,
+    ) -> BundleRecord:
         """
         Create a new empty bundle.
 
         Args:
-            title:   Human-readable name for the bundle (e.g. "Hawaii 2024 Regional Haze SIP").
-            program: Regulatory program identifier (e.g. 'regional_haze', 'naaqs').
+            title:                Human-readable name for the bundle.
+            program:              Regulatory program identifier.
+            is_draft:             When True, bundle is hidden from the query app
+                                  until promoted via promote_bundle().
+            predecessor_bundle_id: bundle_id this draft will supersede on promotion.
 
         Returns:
             The newly created BundleRecord.
         """
         bundle_id = str(uuid.uuid4())
-        return self._vector_store.create_bundle(bundle_id=bundle_id, title=title, program=program)
+        return self._vector_store.create_bundle(
+            bundle_id=bundle_id,
+            title=title,
+            program=program,
+            is_draft=is_draft,
+            predecessor_bundle_id=predecessor_bundle_id,
+        )
 
-    def list_bundles(self, include_superseded: bool = False) -> list[BundleRecord]:
+    def list_bundles(self, include_superseded: bool = False, include_drafts: bool = False) -> list[BundleRecord]:
         """
         Return bundles, each hydrated with their member documents.
 
         Args:
             include_superseded: When False (default), only active bundles
                 are returned. Pass True for the ingestion UI's archived view.
+            include_drafts: When True, draft bundles are included. Only the
+                ingestion UI should pass True.
 
         Returns:
             One BundleRecord per bundle, in creation order.
         """
-        return self._vector_store.list_bundles(include_superseded=include_superseded)
+        return self._vector_store.list_bundles(
+            include_superseded=include_superseded,
+            include_drafts=include_drafts,
+        )
+
+    def promote_bundle(self, draft_bundle_id: str) -> BundleRecord:
+        """
+        Promote a draft bundle to live status, optionally superseding its predecessor.
+        """
+        return self._vector_store.promote_bundle(draft_bundle_id)
 
     def assign_document_to_bundle(
         self,

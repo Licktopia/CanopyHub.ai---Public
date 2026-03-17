@@ -443,6 +443,7 @@ interface BundleSectionProps {
   onAssignToBundle?: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
   onNewVersion?: (bundle: BundleRecord) => void
+  onPromoteBundle?: (bundleId: string) => Promise<BundleRecord>
 }
 
 type DeleteMode = 'keep' | 'delete-all'
@@ -455,13 +456,14 @@ interface PendingAssign {
   description: string
 }
 
-function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, onUpdateBundleTitle, onRemoveFromBundle, onAssignToBundle, onUpdateQualityNotes, onNewVersion }: BundleSectionProps) {
+function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, onUpdateBundleTitle, onRemoveFromBundle, onAssignToBundle, onUpdateQualityNotes, onNewVersion, onPromoteBundle }: BundleSectionProps) {
   const [expanded, setExpanded] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [deleteMode, setDeleteMode] = useState<DeleteMode>('keep')
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleValue, setTitleValue] = useState(bundle.title)
   const [savingTitle, setSavingTitle] = useState(false)
+  const [promoting, setPromoting] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
   const [pendingAssign, setPendingAssign] = useState<PendingAssign | null>(null)
   const [assigning, setAssigning] = useState(false)
@@ -501,8 +503,10 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
   return (
     <div
       className={cn(
-        'rounded-xl border bg-amber-50/40 transition-colors',
-        isDragOver ? 'border-amber-400 bg-amber-100/60 shadow-sm' : 'border-amber-200',
+        'rounded-xl border transition-colors',
+        bundle.is_draft
+          ? isDragOver ? 'border-blue-400 bg-blue-50 shadow-sm' : 'border-blue-200 bg-blue-50/40'
+          : isDragOver ? 'border-amber-400 bg-amber-100/60 shadow-sm' : 'border-amber-200 bg-amber-50/40',
       )}
       onDragOver={e => { e.preventDefault(); setIsDragOver(true) }}
       onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setIsDragOver(false) }}
@@ -578,6 +582,11 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
                 ARCHIVED
               </span>
             )}
+            {bundle.is_draft && (
+              <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide bg-blue-100 text-blue-600">
+                DRAFT
+              </span>
+            )}
           </>
         )}
         {isDragOver && (
@@ -586,7 +595,21 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
           </span>
         )}
 
-        {onNewVersion && !bundle.superseded_at && (
+        {bundle.is_draft && onPromoteBundle && (
+          <button
+            disabled={promoting}
+            onClick={async () => {
+              setPromoting(true)
+              try { await onPromoteBundle(bundle.bundle_id) }
+              finally { setPromoting(false) }
+            }}
+            className="shrink-0 rounded px-2 py-1 text-xs font-medium text-white bg-blue-500 hover:bg-blue-600 disabled:opacity-50 transition-colors"
+            title="Promote this draft — archives the previous version and makes this one live"
+          >
+            {promoting ? 'Promoting…' : 'Go live'}
+          </button>
+        )}
+        {onNewVersion && !bundle.superseded_at && !bundle.is_draft && (
           <button
             onClick={() => onNewVersion(bundle)}
             className="shrink-0 rounded px-2 py-1 text-xs text-blue-400 hover:bg-blue-50 hover:text-blue-600 transition-colors"
@@ -808,6 +831,7 @@ interface DocumentListProps {
   onRemoveFromBundle: (id: string) => void
   onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
   onNewVersion?: (bundle: BundleRecord) => void
+  onPromoteBundle?: (bundleId: string) => Promise<BundleRecord>
 }
 
 const PAGE_SIZE = 5
@@ -824,6 +848,7 @@ export function DocumentList({
   onRemoveFromBundle,
   onUpdateQualityNotes,
   onNewVersion,
+  onPromoteBundle,
 }: DocumentListProps) {
   const [page, setPage] = useState(0)
 
@@ -877,6 +902,7 @@ export function DocumentList({
             onAssignToBundle={onAssignToBundle}
             onUpdateQualityNotes={onUpdateQualityNotes}
             onNewVersion={onNewVersion}
+            onPromoteBundle={onPromoteBundle}
           />
         ))}
       </div>

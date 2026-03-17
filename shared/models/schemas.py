@@ -438,12 +438,18 @@ class BundleRecord(BaseModel):
     """ISO 8601 UTC. Set when this bundle has been replaced by a newer version. None = active."""
     superseded_by: str | None = None
     """bundle_id of the successor bundle. None if not yet superseded or successor was deleted."""
+    is_draft: bool = False
+    """True while the bundle is being prepared. Draft bundles are hidden from the query app."""
+    predecessor_bundle_id: str | None = None
+    """bundle_id this draft will supersede when promoted. None for non-draft bundles."""
 
 
 class CreateBundleRequest(BaseModel):
     """Request body for POST /api/bundles."""
     title: str
     program: ProgramType
+    is_draft: bool = False
+    predecessor_bundle_id: str | None = None
 
 
 class AssignDocumentRequest(BaseModel):

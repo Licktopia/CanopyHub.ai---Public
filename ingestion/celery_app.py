@@ -83,4 +83,11 @@ celery_app.conf.update(
     # Retry broker connection on startup (already default True in Celery 5, but
     # explicit here to document intent).
     broker_connection_retry_on_startup=True,
+    # With acks_late=True, each worker must hold at most one reserved task at a
+    # time. The default prefetch multiplier (4) allows a worker to reserve up to
+    # 4 tasks before executing them — so with 2 workers and 2 jobs, one worker
+    # can grab both tasks and run them sequentially while the other sits idle.
+    # Setting this to 1 enforces fair distribution: each worker only picks up a
+    # new task when it has finished its current one, so 2 workers = 2 parallel jobs.
+    worker_prefetch_multiplier=1,
 )

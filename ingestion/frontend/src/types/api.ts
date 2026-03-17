@@ -30,6 +30,8 @@ export interface BundleRecord {
   version: number
   superseded_at: string | null
   superseded_by: string | null
+  is_draft: boolean
+  predecessor_bundle_id: string | null
 }
 
 export interface SupersedeBundleRequest {
@@ -39,6 +41,8 @@ export interface SupersedeBundleRequest {
 export interface CreateBundleRequest {
   title: string
   program: ProgramType
+  is_draft?: boolean
+  predecessor_bundle_id?: string | null
 }
 
 export interface AssignDocumentRequest {

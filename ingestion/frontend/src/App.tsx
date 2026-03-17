@@ -167,6 +167,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
     createBundle,
     removeBundle,
     supersedeBundle,
+    promoteBundle,
     updateDocumentName,
     updateBundleTitle,
     assignToBundle,
@@ -183,6 +184,8 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
   const [newVersionTitle, setNewVersionTitle] = useState('')
   const [newVersionProgram, setNewVersionProgram] = useState<ProgramType>('regional_haze')
   const [superseding, setSuperseding] = useState(false)
+  // Which docs from the old bundle to carry over (doc_id → true/false). Defaults to all checked.
+  const [carryOverDocs, setCarryOverDocs] = useState<Record<string, boolean>>({})
 
   // All document IDs that belong to at least one bundle.
   const docInBundleIds = useMemo(
@@ -350,10 +353,13 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
               onAssignToBundle={assignToBundle}
               onRemoveFromBundle={removeFromBundle}
               onUpdateQualityNotes={updateQualityNotes}
+              onPromoteBundle={promoteBundle}
               onNewVersion={(bundle) => {
                 setSupersedingBundle(bundle)
                 setNewVersionTitle(bundle.title)
                 setNewVersionProgram(bundle.program)
+                // Pre-check all documents for carry-over.
+                setCarryOverDocs(Object.fromEntries(bundle.documents.map(d => [d.document_id, true])))
               }}
             />
           </section>
@@ -411,6 +417,42 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
                 <option key={value} value={value}>{label}</option>
               ))}
             </select>
+            {supersedingBundle.documents.length > 0 && (
+              <>
+                <div className="mb-1 flex items-center justify-between">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Carry over documents</p>
+                  <div className="flex gap-2 text-[10px] text-slate-400">
+                    <button
+                      className="hover:text-slate-600"
+                      onClick={() => setCarryOverDocs(Object.fromEntries(supersedingBundle.documents.map(d => [d.document_id, true])))}
+                    >All</button>
+                    <button
+                      className="hover:text-slate-600"
+                      onClick={() => setCarryOverDocs(Object.fromEntries(supersedingBundle.documents.map(d => [d.document_id, false])))}
+                    >None</button>
+                  </div>
+                </div>
+                <div className="mb-4 max-h-40 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+                  {supersedingBundle.documents.map(entry => (
+                    <label key={entry.document_id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 hover:bg-slate-50">
+                      <input
+                        type="checkbox"
+                        checked={carryOverDocs[entry.document_id] ?? true}
+                        onChange={e => setCarryOverDocs(prev => ({ ...prev, [entry.document_id]: e.target.checked }))}
+                        className="h-3.5 w-3.5 shrink-0 accent-blue-600"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs text-slate-700">{entry.role || entry.filename}</span>
+                        {entry.role && <span className="block truncate text-[10px] text-slate-400">{entry.filename}</span>}
+                      </span>
+                      {entry.bundle_role && (
+                        <span className="shrink-0 rounded px-1 py-0.5 text-[9px] font-bold tracking-wide bg-slate-100 text-slate-500">{entry.bundle_role}</span>
+                      )}
+                    </label>
+                  ))}
+                </div>
+              </>
+            )}
             <div className="flex gap-2">
               <button
                 disabled={!newVersionTitle.trim() || superseding}
@@ -419,8 +461,18 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
                   if (!title) return
                   setSuperseding(true)
                   try {
-                    const newBundle = await createBundle(title, newVersionProgram)
-                    await supersedeBundle(supersedingBundle.bundle_id, newBundle.bundle_id)
+                    // Create as draft — old bundle stays live until the user clicks Promote.
+                    const newBundle = await createBundle(title, newVersionProgram, true, supersedingBundle.bundle_id)
+                    // Assign carried-over docs to the new bundle in parallel.
+                    const toCarryOver = supersedingBundle.documents.filter(d => carryOverDocs[d.document_id] ?? true)
+                    await Promise.all(toCarryOver.map(entry =>
+                      assignToBundle(entry.document_id, {
+                        bundle_id: newBundle.bundle_id,
+                        bundle_role: entry.bundle_role,
+                        role: entry.role,
+                        description: entry.description,
+                      })
+                    ))
                     setSupersedingBundle(null)
                   } finally {
                     setSuperseding(false)

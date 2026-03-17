@@ -89,14 +89,24 @@ export async function getDocumentSections(documentId: string): Promise<DocumentS
 
 // ── Bundles ───────────────────────────────────────────────────────────────────
 
-export async function listBundles(): Promise<BundleRecord[]> {
-  const res = await client.get<BundleRecord[]>('/bundles')
+export async function listBundles(includeDrafts = false): Promise<BundleRecord[]> {
+  const res = await client.get<BundleRecord[]>('/bundles', { params: { include_drafts: includeDrafts } })
   return res.data
 }
 
-export async function createBundle(title: string, program: CreateBundleRequest['program']): Promise<BundleRecord> {
-  const body: CreateBundleRequest = { title, program }
+export async function createBundle(
+  title: string,
+  program: CreateBundleRequest['program'],
+  isDraft = false,
+  predecessorBundleId?: string,
+): Promise<BundleRecord> {
+  const body: CreateBundleRequest = { title, program, is_draft: isDraft, predecessor_bundle_id: predecessorBundleId ?? null }
   const res = await client.post<BundleRecord>('/bundles', body)
+  return res.data
+}
+
+export async function promoteBundle(bundleId: string): Promise<BundleRecord> {
+  const res = await client.post<BundleRecord>(`/bundles/${bundleId}/promote`)
   return res.data
 }
 
