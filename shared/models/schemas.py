@@ -583,7 +583,9 @@ class ConversationMessageCreate(BaseModel):
     query: str
     answer: str
     sources: list[dict] | None = None
-    """Serialised SourceChunk list — stored as JSONB."""
+    """Serialised SourceChunk list (filtered to cited excerpts only) — stored as JSONB."""
+    all_sources: list[dict] | None = None
+    """Serialised full retrieval set (all_sources) — needed to resolve [Excerpt N] numbers on reload."""
     tool_steps: list[dict] | None = None
     """Serialised agent tool call log — stored as JSONB."""
     usage: dict | None = None
@@ -607,6 +609,7 @@ class ConversationMessage(BaseModel):
     query: str
     answer: str | None = None
     sources: list[dict] | None = None
+    all_sources: list[dict] | None = None
     tool_steps: list[dict] | None = None
     usage: dict | None = None
     quality_tier: str | None = None

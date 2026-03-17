@@ -336,6 +336,7 @@ export interface ConversationMessage {
   query: string
   answer: string | null
   sources: SourceChunk[] | null
+  all_sources: SourceChunk[] | null
   tool_steps: Record<string, unknown>[] | null
   usage: Record<string, unknown> | null
   quality_tier: string | null

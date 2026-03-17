@@ -233,6 +233,7 @@ export function useConversation(): UseConversation {
       // Accumulators for the completed answer and sources (needed for DB save).
       let answerAccumulator = ''
       let finalSources: SourceChunk[] = []
+      let allSourcesAccumulator: SourceChunk[] = []
       let usageAccumulator: UsageInfo | null = null
       let warningAccumulator: string | null = null
 
@@ -265,6 +266,7 @@ export function useConversation(): UseConversation {
                 (m) => m.role === 'assistant' && (m.allSources?.length ?? 0) > 0,
               )?.allSources ?? sources
             )
+            allSourcesAccumulator = effectiveSources
             return prev.map((m) =>
               m.id === assistantId ? { ...m, sources: effectiveSources, allSources: effectiveSources } : m,
             )
@@ -281,6 +283,7 @@ export function useConversation(): UseConversation {
               const allSources = (m.allSources ?? []).map((s) =>
                 quoteMap.has(s.chunk_id) ? { ...s, quoted_text: quoteMap.get(s.chunk_id) } : s,
               )
+              allSourcesAccumulator = allSources
               return { ...m, sources, allSources, isLoadingCitations: false }
             }),
           )
@@ -317,6 +320,7 @@ export function useConversation(): UseConversation {
 
           // Save turn to DB (fire and forget — don't block UX).
           const finalAnswer = answerAccumulator
+          const finalAllSources = allSourcesAccumulator
           const finalUsage = usageAccumulator
           const finalWarning = warningAccumulator
           void convIdPromise.then(async (convId) => {
@@ -333,6 +337,7 @@ export function useConversation(): UseConversation {
                 query: queryText,
                 answer: finalAnswer,
                 sources: finalSources,
+                all_sources: finalAllSources.length > 0 ? finalAllSources : null,
                 quality_tier: qualityTier ?? null,
                 model: finalUsage?.model ?? null,
                 is_agent_mode: agentMode,
@@ -349,7 +354,9 @@ export function useConversation(): UseConversation {
               void generateConversationTitle(convId)
                 .then(() => setRefreshTrigger((t) => t + 1))
                 .catch(() => {})
-              void generateSummary(convId).catch(() => {})
+              void generateSummary(convId)
+                .then(() => setRefreshTrigger((t) => t + 1))
+                .catch(() => {})
             }
             setRefreshTrigger((t) => t + 1)
           })
@@ -492,7 +499,15 @@ export function useConversation(): UseConversation {
         query: msg.query,
         answer: msg.answer ?? undefined,
         sources: msg.sources ?? undefined,
-        allSources: msg.sources ?? undefined,
+        allSources: msg.all_sources ?? msg.sources ?? undefined,
+        toolSteps: msg.tool_steps?.map((s) => ({
+          toolName: (s as Record<string, unknown>).tool_name as string,
+          toolInput: (s as Record<string, unknown>).tool_input as Record<string, unknown>,
+          resultSummary: (s as Record<string, unknown>).result_summary as string,
+          done: true,
+        })) ?? undefined,
+        usage: msg.usage as UsageInfo | null ?? undefined,
+        warning: msg.warning ?? undefined,
         isStreaming: false,
         isAgentMode: msg.is_agent_mode,
         bundleId: detail.bundle_id,

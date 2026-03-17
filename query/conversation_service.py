@@ -21,6 +21,7 @@ Per-user conversation limit:
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -100,6 +101,7 @@ class ConversationService:
             query=row["query"],
             answer=row["answer"],
             sources=row["sources"],
+            all_sources=row.get("all_sources"),
             tool_steps=row["tool_steps"],
             usage=row["usage"],
             quality_tier=row["quality_tier"],
@@ -344,9 +346,9 @@ class ConversationService:
                 cur.execute(
                     """
                     INSERT INTO conversation_messages
-                        (conversation_id, turn_index, query, answer, sources,
+                        (conversation_id, turn_index, query, answer, sources, all_sources,
                          tool_steps, usage, quality_tier, model, is_agent_mode, warning)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING *
                     """,
                     (
@@ -355,6 +357,7 @@ class ConversationService:
                         payload.query,
                         payload.answer,
                         json.dumps(payload.sources) if payload.sources else None,
+                        json.dumps(payload.all_sources) if payload.all_sources else None,
                         json.dumps(payload.tool_steps) if payload.tool_steps else None,
                         json.dumps(payload.usage) if payload.usage else None,
                         payload.quality_tier,
@@ -476,6 +479,8 @@ class ConversationService:
             max_tokens=300,
         )
         summary = response.content.strip()
+        # Strip any markdown heading the model adds despite the prompt instruction.
+        summary = re.sub(r'^#+\s*\S[^\n]*\n+', '', summary).strip()
         generated_at = datetime.now(timezone.utc)
 
         conn = self._connect()
@@ -751,7 +756,11 @@ def _render_messages_for_export(messages: list[ConversationMessage]) -> list[dic
     """
     result = []
     for msg in messages:
-        answer_text, inline_sources = _resolve_excerpt_tags(msg.answer or "", msg.sources or [])
+        # Use all_sources (full retrieval set) to resolve [Excerpt N] numbers —
+        # the N values in the answer text are 1-based indices into allSources,
+        # not into the filtered cited-only sources list.
+        resolver_sources = msg.all_sources or msg.sources or []
+        answer_text, inline_sources = _resolve_excerpt_tags(msg.answer or "", resolver_sources)
         result.append({
             "query": msg.query,
             "answer": answer_text,

@@ -40,6 +40,7 @@ export interface AppendMessagePayload {
   query: string
   answer: string
   sources?: SourceChunk[]
+  all_sources?: SourceChunk[] | null
   quality_tier?: string | null
   model?: string | null
   is_agent_mode?: boolean
@@ -56,6 +57,7 @@ export async function appendMessage(
     query: payload.query,
     answer: payload.answer,
     sources: payload.sources ?? [],
+    all_sources: payload.all_sources ?? null,
     quality_tier: payload.quality_tier ?? null,
     model: payload.model ?? null,
     is_agent_mode: payload.is_agent_mode ?? true,
