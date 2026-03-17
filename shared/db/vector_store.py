@@ -1043,6 +1043,44 @@ class PGVectorStore:
             return None
         return row["bundle_id"]
 
+    def get_bundle_membership_for_documents(
+        self, document_ids: list[str]
+    ) -> dict[str, tuple[str, str, str | None]]:
+        """
+        Return bundle membership info for a batch of documents in one query.
+
+        Returns a dict keyed by document_id. Each value is a tuple of
+        (bundle_id, bundle_role, role) drawn from the most recently created
+        non-superseded bundle the document belongs to.
+
+        Documents that belong to no active bundle are omitted from the result.
+
+        Args:
+            document_ids: List of document IDs to look up.
+        """
+        if not document_ids:
+            return {}
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT ON (bd.document_id)
+                    bd.document_id,
+                    bd.bundle_id,
+                    bd.bundle_role,
+                    bd.role
+                FROM bundle_documents bd
+                JOIN bundles b ON b.bundle_id = bd.bundle_id
+                WHERE bd.document_id = ANY(%s)
+                  AND b.superseded_at IS NULL
+                ORDER BY bd.document_id, b.created_at DESC
+                """,
+                (document_ids,),
+            )
+            return {
+                row["document_id"]: (row["bundle_id"], row["bundle_role"], row["role"])
+                for row in cur.fetchall()
+            }
+
     def get_document_all_bundle_ids(self, document_id: str) -> list[str]:
         """
         Return all bundle_ids a document belongs to.

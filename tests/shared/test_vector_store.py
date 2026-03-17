@@ -692,3 +692,71 @@ class TestListEntities:
         assert entries[1].entity_type == "pollutants"
         assert entries[1].name == "SO2"    # higher count first
         assert entries[2].name == "NOx"
+
+
+# ── get_bundle_membership_for_documents ───────────────────────────────────────
+
+
+class TestGetBundleMembershipForDocuments:
+    """Tests for the batch bundle-membership lookup used by tool_list_documents."""
+
+    def _reg(self, store: PGVectorStore, doc_id: str) -> None:
+        store.register_document(
+            document_id=doc_id,
+            filename=f"{doc_id}.pdf",
+            document_name=doc_id,
+            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+            page_count=10,
+            chunk_count=20,
+        )
+
+    def test_returns_membership_for_all_bundle_members(self, store):
+        store.create_bundle("bun-1", "Bundle One", "regional_haze")
+        self._reg(store, "doc-a")
+        self._reg(store, "doc-b")
+        store.assign_document_to_bundle("doc-a", "bun-1", "master", "main", None)
+        store.assign_document_to_bundle("doc-b", "bun-1", "supporting", "Appendix A", None)
+
+        result = store.get_bundle_membership_for_documents(["doc-a", "doc-b"])
+
+        assert "doc-a" in result
+        assert result["doc-a"][0] == "bun-1"
+        assert result["doc-a"][1] == "master"
+        assert result["doc-a"][2] == "main"
+
+        assert "doc-b" in result
+        assert result["doc-b"][0] == "bun-1"
+        assert result["doc-b"][1] == "supporting"
+        assert result["doc-b"][2] == "Appendix A"
+
+    def test_standalone_document_omitted(self, store):
+        self._reg(store, "standalone")
+        result = store.get_bundle_membership_for_documents(["standalone"])
+        assert "standalone" not in result
+
+    def test_mixed_bundle_and_standalone(self, store):
+        store.create_bundle("bun-2", "Bundle Two", "regional_haze")
+        self._reg(store, "doc-member")
+        self._reg(store, "doc-alone")
+        store.assign_document_to_bundle("doc-member", "bun-2", "master", None, None)
+
+        result = store.get_bundle_membership_for_documents(["doc-member", "doc-alone"])
+
+        assert "doc-member" in result
+        assert "doc-alone" not in result
+
+    def test_empty_input_returns_empty_dict(self, store):
+        result = store.get_bundle_membership_for_documents([])
+        assert result == {}
+
+    def test_superseded_bundle_excluded(self, store):
+        store.create_bundle("bun-old", "Old", "regional_haze")
+        store.create_bundle("bun-new", "New", "regional_haze")
+        self._reg(store, "doc-x")
+        store.assign_document_to_bundle("doc-x", "bun-old", "master", None, None)
+        store.supersede_bundle("bun-old", "bun-new")
+
+        result = store.get_bundle_membership_for_documents(["doc-x"])
+
+        # doc-x is only in the superseded bundle — should be omitted
+        assert "doc-x" not in result
