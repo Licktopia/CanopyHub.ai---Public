@@ -360,7 +360,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
 
           {/* Column 3: standalone documents */}
           <aside className="min-w-0 space-y-2">
-            <h2 className="mb-3 text-center text-sm font-semibold uppercase tracking-wider text-slate-400">Standalone</h2>
+            <h2 className="mb-3 text-center text-sm font-semibold uppercase tracking-wider text-slate-400">Ungrouped</h2>
             {standaloneDocs.length === 0 ? (
               <p className="text-center text-xs text-slate-400 italic">
                 {documents.length === 0 ? 'No documents yet.' : 'All documents are in a group.'}

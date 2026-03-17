@@ -292,6 +292,7 @@ class PGVectorStore:
         page_count: int,
         chunk_count: int,
         abbreviations: dict[str, str] | None = None,
+        description: str | None = None,
         # Ingestion quality signal columns — all optional; None = not computed.
         has_toc: bool | None = None,
         table_count: int | None = None,
@@ -321,12 +322,12 @@ class PGVectorStore:
                 """
                 INSERT INTO documents (
                     document_id, filename, document_name,
-                    page_count, chunk_count, abbreviations,
+                    page_count, chunk_count, abbreviations, description,
                     has_toc, table_count, avg_chars_per_chunk,
                     section_title_coverage, vision_chunk_count,
                     figure_extraction_error_count, entity_count, toc
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (document_id) DO UPDATE SET
@@ -335,6 +336,7 @@ class PGVectorStore:
                     page_count                    = EXCLUDED.page_count,
                     chunk_count                   = EXCLUDED.chunk_count,
                     abbreviations                 = EXCLUDED.abbreviations,
+                    description                   = EXCLUDED.description,
                     has_toc                       = EXCLUDED.has_toc,
                     table_count                   = EXCLUDED.table_count,
                     avg_chars_per_chunk           = EXCLUDED.avg_chars_per_chunk,
@@ -348,6 +350,7 @@ class PGVectorStore:
                     document_id, filename, document_name,
                     page_count, chunk_count,
                     psycopg2.extras.Json(abbreviations or {}),
+                    description,
                     has_toc, table_count, avg_chars_per_chunk,
                     section_title_coverage, vision_chunk_count,
                     figure_extraction_error_count, entity_count,

@@ -40,7 +40,7 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, on
   return (
     <div
       onClick={handleRowClick}
-      className={`group flex items-start gap-2 rounded-lg px-2 py-2 cursor-pointer ${
+      className={`group flex items-center gap-2 rounded-lg px-2 py-2 cursor-pointer ${
         isSelected
           ? 'bg-blue-50 ring-1 ring-inset ring-blue-200'
           : isChecked
@@ -55,11 +55,11 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, on
           checked={isChecked ?? false}
           onChange={(e) => onCheck(e.target.checked)}
           onClick={(e) => e.stopPropagation()}
-          className="mt-1 h-3.5 w-3.5 shrink-0 accent-green-600 cursor-pointer"
+          className="h-3.5 w-3.5 shrink-0 accent-green-600 cursor-pointer"
         />
       ) : (
         <svg
-          className={`mt-0.5 h-4 w-4 shrink-0 ${isSelected ? 'text-blue-500' : 'text-slate-400'}`}
+          className={`h-4 w-4 shrink-0 ${isSelected ? 'text-blue-500' : 'text-slate-400'}`}
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"

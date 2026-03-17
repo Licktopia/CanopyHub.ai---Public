@@ -343,6 +343,7 @@ class IngestionService:
             page_count=parsed_doc.page_count,
             chunk_count=len(all_chunks),
             abbreviations=parsed_doc.abbreviations,
+            description=description,
             has_toc=parsed_doc.has_toc,
             table_count=parsed_doc.table_count,
             avg_chars_per_chunk=avg_chars_per_chunk,

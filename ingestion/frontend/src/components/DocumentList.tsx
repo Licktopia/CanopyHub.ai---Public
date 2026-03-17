@@ -205,9 +205,15 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
     >
       {/* Main row */}
       <div className="flex items-start gap-3 px-3 py-2.5">
-        <svg className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-        </svg>
+        {doc.filename.toLowerCase().endsWith('.xlsx') ? (
+          <svg className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
+          </svg>
+        ) : (
+          <svg className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+        )}
 
         <div className="min-w-0 flex-1">
           {/* Role label from bundle membership — shown first as the primary descriptor */}
@@ -216,11 +222,6 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
               <p className="truncate text-base font-medium text-slate-700 italic">
                 <span className="inline-flex items-center gap-1.5">
                   {bundleRoleLabel}
-                  {doc.filename.toLowerCase().endsWith('.xlsx') && (
-                    <svg className="h-3 w-3 shrink-0 text-emerald-500" viewBox="0 0 16 16" fill="currentColor">
-                      <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
-                    </svg>
-                  )}
                   <span className="not-italic font-normal text-slate-400">({doc.page_count}p)</span>
                 </span>
               </p>
@@ -253,22 +254,6 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
         </div>
 
         <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-1 mt-0.5">
-          {/* TOC button */}
-          <button
-            onClick={() => void handleTocToggle()}
-            className={cn(
-              'flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors',
-              showToc
-                ? 'bg-slate-100 text-slate-600'
-                : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600',
-            )}
-            title="View table of contents"
-          >
-            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h10" />
-            </svg>
-            TOC
-          </button>
           {/* Quality signal badge */}
           {hasAnySignals && onUpdateQualityNotes && (
             allDismissed ? (
@@ -288,6 +273,22 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
               </button>
             )
           )}
+          {/* TOC button */}
+          <button
+            onClick={() => void handleTocToggle()}
+            className={cn(
+              'flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors',
+              showToc
+                ? 'bg-slate-100 text-slate-600'
+                : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600',
+            )}
+            title="View table of contents"
+          >
+            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h10" />
+            </svg>
+            TOC
+          </button>
           {!confirming ? (
             <>
               {showBundleActions && onRemoveFromBundle && (
@@ -627,11 +628,6 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
                       >
                         {roleBadge} ▾
                       </button>
-                      {doc.filename.toLowerCase().endsWith('.xlsx') && (
-                        <svg className="h-3 w-3 shrink-0 text-emerald-500" viewBox="0 0 16 16" fill="currentColor">
-                          <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
-                        </svg>
-                      )}
                       {isEditingRole && (
                         <div className="absolute left-0 top-full z-20 mt-1 flex flex-col gap-0.5 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
                           {(['master', 'appendix', 'supporting'] as const).map(r => (
