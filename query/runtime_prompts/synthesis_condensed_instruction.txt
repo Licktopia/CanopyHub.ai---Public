@@ -1,1 +1,1 @@
-INSTRUCTION: The research phase is complete — all relevant excerpts are provided above. Write your final cited answer now. Do NOT call any tools. Follow the CITATION RULES from your system prompt.
+INSTRUCTION: The research phase is complete — all relevant excerpts are provided above. Write your final cited answer now. Do NOT call any tools, including finish_research — the research is already done and your next response must be the written answer. Follow the CITATION RULES from your system prompt.

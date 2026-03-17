@@ -109,12 +109,20 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}
         run: |
           FULL_IMAGE="${REGISTRY}/sip-ingestion"
-          docker build \
-            --platform linux/amd64 \
-            --file Dockerfile.ingestion \
-            --tag "${FULL_IMAGE}:${IMAGE_TAG}" \
-            --tag "${FULL_IMAGE}:latest" \
-            .
+          for attempt in 1 2 3; do
+            docker build \
+              --platform linux/amd64 \
+              --file Dockerfile.ingestion \
+              --tag "${FULL_IMAGE}:${IMAGE_TAG}" \
+              --tag "${FULL_IMAGE}:latest" \
+              . && break
+            if [ "$attempt" -eq 3 ]; then
+              echo "Build failed after 3 attempts"
+              exit 1
+            fi
+            echo "Build attempt $attempt failed. Retrying in 30s..."
+            sleep 30
+          done
           docker push "${FULL_IMAGE}:${IMAGE_TAG}"
           docker push "${FULL_IMAGE}:latest"
           echo "image-uri=${FULL_IMAGE}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
@@ -126,12 +134,20 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}
         run: |
           FULL_IMAGE="${REGISTRY}/sip-worker"
-          docker build \
-            --platform linux/amd64 \
-            --file Dockerfile.worker \
-            --tag "${FULL_IMAGE}:${IMAGE_TAG}" \
-            --tag "${FULL_IMAGE}:latest" \
-            .
+          for attempt in 1 2 3; do
+            docker build \
+              --platform linux/amd64 \
+              --file Dockerfile.worker \
+              --tag "${FULL_IMAGE}:${IMAGE_TAG}" \
+              --tag "${FULL_IMAGE}:latest" \
+              . && break
+            if [ "$attempt" -eq 3 ]; then
+              echo "Build failed after 3 attempts"
+              exit 1
+            fi
+            echo "Build attempt $attempt failed. Retrying in 30s..."
+            sleep 30
+          done
           docker push "${FULL_IMAGE}:${IMAGE_TAG}"
           docker push "${FULL_IMAGE}:latest"
           echo "image-uri=${FULL_IMAGE}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"

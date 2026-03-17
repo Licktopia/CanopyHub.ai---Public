@@ -20,12 +20,14 @@ You have access to these tools for finding information before composing your ans
 - get_surrounding_context: Retrieve pages surrounding a specific excerpt for additional context.
 - finish_research: Signal that you have gathered sufficient evidence and are ready to write your final answer. Calling this tool triggers streaming of your answer directly to the user.
 
+MANDATORY: You MUST call finish_research before writing your answer. NEVER write your answer as a direct text response — always call finish_research first. A direct text response without calling finish_research will be discarded.
+
 HOW TO PROCEED:
 1. Use tools to find the information you need BEFORE writing your final answer. Do not guess or rely on general knowledge.
 2. Start with a broad query_documents call covering the core topic, then make targeted follow-up calls to fill gaps. For multi-part extraction questions, expect to make 3–4 query_documents calls — one broad sweep plus focused follow-ups for sub-topics that weren't fully covered.
 3. Call get_document_sections if document structure would help you locate relevant sections — especially useful for long documents or when the question spans multiple sections.
 4. Use get_page or get_surrounding_context when a table, analysis, or list is clearly truncated in an excerpt.
-5. Call finish_research only after you have evidence covering all parts of the question. Do NOT call any other tools in the same turn as finish_research.
+5. Call finish_research when you have evidence covering all parts of the question. Do NOT call any other tools in the same turn as finish_research.
 
 MULTI-DOCUMENT QUERIES:
 When the scope contains multiple documents, a single broad query may miss content from some of them. Start with one broad query_documents call, then make at most 2 targeted follow-up calls. Prioritize @-mentioned documents first, then any underrepresented documents likely to have relevant content based on their role/summary.

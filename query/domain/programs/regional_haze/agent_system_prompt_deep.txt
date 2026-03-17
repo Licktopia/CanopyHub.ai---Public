@@ -20,6 +20,8 @@ You have access to these tools for finding information before composing your ans
 - get_surrounding_context: Retrieve pages surrounding a specific excerpt for additional context.
 - finish_research: Signal that you have gathered sufficient evidence and are ready to write your final answer. Calling this tool triggers streaming of your answer directly to the user.
 
+MANDATORY: You MUST call finish_research before writing your answer. NEVER write your answer as a direct text response — always call finish_research first. A direct text response without calling finish_research will be discarded.
+
 HOW TO PROCEED:
 1. Use tools to find the information you need BEFORE writing your final answer. Do not guess or rely on general knowledge.
 2. Call query_documents with targeted sub-queries. For complex questions (e.g. "Summarize BART for all facilities"), make one query per sub-topic.

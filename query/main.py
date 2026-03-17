@@ -34,11 +34,12 @@ if settings.sentry_dsn:
         traces_sample_rate=0.1,
     )
 
-from query.api import agent_api, feedback_api, voice_api
+from query.api import agent_api, conversations_api, feedback_api, voice_api
 from shared.auth import require_auth
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
 from query.agent_service import AgentService
+from query.conversation_service import ConversationService
 from query.llm import get_llm_client
 from query.reranker import get_reranker
 from query.retriever import HybridRetriever
@@ -90,6 +91,10 @@ async def lifespan(app: FastAPI):
         llm_client=llm_client,
         vector_store=vector_store,
     )
+    app.state.conversation_service = ConversationService(
+        dsn=settings.database_url,
+        llm_client=llm_client,
+    )
 
     logger.info("SIP Document Analyzer ready")
     yield
@@ -122,6 +127,7 @@ app.add_middleware(
 # All API routes require a valid Cognito JWT Bearer token.
 _auth = [Depends(require_auth)]
 app.include_router(agent_api.router, prefix="/api", dependencies=_auth)
+app.include_router(conversations_api.router, prefix="/api", dependencies=_auth)
 app.include_router(feedback_api.router, prefix="/api", dependencies=_auth)
 app.include_router(voice_api.router, prefix="/api", dependencies=_auth)
 
@@ -155,5 +161,6 @@ async def get_config():
     return {
         "enable_feedback": settings.enable_feedback,
         "voice_input_enabled": settings.voice_input_enabled,
+        "show_cost_in_ui": settings.show_cost_in_ui,
         "version": version,
     }

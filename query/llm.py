@@ -694,6 +694,7 @@ class LiteLLMClient(BaseLLM):
         tool_choice: str = "auto",
         model_tier: str = "heavy",
         system_only_cache: bool = False,
+        max_tokens: int | None = None,
     ) -> ChatResult:
         """
         Send a multi-turn conversation with optional tool definitions.
@@ -714,6 +715,8 @@ class LiteLLMClient(BaseLLM):
                                placed. Pass True for synthesis calls — their tool-result
                                context is query-specific and will never be re-read, so
                                paying the 2× write rate for those tokens is pure overhead.
+            max_tokens:        Optional upper bound on output tokens. Useful for short
+                               utility calls (title generation, summaries) to cap cost.
 
         Returns:
             ChatResult with content and/or tool_calls parsed from the response.
@@ -727,6 +730,8 @@ class LiteLLMClient(BaseLLM):
         annotated = _inject_cache_control(messages, model, system_only=system_only_cache)
         estimated_5m = 0 if system_only_cache else _estimate_5m_region_tokens(annotated)
         kwargs: dict = {"model": model, "messages": annotated, "temperature": 0}
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice

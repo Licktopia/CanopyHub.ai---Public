@@ -162,6 +162,7 @@ export interface UsageInfo {
   cache_read_tokens: number
   cache_write_1h_tokens: number
   cache_write_5m_tokens: number
+  model?: string | null
 }
 
 export interface QueryResponse {
@@ -234,7 +235,7 @@ export interface SseSynthesizingEvent {
   type: 'synthesizing'
 }
 
-/** Emitted after sources_filter, before done — when SHOW_COST_IN_UI=true. */
+/** Emitted after sources_filter, before done — always present. */
 export interface SseUsageEvent {
   type: 'usage'
   cost_usd: number
@@ -243,6 +244,7 @@ export interface SseUsageEvent {
   cache_read_tokens: number
   cache_write_1h_tokens: number
   cache_write_5m_tokens: number
+  model?: string | null
 }
 
 export type SseEvent =
@@ -308,7 +310,60 @@ export interface FeedbackRequest {
 export interface AppConfig {
   enable_feedback: boolean
   voice_input_enabled: boolean
+  show_cost_in_ui: boolean
   version: string
+}
+
+// ── Conversations ─────────────────────────────────────────────────────────────
+
+export interface ConversationSummary {
+  conversation_id: string
+  title: string
+  message_count: number
+  last_message_at: string | null
+  bundle_id: string | null
+  bundle_title: string | null
+  program: string | null
+  summary: string | null
+  summary_generated_at: string | null
+  created_at: string
+}
+
+export interface ConversationMessage {
+  message_id: string
+  conversation_id: string
+  turn_index: number
+  query: string
+  answer: string | null
+  sources: SourceChunk[] | null
+  all_sources: SourceChunk[] | null
+  tool_steps: Record<string, unknown>[] | null
+  usage: Record<string, unknown> | null
+  quality_tier: string | null
+  model: string | null
+  is_agent_mode: boolean
+  warning: string | null
+  created_at: string
+}
+
+export interface ConversationDetail {
+  conversation_id: string
+  title: string
+  message_count: number
+  bundle_id: string | null
+  bundle_title: string | null
+  program: string | null
+  created_at: string
+  updated_at: string
+  messages: ConversationMessage[]
+  summary?: string | null
+  summary_generated_at?: string | null
+}
+
+export interface ConversationListResponse {
+  conversations: ConversationSummary[]
+  total: number
+  limit: number
 }
 
 // ── Errors ───────────────────────────────────────────────────────────────────

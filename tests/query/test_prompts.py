@@ -9,11 +9,13 @@ Covers:
 
 import pytest
 
-from shared.models.schemas import ChunkType, SourceChunk
+from shared.models.schemas import ChunkType, QualityTier, SourceChunk, ProgramType
 from query.prompts import (
     _format_page_info,
+    build_agent_system_prompt,
     build_user_message,
     format_chunks_for_prompt,
+    _agent_system_prompts,
 )
 
 # Sentinel so the helper can distinguish "caller didn't pass this" from
@@ -159,3 +161,70 @@ class TestBuildUserMessage:
         chunk = _make_chunk(text="The BART limit is 0.1 lb/MMBtu.")
         result = build_user_message(query="any query", sources=[chunk])
         assert "The BART limit is 0.1 lb/MMBtu." in result
+
+
+# ── build_agent_system_prompt with ProgramType enum ───────────────────────────
+# Guards against path construction bugs where str(ProgramType.X) produces
+# 'ProgramType.X' instead of 'x', causing silent fallback to the global prompt.
+
+class TestBuildAgentSystemPromptProgram:
+    def setup_method(self):
+        _agent_system_prompts.clear()
+
+    def test_enum_loads_same_prompt_as_string_regional_haze(self):
+        """ProgramType enum must resolve to the same file as the plain string."""
+        prompt_enum = build_agent_system_prompt(
+            domain_glossary="", quality_tier=QualityTier.FOCUSED,
+            program=ProgramType.REGIONAL_HAZE,
+        )
+        _agent_system_prompts.clear()
+        prompt_str = build_agent_system_prompt(
+            domain_glossary="", quality_tier=QualityTier.FOCUSED,
+            program="regional_haze",
+        )
+        assert prompt_enum == prompt_str
+
+    def test_enum_loads_same_prompt_as_string_naaqs(self):
+        prompt_enum = build_agent_system_prompt(
+            domain_glossary="", quality_tier=QualityTier.FOCUSED,
+            program=ProgramType.NAAQS,
+        )
+        _agent_system_prompts.clear()
+        prompt_str = build_agent_system_prompt(
+            domain_glossary="", quality_tier=QualityTier.FOCUSED,
+            program="naaqs",
+        )
+        assert prompt_enum == prompt_str
+
+    def test_enum_resolves_to_program_file_not_global(self, tmp_path, monkeypatch):
+        """ProgramType enum must load the program-specific file, not global fallback.
+
+        Reproduces the bug where str(ProgramType.REGIONAL_HAZE) produced
+        'ProgramType.REGIONAL_HAZE' as a directory name, causing the program
+        file check to fail and fall back to global silently.
+        """
+        import query.prompts as prompts_mod
+
+        # Set up a temp programs dir with distinct regional_haze and global prompts.
+        programs_dir = tmp_path / "programs"
+        (programs_dir / "regional_haze").mkdir(parents=True)
+        (programs_dir / "global").mkdir(parents=True)
+        (programs_dir / "regional_haze" / "agent_system_prompt_focused.txt").write_text(
+            "PROGRAM_SPECIFIC_PROMPT", encoding="utf-8"
+        )
+        (programs_dir / "global" / "agent_system_prompt_focused.txt").write_text(
+            "GLOBAL_FALLBACK_PROMPT", encoding="utf-8"
+        )
+
+        monkeypatch.setattr(prompts_mod, "_AGENT_PROGRAMS_DIR", programs_dir)
+        _agent_system_prompts.clear()
+
+        result = build_agent_system_prompt(
+            domain_glossary="", quality_tier=QualityTier.FOCUSED,
+            program=ProgramType.REGIONAL_HAZE,
+        )
+
+        assert "PROGRAM_SPECIFIC_PROMPT" in result, (
+            "ProgramType enum resolved to the wrong path — likely str(enum) "
+            "produced 'ProgramType.REGIONAL_HAZE' instead of 'regional_haze'"
+        )

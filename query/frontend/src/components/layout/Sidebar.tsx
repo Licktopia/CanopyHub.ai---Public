@@ -1,12 +1,16 @@
 /**
- * Left sidebar: app title and the read-only document library (scope selector only).
+ * Left sidebar: app header, Chats / Documents tab switcher, user footer.
+ *
+ * Chats tab — ConversationList showing all saved conversations.
+ * Documents tab — DocumentLibrary for scope selection (read-only).
  *
  * Document upload and bundle management live in the ingestion app
- * (frontend-ingestion/, port 5174). A link at the bottom navigates there.
+ * (frontend-ingestion/, port 5174).
  */
 import { useState, useRef, useEffect } from 'react'
-import type { BundleRecord, DocumentRecord, QueryScope } from '@/types/api'
+import type { BundleRecord, DocumentRecord, QueryScope, ConversationSummary } from '@/types/api'
 import { DocumentLibrary } from '@/components/documents/DocumentLibrary'
+import { ConversationList } from '@/components/conversation/ConversationList'
 import { useConfig } from '@/context/ConfigContext'
 import { useUser } from '@/context/AuthContext'
 import { LANDING_URL } from '@/auth/cognitoConfig'
@@ -19,9 +23,28 @@ interface SidebarProps {
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope | null) => void
   onStartTutorial: () => void
+  // Conversations
+  conversations: ConversationSummary[]
+  activeConversationId: string | null
+  conversationsLoading: boolean
+  conversationTotal: number
+  conversationLimit: number
+  onSelectConversation: (id: string) => void
+  onNewConversation: () => void
+  onDeleteConversation: (id: string) => void
+  onRenameConversation: (id: string, title: string) => void
+  onImported: () => void
   /** When provided (mobile drawer), renders a close button in the header. */
   onClose?: () => void
+  /** On mobile the action menu is always visible; on desktop it's hover-only. */
+  mobile?: boolean
+  /** Current tutorial step — forces Documents tab active during tutorial steps 2–4. */
+  tutorialStep?: number | null
+  /** Notifies parent when the user changes the active working group. */
+  onWorkingGroupChange?: (bundleId: string | null) => void
 }
+
+type Tab = 'chats' | 'documents'
 
 export function Sidebar({
   documents,
@@ -30,10 +53,34 @@ export function Sidebar({
   scope,
   onScopeChange,
   onStartTutorial,
+  conversations,
+  activeConversationId,
+  conversationsLoading,
+  conversationTotal,
+  conversationLimit,
+  onSelectConversation,
+  onNewConversation,
+  onDeleteConversation,
+  onRenameConversation,
+  onImported,
   onClose,
+  mobile = false,
+  tutorialStep,
+  onWorkingGroupChange,
 }: SidebarProps) {
   const { version } = useConfig()
   const { user, logout } = useUser()
+  const [activeTab, setActiveTab] = useState<Tab>('documents')
+
+  // During tutorial steps 2–4 the spotlight targets (document-sidebar,
+  // hawaii-bundle-header) live inside the Documents tab. Force it active so
+  // they are visible and measurable. After the tutorial they stay on Documents,
+  // which is also the correct default for a first-time user.
+  useEffect(() => {
+    if (tutorialStep === 2 || tutorialStep === 3 || tutorialStep === 4) {
+      setActiveTab('documents')
+    }
+  }, [tutorialStep])
   const [menuOpen, setMenuOpen] = useState(false)
   const [editingUsername, setEditingUsername] = useState(false)
   const [newUsername, setNewUsername] = useState('')
@@ -58,7 +105,6 @@ export function Sidebar({
     setSavingUsername(true)
     try {
       await client.patch('/me', { username: newUsername.trim() })
-      // Reload to pick up the new username
       window.location.reload()
     } catch {
       // Best-effort
@@ -94,7 +140,7 @@ export function Sidebar({
               onClick={onClose}
               title="Close"
               className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-slate-400 hover:border-slate-400 hover:text-slate-600 transition-colors"
-              aria-label="Close document library"
+              aria-label="Close sidebar"
             >
               <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -104,14 +150,59 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Document library (scrollable, read-only scope selector) */}
-      <DocumentLibrary
-        documents={documents}
-        bundles={bundles}
-        isLoading={isLoadingDocuments}
-        scope={scope}
-        onScopeChange={onScopeChange}
-      />
+      {/* Tab switcher */}
+      <div className="flex shrink-0 border-b border-slate-200/70">
+        <button
+          onClick={() => setActiveTab('documents')}
+          className={`flex-1 py-2 text-xs font-medium transition-colors ${
+            activeTab === 'documents'
+              ? 'border-b-2 border-[#6B7A2A] text-[#6B7A2A]'
+              : 'text-slate-500 hover:text-slate-700'
+          }`}
+          data-tutorial-id="document-library"
+        >
+          Documents
+        </button>
+        <button
+          onClick={() => setActiveTab('chats')}
+          className={`flex-1 py-2 text-xs font-medium transition-colors ${
+            activeTab === 'chats'
+              ? 'border-b-2 border-[#6B7A2A] text-[#6B7A2A]'
+              : 'text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          Chats
+        </button>
+      </div>
+
+      {/* Tab content (scrollable) — both are always rendered so tutorial selectors work */}
+      <div className="flex flex-1 flex-col overflow-hidden">
+        <div className={`flex flex-1 flex-col overflow-hidden ${activeTab === 'chats' ? '' : 'hidden'}`}>
+          <ConversationList
+            conversations={conversations}
+            activeConversationId={activeConversationId}
+            total={conversationTotal}
+            limit={conversationLimit}
+            isLoading={conversationsLoading}
+            mobile={mobile}
+            onSelect={onSelectConversation}
+            onNew={onNewConversation}
+            onDelete={onDeleteConversation}
+            onRename={onRenameConversation}
+            onImported={onImported}
+          />
+        </div>
+        <div className={`flex flex-1 flex-col overflow-hidden ${activeTab === 'documents' ? '' : 'hidden'}`}>
+          <DocumentLibrary
+            documents={documents}
+            bundles={bundles}
+            isLoading={isLoadingDocuments}
+            scope={scope}
+            onScopeChange={onScopeChange}
+            onWorkingGroupChange={onWorkingGroupChange}
+          />
+        </div>
+      </div>
 
       {/* Footer: user info + settings gear + version */}
       <div className="border-t border-slate-100 px-3 py-2 space-y-1">
@@ -133,68 +224,68 @@ export function Sidebar({
                 title="Account settings"
                 className="shrink-0 ml-2 flex h-6 w-6 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
               >
-              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-            </button>
+                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+              </button>
 
-            {/* Popover menu */}
-            {menuOpen && (
-              <div className="absolute bottom-full right-0 mb-1 w-52 rounded-lg border border-slate-200 bg-white py-1 shadow-lg z-50">
-                {editingUsername ? (
-                  <div className="px-3 py-2 space-y-2">
-                    <label className="text-[11px] font-medium text-slate-600">New username</label>
-                    <input
-                      type="text"
-                      value={newUsername}
-                      onChange={(e) => setNewUsername(e.target.value)}
-                      className="w-full rounded border border-slate-300 px-2 py-1 text-xs text-slate-800 focus:border-[#6B7A2A]/60 focus:outline-none focus:ring-1 focus:ring-[#6B7A2A]/30"
-                      placeholder={user.username || 'Enter username'}
-                      autoFocus
-                      onKeyDown={(e) => { if (e.key === 'Enter') void handleSaveUsername(); if (e.key === 'Escape') setEditingUsername(false) }}
-                    />
-                    <div className="flex gap-1">
-                      <button
-                        onClick={() => void handleSaveUsername()}
-                        disabled={savingUsername || !newUsername.trim()}
-                        className="flex-1 rounded bg-[#6B7A2A] px-2 py-1 text-[10px] font-medium text-white hover:bg-[#5a6622] disabled:opacity-50 transition-colors"
-                      >
-                        {savingUsername ? 'Saving...' : 'Save'}
-                      </button>
-                      <button
-                        onClick={() => setEditingUsername(false)}
-                        className="flex-1 rounded border border-slate-200 px-2 py-1 text-[10px] text-slate-600 hover:bg-slate-50 transition-colors"
-                      >
-                        Cancel
-                      </button>
+              {/* Popover menu */}
+              {menuOpen && (
+                <div className="absolute bottom-full right-0 mb-1 w-52 rounded-lg border border-slate-200 bg-white py-1 shadow-lg z-50">
+                  {editingUsername ? (
+                    <div className="px-3 py-2 space-y-2">
+                      <label className="text-[11px] font-medium text-slate-600">New username</label>
+                      <input
+                        type="text"
+                        value={newUsername}
+                        onChange={(e) => setNewUsername(e.target.value)}
+                        className="w-full rounded border border-slate-300 px-2 py-1 text-xs text-slate-800 focus:border-[#6B7A2A]/60 focus:outline-none focus:ring-1 focus:ring-[#6B7A2A]/30"
+                        placeholder={user.username || 'Enter username'}
+                        autoFocus
+                        onKeyDown={(e) => { if (e.key === 'Enter') void handleSaveUsername(); if (e.key === 'Escape') setEditingUsername(false) }}
+                      />
+                      <div className="flex gap-1">
+                        <button
+                          onClick={() => void handleSaveUsername()}
+                          disabled={savingUsername || !newUsername.trim()}
+                          className="flex-1 rounded bg-[#6B7A2A] px-2 py-1 text-[10px] font-medium text-white hover:bg-[#5a6622] disabled:opacity-50 transition-colors"
+                        >
+                          {savingUsername ? 'Saving...' : 'Save'}
+                        </button>
+                        <button
+                          onClick={() => setEditingUsername(false)}
+                          className="flex-1 rounded border border-slate-200 px-2 py-1 text-[10px] text-slate-600 hover:bg-slate-50 transition-colors"
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <>
-                    <button
-                      onClick={() => { setNewUsername(user.username || ''); setEditingUsername(true) }}
-                      className="w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
-                    >
-                      Change username
-                    </button>
-                    <a
-                      href={`${LANDING_URL}#/change-password`}
-                      className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
-                    >
-                      Change password
-                    </a>
-                    <div className="my-1 border-t border-slate-100" />
-                    <button
-                      onClick={() => { setMenuOpen(false); logout() }}
-                      className="w-full px-3 py-1.5 text-left text-xs text-red-600 hover:bg-red-50 transition-colors"
-                    >
-                      Sign out
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
+                  ) : (
+                    <>
+                      <button
+                        onClick={() => { setNewUsername(user.username || ''); setEditingUsername(true) }}
+                        className="w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
+                      >
+                        Change username
+                      </button>
+                      <a
+                        href={`${LANDING_URL}#/change-password`}
+                        className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
+                      >
+                        Change password
+                      </a>
+                      <div className="my-1 border-t border-slate-100" />
+                      <button
+                        onClick={() => { setMenuOpen(false); logout() }}
+                        className="w-full px-3 py-1.5 text-left text-xs text-red-600 hover:bg-red-50 transition-colors"
+                      >
+                        Sign out
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>{/* end top row */}
             <div className="flex items-center justify-between">
               <a

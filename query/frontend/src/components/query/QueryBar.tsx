@@ -43,6 +43,8 @@ interface QueryBarProps {
   mobile?: boolean
   /** When true, renders the mic button for voice input (VOICE_INPUT_ENABLED). */
   voiceEnabled?: boolean
+  /** True when the user has selected a working group in the sidebar. */
+  hasWorkingGroup?: boolean
 }
 
 /** Human-readable label for the active scope badge. */
@@ -52,7 +54,9 @@ function scopeLabel(
   bundles: BundleRecord[],
 ): string {
   if (scope.type === 'bundle') {
-    return bundles.find((b) => b.bundle_id === scope.bundle_id)?.title ?? 'Bundle'
+    const title = bundles.find((b) => b.bundle_id === scope.bundle_id)?.title ?? 'Bundle'
+    const count = documents.filter((d) => d.bundle_id === scope.bundle_id).length
+    return count > 0 ? `${title} — ${count} document${count !== 1 ? 's' : ''}` : title
   }
   if (scope.type === 'document') {
     const doc = documents.find((d) => d.document_id === scope.document_id)
@@ -153,6 +157,7 @@ export function QueryBar({
   isQuerying,
   mobile = false,
   voiceEnabled = false,
+  hasWorkingGroup = false,
 }: QueryBarProps) {
   const [query, setQuery] = useState('')
   const [mentionState, setMentionState] = useState<{ start: number; filter: string; selectedIndex: number; pos: { x: number; y: number } } | null>(null)
@@ -358,10 +363,21 @@ export function QueryBar({
             </svg>
           </div>
           <div>
-            <p className="text-sm font-medium text-slate-600">Select a scope to begin</p>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Choose a document or document group from the sidebar
-            </p>
+            {hasWorkingGroup ? (
+              <>
+                <p className="text-sm font-medium text-slate-600">Select a scope to begin</p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Choose a document or document group from the sidebar
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-medium text-slate-600">Select a working group to begin</p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Choose a working group from the Documents tab in the sidebar
+                </p>
+              </>
+            )}
           </div>
         </div>
       ) : (

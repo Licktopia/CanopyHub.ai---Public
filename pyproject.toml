@@ -1,6 +1,6 @@
 [project]
 name = "sip-document-analyzer"
-version = "0.16.2"
+version = "0.18.0"
 description = "RAG-powered document analysis tool for environmental lawyers working with SIP documents"
 requires-python = ">=3.11"
 dependencies = [
@@ -34,6 +34,10 @@ dependencies = [
     "boto3>=1.35.0",
     "alembic>=1.13.0",
     "openpyxl>=3.1.5",
+    # Conversation export
+    "weasyprint>=62.0",    # PDF generation from HTML (conversation export)
+    "python-docx>=1.1.0",  # DOCX generation (conversation export)
+    "jinja2>=3.1.0",       # HTML templates for PDF export
 ]
 
 [tool.hatch.build.targets.wheel]

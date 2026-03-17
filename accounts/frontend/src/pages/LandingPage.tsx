@@ -98,7 +98,7 @@ function HeroSection({ navigate }: { navigate: (to: Route) => void }) {
                 onClick={() => navigate('/signup')}
                 className="w-full sm:w-auto rounded-lg bg-[#2B6B2B] px-8 py-4 text-base font-semibold text-white shadow-sm hover:bg-[#245924] transition-colors"
               >
-                Get started
+                Create an account and get started
               </button>
             </div>
           </div>
@@ -644,7 +644,6 @@ const FEATURES = [
   },
   {
     title: 'Multiple Research Threads',
-    comingSoon: true,
     description:
       'Save and name your research conversations. Come back to them later, or run several in parallel — one for each facility, filing, or issue you\'re tracking.',
     icon: (
@@ -686,11 +685,6 @@ function FeaturesSection() {
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#2B6B2B]/10 text-[#2B6B2B] group-hover:bg-[#2B6B2B]/15 transition-colors">
                 {feature.icon}
               </div>
-              {feature.comingSoon && (
-                <span className="rounded-full border border-[#C9A227]/40 bg-[#C9A227]/10 px-2.5 py-0.5 text-[10px] font-semibold text-[#9a7a1a] tracking-wide uppercase">
-                  Coming Soon
-                </span>
-              )}
             </div>
             <h3 className="text-sm font-semibold text-[#1a2e1a]">{feature.title}</h3>
             <p className="mt-1.5 text-sm text-slate-500 leading-relaxed">{feature.description}</p>
@@ -759,10 +753,10 @@ function Footer() {
         </div>
         <div className="flex items-center gap-4">
           <a
-            href="mailto:slickrock5280@gmail.com"
+            href="mailto:info@canopyhub.ai"
             className="text-xs text-slate-400 hover:text-slate-600 transition-colors"
           >
-            slickrock5280@gmail.com
+            info@canopyhub.ai
           </a>
           <span className="text-slate-300">·</span>
           <p className="text-xs text-slate-400">

@@ -20,7 +20,11 @@ CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS bundles (
     bundle_id  TEXT PRIMARY KEY,
     title      TEXT NOT NULL,
-    created_at TEXT NOT NULL  -- ISO-8601 timestamp string
+    created_at TEXT NOT NULL,  -- ISO-8601 timestamp string
+    -- Regulatory program this bundle addresses. Controls per-program domain
+    -- vocabulary (glossary, entity taxonomy, agent system prompts) for all
+    -- queries and ingestion against this bundle.
+    program    TEXT NOT NULL
 );
 
 -- ── Documents ─────────────────────────────────────────────────────────────────
@@ -57,6 +61,11 @@ CREATE TABLE IF NOT EXISTS documents (
     entity_count                  INTEGER, -- total entity mentions after extraction
     -- Per-signal user dismissals: {"zero_text": {"dismissed": true, "note": "..."}}
     quality_notes                 JSONB NOT NULL DEFAULT '{}',
+    -- Structured table of contents extracted at ingestion time.
+    -- Each entry: {"level": int, "title": str, "page": int}
+    -- NULL = no TOC stored (document ingested before this feature, or TOC
+    -- extraction produced no results). Falls back to chunk metadata.
+    toc                           JSONB,
 
     CONSTRAINT fk_documents_bundle
         FOREIGN KEY (bundle_id) REFERENCES bundles(bundle_id)
@@ -100,6 +109,10 @@ CREATE TABLE IF NOT EXISTS chunks (
     file_format      TEXT      NOT NULL DEFAULT 'pdf',
     -- NULL means not in a bundle; non-null mirrors documents.bundle_id.
     bundle_id        TEXT      DEFAULT NULL,
+    -- Full-text search vector. Populated by chunks_fts_trigger on INSERT/UPDATE.
+    -- NULL for chunks ingested before the FTS migration; backfill with:
+    --   UPDATE chunks SET fts_vector = to_tsvector('english', text) WHERE fts_vector IS NULL;
+    fts_vector       tsvector,
 
     CONSTRAINT fk_chunks_document
         FOREIGN KEY (document_id) REFERENCES documents(document_id) ON DELETE CASCADE
@@ -110,6 +123,26 @@ CREATE INDEX IF NOT EXISTS idx_chunks_document_id
 
 CREATE INDEX IF NOT EXISTS idx_chunks_bundle_id
     ON chunks (bundle_id) WHERE bundle_id IS NOT NULL;
+
+-- GIN index for full-text search on fts_vector.
+CREATE INDEX IF NOT EXISTS idx_chunks_fts
+    ON chunks USING GIN (fts_vector);
+
+-- Trigger to keep fts_vector in sync with text on every INSERT or UPDATE.
+-- Uses ts_rank_cd (cover-density ranking) which rewards query terms that
+-- appear near each other — important for legal phrase matching.
+CREATE OR REPLACE FUNCTION chunks_fts_trigger_fn()
+RETURNS trigger AS $$
+BEGIN
+    NEW.fts_vector := to_tsvector('english', coalesce(NEW.text, ''));
+    RETURN NEW;
+END
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER chunks_fts_trigger
+BEFORE INSERT OR UPDATE OF text
+ON chunks
+FOR EACH ROW EXECUTE FUNCTION chunks_fts_trigger_fn();
 
 -- HNSW index for approximate nearest-neighbor vector search.
 -- HNSW is preferred over IVFFlat for variable-size collections:
@@ -195,3 +228,68 @@ CREATE INDEX IF NOT EXISTS idx_feedback_ts
 
 CREATE INDEX IF NOT EXISTS idx_feedback_rating
     ON feedback (rating);
+
+-- ── Conversations ─────────────────────────────────────────────────────────────
+-- One row per conversation thread. Stores metadata, an optional AI-generated
+-- summary, and a message count maintained by the application layer.
+-- bundle_id is TEXT to match bundles.bundle_id TEXT PRIMARY KEY.
+-- SET NULL so the conversation survives bundle deletion.
+
+CREATE TABLE IF NOT EXISTS conversations (
+    conversation_id      UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id              UUID        NOT NULL
+                                     REFERENCES users(user_id)
+                                     ON DELETE CASCADE,
+    account_id           UUID        NOT NULL
+                                     REFERENCES accounts(account_id),
+    title                TEXT        NOT NULL,
+    bundle_id            TEXT
+                         REFERENCES bundles(bundle_id)
+                         ON DELETE SET NULL,
+    program              TEXT,
+    summary              TEXT,
+    summary_generated_at TIMESTAMPTZ,
+    message_count        INT         NOT NULL DEFAULT 0,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_message_at      TIMESTAMPTZ
+);
+
+-- Primary access pattern: list a user's conversations sorted by recency.
+CREATE INDEX IF NOT EXISTS idx_conversations_user_id
+    ON conversations (user_id, last_message_at DESC);
+
+-- Secondary: account-scoped admin queries.
+CREATE INDEX IF NOT EXISTS idx_conversations_account_id
+    ON conversations (account_id);
+
+-- ── Conversation Messages ─────────────────────────────────────────────────────
+-- One row per completed Q&A turn within a conversation.
+-- answer is nullable — NULL while a turn is pending (streaming in progress).
+-- sources = cited-only subset; all_sources = full retrieval set across all
+--   tool calls (needed to resolve [Excerpt N] badge numbers on reload).
+-- UNIQUE (conversation_id, turn_index) prevents duplicate turns on retry.
+
+CREATE TABLE IF NOT EXISTS conversation_messages (
+    message_id       UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id  UUID        NOT NULL
+                                 REFERENCES conversations(conversation_id)
+                                 ON DELETE CASCADE,
+    turn_index       INT         NOT NULL,
+    query            TEXT        NOT NULL,
+    answer           TEXT,
+    sources          JSONB,
+    all_sources      JSONB,
+    tool_steps       JSONB,
+    usage            JSONB,
+    quality_tier     TEXT,
+    model            TEXT,
+    is_agent_mode    BOOLEAN     NOT NULL DEFAULT TRUE,
+    warning          TEXT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (conversation_id, turn_index)
+);
+
+-- Primary access pattern: load all turns for a conversation in order.
+CREATE INDEX IF NOT EXISTS idx_conversation_messages_conversation_id
+    ON conversation_messages (conversation_id, turn_index);
