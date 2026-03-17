@@ -228,3 +228,68 @@ CREATE INDEX IF NOT EXISTS idx_feedback_ts
 
 CREATE INDEX IF NOT EXISTS idx_feedback_rating
     ON feedback (rating);
+
+-- ── Conversations ─────────────────────────────────────────────────────────────
+-- One row per conversation thread. Stores metadata, an optional AI-generated
+-- summary, and a message count maintained by the application layer.
+-- bundle_id is TEXT to match bundles.bundle_id TEXT PRIMARY KEY.
+-- SET NULL so the conversation survives bundle deletion.
+
+CREATE TABLE IF NOT EXISTS conversations (
+    conversation_id      UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id              UUID        NOT NULL
+                                     REFERENCES users(user_id)
+                                     ON DELETE CASCADE,
+    account_id           UUID        NOT NULL
+                                     REFERENCES accounts(account_id),
+    title                TEXT        NOT NULL,
+    bundle_id            TEXT
+                         REFERENCES bundles(bundle_id)
+                         ON DELETE SET NULL,
+    program              TEXT,
+    summary              TEXT,
+    summary_generated_at TIMESTAMPTZ,
+    message_count        INT         NOT NULL DEFAULT 0,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_message_at      TIMESTAMPTZ
+);
+
+-- Primary access pattern: list a user's conversations sorted by recency.
+CREATE INDEX IF NOT EXISTS idx_conversations_user_id
+    ON conversations (user_id, last_message_at DESC);
+
+-- Secondary: account-scoped admin queries.
+CREATE INDEX IF NOT EXISTS idx_conversations_account_id
+    ON conversations (account_id);
+
+-- ── Conversation Messages ─────────────────────────────────────────────────────
+-- One row per completed Q&A turn within a conversation.
+-- answer is nullable — NULL while a turn is pending (streaming in progress).
+-- sources = cited-only subset; all_sources = full retrieval set across all
+--   tool calls (needed to resolve [Excerpt N] badge numbers on reload).
+-- UNIQUE (conversation_id, turn_index) prevents duplicate turns on retry.
+
+CREATE TABLE IF NOT EXISTS conversation_messages (
+    message_id       UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id  UUID        NOT NULL
+                                 REFERENCES conversations(conversation_id)
+                                 ON DELETE CASCADE,
+    turn_index       INT         NOT NULL,
+    query            TEXT        NOT NULL,
+    answer           TEXT,
+    sources          JSONB,
+    all_sources      JSONB,
+    tool_steps       JSONB,
+    usage            JSONB,
+    quality_tier     TEXT,
+    model            TEXT,
+    is_agent_mode    BOOLEAN     NOT NULL DEFAULT TRUE,
+    warning          TEXT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (conversation_id, turn_index)
+);
+
+-- Primary access pattern: load all turns for a conversation in order.
+CREATE INDEX IF NOT EXISTS idx_conversation_messages_conversation_id
+    ON conversation_messages (conversation_id, turn_index);
