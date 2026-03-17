@@ -17,7 +17,7 @@ import pytest
 from pathlib import Path
 
 from ingestion.pdf_parser import PDFParser
-from shared.models.schemas import DocumentType, ParsedDocument, ParsedBlock
+from shared.models.schemas import ParsedDocument, ParsedBlock
 
 # Path to the test fixture — the real Hawaii SIP
 HAWAII_SIP = Path("tests/test_documents/Hawaii-2024-SIP-Revision.pdf")
@@ -40,7 +40,6 @@ def parsed_doc() -> ParsedDocument:
         pdf_path=HAWAII_SIP,
         document_id="hawaii-sip-test",
         document_name="Hawaii 2024 Regional Haze SIP",
-        document_type=DocumentType.REGIONAL_HAZE_SIP,
     )
 
 
@@ -53,7 +52,6 @@ class TestParsedDocumentStructure:
     def test_document_metadata(self, parsed_doc):
         assert parsed_doc.document_id == "hawaii-sip-test"
         assert parsed_doc.document_name == "Hawaii 2024 Regional Haze SIP"
-        assert parsed_doc.document_type == DocumentType.REGIONAL_HAZE_SIP
         assert parsed_doc.filename == "Hawaii-2024-SIP-Revision.pdf"
 
     def test_has_blocks(self, parsed_doc):
@@ -730,7 +728,6 @@ class TestNMSIPAbbreviations:
             pdf_path=NM_SIP,
             document_id="nm-sip-test",
             document_name="New Mexico Regional Haze SIP",
-            document_type=DocumentType.REGIONAL_HAZE_SIP,
         )
 
     def test_abbreviations_extracted(self, nm_doc):
@@ -903,7 +900,6 @@ class TestOklahomaSIPAbbreviations:
             pdf_path=OK_SIP,
             document_id="ok-sip-test",
             document_name="Oklahoma RH SIP PP2",
-            document_type=DocumentType.REGIONAL_HAZE_SIP,
         )
 
     def test_abbreviations_extracted(self, ok_doc):
@@ -1403,7 +1399,6 @@ class TestEPAR10RTCParsing:
             pdf_path=EPA_R10,
             document_id="epa-r10-test",
             document_name="EPA R10 Alaska RH RTC",
-            document_type=DocumentType.UNKNOWN,
         )
 
     def test_document_parsed(self, epa_r10_doc):

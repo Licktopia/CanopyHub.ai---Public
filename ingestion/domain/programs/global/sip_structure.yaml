@@ -24,13 +24,3 @@ section_patterns:
   - pattern: "Executive Summary"
     description: Document summary section
 
-# Document types — used to tag documents and adjust parsing behavior.
-document_types:
-  - type: regional_haze_sip
-    description: State's Regional Haze State Implementation Plan
-  - type: epa_proposal
-    description: EPA proposed rulemaking on a SIP submission
-  - type: epa_final_rule
-    description: EPA final rule on a SIP submission
-  - type: rtc
-    description: EPA Response to Comments document

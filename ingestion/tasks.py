@@ -36,7 +36,6 @@ def ingest_document_task(
     self,
     file_path: str,
     document_name: str | None,
-    document_type: str,
     document_id: str,
     bundle_id: str | None,
     bundle_role: str | None,
@@ -47,13 +46,12 @@ def ingest_document_task(
     Celery task that runs the full ingestion pipeline for one PDF document.
 
     All parameters are serialised as JSON (Celery requirement), so complex types
-    are passed as strings and reconstructed here. DocumentType and BundleRole are
-    reconstructed from their string values before passing to IngestionService.
+    are passed as strings and reconstructed here. BundleRole is reconstructed from
+    its string value before passing to IngestionService.
 
     Args:
         file_path:     Absolute path to the uploaded PDF on shared storage.
         document_name: Human-readable citation name for the document.
-        document_type: DocumentType enum value as a string.
         document_id:   Pre-assigned UUID (matches the job_id returned to the caller).
         bundle_id:     Optional bundle UUID to assign the document to.
         bundle_role:   BundleRole enum value as a string, if bundle_id is set.
@@ -73,7 +71,7 @@ def ingest_document_task(
     from shared.config import settings
     from shared.db.vector_store import PGVectorStore
     from shared.embedder.embedder import get_embedder
-    from shared.models.schemas import BundleRole as BundleRoleEnum, DocumentType
+    from shared.models.schemas import BundleRole as BundleRoleEnum
     from ingestion.entity_extractor import EntityExtractor
     from ingestion.ingestion_service import IngestionService
 
@@ -101,7 +99,6 @@ def ingest_document_task(
     service.ingest_document(
         file_path=Path(file_path),
         document_name=document_name,
-        document_type=DocumentType(document_type),
         document_id=document_id,
         on_progress=on_progress,
         bundle_id=bundle_id,

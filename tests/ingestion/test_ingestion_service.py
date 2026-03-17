@@ -30,7 +30,6 @@ from shared.models.schemas import (
     DocumentChunk,
     DocumentEntityIndex,
     DocumentRecord,
-    DocumentType,
     DocumentUploadResponse,
     EmbeddedChunk,
     ParsedBlock,
@@ -87,7 +86,6 @@ def _make_parsed_doc(document_id: str = "doc1", block_count: int = 3) -> ParsedD
         filename="test.pdf",
         document_name="Test Document",
         page_count=block_count,
-        document_type=DocumentType.REGIONAL_HAZE_SIP,
         blocks=blocks,
     )
 
@@ -191,25 +189,6 @@ class TestIngestionService:
         with pytest.raises(FileNotFoundError, match="test.pdf"):
             service.ingest_document(tmp_path / "test.pdf")
 
-    def test_ingest_passes_document_type_to_parser(self, service, sample_pdf):
-        parsed = _make_parsed_doc()
-        chunks = [_make_chunk()]
-
-        with (
-            patch.object(service._parser, "parse", return_value=parsed) as mock_parse,
-            patch.object(service._chunker, "chunk", return_value=chunks),
-            patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
-            patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
-        ):
-            service.ingest_document(
-                sample_pdf,
-                document_id="doc1",
-                document_type=DocumentType.EPA_PROPOSAL,
-            )
-
-        _, kwargs = mock_parse.call_args
-        assert kwargs["document_type"] == DocumentType.EPA_PROPOSAL
-
     def test_quality_signals_passed_to_register_document(self, service, sample_pdf, store):
         """register_document() must store computed quality signal columns in the DB."""
         parsed = _make_parsed_doc()
@@ -260,7 +239,6 @@ class TestIngestionService:
             document_id="d1",
             filename="sip.pdf",
             document_name="Test SIP",
-            document_type="regional_haze_sip",
             page_count=100,
             chunk_count=250,
         )
@@ -403,7 +381,6 @@ class TestIngestionServiceBundleVersioning:
             document_id=document_id,
             filename=f"{document_id}.pdf",
             document_name=f"Document {document_id}",
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
             page_count=10,
             chunk_count=5,
         )
@@ -526,7 +503,6 @@ class TestIngestionIntegration:
         result = service.ingest_document(
             HAWAII_SIP,
             document_name="Hawaii 2024 SIP Revision",
-            document_type=DocumentType.REGIONAL_HAZE_SIP,
         )
 
         return {

@@ -43,7 +43,6 @@ from shared.models.schemas import (
     DocumentChunk,
     DocumentEntityIndex,
     DocumentRecord,
-    DocumentType,
     EmbeddedChunk,
     EntityIndexEntry,
 )
@@ -290,7 +289,6 @@ class PGVectorStore:
         document_id: str,
         filename: str,
         document_name: str,
-        document_type: str,
         page_count: int,
         chunk_count: int,
         abbreviations: dict[str, str] | None = None,
@@ -322,19 +320,18 @@ class PGVectorStore:
             cur.execute(
                 """
                 INSERT INTO documents (
-                    document_id, filename, document_name, document_type,
+                    document_id, filename, document_name,
                     page_count, chunk_count, abbreviations,
                     has_toc, table_count, avg_chars_per_chunk,
                     section_title_coverage, vision_chunk_count,
                     figure_extraction_error_count, entity_count, toc
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (document_id) DO UPDATE SET
                     filename                      = EXCLUDED.filename,
                     document_name                 = EXCLUDED.document_name,
-                    document_type                 = EXCLUDED.document_type,
                     page_count                    = EXCLUDED.page_count,
                     chunk_count                   = EXCLUDED.chunk_count,
                     abbreviations                 = EXCLUDED.abbreviations,
@@ -348,7 +345,7 @@ class PGVectorStore:
                     toc                           = EXCLUDED.toc
                 """,
                 (
-                    document_id, filename, document_name, document_type,
+                    document_id, filename, document_name,
                     page_count, chunk_count,
                     psycopg2.extras.Json(abbreviations or {}),
                     has_toc, table_count, avg_chars_per_chunk,
@@ -924,7 +921,7 @@ class PGVectorStore:
         with self._cur() as cur:
             cur.execute(
                 """
-                SELECT document_id, filename, document_type, page_count,
+                SELECT document_id, filename, page_count,
                        chunk_count,
                        has_toc, table_count, avg_chars_per_chunk,
                        section_title_coverage, vision_chunk_count,
@@ -939,7 +936,6 @@ class PGVectorStore:
             DocumentRecord(
                 document_id=row["document_id"],
                 filename=row["filename"],
-                document_type=DocumentType(row["document_type"]),
                 page_count=row["page_count"],
                 chunk_count=row["chunk_count"],
                 has_toc=row["has_toc"],

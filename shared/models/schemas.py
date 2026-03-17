@@ -58,17 +58,6 @@ class QualityTier(str, Enum):
     QUICK = "quick"
 
 
-class DocumentType(str, Enum):
-    """
-    Classification of SIP-related document types.
-    Used to tag uploaded documents and potentially adjust parsing or prompting behavior.
-    """
-    REGIONAL_HAZE_SIP = "regional_haze_sip"
-    EPA_PROPOSAL = "epa_proposal"
-    EPA_FINAL_RULE = "epa_final_rule"
-    RTC = "rtc"                  # Response to Comments
-    UNKNOWN = "unknown"
-
 
 class IngestionJobStatus(str, Enum):
     """Lifecycle states for a background ingestion job."""
@@ -137,7 +126,6 @@ class ParsedDocument(BaseModel):
     filename: str
     document_name: str                      # Human-readable name used in citations
     page_count: int
-    document_type: DocumentType = DocumentType.UNKNOWN
     blocks: list[ParsedBlock]
     abbreviations: dict[str, str] = Field(default_factory=dict)
     # Document-specific abbreviations extracted from the front-matter
@@ -261,7 +249,6 @@ class DocumentRecord(BaseModel):
     """
     document_id: str
     filename: str
-    document_type: DocumentType
     page_count: int
     chunk_count: int
     # ── Ingestion quality signal columns ─────────────────────────────────────

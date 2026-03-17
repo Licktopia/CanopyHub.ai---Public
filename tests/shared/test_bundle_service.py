@@ -31,7 +31,6 @@ from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
-    DocumentType,
     EmbeddedChunk,
 )
 
@@ -114,7 +113,6 @@ def _register(
         document_id=document_id,
         filename=filename,
         document_name=f"Doc {document_id[:6]}",
-        document_type=DocumentType.UNKNOWN.value,
         page_count=10,
         chunk_count=1,
         abbreviations=abbreviations or {},

@@ -30,7 +30,6 @@ from shared.models.schemas import (
     ChunkType,
     DocumentEntityIndex,
     DocumentRecord,
-    DocumentType,
     EntityIndexEntry,
     SourceChunk,
 )

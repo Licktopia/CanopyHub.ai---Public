@@ -43,7 +43,6 @@ from shared.models.schemas import (
     AssignDocumentRequest,
     BundleRole,
     DocumentRecord,
-    DocumentType,
     ErrorResponse,
     IngestionJobResponse,
     IngestionJobStatus,
@@ -228,7 +227,6 @@ async def upload_document(
     request: Request,
     file: UploadFile = File(..., description="PDF document to ingest"),
     document_name: str | None = Form(None),
-    document_type: DocumentType = Form(DocumentType.UNKNOWN),
     # Optional bundle assignment — when provided, bundle_role is required.
     bundle_id: str | None = Form(None),
     bundle_role: BundleRole | None = Form(None),
@@ -271,7 +269,6 @@ async def upload_document(
     celery_result = ingest_document_task.delay(
         file_path=str(file_path),
         document_name=document_name,
-        document_type=document_type.value,
         document_id=document_id,
         bundle_id=bundle_id,
         bundle_role=bundle_role.value if bundle_role else None,

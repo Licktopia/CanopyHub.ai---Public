@@ -13,13 +13,6 @@ export const PROGRAM_LABELS: Record<ProgramType, string> = {
   naaqs: 'NAAQS',
 }
 
-export type DocumentType =
-  | 'regional_haze_sip'
-  | 'epa_proposal'
-  | 'epa_final_rule'
-  | 'rtc'
-  | 'unknown'
-
 export type ChunkType = 'text' | 'table' | 'table_description' | 'figure_description'
 
 /** User-selected quality/cost tier for agent queries. */
@@ -86,7 +79,6 @@ export interface DocumentRecord {
   document_id: string
   filename: string
   document_name?: string | null
-  document_type: DocumentType
   page_count: number
   chunk_count: number
   // Bundle membership fields (bundle_id, bundle_role, role, description) have

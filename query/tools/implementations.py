@@ -247,7 +247,7 @@ def tool_list_documents(
             bundle_info = f" [Bundle: {bid[:8]}…, Role: {role_label}]"
         lines.append(
             f"- {rec.filename} | ID: {rec.document_id} | "
-            f"Type: {rec.document_type} | Pages: {rec.page_count} | "
+            f"Pages: {rec.page_count} | "
             f"Chunks: {rec.chunk_count}{bundle_info}"
         )
     return "\n".join(lines)

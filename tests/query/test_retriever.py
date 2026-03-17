@@ -25,7 +25,6 @@ from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
-    DocumentType,
     EmbeddedChunk,
     SourceChunk,
 )
@@ -114,7 +113,6 @@ def _make_store(
                     document_id=doc_id,
                     filename=f"{doc_id}.pdf",
                     document_name=chunk.metadata.document_name,
-                    document_type=DocumentType.REGIONAL_HAZE_SIP.value,
                     page_count=50,
                     chunk_count=doc_chunk_count,
                 )

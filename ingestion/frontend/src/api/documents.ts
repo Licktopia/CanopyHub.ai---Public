@@ -8,7 +8,6 @@ import type {
   CreateBundleRequest,
   DocumentRecord,
   DocumentSection,
-  DocumentType,
   IngestionJob,
   QualitySignalDismissal,
   SupersedeBundleRequest,
@@ -26,7 +25,6 @@ export async function listDocuments(): Promise<DocumentRecord[]> {
 export async function uploadDocument(
   file: File,
   documentName?: string,
-  documentType: DocumentType = 'unknown',
   bundleId?: string | null,
   bundleRole?: string | null,
   role?: string | null,
@@ -35,7 +33,6 @@ export async function uploadDocument(
   const form = new FormData()
   form.append('file', file)
   if (documentName) form.append('document_name', documentName)
-  form.append('document_type', documentType)
   if (bundleId) form.append('bundle_id', bundleId)
   if (bundleRole) form.append('bundle_role', bundleRole)
   if (role) form.append('role', role)

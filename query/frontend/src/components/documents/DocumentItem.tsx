@@ -11,14 +11,6 @@
  */
 import type { DocumentRecord } from '@/types/api'
 
-const DOC_TYPE_LABELS: Record<string, string> = {
-  regional_haze_sip: 'SIP',
-  epa_proposal: 'Proposal',
-  epa_final_rule: 'Final Rule',
-  rtc: 'RTC',
-  unknown: '',
-}
-
 interface DocumentItemProps {
   doc: DocumentRecord
   isSelected?: boolean
@@ -35,7 +27,6 @@ interface DocumentItemProps {
 }
 
 export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, onShowToc, onView, onDownload }: DocumentItemProps) {
-  const label = DOC_TYPE_LABELS[doc.document_type] ?? ''
   const hasCheckbox = onCheck !== undefined
 
   function handleRowClick() {
@@ -85,7 +76,7 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, on
           <span className={`ml-1 shrink-0 not-italic font-normal text-[10px] ${
             isSelected ? 'text-blue-500' : isChecked ? 'text-green-600' : 'text-slate-400'
           }`}>
-            ({doc.page_count}p{label ? ` · ${label}` : ''})
+            ({doc.page_count}p)
           </span>
         </p>
         {doc.document_name && doc.document_name !== doc.filename && (

@@ -33,7 +33,6 @@ from shared.models.schemas import (
     DocumentChunk,
     DocumentEntityIndex,
     DocumentRecord,
-    DocumentType,
     EmbeddedChunk,
     EntityIndexEntry,
 )
@@ -150,7 +149,7 @@ def _register(store: PGVectorStore, document_id: str = "doc1") -> None:
         document_id=document_id,
         filename=f"{document_id}.pdf",
         document_name=f"Document {document_id}",
-        document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+
         page_count=50,
         chunk_count=0,
     )
@@ -363,7 +362,7 @@ class TestDocumentRegistry:
             document_id="doc123",
             filename="test.pdf",
             document_name="Test SIP",
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+    
             page_count=50,
             chunk_count=120,
         )
@@ -372,7 +371,6 @@ class TestDocumentRegistry:
         doc = docs[0]
         assert doc.document_id == "doc123"
         assert doc.filename == "test.pdf"
-        assert doc.document_type == DocumentType.REGIONAL_HAZE_SIP
         assert doc.page_count == 50
         assert doc.chunk_count == 120
 
@@ -382,7 +380,7 @@ class TestDocumentRegistry:
                 document_id=f"doc{i}",
                 filename=f"doc{i}.pdf",
                 document_name=f"Document {i}",
-                document_type=DocumentType.UNKNOWN.value,
+        
                 page_count=10,
                 chunk_count=20,
             )
@@ -393,8 +391,8 @@ class TestDocumentRegistry:
 
     def test_register_is_idempotent(self, store):
         """Re-registering the same document_id updates the row (no duplicate)."""
-        store.register_document("doc1", "a.pdf", "Doc A", DocumentType.UNKNOWN.value, 10, 5)
-        store.register_document("doc1", "a.pdf", "Doc A Updated", DocumentType.UNKNOWN.value, 10, 50)
+        store.register_document("doc1", "a.pdf", "Doc A", 10, 5)
+        store.register_document("doc1", "a.pdf", "Doc A Updated", 10, 50)
         docs = store.list_documents()
         assert len(docs) == 1
         assert docs[0].chunk_count == 50
@@ -405,7 +403,7 @@ class TestDocumentRegistry:
 class TestUpdateQualityNotes:
     def test_merge_new_signal(self, store):
         """Dismissing a signal writes it into quality_notes."""
-        store.register_document("doc1", "a.pdf", "Doc A", DocumentType.UNKNOWN.value, 10, 5)
+        store.register_document("doc1", "a.pdf", "Doc A", 10, 5)
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": True, "note": "expected"}})
         doc = next(d for d in store.list_documents() if d.document_id == "doc1")
         assert doc.quality_notes["no_toc"].dismissed is True
@@ -413,7 +411,7 @@ class TestUpdateQualityNotes:
 
     def test_merge_preserves_existing_signals(self, store):
         """Updating one signal must not overwrite other existing signals."""
-        store.register_document("doc1", "a.pdf", "Doc A", DocumentType.UNKNOWN.value, 10, 5)
+        store.register_document("doc1", "a.pdf", "Doc A", 10, 5)
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": True, "note": ""}})
         store.update_quality_notes("doc1", {"vision_errors": {"dismissed": True, "note": "1 page"}})
         doc = next(d for d in store.list_documents() if d.document_id == "doc1")
@@ -423,7 +421,7 @@ class TestUpdateQualityNotes:
 
     def test_update_existing_signal(self, store):
         """Re-updating a signal key merges (overwrites) that key's value."""
-        store.register_document("doc1", "a.pdf", "Doc A", DocumentType.UNKNOWN.value, 10, 5)
+        store.register_document("doc1", "a.pdf", "Doc A", 10, 5)
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": True, "note": "first"}})
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": False, "note": "reconsidered"}})
         doc = next(d for d in store.list_documents() if d.document_id == "doc1")
@@ -448,7 +446,7 @@ class TestDeleteDocument:
         assert store.get_chunk_count("doc1") == 0
 
     def test_delete_removes_registry_entry(self, store):
-        store.register_document("doc1", "test.pdf", "Test", DocumentType.UNKNOWN.value, 10, 5)
+        store.register_document("doc1", "test.pdf", "Test", 10, 5)
         assert len(store.list_documents()) == 1
 
         store.delete_document("doc1")
@@ -485,7 +483,7 @@ class TestDocumentAbbreviations:
             document_id="doc1",
             filename="hawaii.pdf",
             document_name="Hawaii SIP",
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+    
             page_count=156,
             chunk_count=400,
             abbreviations=abbrevs,
@@ -497,7 +495,7 @@ class TestDocumentAbbreviations:
             document_id="doc1",
             filename="test.pdf",
             document_name="Test Document",
-            document_type=DocumentType.UNKNOWN.value,
+    
             page_count=10,
             chunk_count=20,
         )
@@ -507,9 +505,9 @@ class TestDocumentAbbreviations:
         assert store.get_document_abbreviations("does_not_exist") == {}
 
     def test_get_documents_abbreviations_merges(self, store):
-        store.register_document("d1", "a.pdf", "A", DocumentType.UNKNOWN.value, 1, 1,
+        store.register_document("d1", "a.pdf", "A", 1, 1,
                                  abbreviations={"BART": "Best Available Retrofit Technology"})
-        store.register_document("d2", "b.pdf", "B", DocumentType.UNKNOWN.value, 1, 1,
+        store.register_document("d2", "b.pdf", "B", 1, 1,
                                  abbreviations={"SIP": "State Implementation Plan"})
         merged = store.get_documents_abbreviations(["d1", "d2"])
         assert merged == {
@@ -576,7 +574,7 @@ class TestEntityIndex:
                 document_id="doc_persist",
                 filename="sip.pdf",
                 document_name="Test SIP",
-                document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+        
                 page_count=50,
                 chunk_count=100,
             )
@@ -616,7 +614,7 @@ class TestListEntities:
             document_id=document_id,
             filename=f"{document_id}.pdf",
             document_name=f"Document {document_id}",
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+    
             page_count=50,
             chunk_count=100,
         )
@@ -674,7 +672,7 @@ class TestListEntities:
             document_id="doc1",
             filename="doc1.pdf",
             document_name="Doc 1",
-            document_type=DocumentType.UNKNOWN.value,
+    
             page_count=10,
             chunk_count=20,
         )
@@ -705,7 +703,7 @@ class TestGetBundleMembershipForDocuments:
             document_id=doc_id,
             filename=f"{doc_id}.pdf",
             document_name=doc_id,
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+    
             page_count=10,
             chunk_count=20,
         )

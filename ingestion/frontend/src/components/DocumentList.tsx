@@ -97,14 +97,6 @@ const SEVERITY_ICON: Record<QualitySignal['severity'], string> = {
   info: 'ℹ️',
 }
 
-const DOC_TYPE_LABELS: Record<string, string> = {
-  regional_haze_sip: 'SIP',
-  epa_proposal: 'Proposal',
-  epa_final_rule: 'Final Rule',
-  rtc: 'RTC',
-  unknown: '',
-}
-
 const BUNDLE_ROLE_BADGES: Record<string, string> = {
   master:     'MASTER',
   appendix:   'APPENDIX',
@@ -148,7 +140,6 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
   const [tocSections, setTocSections] = useState<DocumentSection[] | null>(null)
   const [tocLoading, setTocLoading] = useState(false)
   const nameInputRef = useRef<HTMLInputElement>(null)
-  const label = DOC_TYPE_LABELS[doc.document_type] ?? ''
 
   // Quality signals: compute which are active, then filter by dismissal state.
   const allSignals = useMemo(() => computeActiveSignals(doc), [doc])
@@ -230,12 +221,12 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
                       <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
                     </svg>
                   )}
-                  <span className="not-italic font-normal text-slate-400">({doc.page_count}p{label ? ` · ${label}` : ''})</span>
+                  <span className="not-italic font-normal text-slate-400">({doc.page_count}p)</span>
                 </span>
               </p>
             ) : (
               <p className="text-xs text-slate-400">
-                {doc.page_count}p · {doc.chunk_count} chunks{label ? ` · ${label}` : ''}
+                {doc.page_count}p · {doc.chunk_count} chunks
               </p>
             )
           }

@@ -64,7 +64,6 @@ CREATE TABLE IF NOT EXISTS documents (
     document_id    TEXT    PRIMARY KEY,
     filename       TEXT    NOT NULL,
     document_name  TEXT    NOT NULL,
-    document_type  TEXT    NOT NULL,
     page_count     INTEGER NOT NULL DEFAULT 0,
     chunk_count    INTEGER NOT NULL DEFAULT 0,
     -- Abbreviations extracted from front-matter: {"BART": "Best Available Retrofit Technology"}

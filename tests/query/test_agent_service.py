@@ -32,7 +32,6 @@ from shared.models.schemas import (
     ChunkType,
     DocumentEntityIndex,
     DocumentRecord,
-    DocumentType,
     EntityIndexEntry,
     SourceChunk,
 )
@@ -895,7 +894,6 @@ class TestBuildScopeContext:
         return DocumentRecord(
             document_id=document_id,
             filename=filename,
-            document_type=DocumentType.REGIONAL_HAZE_SIP,
             page_count=100,
             chunk_count=50,
         )

@@ -20,7 +20,6 @@ import type {
   BundleRecord,
   BundleRole,
   DocumentRecord,
-  DocumentType,
   IngestionJob,
   ProgramType,
   QualitySignalDismissal,
@@ -88,7 +87,6 @@ export interface UseDocuments {
   upload: (
     file: File,
     name?: string,
-    type?: DocumentType,
     bundleId?: string | null,
     bundleRole?: BundleRole | null,
     role?: string | null,
@@ -243,7 +241,6 @@ export function useDocuments(): UseDocuments {
     async (
       file: File,
       name?: string,
-      type?: DocumentType,
       bundleId?: string | null,
       bundleRole?: BundleRole | null,
       role?: string | null,
@@ -273,7 +270,7 @@ export function useDocuments(): UseDocuments {
       })
 
       try {
-        const accepted = await uploadDocument(file, name, type, bundleId, bundleRole, role, description)
+        const accepted = await uploadDocument(file, name, bundleId, bundleRole, role, description)
 
         // Replace temp entry with the real job returned by the server.
         setJobs(prev => {

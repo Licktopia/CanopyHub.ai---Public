@@ -25,7 +25,6 @@ from ingestion.figure_extractor import (
 )
 from shared.models.schemas import (
     ChunkType,
-    DocumentType,
     ParsedBlock,
     ParsedDocument,
 )
@@ -52,7 +51,6 @@ def _make_parsed_doc(
         filename="test.pdf",
         document_name="Test SIP",
         page_count=5,
-        document_type=DocumentType.REGIONAL_HAZE_SIP,
         blocks=blocks,
     )
 

@@ -44,7 +44,6 @@ from shared.models.schemas import (
     ChunkType,
     CreateBundleRequest,
     DocumentRecord,
-    DocumentType,
     IngestionJobStatus,
     SourceChunk,
     UpdateDocumentRequest,
@@ -65,7 +64,6 @@ def _make_doc_record(
         document_id=document_id,
         filename=filename,
         document_name=document_name,
-        document_type=DocumentType.REGIONAL_HAZE_SIP,
         page_count=page_count,
         chunk_count=chunk_count,
     )

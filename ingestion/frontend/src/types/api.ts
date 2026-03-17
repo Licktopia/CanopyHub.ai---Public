@@ -3,13 +3,6 @@
  * Keep in sync with the backend when schemas change.
  */
 
-export type DocumentType =
-  | 'regional_haze_sip'
-  | 'epa_proposal'
-  | 'epa_final_rule'
-  | 'rtc'
-  | 'unknown'
-
 export type BundleRole = 'master' | 'appendix' | 'supporting'
 
 export interface BundleDocumentEntry {
@@ -68,7 +61,6 @@ export interface DocumentRecord {
   document_id: string
   filename: string
   document_name: string
-  document_type: DocumentType
   page_count: number
   chunk_count: number
   // Bundle membership (bundle_id, bundle_role, role, description) has moved to

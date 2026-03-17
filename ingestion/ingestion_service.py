@@ -65,7 +65,6 @@ from shared.models.schemas import (
     ChunkType,
     DocumentChunk,
     DocumentRecord,
-    DocumentType,
     DocumentUploadResponse,
 )
 
@@ -113,7 +112,6 @@ class IngestionService:
         self,
         file_path: str | Path,
         document_name: str | None = None,
-        document_type: DocumentType = DocumentType.UNKNOWN,
         document_id: str | None = None,
         on_progress: Callable[[str, str, int, int], None] | None = None,
         bundle_id: str | None = None,
@@ -133,7 +131,6 @@ class IngestionService:
             document_name: Human-readable citation name (e.g. "Hawaii SIP Appendix C").
                            Used in every citation: "Page 12 of Hawaii SIP Appendix C".
                            Defaults to the filename stem if not provided.
-            document_type: Classification of the document for metadata tagging.
             document_id:   Pre-assigned UUID (used by the upload endpoint so the
                            job entry and the registry share the same ID).
             on_progress:   Callback invoked at each pipeline stage with
@@ -180,10 +177,7 @@ class IngestionService:
             if on_progress:
                 on_progress(status, label, progress, total)
 
-        logger.info(
-            "Starting ingestion: %s (id=%s, type=%s)",
-            filename, document_id, document_type.value,
-        )
+        logger.info("Starting ingestion: %s (id=%s)", filename, document_id)
 
         _total_steps = 7 if self._entity_extractor is not None else 6
 
@@ -204,7 +198,6 @@ class IngestionService:
                 pdf_path=file_path,
                 document_id=document_id,
                 document_name=document_name,
-                document_type=document_type,
                 on_page_progress=lambda p, t: report("parsing", f"Parsing page {p:,} / {t:,}", p, t),
             )
         logger.info(
@@ -347,7 +340,6 @@ class IngestionService:
             document_id=document_id,
             filename=filename,
             document_name=document_name,
-            document_type=document_type.value,
             page_count=parsed_doc.page_count,
             chunk_count=len(all_chunks),
             abbreviations=parsed_doc.abbreviations,
