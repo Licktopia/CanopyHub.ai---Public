@@ -15,12 +15,27 @@ RUN uv sync --frozen --no-dev
 # ── Stage 2: runtime ──────────────────────────────────────────────────────────
 FROM --platform=linux/amd64 python:3.11-slim AS runtime
 
-# libgomp1: OpenMP — used by numpy/scipy and other numeric packages
-# curl:     used by the ECS container health check (CMD-SHELL curl -f http://localhost:8000/health)
+# libgomp1:         OpenMP — used by numpy/scipy and other numeric packages
+# curl:             used by the ECS container health check
+# WeasyPrint system deps (PDF export via HTML rendering):
+#   libglib2.0-0    GLib/GObject (gobject-2.0)
+#   libpango-1.0-0  Pango text layout
+#   libpangoft2-1.0-0 Pango FreeType font backend
+#   libharfbuzz0b   HarfBuzz text shaping
+#   libfontconfig1  Fontconfig
+#   libcairo2       Cairo 2D graphics
+#   libgdk-pixbuf-2.0-0 GDK-PixBuf image loading
 # libgl1 is NOT included — the query service never parses PDFs (no PyMuPDF calls)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgomp1 \
     curl \
+    libglib2.0-0 \
+    libpango-1.0-0 \
+    libpangoft2-1.0-0 \
+    libharfbuzz0b \
+    libfontconfig1 \
+    libcairo2 \
+    libgdk-pixbuf-2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
