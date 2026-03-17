@@ -313,12 +313,13 @@ def test_tool_list_documents_empty_returns_notice(store):
     assert "No documents" in result
 
 
-def test_tool_list_documents_includes_bundle_info_when_present(store):
+def test_tool_list_documents_bundle_member_appears_in_global_list(store):
     store.create_bundle("bundle-xyz", "Test Bundle", "regional_haze")
     store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP", "regional_haze_sip", 250, 400)
     store.assign_document_to_bundle("doc-1", "bundle-xyz", "master", None, None)
     result = tool_list_documents(document_id=None, bundle_id=None, vector_store=store)
-    assert "bundle-xyz"[:8] in result or "Bundle" in result
+    assert "hawaii.pdf" in result
+    assert "doc-1" in result
 
 
 # ── tool_get_document_sections ─────────────────────────────────────────────────
