@@ -312,36 +312,36 @@ class TestToolListDocuments:
         assert "No documents" in result
 
     def test_unscoped_returns_all_documents(self, store):
-        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
-        store.register_document("doc-2", "appendix_a.pdf", "Appendix A", "regional_haze_sip", 50, 80)
+        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP",150, 200)
+        store.register_document("doc-2", "appendix_a.pdf", "Appendix A",50, 80)
         result = tool_list_documents(document_id=None, bundle_id=None, vector_store=store)
         assert "hawaii_sip.pdf" in result
         assert "appendix_a.pdf" in result
 
     def test_document_scope_returns_only_that_document(self, store):
-        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
-        store.register_document("doc-2", "appendix_a.pdf", "Appendix A", "regional_haze_sip", 50, 80)
+        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP",150, 200)
+        store.register_document("doc-2", "appendix_a.pdf", "Appendix A",50, 80)
         result = tool_list_documents(document_id="doc-1", bundle_id=None, vector_store=store)
         assert "hawaii_sip.pdf" in result
         assert "appendix_a.pdf" not in result
 
     def test_bundle_scope_returns_only_bundle_members(self, store):
         store.create_bundle("bun-1", "Test Bundle", "regional_haze")
-        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
-        store.register_document("doc-2", "appendix_a.pdf", "Appendix A", "regional_haze_sip", 50, 80)
+        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP",150, 200)
+        store.register_document("doc-2", "appendix_a.pdf", "Appendix A",50, 80)
         store.assign_document_to_bundle("doc-2", "bun-1", "appendix", None, None)
         result = tool_list_documents(document_id=None, bundle_id="bun-1", vector_store=store)
         assert "appendix_a.pdf" in result
         assert "hawaii_sip.pdf" not in result
 
     def test_document_scope_unknown_id_returns_empty_notice(self, store):
-        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
-        store.register_document("doc-2", "appendix_a.pdf", "Appendix A", "regional_haze_sip", 50, 80)
+        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP",150, 200)
+        store.register_document("doc-2", "appendix_a.pdf", "Appendix A",50, 80)
         result = tool_list_documents(document_id="doc-unknown", bundle_id=None, vector_store=store)
         assert "No documents" in result
 
     def test_returns_document_info(self, store):
-        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
+        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP",150, 200)
         result = tool_list_documents(document_id="doc-1", bundle_id=None, vector_store=store)
         assert "doc-1" in result
         assert "150" in result
@@ -357,12 +357,12 @@ class TestToolListDocuments:
 
 class TestToolGetDocumentSections:
     def test_returns_not_found_message_when_empty(self, store):
-        store.register_document("doc-1", "test.pdf", "Test Doc", "regional_haze_sip", 20, 0)
+        store.register_document("doc-1", "test.pdf", "Test Doc",20, 0)
         result = tool_get_document_sections("doc-1", vector_store=store, sections_retrieved=set())
         assert "No sections found" in result or "not indexed" in result
 
     def test_returns_section_table(self, store):
-        store.register_document("doc-1", "test.pdf", "Test Doc", "regional_haze_sip", 20, 1)
+        store.register_document("doc-1", "test.pdf", "Test Doc",20, 1)
         store.add_chunks([
             make_embedded_chunk("doc-1", "doc-1_0001", section_title="Chapter 1", page_numbers=[10])
         ])
@@ -371,7 +371,7 @@ class TestToolGetDocumentSections:
         assert "10" in result
 
     def test_calls_vector_store_with_document_id(self, store):
-        store.register_document("doc-xyz", "test.pdf", "Test Doc", "regional_haze_sip", 20, 0)
+        store.register_document("doc-xyz", "test.pdf", "Test Doc",20, 0)
         result = tool_get_document_sections("doc-xyz", vector_store=store, sections_retrieved=set())
         # Verifies that calling with doc-xyz returns a string result
         assert isinstance(result, str)
@@ -390,7 +390,7 @@ class TestToolListEntities:
 
     def _seed_entity_index(self, store, document_id: str, entities: list[EntityIndexEntry]) -> None:
         """Register a document and store an entity index for it."""
-        store.register_document(document_id, f"{document_id}.pdf", "Test Doc", "regional_haze_sip", 100, 10)
+        store.register_document(document_id, f"{document_id}.pdf", "Test Doc",100, 10)
         index = DocumentEntityIndex(
             document_id=document_id,
             entities=entities,
@@ -926,7 +926,7 @@ class TestBuildScopeContext:
         assert ctx == ""
 
     def test_document_scope_contains_filename_and_id(self, store):
-        store.register_document("doc-abc", "Hawaii SIP.pdf", "Hawaii SIP", "regional_haze_sip", 100, 50)
+        store.register_document("doc-abc", "Hawaii SIP.pdf", "Hawaii SIP",100, 50)
         service, _, _ = _make_service(store=store)
         ctx = service._build_scope_context(AgentRequest(query="q", document_id="doc-abc"))
         assert "Hawaii SIP.pdf" in ctx
@@ -968,7 +968,7 @@ class TestBuildScopeContext:
 
     def test_scope_context_prepended_to_user_message(self, store):
         """The scope block appears before the user's query in the message history."""
-        store.register_document("doc-abc", "Hawaii SIP.pdf", "Hawaii SIP", "regional_haze_sip", 100, 50)
+        store.register_document("doc-abc", "Hawaii SIP.pdf", "Hawaii SIP",100, 50)
         service, _, mock_llm = _make_service(
             store=store,
             chat_results=[

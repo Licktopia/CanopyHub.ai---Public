@@ -318,7 +318,7 @@ def test_tool_list_documents_includes_bundle_info_when_present(store):
     store.assign_document_to_bundle("doc-1", "bundle-xyz", "master", None, None)
     result = tool_list_documents(document_id=None, bundle_id=None, vector_store=store)
     assert "hawaii.pdf" in result
-    assert "bundle-xy" in result  # first 8 chars of bundle-xyz
+    assert "bundle-x" in result  # first 8 chars of bundle-xyz
 
 
 # ── tool_get_document_sections ─────────────────────────────────────────────────
