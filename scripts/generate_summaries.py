@@ -93,7 +93,7 @@ def main() -> None:
             logger.info("  [dry-run] would generate summary from %d chunks", len(chunks))
             continue
 
-        summary = generate_summary(chunks, doc.role or doc.filename)
+        summary = generate_summary(chunks, doc.filename)
         if summary:
             vector_store.update_document_metadata(doc.document_id, description=summary)
             logger.info("  Summary: %s", summary[:100])
