@@ -45,6 +45,8 @@ interface QueryBarProps {
   voiceEnabled?: boolean
   /** True when the user has selected a working group in the sidebar. */
   hasWorkingGroup?: boolean
+  /** When true, disables all input — used when the active conversation is read-only (bundle deleted). */
+  disabled?: boolean
 }
 
 /** Human-readable label for the active scope badge. */
@@ -54,23 +56,23 @@ function scopeLabel(
   bundles: BundleRecord[],
 ): string {
   if (scope.type === 'bundle') {
-    const title = bundles.find((b) => b.bundle_id === scope.bundle_id)?.title ?? 'Bundle'
-    const count = documents.filter((d) => d.bundle_id === scope.bundle_id).length
+    const bundle = bundles.find((b) => b.bundle_id === scope.bundle_id)
+    const title = bundle?.title ?? 'Bundle'
+    const count = bundle?.documents.length ?? 0
     return count > 0 ? `${title} — ${count} document${count !== 1 ? 's' : ''}` : title
   }
   if (scope.type === 'document') {
     const doc = documents.find((d) => d.document_id === scope.document_id)
-    return doc?.role || doc?.document_name || doc?.filename || 'Document'
+    return doc?.document_name || doc?.filename || 'Document'
   }
   if (scope.type === 'documents') {
     const count = scope.document_ids.length
-    // Find the bundle name if all selected docs share a bundle
-    const bundleIds = new Set(
-      scope.document_ids.map((id) => documents.find((d) => d.document_id === id)?.bundle_id).filter(Boolean)
+    // Find the bundle name if all selected docs share a bundle (look up via BundleDocumentEntry)
+    const docIdSet = new Set(scope.document_ids)
+    const matchingBundles = bundles.filter((b) =>
+      b.documents.some((bd) => docIdSet.has(bd.document_id))
     )
-    const bundleName = bundleIds.size === 1
-      ? bundles.find((b) => b.bundle_id === [...bundleIds][0])?.title
-      : null
+    const bundleName = matchingBundles.length === 1 ? matchingBundles[0].title : null
     return `${count} document${count !== 1 ? 's' : ''}${bundleName ? ` — ${bundleName}` : ''}`
   }
   return 'All documents'
@@ -80,10 +82,14 @@ function scopeLabel(
 function documentsInScope(
   scope: QueryScope | null,
   documents: DocumentRecord[],
+  bundles: BundleRecord[],
 ): DocumentRecord[] {
   if (!scope) return documents
   if (scope.type === 'bundle') {
-    return documents.filter((d) => d.bundle_id === scope.bundle_id)
+    const bundleDocIds = new Set(
+      bundles.find((b) => b.bundle_id === scope.bundle_id)?.documents.map((bd) => bd.document_id) ?? []
+    )
+    return documents.filter((d) => bundleDocIds.has(d.document_id))
   }
   if (scope.type === 'document') {
     return documents.filter((d) => d.document_id === scope.document_id)
@@ -158,6 +164,7 @@ export function QueryBar({
   mobile = false,
   voiceEnabled = false,
   hasWorkingGroup = false,
+  disabled = false,
 }: QueryBarProps) {
   const [query, setQuery] = useState('')
   const [mentionState, setMentionState] = useState<{ start: number; filter: string; selectedIndex: number; pos: { x: number; y: number } } | null>(null)
@@ -198,7 +205,7 @@ export function QueryBar({
     await voice.start()
   }
 
-  const scopedDocs = documentsInScope(scope, documents)
+  const scopedDocs = documentsInScope(scope, documents, bundles)
 
   // Typewriter animation for tutorial step 4.
   useEffect(() => {
@@ -234,7 +241,7 @@ export function QueryBar({
 
   function handleMentionSelect(doc: DocumentRecord) {
     if (!mentionState) return
-    const label = doc.role || doc.document_name || doc.filename
+    const label = doc.document_name || doc.filename
     // Replace '@fragment' with the document label
     const before = query.slice(0, mentionState.start)
     const after = query.slice(mentionState.start + 1 + mentionState.filter.length)
@@ -274,7 +281,7 @@ export function QueryBar({
     // Navigate / select / close the mention popover
     if (mentionState) {
       const filteredCount = scopedDocs.filter((doc) => {
-        const label = (doc.role || doc.document_name || doc.filename).toLowerCase()
+        const label = (doc.document_name || doc.filename).toLowerCase()
         return label.includes(mentionState.filter.toLowerCase()) || doc.filename.toLowerCase().includes(mentionState.filter.toLowerCase())
       }).length
 
@@ -295,7 +302,7 @@ export function QueryBar({
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault()
         const filtered = scopedDocs.filter((doc) => {
-          const label = (doc.role || doc.document_name || doc.filename).toLowerCase()
+          const label = (doc.document_name || doc.filename).toLowerCase()
           return label.includes(mentionState.filter.toLowerCase()) || doc.filename.toLowerCase().includes(mentionState.filter.toLowerCase())
         })
         if (filtered[mentionState.selectedIndex]) {
@@ -342,7 +349,7 @@ export function QueryBar({
     localStorage.setItem('sip-quality-tier', tier)
   }
 
-  const canSend = !!query.trim() && !isQuerying && scope !== null
+  const canSend = !!query.trim() && !isQuerying && scope !== null && !disabled
   const isBundleScope = scope?.type === 'bundle'
   const isDocumentsScope = scope?.type === 'documents'
 
@@ -453,8 +460,8 @@ export function QueryBar({
                   if (overlayRef.current && textareaRef.current)
                     overlayRef.current.scrollTop = textareaRef.current.scrollTop
                 }}
-                disabled={isQuerying}
-                placeholder="Ask a question… type @ to mention a document"
+                disabled={isQuerying || disabled}
+                placeholder={disabled ? 'This conversation is read-only' : 'Ask a question… type @ to mention a document'}
                 className="relative h-full w-full resize-none rounded-xl border border-slate-200 bg-transparent px-3 py-2 text-sm text-transparent caret-slate-800 placeholder-slate-400 focus:border-[#6B7A2A]/50 focus:outline-none disabled:opacity-50"
               />
             </div>
@@ -466,7 +473,7 @@ export function QueryBar({
                   onStart={handleVoiceStart}
                   onStop={voice.stop}
                   errorMessage={voiceError}
-                  disabled={isQuerying}
+                  disabled={isQuerying || disabled}
                 />
               )}
               {isQuerying ? (

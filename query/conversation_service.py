@@ -22,7 +22,7 @@ Per-user conversation limit:
 import json
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +79,11 @@ class ConversationService:
 
     @staticmethod
     def _row_to_summary(row: dict) -> ConversationSummary:
+        superseded_at = row.get("bundle_superseded_at")
+        bundle_expires_at: str | None = None
+        if superseded_at is not None:
+            expires = superseded_at + timedelta(days=settings.bundle_retention_days)
+            bundle_expires_at = expires.isoformat()
         return ConversationSummary(
             conversation_id=str(row["conversation_id"]),
             title=row["title"],
@@ -92,6 +97,8 @@ class ConversationService:
                 row["summary_generated_at"].isoformat() if row["summary_generated_at"] else None
             ),
             created_at=row["created_at"].isoformat(),
+            bundle_superseded_at=superseded_at.isoformat() if superseded_at else None,
+            bundle_expires_at=bundle_expires_at,
         )
 
     @staticmethod
@@ -186,7 +193,8 @@ class ConversationService:
                         c.message_count,
                         c.last_message_at,
                         c.bundle_id,
-                        b.title AS bundle_title,
+                        b.title          AS bundle_title,
+                        b.superseded_at  AS bundle_superseded_at,
                         c.program,
                         c.summary,
                         c.summary_generated_at,
@@ -227,7 +235,8 @@ class ConversationService:
                         c.message_count,
                         c.bundle_id,
                         c.document_ids,
-                        b.title AS bundle_title,
+                        b.title          AS bundle_title,
+                        b.superseded_at  AS bundle_superseded_at,
                         c.program,
                         c.summary,
                         c.summary_generated_at,
@@ -259,6 +268,11 @@ class ConversationService:
             conn.close()
 
         r = dict(conv_row)
+        superseded_at = r.get("bundle_superseded_at")
+        bundle_expires_at: str | None = None
+        if superseded_at is not None:
+            expires = superseded_at + timedelta(days=settings.bundle_retention_days)
+            bundle_expires_at = expires.isoformat()
         return ConversationDetail(
             conversation_id=str(r["conversation_id"]),
             title=r["title"],
@@ -274,6 +288,8 @@ class ConversationService:
             updated_at=r["updated_at"].isoformat(),
             last_message_at=r["last_message_at"].isoformat() if r["last_message_at"] else None,
             document_ids=list(r["document_ids"]) if r.get("document_ids") else None,
+            bundle_superseded_at=superseded_at.isoformat() if superseded_at else None,
+            bundle_expires_at=bundle_expires_at,
             messages=[self._row_to_message(dict(m)) for m in message_rows],
         )
 

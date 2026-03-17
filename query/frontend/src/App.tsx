@@ -78,6 +78,10 @@ interface LayoutProps {
   onNew: () => void
   conversationTitle: string | null
   bundleTitle: string | null
+  /** ISO-8601 UTC. Set when the active conversation's bundle expires soon. */
+  bundleExpiresAt: string | null
+  /** bundle_id of the active conversation, or null if the bundle was deleted. */
+  activeConversationBundleId: string | null
   // Conversations sidebar
   conversations: ConversationSummary[]
   activeConversationId: string | null
@@ -163,16 +167,32 @@ function AuthenticatedAppInner() {
     }
   }, [conversationId, conversations])
 
+  // Build a map from document_id → bundle context from active bundles.
+  // Used to: (1) filter bundled documents, (2) look up bundle_id/role by doc_id.
+  const docBundleMap = useMemo(() => {
+    const map = new Map<string, { bundle_id: string; bundle_role: string }>()
+    for (const bundle of bundles) {
+      for (const entry of bundle.documents) {
+        if (!map.has(entry.document_id)) {
+          map.set(entry.document_id, { bundle_id: bundle.bundle_id, bundle_role: entry.bundle_role })
+        }
+      }
+    }
+    return map
+  }, [bundles])
+
   // Filter out standalone documents (no bundle) — they are not scopeable in the query app.
   const bundledDocuments = useMemo(
-    () => documents.filter((d) => d.bundle_id !== null),
-    [documents],
+    () => documents.filter((d) => docBundleMap.has(d.document_id)),
+    [documents, docBundleMap],
   )
 
   // Derive display titles from the active conversation + bundles list.
   const activeConv = conversations.find((c) => c.conversation_id === conversationId)
   const conversationTitle = activeConv?.title ?? null
   const bundleTitle = activeConv?.bundle_title ?? null
+  const bundleExpiresAt = activeConv?.bundle_expires_at ?? null
+  const activeConversationBundleId = activeConv?.bundle_id ?? null
 
   // Load data on mount.
   useEffect(() => {
@@ -202,10 +222,10 @@ function AuthenticatedAppInner() {
     // start fresh so conversations stay scoped to a single document group.
     if (newScope && messages.length > 0) {
       const newBundleId = newScope.type === 'bundle' ? newScope.bundle_id
-        : newScope.type === 'document' ? bundledDocuments.find((d) => d.document_id === newScope.document_id)?.bundle_id ?? null
+        : newScope.type === 'document' ? (docBundleMap.get(newScope.document_id)?.bundle_id ?? null)
         : null
       const currentBundleId = scope?.type === 'bundle' ? scope.bundle_id
-        : scope?.type === 'document' ? bundledDocuments.find((d) => d.document_id === scope.document_id)?.bundle_id ?? null
+        : scope?.type === 'document' ? (docBundleMap.get(scope.document_id)?.bundle_id ?? null)
         : null
       if (newBundleId !== currentBundleId) {
         newConversation()
@@ -216,7 +236,7 @@ function AuthenticatedAppInner() {
     const isValidTutorialScope =
       newScope.type === 'bundle' ||
       (newScope.type === 'document' &&
-        bundledDocuments.find((d) => d.document_id === newScope.document_id)?.bundle_role === 'master')
+        docBundleMap.get(newScope.document_id)?.bundle_role === 'master')
     tutorial.notifyScopeSelected(newScope, !!isValidTutorialScope)
   }
 
@@ -279,6 +299,8 @@ function AuthenticatedAppInner() {
     onNew: handleNewConversation,
     conversationTitle,
     bundleTitle,
+    bundleExpiresAt,
+    activeConversationBundleId,
     conversations,
     activeConversationId: pendingNew ? '__new__' : conversationId,
     conversationsLoading,
@@ -325,6 +347,8 @@ function DesktopLayout({
   onNew,
   conversationTitle,
   bundleTitle,
+  bundleExpiresAt,
+  activeConversationBundleId,
   conversations,
   activeConversationId,
   conversationsLoading,
@@ -424,6 +448,8 @@ function DesktopLayout({
             onNew={onNew}
             conversationTitle={conversationTitle}
             bundleTitle={bundleTitle}
+            bundleExpiresAt={bundleExpiresAt}
+            activeConversationBundleId={activeConversationBundleId}
             voiceEnabled={voiceInputEnabled}
             hasWorkingGroup={hasWorkingGroup}
           />
@@ -459,6 +485,8 @@ function MobileLayout({
   onNew,
   conversationTitle,
   bundleTitle,
+  bundleExpiresAt,
+  activeConversationBundleId,
   conversations,
   activeConversationId,
   conversationsLoading,
@@ -554,6 +582,8 @@ function MobileLayout({
           mobile
           conversationTitle={conversationTitle}
           bundleTitle={bundleTitle}
+          bundleExpiresAt={bundleExpiresAt}
+          activeConversationBundleId={activeConversationBundleId}
         />
       </div>
 
@@ -569,6 +599,7 @@ function MobileLayout({
           isQuerying={isQuerying}
           voiceEnabled={voiceInputEnabled}
           hasWorkingGroup={hasWorkingGroup}
+          disabled={messages.length > 0 && activeConversationBundleId === null}
           mobile
         />
       </div>

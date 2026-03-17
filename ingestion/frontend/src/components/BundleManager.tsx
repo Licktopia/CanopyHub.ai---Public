@@ -37,7 +37,8 @@ export function BundleManager({
   const [isAssigning, setIsAssigning] = useState(false)
   const [assignError, setAssignError] = useState<string | null>(null)
 
-  const unassignedDocs = documents.filter((d) => !d.bundle_id)
+  const bundleMemberIds = new Set(bundles.flatMap(b => b.documents.map(bd => bd.document_id)))
+  const unassignedDocs = documents.filter((d) => !bundleMemberIds.has(d.document_id))
 
   async function handleCreateBundle() {
     if (!newBundleTitle.trim()) return

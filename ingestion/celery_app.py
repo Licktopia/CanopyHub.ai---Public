@@ -24,6 +24,7 @@ Usage:
 
 import sentry_sdk
 from celery import Celery
+from celery.schedules import crontab
 
 from shared.config import settings
 from shared.logging_config import configure_logging
@@ -43,6 +44,17 @@ celery_app = Celery(
     backend=settings.redis_url,
     include=["ingestion.tasks"],
 )
+
+# Nightly cleanup: delete superseded bundles past the retention window.
+# Requires a Celery Beat scheduler running alongside the worker:
+#   celery -A ingestion.celery_app beat --loglevel=info
+celery_app.conf.beat_schedule = {
+    "purge-expired-bundles": {
+        "task": "ingestion.tasks.purge_expired_bundles",
+        # 2 AM UTC nightly — low-traffic window, avoids overlap with business hours.
+        "schedule": crontab(hour=2, minute=0),
+    },
+}
 
 celery_app.conf.update(
     task_serializer="json",

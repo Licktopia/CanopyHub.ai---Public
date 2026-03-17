@@ -13,19 +13,47 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
 -- ── Bundles ───────────────────────────────────────────────────────────────────
--- One row per bundle. Replaces bundle_registry.json.
--- Document membership is tracked via documents.bundle_id (not a join table)
--- so bundle-scoped queries can filter in a single pass.
+-- One row per bundle. Document membership is tracked via bundle_documents
+-- (a join table), allowing a document to belong to multiple bundle versions.
 
 CREATE TABLE IF NOT EXISTS bundles (
-    bundle_id  TEXT PRIMARY KEY,
-    title      TEXT NOT NULL,
-    created_at TEXT NOT NULL,  -- ISO-8601 timestamp string
+    bundle_id     TEXT PRIMARY KEY,
+    title         TEXT NOT NULL,
+    created_at    TEXT NOT NULL,  -- ISO-8601 timestamp string
     -- Regulatory program this bundle addresses. Controls per-program domain
     -- vocabulary (glossary, entity taxonomy, agent system prompts) for all
     -- queries and ingestion against this bundle.
-    program    TEXT NOT NULL
+    program       TEXT NOT NULL,
+    -- Bundle versioning — see plans/bundle-versioning.md for design.
+    version       INTEGER NOT NULL DEFAULT 1,
+    superseded_at TIMESTAMPTZ DEFAULT NULL,
+    superseded_by TEXT        DEFAULT NULL
+        REFERENCES bundles(bundle_id) ON DELETE SET NULL
 );
+
+-- Partial index for the nightly cleanup job.
+CREATE INDEX IF NOT EXISTS idx_bundles_superseded_at
+    ON bundles (superseded_at)
+    WHERE superseded_at IS NOT NULL;
+
+-- ── Bundle Documents (join table) ─────────────────────────────────────────────
+-- Many-to-many: a document can belong to multiple bundles simultaneously.
+-- This is what makes partial re-ingestion work: unchanged documents are added
+-- to both the old and new bundle version without re-embedding.
+-- ON DELETE CASCADE: membership rows are cleaned up when either the bundle
+-- or the document is deleted.
+
+CREATE TABLE IF NOT EXISTS bundle_documents (
+    bundle_id   TEXT NOT NULL REFERENCES bundles(bundle_id)   ON DELETE CASCADE,
+    document_id TEXT NOT NULL REFERENCES documents(document_id) ON DELETE CASCADE,
+    bundle_role TEXT,   -- 'master' | 'appendix' | 'supporting'
+    role        TEXT,   -- free-text label, e.g. "Appendix A — Emissions Inventory"
+    description TEXT,   -- longer description for supporting documents
+    PRIMARY KEY (bundle_id, document_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_bundle_documents_document_id
+    ON bundle_documents (document_id);
 
 -- ── Documents ─────────────────────────────────────────────────────────────────
 -- One row per ingested document. Replaces document_registry.json.
@@ -41,11 +69,8 @@ CREATE TABLE IF NOT EXISTS documents (
     chunk_count    INTEGER NOT NULL DEFAULT 0,
     -- Abbreviations extracted from front-matter: {"BART": "Best Available Retrofit Technology"}
     abbreviations  JSONB   NOT NULL DEFAULT '{}',
-    -- NULL means standalone (no bundle); non-null must reference a bundles row.
-    bundle_id      TEXT    DEFAULT NULL,
-    bundle_role    TEXT,   -- 'master' | 'appendix' | 'supporting'
-    role           TEXT,   -- free-text label, e.g. "Appendix A — Emissions Inventory"
-    description    TEXT,   -- longer description for supporting documents
+    -- Bundle membership is tracked in bundle_documents (join table).
+    -- A document can belong to multiple bundles simultaneously.
     -- Entity index built at ingestion time. Stored here (not in a separate
     -- table) so it can be rebuilt without re-embedding.
     entity_index   JSONB,
@@ -65,10 +90,7 @@ CREATE TABLE IF NOT EXISTS documents (
     -- Each entry: {"level": int, "title": str, "page": int}
     -- NULL = no TOC stored (document ingested before this feature, or TOC
     -- extraction produced no results). Falls back to chunk metadata.
-    toc                           JSONB,
-
-    CONSTRAINT fk_documents_bundle
-        FOREIGN KEY (bundle_id) REFERENCES bundles(bundle_id)
+    toc                           JSONB
 );
 
 -- ── Chunks ────────────────────────────────────────────────────────────────────
@@ -85,9 +107,8 @@ CREATE TABLE IF NOT EXISTS documents (
 --   - page_bboxes JSONB: {"<page_num>": [x0, y0, x1, y1]} for UI highlights.
 --   - entity_mentions JSONB: {"facilities": ["AES Hawaii"], ...}
 --     NULL = extraction not run; '{}' = ran, found nothing.
---   - bundle_id: NULL when the document is not in a bundle. Stored here
---     (denormalized from documents.bundle_id) so bundle-scoped vector queries
---     can filter at the DB level without a join.
+-- Bundle-scoped queries resolve document IDs via bundle_documents, then filter
+-- chunks by document_id — no bundle_id column needed on chunks.
 
 CREATE TABLE IF NOT EXISTS chunks (
     chunk_id         TEXT      PRIMARY KEY,
@@ -107,8 +128,6 @@ CREATE TABLE IF NOT EXISTS chunks (
     -- 'pdf' for PDF documents, 'excel' for spreadsheet sources.
     -- Propagated to SourceChunk so the frontend renders the correct viewer.
     file_format      TEXT      NOT NULL DEFAULT 'pdf',
-    -- NULL means not in a bundle; non-null mirrors documents.bundle_id.
-    bundle_id        TEXT      DEFAULT NULL,
     -- Full-text search vector. Populated by chunks_fts_trigger on INSERT/UPDATE.
     -- NULL for chunks ingested before the FTS migration; backfill with:
     --   UPDATE chunks SET fts_vector = to_tsvector('english', text) WHERE fts_vector IS NULL;
@@ -120,9 +139,6 @@ CREATE TABLE IF NOT EXISTS chunks (
 
 CREATE INDEX IF NOT EXISTS idx_chunks_document_id
     ON chunks (document_id);
-
-CREATE INDEX IF NOT EXISTS idx_chunks_bundle_id
-    ON chunks (bundle_id) WHERE bundle_id IS NOT NULL;
 
 -- GIN index for full-text search on fts_vector.
 CREATE INDEX IF NOT EXISTS idx_chunks_fts

@@ -187,6 +187,15 @@ class Settings(BaseSettings):
     # "file"   — append to retrieval_rank_log_path. Override in .env for local dev.
     retrieval_rank_log_sink: str = "stdout"
 
+    # ── Bundle versioning ──────────────────────────────────────────────────────
+    # Days to retain a superseded bundle before the nightly cleanup job deletes
+    # it. Default: 6 months. Gives lawyers time to finish research on old bundles
+    # before they disappear.
+    bundle_retention_days: int = 180
+    # Days before bundle deletion to show a warning banner on conversations that
+    # reference the superseded bundle. Default: 30 days.
+    bundle_warning_days: int = 30
+
 
 # Module-level singleton — import this everywhere instead of instantiating Settings directly.
 # Pydantic reads the .env file once at import time.

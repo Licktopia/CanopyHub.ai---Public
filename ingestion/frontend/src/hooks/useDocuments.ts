@@ -35,6 +35,7 @@ import {
   createBundle as apiCreateBundle,
   deleteBundle as apiDeleteBundle,
   updateBundle as apiUpdateBundle,
+  supersedeBundle as apiSupersedeBundle,
   assignDocumentToBundle,
   removeDocumentFromBundle,
   updateDocumentQualityNotes,
@@ -97,8 +98,9 @@ export interface UseDocuments {
   remove: (id: string) => Promise<void>
   createBundle: (title: string, program: ProgramType) => Promise<BundleRecord>
   removeBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
-  updateDocumentName: (documentId: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
+  updateDocumentName: (documentId: string, fields: { document_name?: string }) => Promise<void>
   updateBundleTitle: (bundleId: string, title: string) => Promise<void>
+  supersedeBundle: (oldBundleId: string, newBundleId: string) => Promise<BundleRecord>
   assignToBundle: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   removeFromBundle: (documentId: string) => Promise<void>
   updateQualityNotes: (documentId: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
@@ -337,12 +339,18 @@ export function useDocuments(): UseDocuments {
   }, [])
 
   const updateDocumentName = useCallback(
-    async (documentId: string, fields: { document_name?: string; role?: string; description?: string }) => {
+    async (documentId: string, fields: { document_name?: string }) => {
       const updatedDoc = await apiUpdateDocument(documentId, fields)
       setDocuments(prev => prev.map(d => d.document_id === documentId ? updatedDoc : d))
     },
     [],
   )
+
+  const supersedeBundle = useCallback(async (oldBundleId: string, newBundleId: string): Promise<BundleRecord> => {
+    const updatedBundle = await apiSupersedeBundle(oldBundleId, newBundleId)
+    setBundles(prev => prev.map(b => b.bundle_id === oldBundleId ? updatedBundle : b))
+    return updatedBundle
+  }, [])
 
   const updateBundleTitle = useCallback(async (bundleId: string, title: string) => {
     const updatedBundle = await apiUpdateBundle(bundleId, title)
@@ -400,6 +408,7 @@ export function useDocuments(): UseDocuments {
     removeBundle,
     updateDocumentName,
     updateBundleTitle,
+    supersedeBundle,
     assignToBundle,
     removeFromBundle,
     updateQualityNotes,

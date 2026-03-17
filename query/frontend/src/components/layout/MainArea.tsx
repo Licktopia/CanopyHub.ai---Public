@@ -27,6 +27,10 @@ interface MainAreaProps {
   onNew: () => void
   conversationTitle?: string | null
   bundleTitle?: string | null
+  /** ISO-8601 UTC. Set when the active conversation's bundle will be deleted soon. */
+  bundleExpiresAt?: string | null
+  /** bundle_id of the active conversation. null means bundle was deleted (read-only). */
+  activeConversationBundleId?: string | null
   voiceEnabled?: boolean
   hasWorkingGroup?: boolean
 }
@@ -43,9 +47,15 @@ export function MainArea({
   onNew,
   conversationTitle,
   bundleTitle,
+  bundleExpiresAt,
+  activeConversationBundleId,
   voiceEnabled = false,
   hasWorkingGroup,
 }: MainAreaProps) {
+  // When the active conversation's bundle has been deleted (bundle_id is null
+  // but there are messages), the conversation is read-only.
+  const isReadOnly = messages.length > 0 && activeConversationBundleId === null
+
   return (
     <Group orientation="vertical" className="h-full">
 
@@ -55,6 +65,8 @@ export function MainArea({
           onNew={onNew}
           conversationTitle={conversationTitle}
           bundleTitle={bundleTitle}
+          bundleExpiresAt={bundleExpiresAt}
+          activeConversationBundleId={activeConversationBundleId}
         />
       </Panel>
 
@@ -72,6 +84,7 @@ export function MainArea({
           mobile={false}
           voiceEnabled={voiceEnabled}
           hasWorkingGroup={hasWorkingGroup}
+          disabled={isReadOnly}
         />
       </Panel>
 

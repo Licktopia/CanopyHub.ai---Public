@@ -19,7 +19,7 @@ import { DocumentList, DocumentRow } from '@/components/DocumentList'
 import { FilterBar } from '@/components/FilterBar'
 import client, { setActiveAccountId } from '@/api/client'
 import { LANDING_URL } from '@/auth/cognitoConfig'
-import type { ProgramType } from '@/types/api'
+import type { BundleRecord, ProgramType } from '@/types/api'
 import { PROGRAM_LABELS } from '@/types/api'
 
 export default function App() {
@@ -166,6 +166,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
     remove,
     createBundle,
     removeBundle,
+    supersedeBundle,
     updateDocumentName,
     updateBundleTitle,
     assignToBundle,
@@ -177,6 +178,17 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
   const [newBundleTitle, setNewBundleTitle] = useState('')
   const [newBundleProgram, setNewBundleProgram] = useState<ProgramType>('regional_haze')
   const [searchText, setSearchText] = useState('')
+  // Supersede flow: holds the bundle being replaced while the confirmation modal is open.
+  const [supersedingBundle, setSupersedingBundle] = useState<BundleRecord | null>(null)
+  const [newVersionTitle, setNewVersionTitle] = useState('')
+  const [newVersionProgram, setNewVersionProgram] = useState<ProgramType>('regional_haze')
+  const [superseding, setSuperseding] = useState(false)
+
+  // All document IDs that belong to at least one bundle.
+  const docInBundleIds = useMemo(
+    () => new Set(bundles.flatMap(b => b.documents.map(bd => bd.document_id))),
+    [bundles],
+  )
 
   // Search filters on group name — bundles filter first, docs follow their group.
   const filteredBundles = useMemo(() => {
@@ -191,13 +203,16 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
   )
 
   const filteredDocs = useMemo(
-    () => documents.filter(d => !d.bundle_id || filteredBundleIds.has(d.bundle_id)),
-    [documents, filteredBundleIds],
+    () => documents.filter(d =>
+      !docInBundleIds.has(d.document_id) ||
+      filteredBundles.some(b => b.documents.some(bd => bd.document_id === d.document_id))
+    ),
+    [documents, docInBundleIds, filteredBundles],
   )
 
   const standaloneDocs = useMemo(
-    () => documents.filter(d => !d.bundle_id),
-    [documents],
+    () => documents.filter(d => !docInBundleIds.has(d.document_id)),
+    [documents, docInBundleIds],
   )
 
   useEffect(() => {
@@ -340,6 +355,11 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
               onAssignToBundle={assignToBundle}
               onRemoveFromBundle={removeFromBundle}
               onUpdateQualityNotes={updateQualityNotes}
+              onNewVersion={(bundle) => {
+                setSupersedingBundle(bundle)
+                setNewVersionTitle(bundle.title)
+                setNewVersionProgram(bundle.program)
+              }}
             />
           </section>
 
@@ -368,6 +388,63 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
 
         </div>
       </main>
+
+      {/* New version confirmation modal */}
+      {supersedingBundle && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
+            <h3 className="mb-1 text-base font-semibold text-slate-800">Create new version</h3>
+            <p className="mb-4 text-sm text-slate-500">
+              A new document group will be created. The current group{' '}
+              <strong>{supersedingBundle.title}</strong> will be marked as archived and retained
+              for 180 days.
+            </p>
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-400">New group name</p>
+            <input
+              autoFocus
+              value={newVersionTitle}
+              onChange={e => setNewVersionTitle(e.target.value)}
+              className="mb-4 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400"
+            />
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-400">Program</p>
+            <select
+              value={newVersionProgram}
+              onChange={e => setNewVersionProgram(e.target.value as ProgramType)}
+              className="mb-4 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white"
+            >
+              {(Object.entries(PROGRAM_LABELS) as [ProgramType, string][]).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+            <div className="flex gap-2">
+              <button
+                disabled={!newVersionTitle.trim() || superseding}
+                onClick={async () => {
+                  const title = newVersionTitle.trim()
+                  if (!title) return
+                  setSuperseding(true)
+                  try {
+                    const newBundle = await createBundle(title, newVersionProgram)
+                    await supersedeBundle(supersedingBundle.bundle_id, newBundle.bundle_id)
+                    setSupersedingBundle(null)
+                  } finally {
+                    setSuperseding(false)
+                  }
+                }}
+                className="flex-1 rounded-lg bg-blue-600 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
+              >
+                {superseding ? 'Creating…' : 'Create new version'}
+              </button>
+              <button
+                onClick={() => setSupersedingBundle(null)}
+                className="flex-1 rounded-lg border border-slate-200 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   )

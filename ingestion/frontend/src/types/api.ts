@@ -34,6 +34,13 @@ export interface BundleRecord {
   master_document_id: string | null
   documents: BundleDocumentEntry[]
   program: ProgramType
+  version: number
+  superseded_at: string | null
+  superseded_by: string | null
+}
+
+export interface SupersedeBundleRequest {
+  superseded_by: string
 }
 
 export interface CreateBundleRequest {
@@ -64,10 +71,8 @@ export interface DocumentRecord {
   document_type: DocumentType
   page_count: number
   chunk_count: number
-  bundle_id?: string | null
-  bundle_role?: BundleRole | null
-  role?: string | null
-  description?: string | null
+  // Bundle membership (bundle_id, bundle_role, role, description) has moved to
+  // BundleDocumentEntry. A document can now belong to multiple bundles.
   // Ingestion quality signals (nullable — null if not yet computed)
   has_toc?: boolean | null
   table_count?: number | null

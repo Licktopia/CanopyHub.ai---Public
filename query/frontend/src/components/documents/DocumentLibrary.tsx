@@ -264,12 +264,16 @@ function BundleSection({
 
   // Derive member docs from props sorted: Master → Appendix (A-Z) → Supporting (A-Z).
   const ROLE_ORDER: Record<string, number> = { master: 0, appendix: 1, supporting: 2 }
+  const bundleEntryMap = new Map(bundle.documents.map((bd) => [bd.document_id, bd]))
+  const memberDocIds = new Set(bundleEntryMap.keys())
   const memberDocsFromProps = documents
-    .filter((d) => d.bundle_id === bundle.bundle_id)
+    .filter((d) => memberDocIds.has(d.document_id))
     .sort((a, b) => {
-      const ro = (ROLE_ORDER[a.bundle_role ?? ''] ?? 2) - (ROLE_ORDER[b.bundle_role ?? ''] ?? 2)
+      const entryA = bundleEntryMap.get(a.document_id)
+      const entryB = bundleEntryMap.get(b.document_id)
+      const ro = (ROLE_ORDER[entryA?.bundle_role ?? ''] ?? 2) - (ROLE_ORDER[entryB?.bundle_role ?? ''] ?? 2)
       if (ro !== 0) return ro
-      return (a.role || a.document_name || a.filename).localeCompare(b.role || b.document_name || b.filename)
+      return (entryA?.role || a.document_name || a.filename).localeCompare(entryB?.role || b.document_name || b.filename)
     })
 
   // Local doc order for drag reordering. Synced when documents prop changes
@@ -281,16 +285,14 @@ function BundleSection({
   const [dragOverDocId, setDragOverDocId] = useState<string | null>(null)
 
   useEffect(() => {
-    const incomingIds = documents
-      .filter((d) => d.bundle_id === bundle.bundle_id)
-      .map((d) => d.document_id)
+    const incomingIds = bundle.documents.map((bd) => bd.document_id)
     setDocOrder((prev) => {
       const validSet = new Set(incomingIds)
       const existingSet = new Set(prev)
       const newIds = incomingIds.filter((id) => !existingSet.has(id))
       return [...prev.filter((id) => validSet.has(id)), ...newIds]
     })
-  }, [documents, bundle.bundle_id])
+  }, [documents, bundle.documents])
 
   const orderedDocs = docOrder
     .map((id) => memberDocsFromProps.find((d) => d.document_id === id))
@@ -453,8 +455,9 @@ function BundleSection({
             <p className="py-1 text-xs text-slate-400 italic">No documents assigned</p>
           ) : (
             orderedDocs.map((doc) => {
-              const roleBadge = doc.bundle_role ? BUNDLE_ROLE_BADGES[doc.bundle_role] : null
-              const roleColor = doc.bundle_role ? BUNDLE_ROLE_COLORS[doc.bundle_role] : ''
+              const entry = bundleEntryMap.get(doc.document_id)
+              const roleBadge = entry?.bundle_role ? BUNDLE_ROLE_BADGES[entry.bundle_role] : null
+              const roleColor = entry?.bundle_role ? BUNDLE_ROLE_COLORS[entry.bundle_role] : ''
               const isDocSelected =
                 isBundleSelected ||
                 (scope?.type === 'document' && scope.document_id === doc.document_id) ||
@@ -473,7 +476,7 @@ function BundleSection({
                   {roleBadge && (
                     <span
                       className={`ml-6 inline-flex items-center gap-1 max-w-[calc(100%-1.5rem)] truncate rounded px-1 py-0.5 text-[9px] font-bold tracking-wide transition-opacity cursor-pointer hover:opacity-70 ${roleColor}`}
-                      title={doc.description || undefined}
+                      title={entry?.description || undefined}
                     >
                       {roleBadge}
                       {doc.filename.toLowerCase().endsWith('.xlsx') && (
@@ -502,7 +505,7 @@ function BundleSection({
                         onShowToc={() => void handleShowToc(doc)}
                         onView={() => openViewer({
                           document_id: doc.document_id,
-                          document_name: doc.role || doc.document_name || doc.filename,
+                          document_name: entry?.role || doc.document_name || doc.filename,
                           page_numbers: [1],
                           text: '',
                           chunk_type: 'text',
@@ -705,7 +708,7 @@ export function DocumentLibrary({
                 onSelect={() => onScopeChange({ type: 'document', document_id: doc.document_id })}
                 onView={() => openViewer({
                   document_id: doc.document_id,
-                  document_name: doc.role || doc.document_name || doc.filename,
+                  document_name: doc.document_name || doc.filename,
                   page_numbers: [1],
                   text: '',
                   chunk_type: 'text',

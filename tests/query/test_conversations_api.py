@@ -480,3 +480,110 @@ class TestImport:
             "messages": [],
         })
         assert resp.status_code == 409
+
+
+# ── Bundle supersede fields in conversation schemas ────────────────────────────
+
+class TestBundleSupersededFields:
+    """
+    Verify that ConversationSummary and ConversationDetail expose
+    bundle_superseded_at / bundle_expires_at and that the API passes them through.
+    """
+
+    def test_summary_with_superseded_bundle_exposes_fields(self):
+        """A ConversationSummary can carry bundle_superseded_at and bundle_expires_at."""
+        summary = ConversationSummary(
+            conversation_id=CONV_ID,
+            title="Old analysis",
+            message_count=1,
+            bundle_id="bundle-old",
+            bundle_title="Hawaii SIP v1",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            bundle_superseded_at="2026-03-17T12:00:00+00:00",
+            bundle_expires_at="2026-09-13T12:00:00+00:00",
+        )
+        assert summary.bundle_superseded_at == "2026-03-17T12:00:00+00:00"
+        assert summary.bundle_expires_at == "2026-09-13T12:00:00+00:00"
+
+    def test_summary_defaults_to_none_when_active(self):
+        """When a bundle is active, both expiry fields must be None."""
+        summary = ConversationSummary(
+            conversation_id=CONV_ID,
+            title="Active analysis",
+            message_count=0,
+            bundle_id="bundle-active",
+            bundle_title="Hawaii SIP v2",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+        )
+        assert summary.bundle_superseded_at is None
+        assert summary.bundle_expires_at is None
+
+    def test_detail_with_superseded_bundle_exposes_fields(self):
+        """A ConversationDetail can carry bundle_superseded_at and bundle_expires_at."""
+        detail = ConversationDetail(
+            conversation_id=CONV_ID,
+            title="Archived",
+            message_count=0,
+            bundle_id="bundle-old",
+            bundle_title="Hawaii SIP v1",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            updated_at="2026-03-17T00:00:00+00:00",
+            messages=[],
+            bundle_superseded_at="2026-03-17T12:00:00+00:00",
+            bundle_expires_at="2026-09-13T12:00:00+00:00",
+        )
+        assert detail.bundle_superseded_at == "2026-03-17T12:00:00+00:00"
+        assert detail.bundle_expires_at == "2026-09-13T12:00:00+00:00"
+
+    def test_list_endpoint_passes_through_superseded_fields(self):
+        """GET /api/conversations serializes bundle_superseded_at and bundle_expires_at."""
+        summary = ConversationSummary(
+            conversation_id=CONV_ID,
+            title="Superseded conv",
+            message_count=1,
+            bundle_id="bundle-old",
+            bundle_title="v1",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            bundle_superseded_at="2026-03-17T12:00:00+00:00",
+            bundle_expires_at="2026-09-13T12:00:00+00:00",
+        )
+        mock_svc = MagicMock()
+        mock_svc.list_conversations.return_value = ConversationListResponse(
+            conversations=[summary], total=1, limit=25
+        )
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.get("/api/conversations")
+        assert resp.status_code == 200
+        conv = resp.json()["conversations"][0]
+        assert conv["bundle_superseded_at"] == "2026-03-17T12:00:00+00:00"
+        assert conv["bundle_expires_at"] == "2026-09-13T12:00:00+00:00"
+
+    def test_get_endpoint_passes_through_superseded_fields(self):
+        """GET /api/conversations/{id} serializes bundle_superseded_at and bundle_expires_at."""
+        detail = ConversationDetail(
+            conversation_id=CONV_ID,
+            title="Archived",
+            message_count=0,
+            bundle_id="bundle-old",
+            bundle_title="v1",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            updated_at="2026-03-17T00:00:00+00:00",
+            messages=[],
+            bundle_superseded_at="2026-03-17T12:00:00+00:00",
+            bundle_expires_at="2026-09-13T12:00:00+00:00",
+        )
+        mock_svc = MagicMock()
+        mock_svc.get_conversation.return_value = detail
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.get(f"/api/conversations/{CONV_ID}")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["bundle_superseded_at"] == "2026-03-17T12:00:00+00:00"
+        assert data["bundle_expires_at"] == "2026-09-13T12:00:00+00:00"

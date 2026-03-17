@@ -57,7 +57,8 @@ export function BundleManager({
   const [deleteMode, setDeleteMode] = useState<DeleteMode>('keep')
   const [isDeleting, setIsDeleting] = useState(false)
 
-  const unassignedDocs = documents.filter((d) => !d.bundle_id)
+  const bundleMemberIds = new Set(bundles.flatMap(b => b.documents.map(bd => bd.document_id)))
+  const unassignedDocs = documents.filter((d) => !bundleMemberIds.has(d.document_id))
   const deletingBundle = bundles.find((b) => b.bundle_id === deletingBundleId)
 
   async function handleCreateBundle() {

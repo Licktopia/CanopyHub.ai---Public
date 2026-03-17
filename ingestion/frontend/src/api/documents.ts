@@ -11,6 +11,7 @@ import type {
   DocumentType,
   IngestionJob,
   QualitySignalDismissal,
+  SupersedeBundleRequest,
   UploadAcceptedResponse,
 } from '@/types/api'
 import client from './client'
@@ -57,7 +58,7 @@ export async function deleteDocument(documentId: string): Promise<void> {
 
 export async function updateDocument(
   documentId: string,
-  fields: { document_name?: string; role?: string; description?: string },
+  fields: { document_name?: string },
 ): Promise<DocumentRecord> {
   const res = await client.patch<DocumentRecord>(`/documents/${documentId}`, fields)
   return res.data
@@ -110,5 +111,11 @@ export async function deleteBundle(bundleId: string, deleteDocuments = false): P
 
 export async function updateBundle(bundleId: string, title: string): Promise<BundleRecord> {
   const res = await client.patch<BundleRecord>(`/bundles/${bundleId}`, { title })
+  return res.data
+}
+
+export async function supersedeBundle(oldBundleId: string, newBundleId: string): Promise<BundleRecord> {
+  const body: SupersedeBundleRequest = { superseded_by: newBundleId }
+  const res = await client.post<BundleRecord>(`/bundles/${oldBundleId}/supersede`, body)
   return res.data
 }

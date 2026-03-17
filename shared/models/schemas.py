@@ -253,21 +253,17 @@ class DocumentRecord(BaseModel):
     """
     Summary record for a stored document.
     Returned by the document listing endpoint.
+
+    Bundle membership fields (bundle_id, bundle_role, role, description) have
+    been moved to BundleDocumentEntry — a document can now belong to multiple
+    bundles simultaneously (e.g., an unchanged document shared between v1 and
+    v2 of a bundle). Query bundle membership via BundleRecord.documents.
     """
     document_id: str
     filename: str
     document_type: DocumentType
     page_count: int
     chunk_count: int
-    # Bundle membership — None when the document is standalone.
-    bundle_id: str | None = None
-    bundle_role: BundleRole | None = None
-    # Free-text label for this document's place in the bundle,
-    # e.g. "Appendix A — Emissions Inventory" or "EPA Proposal".
-    role: str | None = None
-    # Longer description injected into the system prompt as LLM context.
-    # Only meaningful for supporting documents.
-    description: str | None = None
     # ── Ingestion quality signal columns ─────────────────────────────────────
     # All optional (None = not yet computed, e.g. document ingested before
     # this feature was added).
@@ -449,6 +445,12 @@ class BundleRecord(BaseModel):
     master_document_id: str | None = None   # The document with bundle_role == "master"
     documents: list[BundleDocumentEntry] = Field(default_factory=list)
     program: ProgramType                    # Regulatory program this bundle addresses
+    version: int = 1
+    """Monotonically increasing version number within this logical filing. Starts at 1."""
+    superseded_at: str | None = None
+    """ISO 8601 UTC. Set when this bundle has been replaced by a newer version. None = active."""
+    superseded_by: str | None = None
+    """bundle_id of the successor bundle. None if not yet superseded or successor was deleted."""
 
 
 class CreateBundleRequest(BaseModel):
@@ -474,14 +476,20 @@ class AssignDocumentRequest(BaseModel):
 class UpdateDocumentRequest(BaseModel):
     """Request body for PATCH /api/documents/{document_id}."""
     document_name: str | None = None
-    role: str | None = None
-    description: str | None = None
+    # Note: role and description are now per-bundle-membership fields stored
+    # in bundle_documents. They are set/updated via AssignDocumentRequest, not here.
 
 
 class UpdateBundleRequest(BaseModel):
     """Request body for PATCH /api/bundles/{bundle_id}."""
     title: str | None = None
     program: ProgramType | None = None
+
+
+class SupersedeBundleRequest(BaseModel):
+    """Request body for POST /api/bundles/{bundle_id}/supersede."""
+    superseded_by: str
+    """bundle_id of the new bundle that replaces this one."""
 
 
 # ── Feedback Schemas ───────────────────────────────────────────────────────────
@@ -657,6 +665,10 @@ class ConversationSummary(BaseModel):
     summary_generated_at: str | None = None
     """ISO 8601 UTC. Used by the frontend to detect stale summaries."""
     created_at: str
+    bundle_superseded_at: str | None = None
+    """ISO 8601 UTC. Set when the referenced bundle has been superseded. None if active."""
+    bundle_expires_at: str | None = None
+    """ISO 8601 UTC. Computed as superseded_at + BUNDLE_RETENTION_DAYS. None if active."""
 
 
 class ConversationDetail(BaseModel):
@@ -676,6 +688,10 @@ class ConversationDetail(BaseModel):
     summary_generated_at: str | None = None
     created_at: str
     updated_at: str
+    bundle_superseded_at: str | None = None
+    """ISO 8601 UTC. Set when the referenced bundle has been superseded. None if active."""
+    bundle_expires_at: str | None = None
+    """ISO 8601 UTC. Computed as superseded_at + BUNDLE_RETENTION_DAYS. None if active."""
     last_message_at: str | None = None
     document_ids: list[str] | None = None
     """Specific document subset active when the conversation was started.

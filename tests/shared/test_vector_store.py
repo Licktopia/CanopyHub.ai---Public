@@ -619,8 +619,9 @@ class TestListEntities:
             document_type=DocumentType.REGIONAL_HAZE_SIP.value,
             page_count=50,
             chunk_count=100,
-            bundle_id=bundle_id,
         )
+        if bundle_id is not None:
+            store.assign_document_to_bundle(document_id, bundle_id, "supporting", None, None)
         store.store_entity_index(_make_entity_index(document_id, entries))
 
     def test_list_all_entities_no_filter(self, store):

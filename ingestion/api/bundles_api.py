@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from ingestion.ingestion_service import IngestionService
 from shared.auth import require_document_manager
 from shared.config import settings
-from shared.models.schemas import BundleRecord, CreateBundleRequest, ErrorResponse, UpdateBundleRequest
+from shared.models.schemas import BundleRecord, CreateBundleRequest, ErrorResponse, SupersedeBundleRequest, UpdateBundleRequest
 
 logger = logging.getLogger(__name__)
 
@@ -64,14 +64,21 @@ async def create_bundle(
 @router.get(
     "",
     response_model=list[BundleRecord],
-    summary="List all document bundles",
-    description="Returns all bundles, each hydrated with their member documents.",
+    summary="List document bundles",
+    description=(
+        "Returns active bundles (superseded_at IS NULL) by default. "
+        "Pass ?include_superseded=true to include archived bundles."
+    ),
 )
 async def list_bundles(
+    include_superseded: bool = Query(
+        default=False,
+        description="Include superseded (archived) bundles in the response.",
+    ),
     service: IngestionService = Depends(_get_service),
 ) -> list[BundleRecord]:
-    """Return all bundles with member documents."""
-    return service.list_bundles()
+    """Return bundles with member documents."""
+    return service.list_bundles(include_superseded=include_superseded)
 
 
 @router.patch(
@@ -89,7 +96,7 @@ async def update_bundle(
     _dm=Depends(require_document_manager),
 ) -> BundleRecord:
     """Rename a bundle."""
-    bundles = service.list_bundles()
+    bundles = service.list_bundles(include_superseded=True)
     if not any(b.bundle_id == bundle_id for b in bundles):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -100,6 +107,52 @@ async def update_bundle(
         title=body.title,
         program=body.program.value if body.program else None,
     )
+
+
+@router.post(
+    "/{bundle_id}/supersede",
+    response_model=BundleRecord,
+    summary="Mark a bundle as superseded by a newer version",
+    description=(
+        "Sets superseded_at = now() and superseded_by on the old bundle, and "
+        "increments the new bundle's version to old.version + 1. "
+        "Call this after creating a replacement bundle and assigning its documents. "
+        "Idempotent: if already superseded by the same target, returns 200."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Bundle not found"},
+        409: {"model": ErrorResponse, "description": "Bundle already superseded by a different bundle"},
+        422: {"model": ErrorResponse, "description": "Cannot supersede a bundle with itself"},
+    },
+)
+async def supersede_bundle(
+    bundle_id: str,
+    body: SupersedeBundleRequest,
+    service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
+) -> BundleRecord:
+    """Mark bundle_id as superseded by body.superseded_by."""
+    if bundle_id == body.superseded_by:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A bundle cannot supersede itself.",
+        )
+    try:
+        return service.supersede_bundle(
+            old_bundle_id=bundle_id,
+            new_bundle_id=body.superseded_by,
+        )
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        # Already superseded by a different bundle.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
 
 
 @router.delete(
@@ -124,7 +177,7 @@ async def delete_bundle(
     _dm=Depends(require_document_manager),
 ) -> None:
     """Delete a bundle, optionally deleting all its member documents."""
-    bundles = service.list_bundles()
+    bundles = service.list_bundles(include_superseded=True)
     if not any(b.bundle_id == bundle_id for b in bundles):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

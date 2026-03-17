@@ -23,6 +23,7 @@ State transitions visible to the query API:
 """
 
 import logging
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ingestion.celery_app import celery_app
@@ -111,3 +112,49 @@ def ingest_document_task(
 
     logger.info("ingest_document_task complete: document_id=%s", document_id)
     return {"status": "complete", "document_id": document_id}
+
+
+@celery_app.task(name="ingestion.tasks.purge_expired_bundles")
+def purge_expired_bundles() -> dict:
+    """
+    Delete superseded bundles whose retention period has elapsed.
+
+    Runs nightly via Celery Beat (registered in celery_app.py). Safe:
+      - bundle_documents rows are CASCADE-deleted with the bundle.
+      - conversations.bundle_id is SET NULL on bundle deletion — they survive
+        as read-only research archives with JSONB citation snapshots intact.
+      - Documents that belong to other bundles are NOT deleted.
+
+    Returns a dict with counts for monitoring/logging.
+    """
+    from shared.config import settings
+    from shared.db.vector_store import PGVectorStore
+    from shared.embedder.embedder import get_embedder
+    from ingestion.ingestion_service import IngestionService
+
+    vector_store = PGVectorStore()
+    embedder = get_embedder()
+    service = IngestionService(vector_store, embedder, entity_extractor=None)
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=settings.bundle_retention_days)
+    expired = vector_store.list_expired_bundles(cutoff)
+
+    deleted_count = 0
+    error_count = 0
+    for bundle_id in expired:
+        try:
+            logger.info(
+                "Purging expired bundle %s (superseded >%d days ago)",
+                bundle_id,
+                settings.bundle_retention_days,
+            )
+            service.delete_bundle(bundle_id, delete_documents=True)
+            deleted_count += 1
+        except Exception:
+            logger.exception("Failed to purge bundle %s", bundle_id)
+            error_count += 1
+
+    logger.info(
+        "purge_expired_bundles complete: deleted=%d errors=%d", deleted_count, error_count
+    )
+    return {"deleted": deleted_count, "errors": error_count}

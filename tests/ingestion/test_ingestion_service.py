@@ -376,6 +376,113 @@ class TestIngestionServiceEntityExtraction:
         assert result.status == "ingested"
 
 
+# ── Bundle Versioning Tests ────────────────────────────────────────────────────
+
+class TestIngestionServiceBundleVersioning:
+    """
+    Tests for IngestionService bundle versioning methods.
+
+    Uses the real PGVectorStore via the shared `store` fixture. Heavy pipeline
+    dependencies (parser, embedder, etc.) are mocked — we only need the store.
+    """
+
+    @pytest.fixture
+    def mock_embedder(self):
+        embedder = MagicMock()
+        embedder.embed_chunks.side_effect = lambda chunks, **kw: [
+            _make_embedded(c) for c in chunks
+        ]
+        return embedder
+
+    @pytest.fixture
+    def service(self, store, mock_embedder):
+        return IngestionService(vector_store=store, embedder=mock_embedder)
+
+    def _register_doc(self, store, document_id: str = "doc1") -> None:
+        store.register_document(
+            document_id=document_id,
+            filename=f"{document_id}.pdf",
+            document_name=f"Document {document_id}",
+            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+            page_count=10,
+            chunk_count=5,
+        )
+
+    def test_supersede_bundle_marks_old_as_superseded(self, service, store):
+        old_bid = "bundle-v1"
+        new_bid = "bundle-v2"
+        store.create_bundle(old_bid, "Hawaii SIP v1", "regional_haze")
+        store.create_bundle(new_bid, "Hawaii SIP v2", "regional_haze")
+
+        result = service.supersede_bundle(old_bid, new_bid)
+
+        assert result.bundle_id == old_bid
+        assert result.superseded_at is not None
+        assert result.superseded_by == new_bid
+
+    def test_supersede_bundle_increments_new_version(self, service, store):
+        old_bid = "bundle-v1"
+        new_bid = "bundle-v2"
+        store.create_bundle(old_bid, "SIP v1", "regional_haze")
+        store.create_bundle(new_bid, "SIP v2", "regional_haze")
+
+        service.supersede_bundle(old_bid, new_bid)
+
+        new_bundle = store.get_bundle(new_bid)
+        assert new_bundle.version == 2
+
+    def test_supersede_bundle_raises_on_nonexistent_old(self, service, store):
+        new_bid = "bundle-v2"
+        store.create_bundle(new_bid, "SIP v2", "regional_haze")
+
+        with pytest.raises(KeyError):
+            service.supersede_bundle("nonexistent", new_bid)
+
+    def test_delete_bundle_exclusive_docs_deleted(self, service, store):
+        """delete_bundle with delete_documents=True removes docs exclusive to that bundle."""
+        bid = "bundle-del"
+        doc_id = "doc-exclusive"
+        store.create_bundle(bid, "To Delete", "regional_haze")
+        self._register_doc(store, doc_id)
+        store.assign_document_to_bundle(doc_id, bid, "master", None, None)
+
+        service.delete_bundle(bid, delete_documents=True)
+
+        assert store.get_bundle(bid) is None
+        assert not any(d.document_id == doc_id for d in store.list_documents())
+
+    def test_delete_bundle_shared_docs_kept(self, service, store):
+        """delete_bundle with delete_documents=True keeps docs shared with other bundles."""
+        bid1 = "bundle-a"
+        bid2 = "bundle-b"
+        shared_doc = "doc-shared"
+        store.create_bundle(bid1, "Bundle A", "regional_haze")
+        store.create_bundle(bid2, "Bundle B", "regional_haze")
+        self._register_doc(store, shared_doc)
+        store.assign_document_to_bundle(shared_doc, bid1, "appendix", None, None)
+        store.assign_document_to_bundle(shared_doc, bid2, "appendix", None, None)
+
+        service.delete_bundle(bid1, delete_documents=True)
+
+        # Document must still exist and still belong to bundle-b
+        docs = store.list_documents()
+        assert any(d.document_id == shared_doc for d in docs)
+        assert bid2 in store.get_document_all_bundle_ids(shared_doc)
+
+    def test_delete_bundle_standalone_mode_keeps_docs(self, service, store):
+        """delete_bundle with default mode leaves documents as standalone."""
+        bid = "bundle-keep"
+        doc_id = "doc-keep"
+        store.create_bundle(bid, "Bundle", "regional_haze")
+        self._register_doc(store, doc_id)
+        store.assign_document_to_bundle(doc_id, bid, "master", None, None)
+
+        service.delete_bundle(bid, delete_documents=False)
+
+        assert store.get_bundle(bid) is None
+        assert any(d.document_id == doc_id for d in store.list_documents())
+
+
 # ── Integration Test ───────────────────────────────────────────────────────────
 
 HAWAII_SIP = Path("tests/test_documents/Hawaii-2024-SIP-Revision.pdf")

@@ -50,6 +50,12 @@ export interface BundleRecord {
   master_document_id: string | null
   documents: BundleDocumentEntry[]
   program: ProgramType
+  /** Monotonically increasing version number within this logical filing. */
+  version: number
+  /** ISO-8601 UTC. Set when this bundle has been replaced by a newer version. null = active. */
+  superseded_at: string | null
+  /** bundle_id of the successor bundle. null if not superseded or successor deleted. */
+  superseded_by: string | null
 }
 
 export interface CreateBundleRequest {
@@ -83,11 +89,8 @@ export interface DocumentRecord {
   document_type: DocumentType
   page_count: number
   chunk_count: number
-  // Bundle membership — null when standalone
-  bundle_id?: string | null
-  bundle_role?: BundleRole | null
-  role?: string | null
-  description?: string | null
+  // Bundle membership fields (bundle_id, bundle_role, role, description) have
+  // moved to BundleDocumentEntry. A document can now belong to multiple bundles.
   has_toc?: boolean | null
 }
 
@@ -327,6 +330,10 @@ export interface ConversationSummary {
   summary: string | null
   summary_generated_at: string | null
   created_at: string
+  /** ISO-8601 UTC. Set when the referenced bundle has been superseded. null if active. */
+  bundle_superseded_at: string | null
+  /** ISO-8601 UTC. superseded_at + retention days. null if active. */
+  bundle_expires_at: string | null
 }
 
 export interface ConversationMessage {
@@ -357,6 +364,10 @@ export interface ConversationDetail {
   updated_at: string
   messages: ConversationMessage[]
   summary?: string | null
+  /** ISO-8601 UTC. Set when the referenced bundle has been superseded. null if active. */
+  bundle_superseded_at?: string | null
+  /** ISO-8601 UTC. superseded_at + retention days. null if active. */
+  bundle_expires_at?: string | null
   summary_generated_at?: string | null
   /** Specific document subset active when conversation started. null = full bundle scope. */
   document_ids?: string[] | null
