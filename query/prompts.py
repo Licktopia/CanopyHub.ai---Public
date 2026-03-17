@@ -118,7 +118,8 @@ def _load_agent_system_prompt(tier: QualityTier, program: str | None = None) -> 
     filename = _AGENT_PROMPT_FILES[tier]
 
     if program:
-        program_path = _AGENT_PROGRAMS_DIR / program / filename
+        program_slug = program.value if hasattr(program, 'value') else program
+        program_path = _AGENT_PROGRAMS_DIR / program_slug / filename
         if program_path.exists():
             _agent_system_prompts[cache_key] = program_path.read_text(encoding="utf-8").strip()
             logger.info(

@@ -66,7 +66,8 @@ def _load_glossary(program: str | None) -> list[dict]:
 
     path: Path | None = None
     if program:
-        candidate = _PROGRAMS_DIR / program / "glossary.yaml"
+        program_slug = program.value if hasattr(program, 'value') else program
+        candidate = _PROGRAMS_DIR / program_slug / "glossary.yaml"
         if candidate.exists():
             path = candidate
 
@@ -101,7 +102,8 @@ def _load_prompt_context(program: str) -> str:
     if program in _prompt_context_cache:
         return _prompt_context_cache[program]
 
-    path = _PROGRAMS_DIR / program / "prompt_context.txt"
+    program_slug = program.value if hasattr(program, 'value') else program
+    path = _PROGRAMS_DIR / program_slug / "prompt_context.txt"
     if not path.exists():
         logger.debug("No prompt_context.txt for program=%r at %s", program, path)
         _prompt_context_cache[program] = ""
@@ -122,7 +124,8 @@ def _load_keyterms(program: str) -> list[str]:
     if program in _keyterms_cache:
         return _keyterms_cache[program]
 
-    path = _PROGRAMS_DIR / program / "keyterms.yaml"
+    program_slug = program.value if hasattr(program, 'value') else program
+    path = _PROGRAMS_DIR / program_slug / "keyterms.yaml"
     if not path.exists():
         logger.debug("No keyterms.yaml for program=%r at %s", program, path)
         _keyterms_cache[program] = []

@@ -8,9 +8,11 @@ Covers:
   - format_keyterms(): loads program-specific keyterms
   - format_document_abbreviations(): formatting with empty/single/multi inputs
   - Graceful degradation when files are absent
+  - ProgramType enum values (not plain strings) work correctly for all functions
 """
 
 import query.domain_context as dc
+from shared.models.schemas import ProgramType
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -239,3 +241,45 @@ class TestFormatDocumentAbbreviations:
         abbreviations = {"A": "Alpha", "B": "Beta", "C": "Charlie"}
         result = dc.format_document_abbreviations(abbreviations)
         assert len(result.splitlines()) == 3
+
+
+# ── ProgramType enum inputs (not plain strings) ────────────────────────────────
+# Production code passes ProgramType enum values, not plain strings.
+# These tests ensure enum inputs resolve to the correct program files,
+# catching path construction bugs where str(enum) != enum.value.
+
+class TestProgramTypeEnumInputs:
+    """Verify all domain_context functions accept ProgramType enums correctly.
+
+    The bug this guards against: using a ProgramType enum directly in a
+    pathlib path join produces 'ProgramType.REGIONAL_HAZE' as the directory
+    name instead of 'regional_haze', causing silent fallback to global files.
+    """
+
+    def setup_method(self):
+        _reset_caches()
+
+    def test_format_glossary_with_enum_loads_program_file(self):
+        """ProgramType enum should load regional_haze glossary, not global."""
+        result_enum = dc.format_glossary(ProgramType.REGIONAL_HAZE)
+        result_str = dc.format_glossary("regional_haze")
+        assert result_enum == result_str
+        assert len(result_enum) > 0
+
+    def test_format_glossary_naaqs_enum(self):
+        result_enum = dc.format_glossary(ProgramType.NAAQS)
+        result_str = dc.format_glossary("naaqs")
+        assert result_enum == result_str
+        assert "NAAQS" in result_enum
+
+    def test_format_program_context_with_enum(self):
+        result_enum = dc.format_program_context(ProgramType.REGIONAL_HAZE)
+        result_str = dc.format_program_context("regional_haze")
+        assert result_enum == result_str
+        assert len(result_enum) > 0
+
+    def test_format_keyterms_with_enum(self):
+        result_enum = dc.format_keyterms(ProgramType.REGIONAL_HAZE)
+        result_str = dc.format_keyterms("regional_haze")
+        assert result_enum == result_str
+        assert len(result_enum) > 0
