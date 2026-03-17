@@ -524,7 +524,7 @@ function BundleSection({
 
       {tocDocument && (
         <TocModal
-          documentName={tocDocument.role || tocDocument.document_name || tocDocument.filename}
+          documentName={bundleEntryMap.get(tocDocument.document_id)?.role || tocDocument.document_name || tocDocument.filename}
           sections={tocSections}
           loading={tocLoading}
           onClose={() => setTocDocumentId(null)}
