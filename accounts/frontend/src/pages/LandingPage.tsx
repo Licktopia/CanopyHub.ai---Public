@@ -98,7 +98,7 @@ function HeroSection({ navigate }: { navigate: (to: Route) => void }) {
                 onClick={() => navigate('/signup')}
                 className="w-full sm:w-auto rounded-lg bg-[#2B6B2B] px-8 py-4 text-base font-semibold text-white shadow-sm hover:bg-[#245924] transition-colors"
               >
-                Get started
+                Create an account and get started
               </button>
             </div>
           </div>
