@@ -601,6 +601,6 @@ WHERE superseded_at IS NOT NULL
 
 ## Notes
 
-- Make sure that the nightly cleanup job doesn't delete documents that reference a current bundle
-- Update the schema.sql to keep up to date
-- Create a flowchart with documentation
+- [x] Make sure that the nightly cleanup job doesn't delete documents that reference a current bundle — `delete_bundle(delete_documents=True)` only deletes documents whose sole bundle membership is the expired one; shared docs have their membership row removed instead.
+- [x] Update the schema.sql to keep up to date — added `document_ids TEXT[]` to `conversations`; `bundle_documents`, versioning columns on `bundles`, and dropped columns from `documents`/`chunks` were already present.
+- [x] Create a flowchart with documentation — see `plans/bundle-versioning-flowchart.md` (6 diagrams: state machine, re-ingestion workflow, conversation lifecycle, cleanup job, ER diagram, scope resolution).

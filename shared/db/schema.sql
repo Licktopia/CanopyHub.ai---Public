@@ -267,7 +267,12 @@ CREATE TABLE IF NOT EXISTS conversations (
     message_count        INT         NOT NULL DEFAULT 0,
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
-    last_message_at      TIMESTAMPTZ
+    last_message_at      TIMESTAMPTZ,
+    -- Scope pinning: NULL = bundle-level scope (all docs); non-empty = pinned subset.
+    -- One element = single-doc scope; multiple = explicit multi-doc scope.
+    -- Populated when the user submits a query with a narrowed document scope so
+    -- the conversation can be restored to the same scope on reload.
+    document_ids         TEXT[]
 );
 
 -- Primary access pattern: list a user's conversations sorted by recency.
