@@ -333,6 +333,13 @@ class IngestionService:
         entity_count = len(entity_index.entities) if entity_index is not None else None
 
         # ── Step 7 (or 6): Store ───────────────────────────────────────────────
+        # Purge any stale chunks from a previous (possibly partial) ingestion run
+        # before writing new ones. This ensures a clean slate if the chunk_id
+        # generation logic changed between deployments or if a previous run was
+        # interrupted mid-way through add_chunks(). The document row (and its
+        # bundle membership) is intentionally preserved — only chunks are wiped.
+        self._vector_store.delete_document_chunks(document_id)
+
         # register_document() runs FIRST so the FK constraint on chunks.document_id
         # is satisfied when we start inserting chunk rows.  chunk_count is already
         # known (all processing steps are complete before storage begins).

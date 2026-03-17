@@ -537,6 +537,94 @@ class TestIngestionServiceBundleVersioning:
         assert store.get_bundle(recent_bid_v1) is not None
 
 
+# ── Stale chunk cleanup tests ──────────────────────────────────────────────────
+
+class TestStaleChunkCleanup:
+    """
+    Verify that ingest_document() purges existing chunks before inserting new
+    ones, so re-ingestion (or a retry after a mid-flight worker kill) never
+    leaves orphaned chunks from the previous run.
+    """
+
+    @pytest.fixture
+    def mock_embedder(self):
+        embedder = MagicMock()
+        embedder.embed_chunks.side_effect = lambda chunks, **kw: [
+            _make_embedded(c) for c in chunks
+        ]
+        return embedder
+
+    @pytest.fixture
+    def service(self, store, mock_embedder):
+        return IngestionService(vector_store=store, embedder=mock_embedder)
+
+    @pytest.fixture
+    def sample_pdf(self, tmp_path):
+        pdf = tmp_path / "test.pdf"
+        pdf.write_bytes(b"%PDF-1.4 placeholder")
+        return pdf
+
+    def test_stale_chunks_replaced_on_reingest(self, service, store, sample_pdf):
+        """
+        Chunks written by a first (partial) ingestion run are deleted before the
+        second run inserts its own chunks. The final chunk set matches only the
+        second run, with no leftovers from the first.
+        """
+        doc_id = "doc-reingest"
+
+        # Simulate a previous partial ingestion: register the document and
+        # manually insert two chunks with chunk IDs that the second run will NOT
+        # produce (representing a changed chunk_id generation scheme).
+        store.register_document(
+            document_id=doc_id,
+            filename="test.pdf",
+            document_name="Test Document",
+            page_count=5,
+            chunk_count=2,
+        )
+        stale_chunks = [
+            EmbeddedChunk(
+                chunk=DocumentChunk(
+                    text="Stale chunk from old ingestion run",
+                    metadata=ChunkMetadata(
+                        document_id=doc_id,
+                        document_name="Test Document",
+                        chunk_id=f"{doc_id}_stale_{i}",
+                        page_numbers=[i + 1],
+                        token_count=6,
+                    ),
+                ),
+                embedding=_unit_vec(1, 0, 0, 0),
+            )
+            for i in range(2)
+        ]
+        store.add_chunks(stale_chunks)
+        stale_ids = {c.chunk.metadata.chunk_id for c in stale_chunks}
+
+        # Second ingestion run produces different chunk IDs.
+        parsed_doc = _make_parsed_doc(document_id=doc_id, block_count=2)
+        new_chunks = [_make_chunk(doc_id, i) for i in range(2)]
+        new_ids = {c.metadata.chunk_id for c in new_chunks}
+
+        with (
+            patch.object(service._parser, "parse", return_value=parsed_doc),
+            patch.object(service._chunker, "chunk", return_value=new_chunks),
+            patch.object(service._figure_extractor, "extract_figures", return_value=([], 0)),
+            patch.object(service._figure_extractor, "extract_complex_tables", return_value=([], 0)),
+        ):
+            service.ingest_document(
+                file_path=sample_pdf,
+                document_id=doc_id,
+                document_name="Test Document",
+            )
+
+        stored = store.get_chunks_by_ids(list(stale_ids | new_ids))
+        stored_ids = {c.metadata.chunk_id for c in stored}
+
+        assert stored_ids == new_ids, "Stale chunks should have been removed"
+        assert not stale_ids & stored_ids, "No stale chunks should remain"
+
+
 # ── Integration Test ───────────────────────────────────────────────────────────
 
 HAWAII_SIP = Path("tests/test_documents/Hawaii-2024-SIP-Revision.pdf")

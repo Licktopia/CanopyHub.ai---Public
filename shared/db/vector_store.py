@@ -1338,6 +1338,27 @@ class PGVectorStore:
 
     # ── Delete Operations ──────────────────────────────────────────────────────
 
+    def delete_document_chunks(self, document_id: str) -> int:
+        """
+        Delete all chunks for a document without touching the document row.
+
+        Called at the start of ingest_document() so that a retry or re-ingest
+        always starts from a clean slate — prevents orphaned chunks when the
+        chunk_id generation logic changes between deployments.
+
+        Returns the number of chunks deleted.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "DELETE FROM chunks WHERE document_id = %s",
+                (document_id,),
+            )
+            deleted = cur.rowcount
+        self._db.commit()
+        if deleted:
+            logger.info("Deleted %d stale chunks for document %s", deleted, document_id)
+        return deleted
+
     def delete_document(self, document_id: str) -> None:
         """
         Remove all chunks and the documents row for a document.
