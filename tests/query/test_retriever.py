@@ -48,7 +48,9 @@ def clean_db(db_url: str) -> None:
     conn = psycopg2.connect(db_url)
     try:
         with conn.cursor() as cur:
-            cur.execute("TRUNCATE TABLE chunks, documents, bundles CASCADE")
+            cur.execute("DELETE FROM chunks")
+            cur.execute("DELETE FROM documents")
+            cur.execute("DELETE FROM bundles")
         conn.commit()
     finally:
         conn.close()
