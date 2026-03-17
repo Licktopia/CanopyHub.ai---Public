@@ -685,11 +685,6 @@ function FeaturesSection() {
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#2B6B2B]/10 text-[#2B6B2B] group-hover:bg-[#2B6B2B]/15 transition-colors">
                 {feature.icon}
               </div>
-              {feature.comingSoon && (
-                <span className="rounded-full border border-[#C9A227]/40 bg-[#C9A227]/10 px-2.5 py-0.5 text-[10px] font-semibold text-[#9a7a1a] tracking-wide uppercase">
-                  Coming Soon
-                </span>
-              )}
             </div>
             <h3 className="text-sm font-semibold text-[#1a2e1a]">{feature.title}</h3>
             <p className="mt-1.5 text-sm text-slate-500 leading-relaxed">{feature.description}</p>

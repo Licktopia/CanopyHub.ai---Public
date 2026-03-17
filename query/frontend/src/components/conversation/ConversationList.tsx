@@ -67,7 +67,7 @@ interface ActionMenuProps {
   mobile: boolean
 }
 
-function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, onGenerateSummary, generatingSummary, mobile }: ActionMenuProps) {
+function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, onGenerateSummary, generatingSummary }: ActionMenuProps) {
   const [open, setOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [newTitle, setNewTitle] = useState(conv.title)
