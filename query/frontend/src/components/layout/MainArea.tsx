@@ -28,6 +28,7 @@ interface MainAreaProps {
   conversationTitle?: string | null
   bundleTitle?: string | null
   voiceEnabled?: boolean
+  hasWorkingGroup?: boolean
 }
 
 export function MainArea({
@@ -43,6 +44,7 @@ export function MainArea({
   conversationTitle,
   bundleTitle,
   voiceEnabled = false,
+  hasWorkingGroup,
 }: MainAreaProps) {
   return (
     <Group orientation="vertical" className="h-full">
@@ -69,6 +71,7 @@ export function MainArea({
           isQuerying={isQuerying}
           mobile={false}
           voiceEnabled={voiceEnabled}
+          hasWorkingGroup={hasWorkingGroup}
         />
       </Panel>
 

@@ -105,7 +105,7 @@ function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, 
   return (
     <div
       ref={menuRef}
-      className={`relative shrink-0 ${mobile ? '' : 'opacity-0 group-hover:opacity-100'} transition-opacity`}
+      className="relative shrink-0 transition-opacity"
       onClick={(e) => e.stopPropagation()}
     >
       <button
@@ -161,13 +161,13 @@ function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, 
                 onClick={() => { setOpen(false); onSaveToDevice(conv.conversation_id) }}
                 className="w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
               >
-                Save to device (JSON)
+                Save to device
               </button>
               <button
                 onClick={() => { setOpen(false); onExportDialog(conv) }}
                 className="w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
               >
-                Export (PDF / Word / JSON)
+                Export (PDF / Word)
               </button>
               <button
                 onClick={() => { setOpen(false); onGenerateSummary(conv.conversation_id) }}
@@ -223,6 +223,7 @@ export function ConversationList({
   onImported,
 }: ConversationListProps) {
   const [exportTarget, setExportTarget] = useState<ConversationSummary | null>(null)
+  const [summaryModal, setSummaryModal] = useState<ConversationSummary | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const [generatingSummaryFor, setGeneratingSummaryFor] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -296,8 +297,9 @@ export function ConversationList({
           {/* New conversation button */}
           <button
             onClick={onNew}
+            disabled={conversations.length === 0}
             title="New conversation"
-            className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:border-[#6B7A2A] hover:text-[#6B7A2A] transition-colors"
+            className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:border-[#6B7A2A] hover:text-[#6B7A2A] transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-500"
           >
             <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -347,7 +349,7 @@ export function ConversationList({
               key={conv.conversation_id}
               onClick={() => onSelect(conv.conversation_id)}
               className={`group relative w-full border-b border-slate-100 px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-slate-100 ${
-                isActive ? 'bg-slate-100' : ''
+                isActive ? 'bg-[#6B7A2A]/10' : ''
               }`}
             >
               {isActive && (
@@ -359,15 +361,14 @@ export function ConversationList({
                   <p className={`truncate text-xs font-medium leading-tight ${isActive ? 'text-slate-800' : 'text-slate-700'}`}>
                     {conv.title}
                   </p>
+                  {/* Summary line — shown when a summary exists */}
+                  {conv.summary && (
+                    <p className="mt-0.5 truncate text-[10px] text-slate-400">
+                      {conv.summary}
+                    </p>
+                  )}
+                  {/* Fallback line — exchanges count + timestamp */}
                   <p className="mt-0.5 text-[10px] text-slate-400 truncate">
-                    {isSummaryStale(conv) && (
-                      <span
-                        title="Summary is outdated — regenerate from the menu"
-                        className="mr-1 text-amber-400"
-                      >
-                        ↻
-                      </span>
-                    )}
                     {conv.bundle_title
                       ? conv.bundle_title
                       : conv.message_count === 1
@@ -379,16 +380,40 @@ export function ConversationList({
                   </p>
                 </div>
 
-                <ActionMenu
-                  conv={conv}
-                  onRename={onRename}
-                  onDelete={onDelete}
-                  onExportDialog={setExportTarget}
-                  onSaveToDevice={handleSaveToDevice}
-                  onGenerateSummary={handleGenerateSummary}
-                  generatingSummary={generatingSummaryFor === conv.conversation_id}
-                  mobile={mobile}
-                />
+                {/* Right-side button column: summary icons + action menu in one row */}
+                <div className="shrink-0 flex items-center gap-1 -mt-0.5" onClick={(e) => e.stopPropagation()}>
+                  {conv.summary && isSummaryStale(conv) && (
+                    <button
+                      onClick={() => void handleGenerateSummary(conv.conversation_id)}
+                      title="Summary is outdated — click to regenerate"
+                      disabled={generatingSummaryFor === conv.conversation_id}
+                      className="flex h-5 w-5 items-center justify-center rounded leading-none text-amber-400 hover:bg-slate-200 hover:text-amber-600 transition-colors disabled:opacity-40"
+                    >
+                      {generatingSummaryFor === conv.conversation_id ? '…' : '↻'}
+                    </button>
+                  )}
+                  {conv.summary && (
+                    <button
+                      onClick={() => setSummaryModal(conv)}
+                      title="View full summary"
+                      className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200 hover:text-[#6B7A2A] transition-colors"
+                    >
+                      <svg className="h-3 w-3" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 2l2.09 6.26L20 10l-5.91 1.74L12 18l-2.09-6.26L4 10l5.91-1.74L12 2z" />
+                      </svg>
+                    </button>
+                  )}
+                  <ActionMenu
+                    conv={conv}
+                    onRename={onRename}
+                    onDelete={onDelete}
+                    onExportDialog={setExportTarget}
+                    onSaveToDevice={handleSaveToDevice}
+                    onGenerateSummary={handleGenerateSummary}
+                    generatingSummary={generatingSummaryFor === conv.conversation_id}
+                    mobile={mobile}
+                  />
+                </div>
               </div>
             </button>
           )
@@ -402,6 +427,37 @@ export function ConversationList({
           hasSummary={!!exportTarget.summary}
           onClose={() => setExportTarget(null)}
         />
+      )}
+
+      {/* Summary modal */}
+      {summaryModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setSummaryModal(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl border border-slate-200 bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <p className="truncate text-xs font-semibold text-slate-700" title={summaryModal.title}>
+                {summaryModal.title}
+              </p>
+              <button
+                onClick={() => setSummaryModal(null)}
+                className="ml-2 shrink-0 text-slate-400 hover:text-slate-600 transition-colors"
+                title="Close"
+              >
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="max-h-64 overflow-y-auto px-4 py-3 custom-scrollbar">
+              <p className="text-xs leading-relaxed text-slate-600">{summaryModal.summary}</p>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

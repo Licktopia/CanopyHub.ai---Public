@@ -541,6 +541,7 @@ interface DocumentLibraryProps {
   isLoading: boolean
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope | null) => void
+  onWorkingGroupChange?: (bundleId: string | null) => void
 }
 
 export function DocumentLibrary({
@@ -549,6 +550,7 @@ export function DocumentLibrary({
   isLoading,
   scope,
   onScopeChange,
+  onWorkingGroupChange,
 }: DocumentLibraryProps) {
   const { step } = useTutorial()
   const isTutorialActive = step !== null
@@ -561,6 +563,7 @@ export function DocumentLibrary({
     setActiveBundleId(bundleId)
     // Clear scope when switching groups so the user chooses scope explicitly.
     onScopeChange(null)
+    onWorkingGroupChange?.(bundleId)
   }
 
   // When the tutorial ends, keep the Hawaii bundle visible by setting it as the

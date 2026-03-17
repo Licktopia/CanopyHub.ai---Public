@@ -90,6 +90,8 @@ interface LayoutProps {
   onImported: () => void
   tutorial: ReturnType<typeof useTutorial>
   voiceInputEnabled: boolean
+  hasWorkingGroup: boolean
+  onWorkingGroupChange: (bundleId: string | null) => void
 }
 
 // --- Shared state ---
@@ -149,6 +151,7 @@ function AuthenticatedAppInner() {
   const { voiceInputEnabled } = useConfig()
 
   const [scope, setScope] = useState<QueryScope | null>(null)
+  const [hasWorkingGroup, setHasWorkingGroup] = useState(false)
 
   // Derive display titles from the active conversation + bundles list.
   const activeConv = conversations.find((c) => c.conversation_id === conversationId)
@@ -174,7 +177,24 @@ function AuthenticatedAppInner() {
     prevIsQueryingRef.current = isQuerying
   }, [isQuerying]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  function handleWorkingGroupChange(bundleId: string | null) {
+    setHasWorkingGroup(bundleId !== null)
+  }
+
   function handleScopeChange(newScope: QueryScope | null) {
+    // If the user switches to a different bundle while a conversation has messages,
+    // start fresh so conversations stay scoped to a single document group.
+    if (newScope && messages.length > 0) {
+      const newBundleId = newScope.type === 'bundle' ? newScope.bundle_id
+        : newScope.type === 'document' ? documents.find((d) => d.document_id === newScope.document_id)?.bundle_id ?? null
+        : null
+      const currentBundleId = scope?.type === 'bundle' ? scope.bundle_id
+        : scope?.type === 'document' ? documents.find((d) => d.document_id === scope.document_id)?.bundle_id ?? null
+        : null
+      if (newBundleId !== currentBundleId) {
+        newConversation()
+      }
+    }
     setScope(newScope)
     if (!newScope) return
     const isValidTutorialScope =
@@ -248,6 +268,8 @@ function AuthenticatedAppInner() {
     onImported: () => void fetchConversations(),
     tutorial,
     voiceInputEnabled,
+    hasWorkingGroup,
+    onWorkingGroupChange: handleWorkingGroupChange,
   }
 
   return (
@@ -291,6 +313,8 @@ function DesktopLayout({
   onImported,
   tutorial,
   voiceInputEnabled,
+  hasWorkingGroup,
+  onWorkingGroupChange,
 }: LayoutProps) {
   const { viewerState } = usePdfViewer()
   const sidebarRef = usePanelRef()
@@ -339,6 +363,7 @@ function DesktopLayout({
             onRenameConversation={onRenameConversation}
             onImported={onImported}
             tutorialStep={tutorial.step}
+            onWorkingGroupChange={onWorkingGroupChange}
           />
         </Panel>
 
@@ -375,6 +400,7 @@ function DesktopLayout({
             conversationTitle={conversationTitle}
             bundleTitle={bundleTitle}
             voiceEnabled={voiceInputEnabled}
+            hasWorkingGroup={hasWorkingGroup}
           />
         </Panel>
 
@@ -419,6 +445,8 @@ function MobileLayout({
   onImported,
   tutorial,
   voiceInputEnabled,
+  hasWorkingGroup,
+  onWorkingGroupChange,
 }: LayoutProps) {
   const { viewerState, closeViewer } = usePdfViewer()
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -514,6 +542,7 @@ function MobileLayout({
           onStop={onStop}
           isQuerying={isQuerying}
           voiceEnabled={voiceInputEnabled}
+          hasWorkingGroup={hasWorkingGroup}
           mobile
         />
       </div>
@@ -551,6 +580,7 @@ function MobileLayout({
           onImported={onImported}
           onClose={() => setDrawerOpen(false)}
           tutorialStep={tutorial.step}
+          onWorkingGroupChange={onWorkingGroupChange}
           mobile
         />
       </div>

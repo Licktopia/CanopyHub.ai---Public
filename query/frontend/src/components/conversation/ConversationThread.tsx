@@ -23,16 +23,16 @@ interface ConversationThreadProps {
 }
 
 const isActivelyStreaming = (messages: Message[]) =>
-  messages.some(m => m.isStreaming && m.isSynthesizing)
+  messages.some(m => m.isStreaming && (m.answer?.length ?? 0) > 0)
 
 export function ConversationThread({ messages, onNew, conversationTitle, bundleTitle }: ConversationThreadProps) {
   const streaming = isActivelyStreaming(messages)
-  const lastMessageRef = useRef<HTMLDivElement>(null)
+  const bottomRef = useRef<HTMLDivElement>(null)
   const prevCountRef = useRef(0)
 
   useEffect(() => {
     if (messages.length > prevCountRef.current) {
-      lastMessageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
       prevCountRef.current = messages.length
     }
   }, [messages])
@@ -77,7 +77,8 @@ export function ConversationThread({ messages, onNew, conversationTitle, bundleT
         <div className="flex shrink-0 items-center gap-2">
           <button
             onClick={onNew}
-            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+            disabled={messages.length === 0}
+            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
             title="Start a new conversation"
           >
             <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -116,15 +117,12 @@ export function ConversationThread({ messages, onNew, conversationTitle, bundleT
         </div>
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4 custom-scrollbar">
           <div className="shrink-0" />
-          {messages.map((message, i) => (
-            <div
-              key={message.id}
-              ref={i === messages.length - 1 ? lastMessageRef : undefined}
-              className="animate-message-in"
-            >
+          {messages.map((message) => (
+            <div key={message.id} className="animate-message-in">
               <MessageBubble message={message} />
             </div>
           ))}
+          <div ref={bottomRef} />
         </div>
         </div>
       )}

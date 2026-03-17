@@ -1,5 +1,5 @@
 /**
- * Dialog for exporting a conversation to PDF, DOCX, or JSON.
+ * Dialog for exporting a conversation to PDF or DOCX.
  *
  * Props:
  *   conversationId  — the ID to export
@@ -9,7 +9,7 @@
 import { useState } from 'react'
 import { downloadConversation } from '@/api/conversations'
 
-type ExportFormat = 'json' | 'pdf' | 'docx'
+type ExportFormat = 'pdf' | 'docx'
 
 interface ExportDialogProps {
   conversationId: string
@@ -18,13 +18,12 @@ interface ExportDialogProps {
 }
 
 const FORMAT_OPTIONS: { value: ExportFormat; label: string; description: string }[] = [
-  { value: 'json', label: 'JSON', description: 'Machine-readable, re-importable' },
   { value: 'pdf', label: 'PDF', description: 'Formatted for printing or sharing' },
   { value: 'docx', label: 'Word', description: 'Editable in Microsoft Word' },
 ]
 
 export function ExportDialog({ conversationId, hasSummary, onClose }: ExportDialogProps) {
-  const [format, setFormat] = useState<ExportFormat>('json')
+  const [format, setFormat] = useState<ExportFormat>('pdf')
   const [includeSummary, setIncludeSummary] = useState(hasSummary)
   const [isDownloading, setIsDownloading] = useState(false)
   const [error, setError] = useState<string | null>(null)

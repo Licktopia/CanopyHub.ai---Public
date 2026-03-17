@@ -40,6 +40,8 @@ interface SidebarProps {
   mobile?: boolean
   /** Current tutorial step — forces Documents tab active during tutorial steps 2–4. */
   tutorialStep?: number | null
+  /** Notifies parent when the user changes the active working group. */
+  onWorkingGroupChange?: (bundleId: string | null) => void
 }
 
 type Tab = 'chats' | 'documents'
@@ -64,6 +66,7 @@ export function Sidebar({
   onClose,
   mobile = false,
   tutorialStep,
+  onWorkingGroupChange,
 }: SidebarProps) {
   const { version } = useConfig()
   const { user, logout } = useUser()
@@ -196,6 +199,7 @@ export function Sidebar({
             isLoading={isLoadingDocuments}
             scope={scope}
             onScopeChange={onScopeChange}
+            onWorkingGroupChange={onWorkingGroupChange}
           />
         </div>
       </div>
