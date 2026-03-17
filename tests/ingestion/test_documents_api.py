@@ -452,3 +452,62 @@ class TestBundlesApi:
             mock_settings.protected_bundle_id_list = []
             client.delete("/api/bundles/b-1?delete_documents=true")
         mock_service.delete_bundle.assert_called_once_with(bundle_id="b-1", delete_documents=True)
+
+    # ── POST /api/bundles — draft params ───────────────────────────────────────
+
+    def test_create_draft_bundle_passes_is_draft_true(self, client, mock_service):
+        mock_service.create_bundle.return_value = _make_bundle_record()
+        client.post("/api/bundles", json={"title": "Draft", "program": "regional_haze", "is_draft": True})
+        mock_service.create_bundle.assert_called_once_with(
+            title="Draft", program="regional_haze", is_draft=True, predecessor_bundle_id=None
+        )
+
+    def test_create_bundle_with_predecessor_passes_predecessor_id(self, client, mock_service):
+        mock_service.create_bundle.return_value = _make_bundle_record()
+        client.post(
+            "/api/bundles",
+            json={"title": "New Version", "program": "regional_haze", "is_draft": True, "predecessor_bundle_id": "old-bundle-id"},
+        )
+        mock_service.create_bundle.assert_called_once_with(
+            title="New Version", program="regional_haze", is_draft=True, predecessor_bundle_id="old-bundle-id"
+        )
+
+    # ── GET /api/bundles — include_drafts param ────────────────────────────────
+
+    def test_list_bundles_passes_include_drafts_false_by_default(self, client, mock_service):
+        mock_service.list_bundles.return_value = []
+        client.get("/api/bundles")
+        mock_service.list_bundles.assert_called_once_with(include_superseded=False, include_drafts=False)
+
+    def test_list_bundles_passes_include_drafts_true(self, client, mock_service):
+        mock_service.list_bundles.return_value = []
+        client.get("/api/bundles?include_drafts=true")
+        mock_service.list_bundles.assert_called_once_with(include_superseded=False, include_drafts=True)
+
+    # ── POST /api/bundles/{id}/promote ─────────────────────────────────────────
+
+    def test_promote_bundle_returns_200(self, client, mock_service):
+        mock_service.promote_bundle.return_value = _make_bundle_record("draft-1")
+        response = client.post("/api/bundles/draft-1/promote")
+        assert response.status_code == 200
+
+    def test_promote_bundle_calls_service_with_bundle_id(self, client, mock_service):
+        mock_service.promote_bundle.return_value = _make_bundle_record("draft-1")
+        client.post("/api/bundles/draft-1/promote")
+        mock_service.promote_bundle.assert_called_once_with(draft_bundle_id="draft-1")
+
+    def test_promote_bundle_returns_promoted_record(self, client, mock_service):
+        mock_service.promote_bundle.return_value = _make_bundle_record("draft-1", "Promoted SIP")
+        response = client.post("/api/bundles/draft-1/promote")
+        assert response.json()["bundle_id"] == "draft-1"
+        assert response.json()["title"] == "Promoted SIP"
+
+    def test_promote_bundle_not_found_returns_404(self, client, mock_service):
+        mock_service.promote_bundle.side_effect = KeyError("Bundle 'no-such' not found.")
+        response = client.post("/api/bundles/no-such/promote")
+        assert response.status_code == 404
+
+    def test_promote_bundle_not_a_draft_returns_409(self, client, mock_service):
+        mock_service.promote_bundle.side_effect = ValueError("Bundle 'live-1' is not a draft.")
+        response = client.post("/api/bundles/live-1/promote")
+        assert response.status_code == 409

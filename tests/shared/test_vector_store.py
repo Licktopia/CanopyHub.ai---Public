@@ -758,3 +758,89 @@ class TestGetBundleMembershipForDocuments:
 
         # doc-x is only in the superseded bundle — should be omitted
         assert "doc-x" not in result
+
+
+class TestDraftBundles:
+    """Tests for draft bundle state: create, list filtering, and promotion."""
+
+    def test_create_bundle_is_draft_stored(self, store):
+        bundle = store.create_bundle("draft-1", "Draft SIP", "regional_haze", is_draft=True)
+        assert bundle.is_draft is True
+
+    def test_create_bundle_not_draft_by_default(self, store):
+        bundle = store.create_bundle("live-1", "Live SIP", "regional_haze")
+        assert bundle.is_draft is False
+
+    def test_create_bundle_predecessor_stored(self, store):
+        store.create_bundle("pred-1", "Predecessor", "regional_haze")
+        bundle = store.create_bundle("draft-2", "Draft v2", "regional_haze", is_draft=True, predecessor_bundle_id="pred-1")
+        assert bundle.predecessor_bundle_id == "pred-1"
+
+    def test_list_bundles_excludes_drafts_by_default(self, store):
+        store.create_bundle("live-2", "Live", "regional_haze")
+        store.create_bundle("draft-3", "Draft", "regional_haze", is_draft=True)
+
+        bundles = store.list_bundles()
+        ids = {b.bundle_id for b in bundles}
+        assert "live-2" in ids
+        assert "draft-3" not in ids
+
+    def test_list_bundles_includes_drafts_when_requested(self, store):
+        store.create_bundle("live-3", "Live", "regional_haze")
+        store.create_bundle("draft-4", "Draft", "regional_haze", is_draft=True)
+
+        bundles = store.list_bundles(include_drafts=True)
+        ids = {b.bundle_id for b in bundles}
+        assert "live-3" in ids
+        assert "draft-4" in ids
+
+    def test_promote_bundle_clears_is_draft(self, store):
+        store.create_bundle("draft-5", "Draft SIP", "regional_haze", is_draft=True)
+
+        promoted = store.promote_bundle("draft-5")
+
+        assert promoted.is_draft is False
+        # Verify persisted, not just the return value.
+        reloaded = store.get_bundle("draft-5")
+        assert reloaded.is_draft is False
+
+    def test_promote_bundle_supersedes_predecessor(self, store):
+        store.create_bundle("pred-2", "SIP v1", "regional_haze")
+        store.create_bundle("draft-6", "SIP v2", "regional_haze", is_draft=True, predecessor_bundle_id="pred-2")
+
+        promoted = store.promote_bundle("draft-6")
+
+        # New bundle is now live.
+        assert promoted.is_draft is False
+        # Predecessor is archived.
+        predecessor = store.get_bundle("pred-2")
+        assert predecessor.superseded_at is not None
+        assert predecessor.superseded_by == "draft-6"
+        # New bundle's version is incremented (predecessor was v1, new is v2).
+        assert promoted.version == 2
+
+    def test_promote_bundle_without_predecessor_leaves_version_at_1(self, store):
+        store.create_bundle("draft-7", "Standalone Draft", "regional_haze", is_draft=True)
+
+        promoted = store.promote_bundle("draft-7")
+
+        assert promoted.version == 1
+
+    def test_promote_bundle_raises_key_error_for_missing_bundle(self, store):
+        with pytest.raises(KeyError):
+            store.promote_bundle("nonexistent-bundle")
+
+    def test_promote_bundle_raises_value_error_for_live_bundle(self, store):
+        store.create_bundle("live-4", "Already Live", "regional_haze")
+
+        with pytest.raises(ValueError):
+            store.promote_bundle("live-4")
+
+    def test_draft_bundle_fields_roundtrip_via_list(self, store):
+        store.create_bundle("pred-3", "Predecessor", "regional_haze")
+        store.create_bundle("draft-8", "Draft", "regional_haze", is_draft=True, predecessor_bundle_id="pred-3")
+
+        bundles = store.list_bundles(include_drafts=True)
+        draft = next(b for b in bundles if b.bundle_id == "draft-8")
+        assert draft.is_draft is True
+        assert draft.predecessor_bundle_id == "pred-3"

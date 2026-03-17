@@ -537,6 +537,80 @@ class TestIngestionServiceBundleVersioning:
         assert store.get_bundle(recent_bid_v1) is not None
 
 
+# ── Draft bundle promotion tests ───────────────────────────────────────────────
+
+
+class TestDraftBundlePromotion:
+    """
+    Service-layer tests for draft bundles and promotion.
+
+    Promotion is thin delegation to the store, so these tests verify that
+    IngestionService.promote_bundle() calls through correctly and that
+    list_bundles(include_drafts=True) surfaces drafts.
+    """
+
+    @pytest.fixture
+    def mock_embedder(self):
+        embedder = MagicMock()
+        embedder.embed_chunks.side_effect = lambda chunks, **kw: [
+            _make_embedded(c) for c in chunks
+        ]
+        return embedder
+
+    @pytest.fixture
+    def service(self, store, mock_embedder):
+        return IngestionService(vector_store=store, embedder=mock_embedder)
+
+    def test_promote_bundle_delegates_to_store(self, service, store):
+        store.create_bundle("draft-svc-1", "Draft", "regional_haze", is_draft=True)
+
+        result = service.promote_bundle("draft-svc-1")
+
+        assert result.is_draft is False
+        assert store.get_bundle("draft-svc-1").is_draft is False
+
+    def test_promote_bundle_supersedes_predecessor_via_service(self, service, store):
+        store.create_bundle("pred-svc-1", "SIP v1", "regional_haze")
+        store.create_bundle("draft-svc-2", "SIP v2", "regional_haze", is_draft=True, predecessor_bundle_id="pred-svc-1")
+
+        service.promote_bundle("draft-svc-2")
+
+        predecessor = store.get_bundle("pred-svc-1")
+        assert predecessor.superseded_by == "draft-svc-2"
+
+    def test_list_bundles_includes_drafts_when_requested(self, service, store):
+        store.create_bundle("live-svc-1", "Live", "regional_haze")
+        store.create_bundle("draft-svc-3", "Draft", "regional_haze", is_draft=True)
+
+        all_bundles = service.list_bundles(include_drafts=True)
+        ids = {b.bundle_id for b in all_bundles}
+        assert "live-svc-1" in ids
+        assert "draft-svc-3" in ids
+
+    def test_list_bundles_excludes_drafts_by_default(self, service, store):
+        store.create_bundle("live-svc-2", "Live", "regional_haze")
+        store.create_bundle("draft-svc-4", "Draft", "regional_haze", is_draft=True)
+
+        live_only = service.list_bundles()
+        ids = {b.bundle_id for b in live_only}
+        assert "live-svc-2" in ids
+        assert "draft-svc-4" not in ids
+
+    def test_create_bundle_as_draft_via_service(self, service, store):
+        bundle = service.create_bundle("draft-svc-5", "regional_haze", is_draft=True)
+        assert bundle.is_draft is True
+
+    def test_promote_bundle_raises_for_nonexistent(self, service, store):
+        with pytest.raises(KeyError):
+            service.promote_bundle("no-such-bundle")
+
+    def test_promote_bundle_raises_for_live_bundle(self, service, store):
+        store.create_bundle("live-svc-3", "Already Live", "regional_haze")
+
+        with pytest.raises(ValueError):
+            service.promote_bundle("live-svc-3")
+
+
 # ── Stale chunk cleanup tests ──────────────────────────────────────────────────
 
 class TestStaleChunkCleanup:
