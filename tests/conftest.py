@@ -24,6 +24,12 @@ import math
 import os
 
 import pytest
+from dotenv import load_dotenv
+
+# Load .env before any test module is imported so module-level os.environ.get()
+# calls (e.g. _TEST_DB_URL = os.environ.get("DATABASE_TEST_URL", "")) see the
+# correct values. pytest does not load .env automatically.
+load_dotenv()
 
 from shared.config import settings
 from shared.db.vector_store import PGVectorStore
