@@ -1,7 +1,7 @@
 # Bundle Versioning — Lifecycle Flowcharts
 
 This document contains visual references for the bundle versioning system.
-See [`bundle-versioning.md`](bundle-versioning.md) for the full design specification.
+See [`bundle-versioning.md`](../plans/bundle-versioning.md) for the full design specification.
 
 ---
 
@@ -15,11 +15,11 @@ stateDiagram-v2
 
     Active --> Active : Documents added\nDocuments re-assigned\nQueries run
 
-    Active --> Superseded : POST /api/bundles/{id}/supersede\nsuperseded_at = now()\nsuperseded_by = new_bundle_id
+    Active --> Superseded : POST /api/bundles/bundle-id/supersede\nsuperseded_at = now\nsuperseded_by = new_bundle_id
 
     Superseded --> Superseded : Old conversations\nstill query correctly\n(read-only research)
 
-    Superseded --> Deleted : Cleanup job runs\n(superseded_at + BUNDLE_RETENTION_DAYS < now())
+    Superseded --> Deleted : Cleanup job runs\nretention period elapsed
 
     Deleted --> [*]
 ```
@@ -43,14 +43,14 @@ flowchart TD
     C --> D[For each UNCHANGED document\ncall assign_document_to_bundle\ndoc_id → new bundle_id]
     D --> E[For each CHANGED document\nre-ingest → new doc_id\nassign to new bundle]
 
-    E --> F[POST /api/bundles/{old}/supersede\nbody: superseded_by = new_bundle_id]
+    E --> F[POST /api/bundles/old-id/supersede\nbody: superseded_by = new_bundle_id]
 
     F --> G{Both bundles exist\nin DB?}
     G -- No --> H[400 Bad Request]
     G -- Yes --> I{Old bundle already\nsuperseded?}
     I -- Yes, by same new bundle --> J[200 OK — idempotent]
     I -- Yes, by different bundle --> K[409 Conflict]
-    I -- No --> L[SET old.superseded_at = now()\nSET old.superseded_by = new_id\nSET new.version = old.version + 1]
+    I -- No --> L[SET old.superseded_at = now\nSET old.superseded_by = new_id\nSET new.version = old.version + 1]
 
     L --> M([Done — new bundle is Active\nold bundle is Superseded])
 ```
@@ -90,7 +90,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    A([Celery Beat — 2 AM UTC]) --> B[Query: SELECT bundle_id\nFROM bundles\nWHERE superseded_at < now() - RETENTION_DAYS]
+    A([Celery Beat — 2 AM UTC]) --> B[Query bundles WHERE\nsuperseded_at older than\nRETENTION_DAYS ago]
 
     B --> C{Any expired\nbundles?}
     C -- No --> D([Done])

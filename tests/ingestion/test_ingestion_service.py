@@ -459,6 +459,83 @@ class TestIngestionServiceBundleVersioning:
         assert store.get_bundle(bid) is None
         assert any(d.document_id == doc_id for d in store.list_documents())
 
+    def test_delete_bundle_shared_between_two_expired_bundles(self, service, store):
+        """
+        A document shared between two expired bundles (v1 and v2, both past
+        retention) must survive the cleanup of v1 and only be deleted when v2
+        is cleaned up — because get_document_all_bundle_ids returns ALL bundles
+        (active or expired), so the exclusive-membership check works correctly.
+        """
+        bid1 = "bundle-exp-1"
+        bid2 = "bundle-exp-2"
+        shared_doc = "doc-shared-expired"
+        store.create_bundle(bid1, "SIP v1", "regional_haze")
+        store.create_bundle(bid2, "SIP v2", "regional_haze")
+        self._register_doc(store, shared_doc)
+        store.assign_document_to_bundle(shared_doc, bid1, "master", None, None)
+        store.assign_document_to_bundle(shared_doc, bid2, "master", None, None)
+
+        # Clean up v1 — doc is still a member of v2, so it must survive.
+        service.delete_bundle(bid1, delete_documents=True)
+
+        assert store.get_bundle(bid1) is None
+        assert any(d.document_id == shared_doc for d in store.list_documents()), \
+            "Document should survive deletion of v1 (still belongs to v2)"
+        assert bid2 in store.get_document_all_bundle_ids(shared_doc)
+
+        # Clean up v2 — now the doc's only bundle is gone; it should be deleted.
+        service.delete_bundle(bid2, delete_documents=True)
+
+        assert store.get_bundle(bid2) is None
+        assert not any(d.document_id == shared_doc for d in store.list_documents()), \
+            "Document should be deleted once its last bundle is cleaned up"
+
+    def test_purge_expired_bundles_via_service(self, service, store):
+        """
+        Simulate the nightly cleanup job end-to-end using the service layer:
+        an expired bundle (superseded_at in the past) is deleted; an active
+        bundle is left untouched; a bundle superseded within the retention
+        window is also left untouched.
+        """
+        from datetime import datetime, timedelta, timezone
+
+        expired_bid = "bundle-expired"
+        active_bid = "bundle-active"
+        recent_bid_v1 = "bundle-recent-v1"
+        recent_bid_v2 = "bundle-recent-v2"
+
+        store.create_bundle(expired_bid, "Expired SIP", "regional_haze")
+        store.create_bundle(active_bid, "Active SIP", "regional_haze")
+        store.create_bundle(recent_bid_v1, "Recent SIP v1", "regional_haze")
+        store.create_bundle(recent_bid_v2, "Recent SIP v2", "regional_haze")
+
+        # Mark expired_bid as superseded 200 days ago (past retention window).
+        # Use store._db directly — the conftest store fixture doesn't expose _dsn.
+        old_ts = datetime.now(timezone.utc) - timedelta(days=200)
+        with store._db.cursor() as cur:
+            cur.execute(
+                "UPDATE bundles SET superseded_at = %s, superseded_by = %s WHERE bundle_id = %s",
+                (old_ts, active_bid, expired_bid),
+            )
+        store._db.commit()
+
+        # Mark recent_bid_v1 as superseded only 5 days ago (within retention window).
+        store.supersede_bundle(recent_bid_v1, recent_bid_v2)
+
+        cutoff = datetime.now(timezone.utc) - timedelta(days=180)
+        to_purge = store.list_expired_bundles(cutoff)
+
+        assert expired_bid in to_purge
+        assert active_bid not in to_purge
+        assert recent_bid_v1 not in to_purge
+
+        for bid in to_purge:
+            service.delete_bundle(bid, delete_documents=True)
+
+        assert store.get_bundle(expired_bid) is None
+        assert store.get_bundle(active_bid) is not None
+        assert store.get_bundle(recent_bid_v1) is not None
+
 
 # ── Integration Test ───────────────────────────────────────────────────────────
 

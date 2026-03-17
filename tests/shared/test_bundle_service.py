@@ -661,3 +661,89 @@ class TestBundleVersioning:
         expired = store.list_expired_bundles(cutoff)
 
         assert active_bid not in expired
+
+    def test_bundle_deletion_sets_conversations_bundle_id_null(self, store, db_url):
+        """
+        ON DELETE SET NULL: deleting a bundle must NULL-out conversations.bundle_id
+        so conversations survive as read-only records with JSONB citations intact.
+        """
+        import psycopg2
+        import psycopg2.extras
+
+        bid = str(uuid.uuid4())
+        user_id = str(uuid.uuid4())
+        account_id = str(uuid.uuid4())
+        store.create_bundle(bid, "SIP v1", "regional_haze")
+
+        conn = psycopg2.connect(db_url)
+        conv_id = None
+        try:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # Minimal user + account rows to satisfy FKs.
+                cur.execute(
+                    "INSERT INTO accounts (account_id, name) VALUES (%s, %s)",
+                    (account_id, "Test Account"),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO users (user_id, cognito_sub, email)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (user_id, f"sub-{user_id}", f"test-{user_id}@example.com"),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO conversations (user_id, account_id, title, bundle_id)
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING conversation_id
+                    """,
+                    (user_id, account_id, "Hawaii SIP Research", bid),
+                )
+                conv_id = cur.fetchone()["conversation_id"]
+            conn.commit()
+
+            # Delete the bundle — ON DELETE SET NULL must fire.
+            store.delete_bundle(bid)
+
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "SELECT bundle_id FROM conversations WHERE conversation_id = %s",
+                    (conv_id,),
+                )
+                row = cur.fetchone()
+
+            assert row is not None, "Conversation row should survive bundle deletion"
+            assert row["bundle_id"] is None, \
+                "bundle_id must be NULL after bundle deleted (ON DELETE SET NULL)"
+        finally:
+            with conn.cursor() as cur:
+                if conv_id:
+                    cur.execute("DELETE FROM conversations WHERE conversation_id = %s", (conv_id,))
+                cur.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+                cur.execute("DELETE FROM accounts WHERE account_id = %s", (account_id,))
+            conn.commit()
+            conn.close()
+
+    def test_chunks_have_no_bundle_id_column(self, store, db_url):
+        """
+        Sanity check: the bundle_id column dropped in migration b2c3d4e5f6a1
+        must not exist on the chunks table.
+        """
+        import psycopg2
+        conn = psycopg2.connect(db_url)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_name = 'chunks'
+                      AND column_name = 'bundle_id'
+                    """,
+                )
+                row = cur.fetchone()
+        finally:
+            conn.close()
+
+        assert row is None, \
+            "chunks.bundle_id column still exists — migration b2c3d4e5f6a1 may not have run"
