@@ -16,6 +16,8 @@ interface ConversationThreadProps {
   messages: Message[]
   /** Called when the user wants to start a fresh conversation. */
   onNew: () => void
+  /** Hide the New button — use on mobile where the top nav bar already has one. */
+  mobile?: boolean
   /** Title of the active conversation (from DB). */
   conversationTitle?: string | null
   /** Bundle name for the active conversation. */
@@ -25,7 +27,7 @@ interface ConversationThreadProps {
 const isActivelyStreaming = (messages: Message[]) =>
   messages.some(m => m.isStreaming && (m.answer?.length ?? 0) > 0)
 
-export function ConversationThread({ messages, onNew, conversationTitle, bundleTitle }: ConversationThreadProps) {
+export function ConversationThread({ messages, onNew, mobile = false, conversationTitle, bundleTitle }: ConversationThreadProps) {
   const streaming = isActivelyStreaming(messages)
   const bottomRef = useRef<HTMLDivElement>(null)
   const prevCountRef = useRef(0)
@@ -74,19 +76,21 @@ export function ConversationThread({ messages, onNew, conversationTitle, bundleT
             </p>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            onClick={onNew}
-            disabled={messages.length === 0}
-            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
-            title="Start a new conversation"
-          >
-            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-            </svg>
-            New
-          </button>
-        </div>
+        {!mobile && (
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              onClick={onNew}
+              disabled={messages.length === 0}
+              className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
+              title="Start a new conversation"
+            >
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+              </svg>
+              New
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Empty state */}

@@ -26,6 +26,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import markdown as md_lib
+
 import psycopg2
 import psycopg2.extras
 
@@ -145,8 +147,8 @@ class ConversationService:
                 cur.execute(
                     """
                     INSERT INTO conversations
-                        (user_id, account_id, title, bundle_id, program)
-                    VALUES (%s, %s, %s, %s, %s)
+                        (user_id, account_id, title, bundle_id, program, document_ids)
+                    VALUES (%s, %s, %s, %s, %s, %s)
                     RETURNING conversation_id
                     """,
                     (
@@ -155,6 +157,7 @@ class ConversationService:
                         payload.title,
                         payload.bundle_id,
                         payload.program,
+                        payload.document_ids or None,
                     ),
                 )
                 conversation_id = str(cur.fetchone()["conversation_id"])
@@ -223,6 +226,7 @@ class ConversationService:
                         c.title,
                         c.message_count,
                         c.bundle_id,
+                        c.document_ids,
                         b.title AS bundle_title,
                         c.program,
                         c.summary,
@@ -269,6 +273,7 @@ class ConversationService:
             created_at=r["created_at"].isoformat(),
             updated_at=r["updated_at"].isoformat(),
             last_message_at=r["last_message_at"].isoformat() if r["last_message_at"] else None,
+            document_ids=list(r["document_ids"]) if r.get("document_ids") else None,
             messages=[self._row_to_message(dict(m)) for m in message_rows],
         )
 
@@ -506,6 +511,41 @@ class ConversationService:
             summary_generated_at=generated_at.isoformat(),
         )
 
+    def update_summary(self, conversation_id: str, user_id: str, summary: str) -> ConversationSummaryResponse:
+        """
+        Persist a manually-edited summary for the conversation.
+
+        Does not invoke the LLM — stores the caller-supplied text verbatim.
+        Sets summary_generated_at to now() so the staleness indicator resets.
+        Raises ValueError if the conversation is not found.
+        """
+        generated_at = datetime.now(timezone.utc)
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE conversations
+                    SET summary = %s,
+                        summary_generated_at = %s,
+                        updated_at = now()
+                    WHERE conversation_id = %s AND user_id = %s
+                    RETURNING conversation_id
+                    """,
+                    (summary, generated_at, conversation_id, user_id),
+                )
+                if cur.fetchone() is None:
+                    raise ValueError(f"Conversation {conversation_id} not found")
+            conn.commit()
+        finally:
+            conn.close()
+
+        logger.info("Summary manually updated for conversation %s", conversation_id)
+        return ConversationSummaryResponse(
+            summary=summary,
+            summary_generated_at=generated_at.isoformat(),
+        )
+
     # ── Import ─────────────────────────────────────────────────────────────────
 
     def import_conversation(
@@ -638,7 +678,7 @@ class ConversationService:
 
         Uses weasyprint to convert a Jinja2-rendered HTML template to PDF.
         Citation tags [Excerpt N] are converted to inline (N) references with
-        a Sources block after each answer and a deduplicated appendix at the end.
+        a Sources block after each answer.
         """
         import weasyprint
         from jinja2 import Environment, FileSystemLoader
@@ -655,7 +695,6 @@ class ConversationService:
         html = template.render(
             conversation=detail,
             rendered_messages=_render_messages_for_export(detail.messages),
-            all_sources=_collect_all_sources(detail.messages),
         )
         return weasyprint.HTML(string=html).write_pdf()
 
@@ -665,12 +704,11 @@ class ConversationService:
 
         Uses python-docx with a lightweight markdown-to-docx pass for
         bold/bullet/heading formatting. [Excerpt N] tags become inline (N)
-        citations with a Sources block after each answer and an appendix at end.
+        citations with a Sources block after each answer.
         """
         import io
 
         from docx import Document
-        from docx.shared import Pt
 
         detail = self.get_conversation(conversation_id, user_id)
         if detail is None:
@@ -694,8 +732,6 @@ class ConversationService:
 
         doc.add_page_break()
 
-        all_sources_seen: dict[str, dict] = {}
-
         for msg in detail.messages:
             # User question
             doc.add_heading(msg.query, level=2)
@@ -716,21 +752,6 @@ class ConversationService:
                         excerpt = src.get("text", "")
                         if excerpt:
                             p.add_run(f'\n"{excerpt[:300]}"').italic = True
-                        all_sources_seen[str(num)] = src
-
-        # Appendix
-        if all_sources_seen:
-            doc.add_page_break()
-            doc.add_heading("Appendix — All Sources", level=1)
-            for num, src in sorted(all_sources_seen.items(), key=lambda x: int(x[0])):
-                p = doc.add_paragraph()
-                p.add_run(f"({num}) {src.get('document_name', '')}").bold = True
-                pages = src.get("doc_page_numbers") or src.get("page_numbers") or []
-                if pages:
-                    p.add_run(f", p. {', '.join(str(pg) for pg in pages)}")
-                excerpt = src.get("text", "")
-                if excerpt:
-                    doc.add_paragraph(f'"{excerpt[:500]}"').runs[0].font.size = Pt(9)
 
         buf = io.BytesIO()
         doc.save(buf)
@@ -761,31 +782,15 @@ def _render_messages_for_export(messages: list[ConversationMessage]) -> list[dic
         # not into the filtered cited-only sources list.
         resolver_sources = msg.all_sources or msg.sources or []
         answer_text, inline_sources = _resolve_excerpt_tags(msg.answer or "", resolver_sources)
+        answer_html = md_lib.markdown(answer_text, extensions=["nl2br"])
         result.append({
             "query": msg.query,
-            "answer": answer_text,
+            "answer": answer_html,
             "inline_sources": inline_sources,
             "created_at": msg.created_at,
         })
     return result
 
-
-def _collect_all_sources(messages: list[ConversationMessage]) -> list[dict]:
-    """
-    Build a deduplicated list of all sources cited across the conversation.
-
-    Used for the appendix. Sources are deduplicated by chunk_id; the first
-    occurrence determines the entry. Ordering follows first appearance.
-    """
-    seen: dict[str, dict] = {}
-    ordered: list[dict] = []
-    for msg in messages:
-        for src in msg.sources or []:
-            chunk_id = src.get("chunk_id", "")
-            if chunk_id and chunk_id not in seen:
-                seen[chunk_id] = src
-                ordered.append(src)
-    return ordered
 
 
 def _resolve_excerpt_tags(answer: str, sources: list[dict]) -> tuple[str, dict[int, dict]]:

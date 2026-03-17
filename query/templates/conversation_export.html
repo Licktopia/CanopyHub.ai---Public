@@ -17,10 +17,13 @@
   .source-item { margin: 0.3em 0; }
   .source-item strong { color: #3D1C02; }
   .excerpt { font-style: italic; color: #555; }
-  .appendix { page-break-before: always; }
-  .appendix h1 { font-size: 14pt; }
-  hr { border: none; border-top: 1px solid #ddd; margin: 1.5em 0; }
+hr { border: none; border-top: 1px solid #ddd; margin: 1.5em 0; }
   pre, code { font-family: monospace; font-size: 9.5pt; }
+  .answer ul, .answer ol { margin: 0.4em 0 0.4em 1.5em; padding: 0; }
+  .answer li { margin: 0.2em 0; }
+  .answer p { margin: 0.4em 0; }
+  .answer h2 { font-size: 12pt; }
+  .answer h3 { font-size: 11pt; }
 </style>
 </head>
 <body>
@@ -45,7 +48,7 @@
 
 {% for msg in rendered_messages %}
 <div class="question">{{ loop.index }}. {{ msg.query }}</div>
-<div class="answer">{{ msg.answer }}</div>
+<div class="answer">{{ msg.answer | safe }}</div>
 
 {% if msg.inline_sources %}
 <div class="sources-block">
@@ -61,19 +64,6 @@
 {% endif %}
 {% endfor %}
 
-{% if all_sources %}
-<div class="appendix">
-  <h1>Appendix — All Sources</h1>
-  {% for src in all_sources %}
-  <div class="source-item" style="margin-bottom:0.8em;">
-    <strong>{{ loop.index }}. {{ src.document_name }}</strong>
-    {% if src.doc_page_numbers %}(p. {{ src.doc_page_numbers | join(', ') }}){% elif src.page_numbers %}(p. {{ src.page_numbers | join(', ') }}){% endif %}
-    {% if src.section_title %}<br /><em>{{ src.section_title }}</em>{% endif %}
-    {% if src.text %}<p class="excerpt" style="font-size:9pt;">&ldquo;{{ src.text[:500] }}&rdquo;</p>{% endif %}
-  </div>
-  {% endfor %}
-</div>
-{% endif %}
 
 </body>
 </html>

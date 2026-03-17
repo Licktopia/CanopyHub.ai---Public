@@ -585,6 +585,15 @@ export function DocumentLibrary({
     }
   }, [bundles, activeBundleId]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Sync the working group picker when scope is set externally (e.g. loading a conversation).
+  const externalBundleId = scope?.type === 'bundle' ? scope.bundle_id : null
+  useEffect(() => {
+    if (externalBundleId && externalBundleId !== activeBundleId) {
+      setActiveBundleId(externalBundleId)
+      onWorkingGroupChange?.(externalBundleId)
+    }
+  }, [externalBundleId]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const dragBundleRef = useRef<string | null>(null)
   const [dragOverBundleId, setDragOverBundleId] = useState<string | null>(null)
 

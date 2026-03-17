@@ -358,6 +358,8 @@ export interface ConversationDetail {
   messages: ConversationMessage[]
   summary?: string | null
   summary_generated_at?: string | null
+  /** Specific document subset active when conversation started. null = full bundle scope. */
+  document_ids?: string[] | null
 }
 
 export interface ConversationListResponse {

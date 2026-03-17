@@ -334,6 +334,61 @@ describe('preprocessAnswer — edge cases', () => {
 })
 
 // ---------------------------------------------------------------------------
+// preprocessAnswer — Pass 2: excerpt range expansion (N–M and N-M)
+// ---------------------------------------------------------------------------
+
+describe('preprocessAnswer — Pass 2 (excerpt range expansion)', () => {
+  const sources = makeSources(12)
+
+  it('expands [Excerpts 1–3] en-dash range into badges 1, 2, 3', () => {
+    const result = preprocessAnswer('See [Excerpts 1–3].', sources)
+    expect(result).toContain('](#source-1)')
+    expect(result).toContain('](#source-2)')
+    expect(result).toContain('](#source-3)')
+  })
+
+  it('expands [Excerpts 1-3] hyphen range into badges 1, 2, 3', () => {
+    const result = preprocessAnswer('See [Excerpts 1-3].', sources)
+    expect(result).toContain('](#source-1)')
+    expect(result).toContain('](#source-2)')
+    expect(result).toContain('](#source-3)')
+  })
+
+  it('expands mixed ranges and individual numbers: [Excerpts 1–3 and 7–10]', () => {
+    const result = preprocessAnswer('Found at [Excerpts 1–3 and 7–10].', sources)
+    expect(result).toContain('](#source-1)')
+    expect(result).toContain('](#source-2)')
+    expect(result).toContain('](#source-3)')
+    expect(result).toContain('](#source-7)')
+    expect(result).toContain('](#source-8)')
+    expect(result).toContain('](#source-9)')
+    expect(result).toContain('](#source-10)')
+    // Should NOT include 4, 5, 6
+    expect(result).not.toMatch(/\(#source-4\)/)
+    expect(result).not.toMatch(/\(#source-5\)/)
+    expect(result).not.toMatch(/\(#source-6\)/)
+  })
+
+  it('filters out-of-range numbers after expansion', () => {
+    // sources has 12 entries; range 10–15 should only produce 10, 11, 12
+    const result = preprocessAnswer('See [Excerpts 10–15].', sources)
+    expect(result).toContain('](#source-10)')
+    expect(result).toContain('](#source-11)')
+    expect(result).toContain('](#source-12)')
+    expect(result).not.toMatch(/\(#source-1[3-5]\)/)
+  })
+
+  it('ignores reversed ranges (start >= end) and keeps original text', () => {
+    // "3–1" is nonsensical — sanity guard should leave it untouched, resulting
+    // in only the individual digit sequences 3 and 1 being used (not expanded)
+    const result = preprocessAnswer('See [Excerpts 3–1].', sources)
+    // Falls through to digit-only extraction: both 3 and 1 are valid
+    expect(result).toContain('](#source-3)')
+    expect(result).toContain('](#source-1)')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // buildPageIndex / resolveByPage
 // ---------------------------------------------------------------------------
 

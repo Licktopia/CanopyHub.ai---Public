@@ -10,7 +10,7 @@
  * The two layouts are completely separate component trees so neither can
  * accidentally affect the other's behaviour or styling.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { QueryScope, ConversationSummary } from '@/types/api'
 import { useConfig } from '@/context/ConfigContext'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
@@ -88,6 +88,7 @@ interface LayoutProps {
   onDeleteConversation: (id: string) => void
   onRenameConversation: (id: string, title: string) => void
   onImported: () => void
+  pendingNew: boolean
   tutorial: ReturnType<typeof useTutorial>
   voiceInputEnabled: boolean
   hasWorkingGroup: boolean
@@ -152,6 +153,21 @@ function AuthenticatedAppInner() {
 
   const [scope, setScope] = useState<QueryScope | null>(null)
   const [hasWorkingGroup, setHasWorkingGroup] = useState(false)
+  const [pendingNew, setPendingNew] = useState(false)
+
+  // Only hide the placeholder once the new conversation actually appears in the list.
+  // This prevents the stub from disappearing during streaming (before fetchConversations runs).
+  useEffect(() => {
+    if (conversationId !== null && conversations.some((c) => c.conversation_id === conversationId)) {
+      setPendingNew(false)
+    }
+  }, [conversationId, conversations])
+
+  // Filter out standalone documents (no bundle) — they are not scopeable in the query app.
+  const bundledDocuments = useMemo(
+    () => documents.filter((d) => d.bundle_id !== null),
+    [documents],
+  )
 
   // Derive display titles from the active conversation + bundles list.
   const activeConv = conversations.find((c) => c.conversation_id === conversationId)
@@ -186,10 +202,10 @@ function AuthenticatedAppInner() {
     // start fresh so conversations stay scoped to a single document group.
     if (newScope && messages.length > 0) {
       const newBundleId = newScope.type === 'bundle' ? newScope.bundle_id
-        : newScope.type === 'document' ? documents.find((d) => d.document_id === newScope.document_id)?.bundle_id ?? null
+        : newScope.type === 'document' ? bundledDocuments.find((d) => d.document_id === newScope.document_id)?.bundle_id ?? null
         : null
       const currentBundleId = scope?.type === 'bundle' ? scope.bundle_id
-        : scope?.type === 'document' ? documents.find((d) => d.document_id === scope.document_id)?.bundle_id ?? null
+        : scope?.type === 'document' ? bundledDocuments.find((d) => d.document_id === scope.document_id)?.bundle_id ?? null
         : null
       if (newBundleId !== currentBundleId) {
         newConversation()
@@ -200,7 +216,7 @@ function AuthenticatedAppInner() {
     const isValidTutorialScope =
       newScope.type === 'bundle' ||
       (newScope.type === 'document' &&
-        documents.find((d) => d.document_id === newScope.document_id)?.bundle_role === 'master')
+        bundledDocuments.find((d) => d.document_id === newScope.document_id)?.bundle_role === 'master')
     tutorial.notifyScopeSelected(newScope, !!isValidTutorialScope)
   }
 
@@ -217,11 +233,16 @@ function AuthenticatedAppInner() {
   }
 
   async function handleSelectConversation(id: string) {
+    setPendingNew(false)
     try {
       const detail = await getConversation(id)
       loadConversation(detail)
-      // Update scope to match the conversation's bundle.
-      if (detail.bundle_id) {
+      // Restore the exact scope that was active when the conversation was started.
+      if (detail.document_ids && detail.document_ids.length > 1) {
+        setScope({ type: 'documents', document_ids: detail.document_ids })
+      } else if (detail.document_ids && detail.document_ids.length === 1) {
+        setScope({ type: 'document', document_id: detail.document_ids[0] })
+      } else if (detail.bundle_id) {
         setScope({ type: 'bundle', bundle_id: detail.bundle_id })
       } else {
         setScope(null)
@@ -233,6 +254,7 @@ function AuthenticatedAppInner() {
 
   function handleNewConversation() {
     newConversation()
+    setPendingNew(true)
     // Don't reset scope — user likely wants to continue querying the same bundle.
   }
 
@@ -245,7 +267,7 @@ function AuthenticatedAppInner() {
   }
 
   const layoutProps: LayoutProps = {
-    documents,
+    documents: bundledDocuments,
     bundles,
     isLoadingDocuments,
     messages,
@@ -258,7 +280,7 @@ function AuthenticatedAppInner() {
     conversationTitle,
     bundleTitle,
     conversations,
-    activeConversationId: conversationId,
+    activeConversationId: pendingNew ? '__new__' : conversationId,
     conversationsLoading,
     conversationTotal,
     conversationLimit,
@@ -266,6 +288,7 @@ function AuthenticatedAppInner() {
     onDeleteConversation: handleDeleteConversation,
     onRenameConversation: renameConversation,
     onImported: () => void fetchConversations(),
+    pendingNew,
     tutorial,
     voiceInputEnabled,
     hasWorkingGroup,
@@ -311,6 +334,7 @@ function DesktopLayout({
   onDeleteConversation,
   onRenameConversation,
   onImported,
+  pendingNew,
   tutorial,
   voiceInputEnabled,
   hasWorkingGroup,
@@ -362,6 +386,7 @@ function DesktopLayout({
             onDeleteConversation={onDeleteConversation}
             onRenameConversation={onRenameConversation}
             onImported={onImported}
+            pendingNew={pendingNew}
             tutorialStep={tutorial.step}
             onWorkingGroupChange={onWorkingGroupChange}
           />
@@ -443,6 +468,7 @@ function MobileLayout({
   onDeleteConversation,
   onRenameConversation,
   onImported,
+  pendingNew,
   tutorial,
   voiceInputEnabled,
   hasWorkingGroup,
@@ -472,7 +498,6 @@ function MobileLayout({
 
   function handleScopeChange(newScope: QueryScope | null) {
     onScopeChange(newScope)
-    if (newScope) setDrawerOpen(false)
   }
 
   function handleSelectConversation(id: string) {
@@ -526,6 +551,7 @@ function MobileLayout({
         <ConversationThread
           messages={messages}
           onNew={handleNewConversation}
+          mobile
           conversationTitle={conversationTitle}
           bundleTitle={bundleTitle}
         />
@@ -579,6 +605,7 @@ function MobileLayout({
           onRenameConversation={onRenameConversation}
           onImported={onImported}
           onClose={() => setDrawerOpen(false)}
+          pendingNew={pendingNew}
           tutorialStep={tutorial.step}
           onWorkingGroupChange={onWorkingGroupChange}
           mobile

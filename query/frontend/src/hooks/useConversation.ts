@@ -239,11 +239,16 @@ export function useConversation(): UseConversation {
 
       // Kick off conversation creation in background if needed.
       // Streaming starts immediately — we await this only in onDone before saving.
+      // Derive the document scope to persist: multi-doc > single-doc > null (bundle).
+      const storedDocumentIds: string[] | null =
+        documentIds && documentIds.length > 0 ? documentIds
+        : documentId ? [documentId]
+        : null
       const convIdPromise: Promise<string | null> = conversationIdRef.current
         ? Promise.resolve(conversationIdRef.current)
         : ((): Promise<string | null> => {
             const title = queryText.slice(0, 60)
-            return createConversation(title, bundleId ?? null)
+            return createConversation(title, bundleId ?? null, storedDocumentIds)
               .then((id) => {
                 conversationIdRef.current = id
                 setConversationId(id)
