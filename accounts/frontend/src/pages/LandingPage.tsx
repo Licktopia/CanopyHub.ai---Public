@@ -644,7 +644,6 @@ const FEATURES = [
   },
   {
     title: 'Multiple Research Threads',
-    comingSoon: true,
     description:
       'Save and name your research conversations. Come back to them later, or run several in parallel — one for each facility, filing, or issue you\'re tracking.',
     icon: (
@@ -759,10 +758,10 @@ function Footer() {
         </div>
         <div className="flex items-center gap-4">
           <a
-            href="mailto:slickrock5280@gmail.com"
+            href="mailto:info@canopyhub.ai"
             className="text-xs text-slate-400 hover:text-slate-600 transition-colors"
           >
-            slickrock5280@gmail.com
+            info@canopyhub.ai
           </a>
           <span className="text-slate-300">·</span>
           <p className="text-xs text-slate-400">
