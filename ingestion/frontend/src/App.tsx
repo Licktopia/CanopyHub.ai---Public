@@ -197,11 +197,6 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
     return bundles.filter(b => b.title.toLowerCase().includes(q))
   }, [bundles, searchText])
 
-  const filteredBundleIds = useMemo(
-    () => new Set(filteredBundles.map(b => b.bundle_id)),
-    [filteredBundles],
-  )
-
   const filteredDocs = useMemo(
     () => documents.filter(d =>
       !docInBundleIds.has(d.document_id) ||
