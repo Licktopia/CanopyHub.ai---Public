@@ -31,7 +31,12 @@ from ingestion.celery_app import celery_app
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(bind=True, name="ingestion.tasks.ingest_document")
+@celery_app.task(
+    bind=True,
+    name="ingestion.tasks.ingest_document",
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
 def ingest_document_task(
     self,
     file_path: str,
