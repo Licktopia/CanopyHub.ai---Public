@@ -34,6 +34,7 @@ interface SidebarProps {
   onDeleteConversation: (id: string) => void
   onRenameConversation: (id: string, title: string) => void
   onImported: () => void
+  pendingNew?: boolean
   /** When provided (mobile drawer), renders a close button in the header. */
   onClose?: () => void
   /** On mobile the action menu is always visible; on desktop it's hover-only. */
@@ -64,6 +65,7 @@ export function Sidebar({
   onRenameConversation,
   onImported,
   onClose,
+  pendingNew = false,
   mobile = false,
   tutorialStep,
   onWorkingGroupChange,
@@ -190,6 +192,7 @@ export function Sidebar({
             onDelete={onDeleteConversation}
             onRename={onRenameConversation}
             onImported={onImported}
+            pendingNew={pendingNew}
           />
         </div>
         <div className={`flex flex-1 flex-col overflow-hidden ${activeTab === 'documents' ? '' : 'hidden'}`}>

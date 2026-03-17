@@ -632,6 +632,9 @@ class ConversationCreate(BaseModel):
     title: str
     bundle_id: str | None = None
     program: str | None = None
+    document_ids: list[str] | None = None
+    """Specific document subset in scope when the conversation was started.
+    None = bundle-level scope. One element = single-doc. Multiple = subset."""
 
 
 class ConversationSummary(BaseModel):
@@ -674,6 +677,9 @@ class ConversationDetail(BaseModel):
     created_at: str
     updated_at: str
     last_message_at: str | None = None
+    document_ids: list[str] | None = None
+    """Specific document subset active when the conversation was started.
+    None = bundle-level scope. Restored by the frontend on conversation load."""
     messages: list[ConversationMessage]
 
 
@@ -692,6 +698,11 @@ class ConversationListResponse(BaseModel):
 class ConversationTitleUpdate(BaseModel):
     """Payload for PATCH /api/conversations/{id} — rename only."""
     title: str
+
+
+class ConversationSummaryUpdate(BaseModel):
+    """Payload for PATCH /api/conversations/{id}/summary — manual edit."""
+    summary: str
 
 
 class ConversationSummaryResponse(BaseModel):

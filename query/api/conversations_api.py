@@ -12,6 +12,7 @@ Provides CRUD endpoints for multi-conversation threads:
   POST   /api/conversations/{id}/messages           Append a completed turn
   POST   /api/conversations/{id}/title              Generate Haiku title
   POST   /api/conversations/{id}/summary            Generate AI summary
+  PATCH  /api/conversations/{id}/summary            Save a manually-edited summary
   GET    /api/conversations/{id}/export             Export (pdf | docx | json)
 
 All endpoints require a valid Cognito JWT (applied at router include in main.py).
@@ -31,6 +32,7 @@ from shared.models.schemas import (
     ConversationMessage,
     ConversationMessageCreate,
     ConversationSummaryResponse,
+    ConversationSummaryUpdate,
     ConversationTitleUpdate,
 )
 
@@ -258,6 +260,29 @@ async def generate_summary(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+
+
+@router.patch(
+    "/conversations/{conversation_id}/summary",
+    response_model=ConversationSummaryResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def update_summary(
+    conversation_id: str,
+    body: ConversationSummaryUpdate,
+    request: Request,
+    user: CurrentUser = Depends(require_auth),
+) -> ConversationSummaryResponse:
+    """Save a manually-edited summary verbatim (no LLM call)."""
+    svc = _get_service(request)
+    try:
+        return svc.update_summary(
+            conversation_id=conversation_id,
+            user_id=str(user.user_id),
+            summary=body.summary,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
 
 # ── Export ─────────────────────────────────────────────────────────────────────

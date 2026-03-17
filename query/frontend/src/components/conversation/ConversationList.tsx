@@ -10,7 +10,7 @@
  */
 import { useState, useRef, useEffect } from 'react'
 import type { ConversationSummary } from '@/types/api'
-import { downloadConversation, importConversation, generateSummary } from '@/api/conversations'
+import { downloadConversation, importConversation, generateSummary, updateSummary } from '@/api/conversations'
 import { ExportDialog } from './ExportDialog'
 
 // ── Timestamp formatting ──────────────────────────────────────────────────────
@@ -111,7 +111,7 @@ function ActionMenu({ conv, onRename, onDelete, onExportDialog, onSaveToDevice, 
       <button
         onClick={() => setOpen((v) => !v)}
         title="More options"
-        className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
+        className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
       >
         <svg className="h-3.5 w-3.5" fill="currentColor" viewBox="0 0 20 20">
           <path d="M6 10a2 2 0 11-4 0 2 2 0 014 0zM12 10a2 2 0 11-4 0 2 2 0 014 0zM18 10a2 2 0 11-4 0 2 2 0 014 0z" />
@@ -207,6 +207,8 @@ interface ConversationListProps {
   onDelete: (id: string) => void
   onRename: (id: string, title: string) => void
   onImported: () => void
+  /** When true, a "New Conversation" placeholder is shown at the top of the list. */
+  pendingNew?: boolean
 }
 
 export function ConversationList({
@@ -221,9 +223,13 @@ export function ConversationList({
   onDelete,
   onRename,
   onImported,
+  pendingNew = false,
 }: ConversationListProps) {
   const [exportTarget, setExportTarget] = useState<ConversationSummary | null>(null)
   const [summaryModal, setSummaryModal] = useState<ConversationSummary | null>(null)
+  const [editingSummary, setEditingSummary] = useState(false)
+  const [editedSummaryText, setEditedSummaryText] = useState('')
+  const [savingSummary, setSavingSummary] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
   const [generatingSummaryFor, setGeneratingSummaryFor] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -237,6 +243,22 @@ export function ConversationList({
       setImportError('Failed to generate summary.')
     } finally {
       setGeneratingSummaryFor(null)
+    }
+  }
+
+  async function handleSaveSummary(id: string) {
+    const trimmed = editedSummaryText.trim()
+    if (!trimmed) return
+    setSavingSummary(true)
+    try {
+      await updateSummary(id, trimmed)
+      onImported() // refresh sidebar list
+      setEditingSummary(false)
+      setSummaryModal(null)
+    } catch {
+      // leave modal open so user can retry
+    } finally {
+      setSavingSummary(false)
     }
   }
 
@@ -297,7 +319,7 @@ export function ConversationList({
           {/* New conversation button */}
           <button
             onClick={onNew}
-            disabled={conversations.length === 0}
+            disabled={pendingNew || conversations.length === 0}
             title="New conversation"
             className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:border-[#6B7A2A] hover:text-[#6B7A2A] transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-500"
           >
@@ -333,12 +355,23 @@ export function ConversationList({
           </div>
         )}
 
-        {!isLoading && conversations.length === 0 && (
+        {!isLoading && conversations.length === 0 && !pendingNew && (
           <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
             <svg className="h-8 w-8 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
             </svg>
             <p className="text-xs text-slate-400">No saved conversations yet</p>
+          </div>
+        )}
+
+        {/* Pending placeholder — shown immediately when user clicks New Conversation */}
+        {pendingNew && (
+          <div className="relative border-b border-slate-100 px-3 py-2.5 bg-[#6B7A2A]/10">
+            <span className="absolute inset-y-0 left-0 w-0.5 rounded-r bg-[#6B7A2A]" />
+            <p className="truncate text-xs font-medium leading-tight text-slate-500 italic">
+              New Conversation
+            </p>
+            <p className="mt-0.5 text-[10px] text-slate-400">Just started</p>
           </div>
         )}
 
@@ -361,13 +394,6 @@ export function ConversationList({
                   <p className={`truncate text-xs font-medium leading-tight ${isActive ? 'text-slate-800' : 'text-slate-700'}`}>
                     {conv.title}
                   </p>
-                  {/* Summary line — shown when a summary exists */}
-                  {conv.summary && (
-                    <p className="mt-0.5 truncate text-[10px] text-slate-400">
-                      {conv.summary}
-                    </p>
-                  )}
-                  {/* Fallback line — exchanges count + timestamp */}
                   <p className="mt-0.5 text-[10px] text-slate-400 truncate">
                     {conv.bundle_title
                       ? conv.bundle_title
@@ -381,13 +407,13 @@ export function ConversationList({
                 </div>
 
                 {/* Right-side button column: summary icons + action menu in one row */}
-                <div className="shrink-0 flex items-center gap-1 -mt-0.5" onClick={(e) => e.stopPropagation()}>
+                <div className="shrink-0 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                   {conv.summary && isSummaryStale(conv) && (
                     <button
                       onClick={() => void handleGenerateSummary(conv.conversation_id)}
                       title="Summary is outdated — click to regenerate"
                       disabled={generatingSummaryFor === conv.conversation_id}
-                      className="flex h-5 w-5 items-center justify-center rounded leading-none text-amber-400 hover:bg-slate-200 hover:text-amber-600 transition-colors disabled:opacity-40"
+                      className={`relative -top-px flex h-6 w-6 items-center justify-center rounded leading-none transition-colors disabled:opacity-40 hover:bg-slate-200 ${isActive ? 'text-amber-600 hover:text-amber-700' : 'text-slate-400 hover:text-slate-600'}`}
                     >
                       {generatingSummaryFor === conv.conversation_id ? '…' : '↻'}
                     </button>
@@ -396,9 +422,9 @@ export function ConversationList({
                     <button
                       onClick={() => setSummaryModal(conv)}
                       title="View full summary"
-                      className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200 hover:text-[#6B7A2A] transition-colors"
+                      className={`flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-slate-200 ${isActive ? 'text-[#6B7A2A] hover:text-[#5a6622]' : 'text-slate-400 hover:text-slate-600'}`}
                     >
-                      <svg className="h-3 w-3" viewBox="0 0 24 24" fill="currentColor">
+                      <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
                         <path d="M12 2l2.09 6.26L20 10l-5.91 1.74L12 18l-2.09-6.26L4 10l5.91-1.74L12 2z" />
                       </svg>
                     </button>
@@ -432,20 +458,31 @@ export function ConversationList({
       {/* Summary modal */}
       {summaryModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setSummaryModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6"
+          onClick={() => { setSummaryModal(null); setEditingSummary(false) }}
         >
           <div
-            className="w-full max-w-sm rounded-xl border border-slate-200 bg-white shadow-xl"
+            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-              <p className="truncate text-xs font-semibold text-slate-700" title={summaryModal.title}>
-                {summaryModal.title}
-              </p>
+            {/* Header */}
+            <div className="flex items-start justify-between border-b border-slate-100 px-6 py-5">
+              <div className="flex items-center gap-3 min-w-0 flex-1 pr-4">
+                <div className="shrink-0 flex h-9 w-9 items-center justify-center rounded-xl bg-[#6B7A2A]/10">
+                  <svg className="h-5 w-5 text-[#6B7A2A]" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2l2.09 6.26L20 10l-5.91 1.74L12 18l-2.09-6.26L4 10l5.91-1.74L12 2z" />
+                  </svg>
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-slate-800">Summary</h2>
+                  <p className="mt-0.5 truncate text-xs text-slate-400" title={summaryModal.title}>
+                    {summaryModal.title}
+                  </p>
+                </div>
+              </div>
               <button
-                onClick={() => setSummaryModal(null)}
-                className="ml-2 shrink-0 text-slate-400 hover:text-slate-600 transition-colors"
+                onClick={() => { setSummaryModal(null); setEditingSummary(false) }}
+                className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
                 title="Close"
               >
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -453,8 +490,49 @@ export function ConversationList({
                 </svg>
               </button>
             </div>
-            <div className="max-h-64 overflow-y-auto px-4 py-3 custom-scrollbar">
-              <p className="text-xs leading-relaxed text-slate-600">{summaryModal.summary}</p>
+
+            {/* Body */}
+            <div className="px-6 py-5">
+              {editingSummary ? (
+                <>
+                  <textarea
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm leading-relaxed text-slate-700 focus:border-[#6B7A2A]/60 focus:outline-none focus:ring-2 focus:ring-[#6B7A2A]/20 custom-scrollbar"
+                    rows={9}
+                    value={editedSummaryText}
+                    onChange={(e) => setEditedSummaryText(e.target.value)}
+                    autoFocus
+                  />
+                  <div className="mt-4 flex justify-end gap-2">
+                    <button
+                      onClick={() => setEditingSummary(false)}
+                      className="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => void handleSaveSummary(summaryModal.conversation_id)}
+                      disabled={savingSummary || !editedSummaryText.trim()}
+                      className="rounded-lg bg-[#6B7A2A] px-4 py-2 text-sm font-medium text-white hover:bg-[#5a6622] disabled:opacity-60 transition-colors"
+                    >
+                      {savingSummary ? 'Saving…' : 'Save'}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="max-h-72 overflow-y-auto custom-scrollbar">
+                    <p className="text-sm leading-relaxed text-slate-600 whitespace-pre-wrap">{summaryModal.summary}</p>
+                  </div>
+                  <div className="mt-4 flex justify-end">
+                    <button
+                      onClick={() => { setEditingSummary(true); setEditedSummaryText(summaryModal.summary ?? '') }}
+                      className="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50 hover:border-slate-300 transition-colors"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>

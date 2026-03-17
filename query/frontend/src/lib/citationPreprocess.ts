@@ -300,10 +300,22 @@ export function preprocessAnswer(answer: string, allSources: SourceChunk[]): str
   //   [Excerpt N, Pages X-Y] — single with trailing page info
   //   [Excerpts N and M]     — "and"-separated numbers
   //   [Excerpt N/M]          — slash-separated numbers
-  // Strategy: capture ALL content inside brackets after "Excerpt(s) ",
-  // extract every digit sequence, filter to valid indices, render badges.
+  //   [Excerpts N–M]         — en-dash range (e.g. 1–3 → 1, 2, 3)
+  //   [Excerpts N-M]         — hyphen range
+  //   [Excerpts 1–3 and 7–10] — mixed ranges and individual numbers
+  // Strategy: expand any N–M or N-M ranges first, then extract all digit
+  // sequences, filter to valid indices, render badges.
   result = result.replace(/\[Excerpts?\s+([^\]]+)\]/gi, (_match, bracketContent: string) => {
-    const nums = (bracketContent.match(/\d+/g) ?? []).filter(n => {
+    // Expand N–M and N-M ranges into individual numbers before digit extraction.
+    // Replace each "N–M" or "N-M" span with "N,N+1,...,M" so the subsequent
+    // /\d+/g pass picks up every number in the range.
+    const expanded = bracketContent.replace(/(\d+)\s*[–-]\s*(\d+)/g, (_r, a: string, b: string) => {
+      const start = parseInt(a, 10)
+      const end = parseInt(b, 10)
+      if (start >= end || end - start > 50) return _r // sanity guard
+      return Array.from({ length: end - start + 1 }, (_, i) => start + i).join(',')
+    })
+    const nums = (expanded.match(/\d+/g) ?? []).filter(n => {
       const idx = parseInt(n, 10) - 1
       return idx >= 0 && idx < allSources.length
     })

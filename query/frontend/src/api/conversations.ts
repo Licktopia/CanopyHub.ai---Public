@@ -15,10 +15,12 @@ export async function listConversations(): Promise<ConversationListResponse> {
 export async function createConversation(
   title: string,
   bundleId: string | null,
+  documentIds: string[] | null = null,
 ): Promise<string> {
   const res = await client.post<{ conversation_id: string }>('/conversations', {
     title,
     bundle_id: bundleId,
+    document_ids: documentIds,
   })
   return res.data.conversation_id
 }
@@ -74,6 +76,11 @@ export async function generateConversationTitle(conversationId: string): Promise
 
 export async function generateSummary(conversationId: string): Promise<{ summary: string; summary_generated_at: string }> {
   const res = await client.post(`/conversations/${conversationId}/summary`)
+  return res.data
+}
+
+export async function updateSummary(conversationId: string, summary: string): Promise<{ summary: string; summary_generated_at: string }> {
+  const res = await client.patch(`/conversations/${conversationId}/summary`, { summary })
   return res.data
 }
 
