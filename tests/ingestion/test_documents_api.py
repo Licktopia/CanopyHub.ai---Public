@@ -379,7 +379,7 @@ class TestBundlesApi:
     def test_create_bundle_calls_service_with_title(self, client, mock_service):
         mock_service.create_bundle.return_value = _make_bundle_record()
         client.post("/api/bundles", json={"title": "My Bundle", "program": "regional_haze"})
-        mock_service.create_bundle.assert_called_once_with(title="My Bundle", program="regional_haze")
+        mock_service.create_bundle.assert_called_once_with(title="My Bundle", program="regional_haze", is_draft=False, predecessor_bundle_id=None)
 
     def test_create_bundle_missing_title_returns_422(self, client, mock_service):
         response = client.post("/api/bundles", json={})
