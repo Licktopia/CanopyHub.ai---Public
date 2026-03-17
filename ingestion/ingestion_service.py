@@ -382,7 +382,7 @@ class IngestionService:
 
         for start in range(0, n, _STORE_BATCH_SIZE):
             batch = embedded_chunks[start : start + _STORE_BATCH_SIZE]
-            self._vector_store.add_chunks(batch, bundle_id=bundle_id)
+            self._vector_store.add_chunks(batch)
             stored = min(start + _STORE_BATCH_SIZE, n)
             logger.info(
                 "[%d/%d] Stored %d / %d chunks",

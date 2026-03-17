@@ -236,15 +236,10 @@ def tool_list_documents(
 
     lines = ["Documents in scope:\n"]
     for rec in records:
-        bundle_info = ""
-        if rec.bundle_id:
-            bundle_info = (
-                f" [Bundle: {rec.bundle_id[:8]}…, Role: {rec.bundle_role or 'unknown'}]"
-            )
         lines.append(
             f"- {rec.filename} | ID: {rec.document_id} | "
             f"Type: {rec.document_type} | Pages: {rec.page_count} | "
-            f"Chunks: {rec.chunk_count}{bundle_info}"
+            f"Chunks: {rec.chunk_count}"
         )
     return "\n".join(lines)
 
