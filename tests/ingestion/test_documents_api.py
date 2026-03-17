@@ -58,8 +58,6 @@ def _make_doc_record(
     document_id: str = "doc-abc",
     filename: str = "hawaii_sip.pdf",
     document_name: str = "Hawaii SIP",
-    bundle_id: str | None = None,
-    bundle_role: str | None = None,
     page_count: int = 250,
     chunk_count: int = 400,
 ) -> DocumentRecord:
@@ -70,8 +68,6 @@ def _make_doc_record(
         document_type=DocumentType.REGIONAL_HAZE_SIP,
         page_count=page_count,
         chunk_count=chunk_count,
-        bundle_id=bundle_id,
-        bundle_role=bundle_role,
     )
 
 
@@ -216,12 +212,21 @@ class TestDocumentsApi:
         assert response.status_code == 404
 
     def test_delete_document_protected_bundle_returns_403(self, client, mock_service):
-        from shared.config import settings
+        from shared.models.schemas import BundleDocumentEntry
 
-        doc = _make_doc_record(document_id="doc-1", bundle_id="protected-bundle-id")
+        doc = _make_doc_record(document_id="doc-1")
+        protected_bundle = _make_bundle_record("protected-bundle-id")
+        protected_bundle.documents.append(BundleDocumentEntry(
+            document_id="doc-1",
+            filename="hawaii_sip.pdf",
+            bundle_role="master",
+            role=None,
+            description=None,
+        ))
         mock_service.list_documents.return_value = [doc]
-        # Patch the raw string; protected_bundle_id_list (property) returns ["protected-bundle-id"]
-        with patch.object(settings, "protected_bundle_ids", "protected-bundle-id"):
+        mock_service.list_bundles.return_value = [protected_bundle]
+        with patch("ingestion.api.documents_api.settings") as mock_settings:
+            mock_settings.protected_bundle_id_list = ["protected-bundle-id"]
             response = client.delete("/api/documents/doc-1")
         assert response.status_code == 403
 
@@ -283,8 +288,7 @@ class TestDocumentsApi:
 
     def test_assign_to_bundle_success_returns_200(self, client, mock_service):
         mock_service.list_documents.return_value = [_make_doc_record("doc-1")]
-        updated = _make_doc_record("doc-1", bundle_id="bundle-1", bundle_role="appendix")
-        mock_service.assign_document_to_bundle.return_value = updated
+        mock_service.assign_document_to_bundle.return_value = _make_doc_record("doc-1")
         body = {"bundle_id": "bundle-1", "bundle_role": "appendix"}
         response = client.put("/api/documents/doc-1/bundle", json=body)
         assert response.status_code == 200
@@ -297,7 +301,7 @@ class TestDocumentsApi:
         assert response.status_code == 404
 
     def test_remove_from_bundle_success_returns_200(self, client, mock_service):
-        mock_service.list_documents.return_value = [_make_doc_record("doc-1", bundle_id="b-1")]
+        mock_service.list_documents.return_value = [_make_doc_record("doc-1")]
         mock_service.remove_document_from_bundle.return_value = _make_doc_record("doc-1")
         response = client.delete("/api/documents/doc-1/bundle")
         assert response.status_code == 200

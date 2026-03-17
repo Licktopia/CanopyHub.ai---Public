@@ -418,7 +418,12 @@ async def delete_document(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Document {document_id!r} not found.",
         )
-    if doc.bundle_id and doc.bundle_id in settings.protected_bundle_id_list:
+    doc_bundle_ids = {
+        b.bundle_id
+        for b in service.list_bundles(include_superseded=True)
+        if any(d.document_id == document_id for d in b.documents)
+    }
+    if doc_bundle_ids & set(settings.protected_bundle_id_list):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This document is part of the tutorial bundle and cannot be removed.",
@@ -450,8 +455,6 @@ async def update_document(
     return service.update_document_name(
         document_id=document_id,
         document_name=body.document_name,
-        role=body.role,
-        description=body.description,
     )
 
 
