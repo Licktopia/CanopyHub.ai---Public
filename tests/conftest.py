@@ -63,32 +63,54 @@ def _unit_vec(*components: float) -> list[float]:
 @pytest.fixture(scope="session")
 def db_url() -> str:
     """
-    Return the test database URL, skipping the entire session if unset or unreachable.
+    Return the test database URL, auto-starting the postgres-test Docker container
+    if it is not already running.
 
-    Set DATABASE_TEST_URL before running tests:
-      export DATABASE_TEST_URL="postgresql://postgres:test@localhost:5433/postgres"
+    DATABASE_TEST_URL must be set (it is in .env by default). If the container is
+    not running, this fixture starts it via docker compose and waits up to 30 s for
+    it to become ready — so `uv run pytest` just works with no manual setup.
 
-    If the URL is set but the database is not reachable (e.g. the Docker container
-    is not running), the session skips gracefully rather than erroring out.
+    Skips the entire session only if DATABASE_TEST_URL is not set at all.
     """
+    import subprocess
+    import time
     import psycopg2
 
     url = os.environ.get("DATABASE_TEST_URL", "")
     if not url:
         pytest.skip(
             "DATABASE_TEST_URL not set — skipping DB-backed tests. "
-            "Start the dev stack (docker compose ... up) and set DATABASE_TEST_URL "
-            "to postgresql://postgres:test@localhost:5433/postgres to enable."
+            "Add DATABASE_TEST_URL=postgresql://postgres:test@localhost:5433/postgres "
+            "to your .env file."
         )
-    try:
-        conn = psycopg2.connect(url)
-        conn.close()
-    except psycopg2.OperationalError as exc:
-        pytest.skip(
-            f"DATABASE_TEST_URL is set but the database is unreachable ({exc}). "
-            "Start the test database: docker compose -f docker-compose.yml "
-            "-f docker-compose.dev.yml up -d postgres-test"
+
+    def _reachable() -> bool:
+        try:
+            psycopg2.connect(url).close()
+            return True
+        except psycopg2.OperationalError:
+            return False
+
+    if not _reachable():
+        # Start the isolated test container and wait for it to accept connections.
+        subprocess.run(
+            [
+                "docker", "compose",
+                "-f", "docker-compose.yml",
+                "-f", "docker-compose.dev.yml",
+                "up", "-d", "postgres-test",
+            ],
+            check=True,
         )
+        deadline = time.time() + 30
+        while not _reachable():
+            if time.time() > deadline:
+                pytest.fail(
+                    "postgres-test container started but did not become reachable "
+                    "within 30 s. Check: docker compose logs postgres-test"
+                )
+            time.sleep(1)
+
     return url
 
 
