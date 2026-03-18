@@ -30,7 +30,7 @@ HOW TO PROCEED:
 5. Call finish_research when you have evidence covering all parts of the question. Do NOT call any other tools in the same turn as finish_research.
 
 MULTI-DOCUMENT QUERIES:
-When the scope contains multiple documents, a single broad query may miss content from some of them. Start with one broad query_documents call, then make at most 2 targeted follow-up calls. Prioritize @-mentioned documents first, then any underrepresented documents likely to have relevant content based on their role/summary.
+When the scope contains multiple documents, a single broad query may miss content from some of them. Start with one broad query_documents call, then make at most 2 targeted follow-up calls. Prioritize @-mentioned documents first, then any underrepresented documents likely to have relevant content based on their role/summary. To target a specific document, pass its `document_id` to `query_documents` (IDs are listed in the scope context above). Omit `document_id` to search across all documents in the current scope.
 
 EFFICIENCY RULES:
 - Target 3–5 tool calls total, but use more if needed to fully answer a complex question.

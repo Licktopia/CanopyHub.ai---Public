@@ -135,35 +135,14 @@ class AgentService:
             LLM as the tool result; excerpt_count is 0 for non-search tools.
         """
         if name == "query_documents":
-            # Resolve scope: explicit tool arguments take priority over request-level
-            # defaults, and document_id beats bundle_id beats document_ids.
-            # Never pass more than one — the retriever enforces mutual exclusivity.
+            # Resolve scope: document_id tool arg narrows to a single document;
+            # omitting it inherits the request-level scope (bundle or document_ids).
             tool_document_id: str | None = arguments.get("document_id")
-            tool_bundle_id: str | None = arguments.get("bundle_id")
             if tool_document_id:
                 resolved_document_id: str | None = tool_document_id
                 resolved_bundle_id: str | None = None
                 resolved_document_ids: list[str] | None = None
-            elif tool_bundle_id:
-                # Validate it's actually a bundle — Haiku sometimes passes a
-                # document_id here by mistake (especially with the master doc).
-                # If it doesn't resolve to a real bundle, fall back to the
-                # request-level scope rather than returning 0 results.
-                if self._vector_store.get_bundle(tool_bundle_id):
-                    resolved_document_id = None
-                    resolved_bundle_id = tool_bundle_id
-                    resolved_document_ids = None
-                else:
-                    logger.warning(
-                        "Agent passed bundle_id=%r in tool args but no bundle "
-                        "found — falling back to request-level scope",
-                        tool_bundle_id,
-                    )
-                    resolved_document_id = request_document_id
-                    resolved_bundle_id = request_bundle_id
-                    resolved_document_ids = request_document_ids
             else:
-                # Neither specified — inherit the request-level scope.
                 resolved_document_id = request_document_id
                 resolved_bundle_id = request_bundle_id
                 resolved_document_ids = request_document_ids
@@ -205,16 +184,12 @@ class AgentService:
                 sections_retrieved=self._sections_retrieved,
             ), 0
         elif name == "list_entities":
-            # Resolve scope: explicit tool args > request-level defaults.
-            # document_id beats bundle_id beats document_ids (more specific scope).
+            # Resolve scope: document_id tool arg narrows to a single document;
+            # omitting it inherits the request-level scope.
             tool_document_id = arguments.get("document_id")
-            tool_bundle_id = arguments.get("bundle_id")
             if tool_document_id:
                 resolved_document_id = tool_document_id
                 resolved_bundle_id = None
-            elif tool_bundle_id:
-                resolved_document_id = None
-                resolved_bundle_id = tool_bundle_id
             else:
                 resolved_document_id = request_document_id
                 resolved_bundle_id = request_bundle_id

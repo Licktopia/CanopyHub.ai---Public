@@ -47,14 +47,8 @@ TOOL_DEFINITIONS: list[dict] = [
                         "type": "string",
                         "description": (
                             "Optional. Restrict search to a single document by its ID. "
-                            "Document IDs are provided in the scope context at the top of this session."
-                        ),
-                    },
-                    "bundle_id": {
-                        "type": "string",
-                        "description": (
-                            "Optional. Restrict search to all documents in a bundle. "
-                            "Mutually exclusive with document_id."
+                            "Document IDs are provided in the scope context at the top of this session. "
+                            "Omit to search across all documents in the current session scope."
                         ),
                     },
                 },
@@ -117,14 +111,7 @@ TOOL_DEFINITIONS: list[dict] = [
                         "type": "string",
                         "description": (
                             "Optional. Restrict to a single document by its ID. "
-                            "Mutually exclusive with bundle_id."
-                        ),
-                    },
-                    "bundle_id": {
-                        "type": "string",
-                        "description": (
-                            "Optional. Restrict to all documents in a bundle. "
-                            "Mutually exclusive with document_id."
+                            "Omit to list entities across all documents in the current session scope."
                         ),
                     },
                 },
