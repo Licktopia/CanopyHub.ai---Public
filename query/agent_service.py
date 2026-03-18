@@ -830,7 +830,7 @@ class AgentService:
         fr_result = self._llm_client.chat(
             messages=messages,
             tools=TOOL_DEFINITIONS,
-            tool_choice={"type": "tool", "name": "finish_research"},
+            tool_choice={"type": "function", "function": {"name": "finish_research"}},
             model_tier="light",
         )
         self._total_usage += fr_result.usage
@@ -1119,7 +1119,7 @@ class AgentService:
         fr_result = self._llm_client.chat(
             messages=messages,
             tools=TOOL_DEFINITIONS,
-            tool_choice={"type": "tool", "name": "finish_research"},
+            tool_choice={"type": "function", "function": {"name": "finish_research"}},
             model_tier="light",
         )
         self._total_usage += fr_result.usage
