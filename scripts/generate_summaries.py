@@ -30,7 +30,7 @@ from shared.models.schemas import ChunkType, DocumentChunk
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("generate_summaries")
 
-PROMPT_PATH = Path(__file__).parent.parent / "ingestion" / "prompts" / "document_summary.txt"
+PROMPT_PATH = Path(__file__).parent.parent / "ingestion" / "domain" / "programs" / "global" / "document_summary.txt"
 
 
 def generate_summary(chunks: list[DocumentChunk], document_name: str) -> str | None:

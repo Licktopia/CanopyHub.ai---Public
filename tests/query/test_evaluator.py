@@ -399,7 +399,7 @@ def test_run_retrieval_happy_path() -> None:
 
     result = runner.run_retrieval(tc)
 
-    retriever.retrieve.assert_called_once_with(query=tc.query, n_results=tc.n_results, document_id=tc.document_id)
+    retriever.retrieve.assert_called_once_with(query=tc.query, n_results=tc.n_results, document_id=tc.document_id, bundle_id=None)
     assert result.error is None
     assert result.retrieval is not None
     assert result.retrieval.hit is True
@@ -412,7 +412,7 @@ def test_run_retrieval_passes_document_id() -> None:
 
     runner.run_retrieval(tc)
 
-    retriever.retrieve.assert_called_once_with(query="q", n_results=10, document_id="doc-xyz")
+    retriever.retrieve.assert_called_once_with(query="q", n_results=10, document_id="doc-xyz", bundle_id=None)
 
 
 def test_run_retrieval_error_returns_error_result() -> None:

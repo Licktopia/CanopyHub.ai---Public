@@ -146,13 +146,14 @@ class TestToolDefinitions:
         qd = next(t for t in tools if t["function"]["name"] == "query_documents")
         assert "query" in qd["function"]["parameters"]["required"]
 
-    def test_query_documents_has_n_results_document_id_bundle_id(self):
+    def test_query_documents_has_n_results_and_document_id(self):
         tools = TOOL_DEFINITIONS
         qd = next(t for t in tools if t["function"]["name"] == "query_documents")
         props = qd["function"]["parameters"]["properties"]
         assert "n_results" in props
         assert "document_id" in props
-        assert "bundle_id" in props
+        # bundle_id removed — scope inferred from request context, not tool args
+        assert "bundle_id" not in props
 
     def test_list_documents_not_exposed(self):
         """list_documents is removed — scoped sessions get document info via scope context."""
@@ -479,7 +480,8 @@ class TestToolListEntities:
         props = le["function"]["parameters"]["properties"]
         assert "entity_type" in props
         assert "document_id" in props
-        assert "bundle_id" in props
+        # bundle_id removed — scope inferred from request context, not tool args
+        assert "bundle_id" not in props
         # All parameters are optional
         assert le["function"]["parameters"].get("required", []) == []
 

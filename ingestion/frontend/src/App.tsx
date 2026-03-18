@@ -167,7 +167,6 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
     remove,
     createBundle,
     removeBundle,
-    supersedeBundle,
     promoteBundle,
     updateDocumentName,
     updateBundleTitle,
