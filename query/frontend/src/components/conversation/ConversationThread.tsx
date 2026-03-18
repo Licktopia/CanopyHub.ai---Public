@@ -26,6 +26,8 @@ interface ConversationThreadProps {
   bundleExpiresAt?: string | null
   /** bundle_id of the active conversation. null means bundle was deleted (read-only). */
   activeConversationBundleId?: string | null
+  /** True when the conversation's source documents are gone and no further queries are possible. */
+  isReadOnly?: boolean
 }
 
 /** Returns true when expiry is within 30 days from now. */
@@ -44,7 +46,7 @@ function formatExpiryDate(expiresAt: string): string {
 const isActivelyStreaming = (messages: Message[]) =>
   messages.some(m => m.isStreaming && (m.answer?.length ?? 0) > 0)
 
-export function ConversationThread({ messages, onNew, mobile = false, conversationTitle, bundleTitle, bundleExpiresAt, activeConversationBundleId }: ConversationThreadProps) {
+export function ConversationThread({ messages, onNew, mobile = false, conversationTitle, bundleTitle, bundleExpiresAt, activeConversationBundleId, isReadOnly = false }: ConversationThreadProps) {
   const streaming = isActivelyStreaming(messages)
   const bottomRef = useRef<HTMLDivElement>(null)
   const prevCountRef = useRef(0)
@@ -139,8 +141,8 @@ export function ConversationThread({ messages, onNew, mobile = false, conversati
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4 custom-scrollbar">
           <div className="shrink-0" />
 
-          {/* Read-only banner — shown when the bundle has been deleted */}
-          {activeConversationBundleId === null && messages.length > 0 && (
+          {/* Read-only banner — shown when the source documents have been deleted */}
+          {isReadOnly && (
             <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
               <svg className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />

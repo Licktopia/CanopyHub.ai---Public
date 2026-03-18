@@ -584,6 +584,7 @@ function MobileLayout({
           bundleTitle={bundleTitle}
           bundleExpiresAt={bundleExpiresAt}
           activeConversationBundleId={activeConversationBundleId}
+          isReadOnly={messages.length > 0 && scope === null}
         />
       </div>
 
@@ -599,7 +600,7 @@ function MobileLayout({
           isQuerying={isQuerying}
           voiceEnabled={voiceInputEnabled}
           hasWorkingGroup={hasWorkingGroup}
-          disabled={messages.length > 0 && activeConversationBundleId === null}
+          disabled={messages.length > 0 && scope === null}
           mobile
         />
       </div>

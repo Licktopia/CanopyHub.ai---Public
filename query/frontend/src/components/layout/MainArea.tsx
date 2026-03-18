@@ -52,9 +52,12 @@ export function MainArea({
   voiceEnabled = false,
   hasWorkingGroup,
 }: MainAreaProps) {
-  // When the active conversation's bundle has been deleted (bundle_id is null
-  // but there are messages), the conversation is read-only.
-  const isReadOnly = messages.length > 0 && activeConversationBundleId === null
+  // The conversation is read-only when there are messages but no scope is available —
+  // meaning the source documents (bundle or individual docs) have been deleted.
+  // Using scope === null (not activeConversationBundleId === null) is critical:
+  // document-scoped conversations also have bundle_id = null in the DB, so the
+  // old check would incorrectly disable the textarea for those conversations.
+  const isReadOnly = messages.length > 0 && scope === null
 
   return (
     <Group orientation="vertical" className="h-full">
@@ -67,6 +70,7 @@ export function MainArea({
           bundleTitle={bundleTitle}
           bundleExpiresAt={bundleExpiresAt}
           activeConversationBundleId={activeConversationBundleId}
+          isReadOnly={isReadOnly}
         />
       </Panel>
 

@@ -4,6 +4,20 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-037 — Textarea disabled after switching to a document-scoped conversation
+**Status:** Fixed
+**Discovered:** March 2026, QA testing of bundle versioning — switching between conversations.
+
+**Symptom:** After clicking a conversation in the sidebar, the query textarea became non-clickable (disabled). Only affected conversations scoped to individual documents (not a bundle).
+
+**Root cause:** `MainArea.tsx` computed `isReadOnly = messages.length > 0 && activeConversationBundleId === null`. The intent was to detect conversations whose bundle had been deleted. But document-scoped conversations (scoped to individual document IDs, not a bundle) also have `bundle_id = null` in the DB — so switching to any document-scoped conversation with messages immediately set `isReadOnly = true` and disabled the textarea and the read-only banner appeared too.
+
+**Fix (`MainArea.tsx`, `ConversationThread.tsx`, `App.tsx` MobileLayout):**
+- Changed `isReadOnly` to `scope === null && messages.length > 0`. The `scope` state is only null when no documents are available at all (bundle deleted with no fallback document_ids), not merely because the conversation is document-scoped.
+- Added `isReadOnly` prop to `ConversationThread` so the "source documents removed" banner uses the same corrected condition.
+
+---
+
 ## BUG-036 — Agent passes document_id as `bundle_id` in tool args, returning 0 excerpts
 **Status:** Fixed
 **Discovered:** March 2026, QA testing of bundle versioning — cross-document query with two documents selected.
