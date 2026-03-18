@@ -349,6 +349,8 @@ class AgentService:
             lines = [f"[Scope: {len(selected)} selected document(s):"]
             for doc in selected:
                 lines.append(f"  • {doc.filename} (document_id: {doc.document_id})")
+                if doc.description:
+                    lines.append(f"    Summary: {doc.description}")
             lines.append("]")
             scope_str = "\n".join(lines) + "\n\n"
 

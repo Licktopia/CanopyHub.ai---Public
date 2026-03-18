@@ -544,27 +544,31 @@ class PGVectorStore:
         self,
         document_id: str,
         document_name: str | None = None,
+        description: str | None = None,
     ) -> None:
         """
         Update mutable metadata on a document row.
 
-        Only document_name is updatable at the document level. Role and
-        description are now per-bundle-membership fields in bundle_documents
-        — update them via assign_document_to_bundle instead.
-
         Args:
             document_id:   The document to update.
             document_name: New human-readable name for citations (if changing).
+            description:   New auto-generated summary text (if changing).
         """
-        if document_name is None:
+        updates = {}
+        if document_name is not None:
+            updates["document_name"] = document_name
+        if description is not None:
+            updates["description"] = description
+        if not updates:
             return
+        set_clause = ", ".join(f"{col} = %s" for col in updates)
         with self._cur() as cur:
             cur.execute(
-                "UPDATE documents SET document_name = %s WHERE document_id = %s",
-                (document_name, document_id),
+                f"UPDATE documents SET {set_clause} WHERE document_id = %s",
+                (*updates.values(), document_id),
             )
         self._db.commit()
-        logger.info("Updated document %s name to %r", document_id, document_name)
+        logger.info("Updated document %s metadata: %s", document_id, list(updates))
 
     def update_bundle_title(self, bundle_id: str, title: str) -> None:
         """
@@ -941,7 +945,7 @@ class PGVectorStore:
         with self._cur() as cur:
             cur.execute(
                 """
-                SELECT document_id, filename, page_count,
+                SELECT document_id, filename, document_name, description, page_count,
                        chunk_count,
                        has_toc, table_count, avg_chars_per_chunk,
                        section_title_coverage, vision_chunk_count,
@@ -956,6 +960,8 @@ class PGVectorStore:
             DocumentRecord(
                 document_id=row["document_id"],
                 filename=row["filename"],
+                document_name=row["document_name"],
+                description=row["description"],
                 page_count=row["page_count"],
                 chunk_count=row["chunk_count"],
                 has_toc=row["has_toc"],
@@ -1580,7 +1586,8 @@ class PGVectorStore:
 
             cur.execute(
                 """
-                SELECT bd.document_id, d.filename, bd.bundle_role, bd.role, bd.description
+                SELECT bd.document_id, d.filename, bd.bundle_role, bd.role,
+                       COALESCE(bd.description, d.description) AS description
                 FROM bundle_documents bd
                 JOIN documents d ON d.document_id = bd.document_id
                 WHERE bd.bundle_id = %s

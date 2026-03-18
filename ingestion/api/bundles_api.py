@@ -94,6 +94,30 @@ async def list_bundles(
     return service.list_bundles(include_superseded=include_superseded, include_drafts=include_drafts)
 
 
+@router.get(
+    "/{bundle_id}",
+    response_model=BundleRecord,
+    summary="Get a single bundle by ID",
+    description="Returns a bundle regardless of whether it is active, archived, or a draft.",
+    responses={
+        404: {"model": ErrorResponse, "description": "Bundle not found"},
+    },
+)
+async def get_bundle(
+    bundle_id: str,
+    service: IngestionService = Depends(_get_service),
+) -> BundleRecord:
+    """Return a single bundle by its ID."""
+    bundles = service.list_bundles(include_superseded=True, include_drafts=True)
+    bundle = next((b for b in bundles if b.bundle_id == bundle_id), None)
+    if bundle is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Bundle {bundle_id!r} not found.",
+        )
+    return bundle
+
+
 @router.patch(
     "/{bundle_id}",
     response_model=BundleRecord,

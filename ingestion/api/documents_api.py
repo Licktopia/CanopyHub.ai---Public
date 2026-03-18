@@ -452,6 +452,7 @@ async def update_document(
     return service.update_document_name(
         document_id=document_id,
         document_name=body.document_name,
+        description=body.description,
     )
 
 

@@ -472,6 +472,7 @@ class IngestionService:
         self._vector_store.update_document_metadata(
             document_id=document_id,
             document_name=document_name,
+            description=description,
         )
         docs = self._vector_store.list_documents()
         return next(d for d in docs if d.document_id == document_id)
@@ -559,7 +560,7 @@ class IngestionService:
             self._vector_store.update_bundle_title(bundle_id=bundle_id, title=title)
         if program is not None:
             self._vector_store.update_bundle_program(bundle_id=bundle_id, program=program)
-        bundles = self._vector_store.list_bundles(include_superseded=True)
+        bundles = self._vector_store.list_bundles(include_superseded=True, include_drafts=True)
         return next(b for b in bundles if b.bundle_id == bundle_id)
 
     def update_bundle_title(self, bundle_id: str, title: str) -> BundleRecord:
