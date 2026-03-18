@@ -134,6 +134,11 @@ class AgentService:
             (result_string, excerpt_count) — result_string is passed back to the
             LLM as the tool result; excerpt_count is 0 for non-search tools.
         """
+        logger.debug(
+            "AgentService._execute_tool: name=%r arguments=%r",
+            name,
+            arguments,
+        )
         if name == "query_documents":
             # Resolve scope: document_id tool arg narrows to a single document;
             # omitting it inherits the request-level scope (bundle or document_ids).

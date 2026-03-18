@@ -510,6 +510,69 @@ class TestToolListEntities:
         assert "entit" in summary  # "entities" or "entity"
 
 
+# ── _execute_tool scope resolution ─────────────────────────────────────────────
+
+class TestExecuteToolScopeResolution:
+    """
+    Verify that _execute_tool resolves scope correctly:
+    - document_id in tool args narrows to that single document
+    - omitting document_id inherits the request-level scope (bundle or document_ids)
+    - any bundle_id in tool args is silently ignored (schema no longer advertises it,
+      but old cached definitions or hallucinations should not break the session)
+    """
+
+    def _call(self, service, mock_retriever, *, tool_args, request_doc=None,
+              request_bundle=None, request_doc_ids=None):
+        mock_retriever.retrieve.return_value = []
+        service._execute_tool(
+            name="query_documents",
+            arguments={"query": "test", **tool_args},
+            request_document_id=request_doc,
+            request_bundle_id=request_bundle,
+            request_document_ids=request_doc_ids,
+        )
+        return mock_retriever.retrieve.call_args.kwargs
+
+    def test_tool_document_id_overrides_request_bundle(self, store):
+        """Tool passes document_id → retriever gets that doc_id, not the request bundle."""
+        service, mock_retriever, _ = _make_service(store=store)
+        kwargs = self._call(service, mock_retriever,
+                            tool_args={"document_id": "doc-specific"},
+                            request_bundle="bundle-123")
+        assert kwargs["document_id"] == "doc-specific"
+        assert kwargs.get("bundle_id") is None
+
+    def test_omit_document_id_inherits_request_bundle_id(self, store):
+        """Tool omits document_id → retriever inherits request-level bundle_id."""
+        service, mock_retriever, _ = _make_service(store=store)
+        kwargs = self._call(service, mock_retriever,
+                            tool_args={},
+                            request_bundle="bundle-abc")
+        assert kwargs.get("bundle_id") == "bundle-abc"
+        assert kwargs.get("document_id") is None
+
+    def test_omit_document_id_inherits_request_document_ids(self, store):
+        """Tool omits document_id → retriever inherits request-level document_ids list."""
+        service, mock_retriever, _ = _make_service(store=store)
+        kwargs = self._call(service, mock_retriever,
+                            tool_args={},
+                            request_doc_ids=["doc-1", "doc-2"])
+        assert kwargs.get("document_ids") == ["doc-1", "doc-2"]
+        assert kwargs.get("bundle_id") is None
+        assert kwargs.get("document_id") is None
+
+    def test_bundle_id_in_tool_args_is_ignored(self, store):
+        """bundle_id in tool args is no longer honoured — request scope is used instead."""
+        service, mock_retriever, _ = _make_service(store=store)
+        # Simulate a hallucinated or cached bundle_id argument
+        kwargs = self._call(service, mock_retriever,
+                            tool_args={"bundle_id": "some-uuid"},
+                            request_doc_ids=["doc-1", "doc-2"])
+        # bundle_id tool arg must be ignored; request document_ids should apply
+        assert kwargs.get("document_ids") == ["doc-1", "doc-2"]
+        assert kwargs.get("bundle_id") is None
+
+
 # ── AgentService.query() ───────────────────────────────────────────────────────
 
 class TestAgentQuery:
