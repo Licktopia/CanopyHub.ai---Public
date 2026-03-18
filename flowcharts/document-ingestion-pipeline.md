@@ -99,6 +99,5 @@ so the frontend progress bar stays responsive.
 | `shared/embedder/embedder.py` | VoyageEmbedder |
 | `shared/db/vector_store.py` | PostgreSQL storage (chunks + document registry) |
 | `ingestion/domain/programs/global/entity_taxonomy.yaml` | Default 12 entity type definitions |
-| `ingestion/domain/programs/global/sip_structure.yaml` | SIP structure hints for parsing |
 | `ingestion/domain/programs/{program}/entity_taxonomy.yaml` | Program-specific entity overrides (`regional_haze`, `naaqs`) |
 | `ingestion/domain/programs/{program}/figure_extraction.txt` | Program-specific figure extraction prompt |

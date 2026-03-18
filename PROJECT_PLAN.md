@@ -244,7 +244,6 @@ Domain expertise is encoded across five layers — no fine-tuning or model train
 | **Domain Glossary** | Universal regulatory concepts (BART, Four-Factor, RPG, etc.) injected into every prompt; document-specific abbreviations extracted from each document's own acronyms section and injected separately | `query/domain/glossary.yaml` + per-document abbreviations via `query/domain_context.py` |
 | **Query Templates** | Structured extraction patterns for common SIP analysis tasks | `query/domain/templates.yaml`, `query/templates.py` |
 | **Entity Taxonomy** | 12 named entity types extracted at ingestion; powers `list_entities` tool | `ingestion/domain/entity_taxonomy.yaml` |
-| **Chunking Hints** | Section-header patterns for recognizing SIP document structure | `ingestion/domain/sip_structure.yaml` |
 
 The key insight: **you don't train or fine-tune a model for domain awareness**. You encode domain expertise into the prompt layer through collaboration with the lawyer. This is cheaper, faster to iterate, and easier to maintain than any model training approach. Claude already has substantial environmental law knowledge from training — the prompt layer activates and focuses it.
 
@@ -688,8 +687,7 @@ sip-document-analyzer/
 │   │   ├── bundles_api.py       # POST/GET/PATCH /api/bundles
 │   │   └── auth_api.py          # POST /api/token
 │   ├── domain/
-│   │   ├── entity_taxonomy.yaml # Entity type definitions (12 types, extraction prompts)
-│   │   └── sip_structure.yaml   # SIP document structure patterns for parsing
+│   │   └── entity_taxonomy.yaml # Entity type definitions (12 types, extraction prompts)
 │   ├── scripts/
 │   │   └── extract_entities.py  # Backfill entity extraction for existing docs
 │   └── frontend/                # Ingestion React app (port 5174)
