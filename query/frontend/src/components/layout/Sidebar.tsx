@@ -47,6 +47,9 @@ interface SidebarProps {
    *  can show the archived bundle's documents when the user switches to the Documents tab.
    *  Never shown in WorkingGroupPicker. */
   activeArchivedBundle?: BundleRecord | null
+  /** Controlled active tab — lifted to App so query submission can switch to Chats. */
+  activeTab: Tab
+  onActiveTabChange: (tab: Tab) => void
 }
 
 type Tab = 'chats' | 'documents'
@@ -74,10 +77,11 @@ export function Sidebar({
   tutorialStep,
   onWorkingGroupChange,
   activeArchivedBundle,
+  activeTab,
+  onActiveTabChange,
 }: SidebarProps) {
   const { version } = useConfig()
   const { user, logout } = useUser()
-  const [activeTab, setActiveTab] = useState<Tab>('documents')
 
   // During tutorial steps 2–4 the spotlight targets (document-sidebar,
   // hawaii-bundle-header) live inside the Documents tab. Force it active so
@@ -85,9 +89,9 @@ export function Sidebar({
   // which is also the correct default for a first-time user.
   useEffect(() => {
     if (tutorialStep === 2 || tutorialStep === 3 || tutorialStep === 4) {
-      setActiveTab('documents')
+      onActiveTabChange('documents')
     }
-  }, [tutorialStep])
+  }, [tutorialStep]) // eslint-disable-line react-hooks/exhaustive-deps
   const [menuOpen, setMenuOpen] = useState(false)
   const [editingUsername, setEditingUsername] = useState(false)
   const [newUsername, setNewUsername] = useState('')
@@ -160,7 +164,7 @@ export function Sidebar({
       {/* Tab switcher */}
       <div className="flex shrink-0 border-b border-slate-200/70">
         <button
-          onClick={() => setActiveTab('documents')}
+          onClick={() => onActiveTabChange('documents')}
           className={`flex-1 py-2 text-xs font-medium transition-colors ${
             activeTab === 'documents'
               ? 'border-b-2 border-[#6B7A2A] text-[#6B7A2A]'
@@ -171,7 +175,7 @@ export function Sidebar({
           Documents
         </button>
         <button
-          onClick={() => setActiveTab('chats')}
+          onClick={() => onActiveTabChange('chats')}
           className={`flex-1 py-2 text-xs font-medium transition-colors ${
             activeTab === 'chats'
               ? 'border-b-2 border-[#6B7A2A] text-[#6B7A2A]'

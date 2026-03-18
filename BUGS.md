@@ -4,6 +4,26 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-038 — Agent crashes with "Invalid tool choice" on max-turns forced finish_research
+
+**Status:** Fixed
+**Discovered:** March 2026, prod error log — Analytical tier after 8 tool calls.
+
+**Symptom:** In Analytical mode, after reaching max_turns (8), the forced-synthesis call raised:
+```
+ExceptionGroup: unhandled errors in a TaskGroup
+Exception: Invalid tool choice, tool_choice={'type': 'tool', 'name': 'finish_research'}.
+Please ensure tool_choice follows the OpenAI spec
+```
+The max-turns warning appeared in the UI, then the response spun indefinitely with no tokens emitted.
+
+**Root cause:** The forced-`finish_research` call added in this branch used `tool_choice={"type": "tool", "name": "finish_research"}` — the Anthropic-native format for forcing a specific tool. LiteLLM's `validate_chat_completion_tool_choice` validates against the OpenAI spec and correctly rejects this format. The correct OpenAI format is `{"type": "function", "function": {"name": "finish_research"}}`.
+
+**Fix (`query/agent_service.py`):**
+- Changed both `tool_choice={"type": "tool", "name": "finish_research"}` calls (one in `query()`, one in `stream_query()`) to `tool_choice={"type": "function", "function": {"name": "finish_research"}}`.
+
+---
+
 ## BUG-037 — Textarea disabled after switching to a document-scoped conversation
 **Status:** Fixed
 **Discovered:** March 2026, QA testing of bundle versioning — switching between conversations.
