@@ -639,12 +639,7 @@ class AgentService:
         # the frontend handles it identically to any other answer.
         # Skip when the user has already scoped to specific documents: the query
         # is by definition about uploaded content regardless of subject matter.
-        _scoped = bool(
-            request.document_id
-            or request.bundle_id
-            or request.document_ids
-            or request.mentioned_document_ids
-        )
+        _scoped = bool(request.document_id or request.bundle_id or request.document_ids)
         if not _scoped and not is_query_relevant(request.query):
             return AgentResponse(
                 answer=OFF_TOPIC_REPLY,
@@ -932,12 +927,7 @@ class AgentService:
         # so the frontend renders it identically to any other answer.
         # Skip when the user has already scoped to specific documents: the query
         # is by definition about uploaded content regardless of subject matter.
-        _scoped = bool(
-            request.document_id
-            or request.bundle_id
-            or request.document_ids
-            or request.mentioned_document_ids
-        )
+        _scoped = bool(request.document_id or request.bundle_id or request.document_ids)
         if not _scoped and not is_query_relevant(request.query):
             yield f"data: {json.dumps({'type': 'token', 'content': OFF_TOPIC_REPLY})}\n\n"
             yield 'data: {"type": "done"}\n\n'
