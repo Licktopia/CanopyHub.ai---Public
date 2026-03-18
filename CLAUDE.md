@@ -327,12 +327,12 @@ Four user-selectable tiers control how thorough (and expensive) each query is. A
 |---|---|---|---|---|
 | System prompt | `agent_system_prompt_deep.txt` | `agent_system_prompt_analytical.txt` | `agent_system_prompt_focused.txt` | `agent_system_prompt_quick.txt` |
 | Synthesis model | Sonnet | Sonnet | Haiku | Haiku |
-| Max turns | 15 | 8 | 3 | 1 |
+| Max turns | 15 | 8 | 4 | 1 |
 | Default excerpts per tool call | 10 | 5 | 8 | 10 |
 | top_k_rerank | 15 | 12 | 10 | 10 |
 | History condensing | No | After turn 3 | No | N/A |
 | Synthesis condensing | No | Yes | Yes | No |
-| Finish nudge | No | At turn 4 | At turn 2 | N/A |
+| Finish nudge | No | At turn 4 | At turn 3 | N/A |
 | Conversation history | Yes | Yes | Yes | No |
 | Est. cost/query | ~$0.20–0.35 | ~$0.08–0.15 | ~$0.03–0.06 | ~$0.01–0.03 |
 
