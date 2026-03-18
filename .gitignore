@@ -8,6 +8,9 @@ README.local.md
 # Claude Code local settings (personal approved-commands list, not shared)
 .claude/settings.local.json
 
+# Claude Code session memory (personal, synced via OneDrive — not git)
+.claude/memory/
+
 # Virtual environment
 .venv/
 venv/
