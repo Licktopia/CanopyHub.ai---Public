@@ -139,6 +139,12 @@ class HybridRetriever:
         broad_n = settings.top_k_retrieval if self._reranker else n_results
         fetch_n = broad_n * 2
 
+        # FTS uses half the vector fetch count. With OR logic, FTS ranks 1–20
+        # contain the high-quality term-dense matches; beyond that quality
+        # degrades quickly (single-term matches on common words). Capping at
+        # fetch_n // 2 keeps RRF from being flooded with low-signal candidates.
+        fts_fetch_n = fetch_n // 2
+
         # ── 1. Vector search ──────────────────────────────────────────────────
         query_embedding = self._embedder.embed_query(query)
         vector_chunks = self._vector_store.query(
@@ -153,7 +159,7 @@ class HybridRetriever:
         # FTS applies document/bundle filters directly in SQL — no post-filter needed.
         fts_chunks = self._vector_store.fts_search(
             query=query,
-            n_results=fetch_n,
+            n_results=fts_fetch_n,
             document_id=doc_id,
             document_ids=doc_ids,
         )
