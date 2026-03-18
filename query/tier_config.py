@@ -74,8 +74,8 @@ _TIER_CONFIGS: dict[QualityTier, TierConfig] = {
         condense_after_turn=3,
     ),
     QualityTier.FOCUSED: TierConfig(
-        max_turns=3,
-        nudge_turn=2,
+        max_turns=4,
+        nudge_turn=3,
         default_n_results=8,
         top_k_rerank=10,
         include_conversation_history=True,

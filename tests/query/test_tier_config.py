@@ -34,8 +34,8 @@ def test_resolve_tier_analytical():
 
 def test_resolve_tier_focused():
     cfg = resolve_tier(QualityTier.FOCUSED)
-    assert cfg.max_turns == 3
-    assert cfg.nudge_turn == 2
+    assert cfg.max_turns == 4
+    assert cfg.nudge_turn == 3
     assert cfg.default_n_results == 8
     assert cfg.top_k_rerank == 10
     assert cfg.synthesis_model_tier == "light"

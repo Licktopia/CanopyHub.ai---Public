@@ -815,21 +815,51 @@ class AgentService:
             self._append_tool_turn(messages, result, raw_tc, tool_results)
             turns_used += 1
 
-        # max_turns exhausted — force a final answer with no tools.
-        # Append an explicit instruction so Claude stops planning and composes the answer.
-        # (Without this, it continues outputting "Status/Next step" planning text rather
-        # than switching to answer mode — the same instruction finish_research uses.)
+        # max_turns exhausted — force a finish_research call, then synthesize via the
+        # normal path. This avoids the contradiction between the system prompt's
+        # "MANDATORY: call finish_research before answering" rule and tool_choice="none",
+        # which caused Haiku to write meta-commentary instead of the answer.
         logger.warning(
-            "AgentService.query: max_turns=%d reached without final answer; forcing synthesis",
+            "AgentService.query: max_turns=%d reached — forcing finish_research then synthesis",
             max_turns,
         )
-        forced_instruction = get_forced_synthesis_instruction()
-        messages.append({"role": "user", "content": forced_instruction})
+        messages.append({
+            "role": "user",
+            "content": "You have used all your research turns. Call finish_research now.",
+        })
+        fr_result = self._llm_client.chat(
+            messages=messages,
+            tools=TOOL_DEFINITIONS,
+            tool_choice={"type": "tool", "name": "finish_research"},
+            model_tier="light",
+        )
+        self._total_usage += fr_result.usage
+
+        if any(tc.name == "finish_research" for tc in fr_result.tool_calls):
+            finish_tc = next(tc for tc in fr_result.tool_calls if tc.name == "finish_research")
+            messages.append({
+                "role": "assistant",
+                "content": fr_result.content,
+                "tool_calls": [{
+                    "id": finish_tc.id,
+                    "type": "function",
+                    "function": {"name": "finish_research", "arguments": "{}"},
+                }],
+            })
+            messages.append({
+                "role": "tool",
+                "tool_call_id": finish_tc.id,
+                "content": "Research complete. Compose your final cited answer now.",
+            })
+        else:
+            # Shouldn't happen with forced tool_choice, but handle gracefully.
+            logger.error("AgentService.query: finish_research not called after forced turn — falling back")
+            messages.append({"role": "user", "content": get_forced_synthesis_instruction()})
+
         if tier.synthesis_condensing:
             synth_messages = self._build_condensed_synthesis_messages(
                 system_prompt, request.query,
             )
-            synth_messages.append({"role": "user", "content": forced_instruction})
         else:
             synth_messages = messages
         final_result = self._llm_client.chat(
@@ -1065,20 +1095,14 @@ class AgentService:
             yield 'data: {"type": "done"}\n\n'
             return
 
-        # max_turns exhausted — warn and force streaming synthesis.
+        # max_turns exhausted — force a finish_research call, then stream synthesis via
+        # the normal path. This avoids the contradiction between the system prompt's
+        # "MANDATORY: call finish_research before answering" rule and tool_choice="none",
+        # which caused Haiku to write meta-commentary instead of the answer.
         logger.warning(
-            "AgentService.stream_query: max_turns=%d reached without final answer",
+            "AgentService.stream_query: max_turns=%d reached — forcing finish_research then synthesis",
             max_turns,
         )
-        forced_instruction = get_forced_synthesis_instruction()
-        if tier.synthesis_condensing:
-            synth_messages = self._build_condensed_synthesis_messages(
-                system_prompt, request.query,
-            )
-            synth_messages.append({"role": "user", "content": forced_instruction})
-        else:
-            messages.append({"role": "user", "content": forced_instruction})
-            synth_messages = messages
         # Quick tier always exhausts max_turns (1 turn by design) — no warning needed.
         if request.quality_tier != QualityTier.QUICK:
             warning_msg = (
@@ -1086,7 +1110,47 @@ class AgentService:
                 "incomplete. Consider switching to Deep mode for exhaustive research."
             )
             yield f"data: {json.dumps({'type': 'warning', 'message': warning_msg})}\n\n"
+
+        messages.append({
+            "role": "user",
+            "content": "You have used all your research turns. Call finish_research now.",
+        })
         yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
+        fr_result = self._llm_client.chat(
+            messages=messages,
+            tools=TOOL_DEFINITIONS,
+            tool_choice={"type": "tool", "name": "finish_research"},
+            model_tier="light",
+        )
+        self._total_usage += fr_result.usage
+
+        if any(tc.name == "finish_research" for tc in fr_result.tool_calls):
+            finish_tc = next(tc for tc in fr_result.tool_calls if tc.name == "finish_research")
+            messages.append({
+                "role": "assistant",
+                "content": fr_result.content,
+                "tool_calls": [{
+                    "id": finish_tc.id,
+                    "type": "function",
+                    "function": {"name": "finish_research", "arguments": "{}"},
+                }],
+            })
+            messages.append({
+                "role": "tool",
+                "tool_call_id": finish_tc.id,
+                "content": "Research complete. Compose your final cited answer now.",
+            })
+        else:
+            # Shouldn't happen with forced tool_choice, but handle gracefully.
+            logger.error("AgentService.stream_query: finish_research not called after forced turn — falling back")
+            messages.append({"role": "user", "content": get_forced_synthesis_instruction()})
+
+        if tier.synthesis_condensing:
+            synth_messages = self._build_condensed_synthesis_messages(
+                system_prompt, request.query,
+            )
+        else:
+            synth_messages = messages
         yield from self._sse_stream_final_answer(synth_messages, request, tier)
 
     def _sse_stream_final_answer(

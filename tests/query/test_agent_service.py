@@ -630,23 +630,23 @@ class TestAgentQuery:
         assert response.tool_calls[0].tool_name == "query_documents"
 
     def test_loop_terminates_at_max_turns(self, store):
-        """When max_turns is reached, a forced synthesis call is made."""
+        """When max_turns is reached, a forced finish_research call is made then synthesis."""
         chunk = _make_source_chunk()
         tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
-        # Always return tool calls — never a final answer
+        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
         always_tool = ChatResult(content=None, tool_calls=[tool_call])
-        forced_answer = ChatResult(content="Forced answer.", tool_calls=[])
+        forced_finish = ChatResult(content=None, tool_calls=[finish_call])
+        synth_answer = ChatResult(content="Forced answer.", tool_calls=[])
 
         service, mock_retriever, mock_llm = _make_service(store=store)
         mock_retriever.retrieve.return_value = [chunk]
-        # 2 tool-call turns + 1 forced synthesis
-        mock_llm.chat.side_effect = [always_tool, always_tool, forced_answer]
+        # 2 research turns + 1 forced finish_research + 1 synthesis = 4 calls
+        mock_llm.chat.side_effect = [always_tool, always_tool, forced_finish, synth_answer]
 
         request = AgentRequest(query="Query", max_turns=2)
         response = service.query(request)
 
-        # max_turns=2 → 2 tool-call iterations + 1 forced synthesis = 3 calls
-        assert mock_llm.chat.call_count == 3
+        assert mock_llm.chat.call_count == 4
         assert response.turns_used == 2
         assert response.answer == "Forced answer."
 
@@ -723,16 +723,18 @@ class TestAgentQuery:
     def test_max_turns_override_from_request(self, store):
         """AgentRequest.max_turns overrides settings.agent_max_turns."""
         tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
+        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
         always_tool = ChatResult(content=None, tool_calls=[tool_call])
-        forced = ChatResult(content="Forced.", tool_calls=[])
+        forced_finish = ChatResult(content=None, tool_calls=[finish_call])
+        synth = ChatResult(content="Forced.", tool_calls=[])
 
         service, mock_retriever, mock_llm = _make_service(store=store)
         mock_retriever.retrieve.return_value = [_make_source_chunk()]
-        # Request overrides tier max_turns to 1 → 1 tool call + 1 forced synthesis
-        mock_llm.chat.side_effect = [always_tool, forced]
+        # Request overrides tier max_turns to 1 → 1 research turn + forced finish + synthesis
+        mock_llm.chat.side_effect = [always_tool, forced_finish, synth]
 
         response = service.query(AgentRequest(query="q", max_turns=1))
-        assert mock_llm.chat.call_count == 2
+        assert mock_llm.chat.call_count == 3
         assert response.turns_used == 1
 
 
@@ -850,12 +852,14 @@ class TestAgentStreamQuery:
     def test_stream_emits_warning_at_max_turns(self, store):
         """When max_turns is hit, a warning event is emitted before the final answer."""
         tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
+        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
         always_tool = ChatResult(content=None, tool_calls=[tool_call])
-        forced = ChatResult(content="Forced answer.", tool_calls=[])
+        forced_finish = ChatResult(content=None, tool_calls=[finish_call])
 
         service, mock_retriever, mock_llm = _make_service(store=store)
         mock_retriever.retrieve.return_value = [_make_source_chunk()]
-        mock_llm.chat.side_effect = [always_tool, forced]
+        # 1 research turn + forced finish_research; stream_chat handles synthesis
+        mock_llm.chat.side_effect = [always_tool, forced_finish]
 
         events = self._collect_events(AgentRequest(query="q", max_turns=1), service)
         types = [e["type"] for e in events]
