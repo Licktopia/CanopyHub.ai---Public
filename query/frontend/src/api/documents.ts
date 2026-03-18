@@ -86,6 +86,16 @@ export async function listBundles(): Promise<BundleRecord[]> {
   return res.data
 }
 
+/** Fetch a single bundle by ID — works for archived and draft bundles too. */
+export async function getBundle(bundleId: string): Promise<BundleRecord | null> {
+  try {
+    const res = await client.get<BundleRecord>(`/bundles/${bundleId}`)
+    return res.data
+  } catch {
+    return null
+  }
+}
+
 /** Create a new empty bundle. */
 export async function createBundle(title: string, program: CreateBundleRequest['program']): Promise<BundleRecord> {
   const body: CreateBundleRequest = { title, program }

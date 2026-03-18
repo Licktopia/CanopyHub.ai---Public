@@ -279,7 +279,11 @@ export function PdfViewer() {
 
         // ── Active: we're inside the passage ──────────────────────────────────
         if (isHighlighting) {
-          charsHighlighted += trimmed.length
+          // +1 approximates the inter-word space that PDF.js omits from each
+          // text item. Without it charsHighlighted (word chars only) never reaches
+          // fullText.length (which includes spaces), causing the highlight to
+          // overshoot past the intended passage end.
+          charsHighlighted += trimmed.length + 1
           if (charsHighlighted >= fullText.length) {
             // This is the last item in the passage. Mark it and stop.
             isDone = true
@@ -317,12 +321,12 @@ export function PdfViewer() {
             // Match starts within this item.
             const offsetInItem = matchIdx - preMatchLen
             const approxOffset = Math.min(offsetInItem, str.length)
-            charsHighlighted = trimmed.length - approxOffset
+            charsHighlighted = (trimmed.length - approxOffset) + 1
             if (charsHighlighted >= fullText.length) isDone = true
             return str.slice(0, approxOffset) + MARK(str.slice(approxOffset))
           } else {
             // Match started in a prior item — this entire item is inside the passage.
-            charsHighlighted = trimmed.length
+            charsHighlighted = trimmed.length + 1
             if (charsHighlighted >= fullText.length) isDone = true
             return MARK(str)
           }

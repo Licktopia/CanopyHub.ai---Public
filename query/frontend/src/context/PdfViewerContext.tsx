@@ -59,6 +59,9 @@ export function PdfViewerProvider({ children }: { children: ReactNode }) {
     notifyCitationClicked()
     // Only highlight for plain text chunks. Table text is markdown pipe syntax
     // and figure text is AI-generated — neither will match the PDF text layer.
+    //
+    // Only highlight for plain text chunks. Table text is markdown pipe syntax
+    // and figure text is AI-generated — neither will match the PDF text layer.
     // Prefer quoted_text (focused 1–3 sentence quote) over the full chunk text.
     const rawHighlight = source.chunk_type === 'text'
       ? (source.quoted_text ?? source.text)

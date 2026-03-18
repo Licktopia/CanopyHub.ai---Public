@@ -323,7 +323,13 @@ function AuthenticatedAppInner() {
   function handleNewConversation() {
     newConversation()
     setPendingNew(true)
-    // Don't reset scope — user likely wants to continue querying the same bundle.
+    // If the current scope is on an archived bundle, clear it — the user should
+    // pick an active bundle for the new conversation.
+    if (activeArchivedBundle) {
+      setActiveArchivedBundle(null)
+      setScope(null)
+    }
+    // Otherwise keep scope — user likely wants to continue querying the same active bundle.
   }
 
   async function handleDeleteConversation(id: string) {

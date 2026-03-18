@@ -47,6 +47,8 @@ interface QueryBarProps {
   hasWorkingGroup?: boolean
   /** When true, disables all input — used when the active conversation is read-only (bundle deleted). */
   disabled?: boolean
+  /** Archived bundle fetched on-demand — used as a fallback for the scope label display. */
+  activeArchivedBundle?: BundleRecord | null
 }
 
 /** Human-readable label for the active scope badge. */
@@ -54,10 +56,13 @@ function scopeLabel(
   scope: QueryScope,
   documents: DocumentRecord[],
   bundles: BundleRecord[],
+  archivedBundle?: BundleRecord | null,
 ): string {
   if (scope.type === 'bundle') {
-    const bundle = bundles.find((b) => b.bundle_id === scope.bundle_id)
-    const title = bundle?.title ?? 'Bundle'
+    const activeBundle = bundles.find((b) => b.bundle_id === scope.bundle_id)
+    const isArchived = !activeBundle && archivedBundle?.bundle_id === scope.bundle_id
+    const bundle = activeBundle ?? (isArchived ? archivedBundle : undefined)
+    const title = bundle ? (isArchived ? `${bundle.title} (archived)` : bundle.title) : 'Bundle'
     const count = bundle?.documents.length ?? 0
     return count > 0 ? `${title} — ${count} document${count !== 1 ? 's' : ''}` : title
   }
@@ -66,16 +71,36 @@ function scopeLabel(
     return doc?.document_name || doc?.filename || 'Document'
   }
   if (scope.type === 'documents') {
-    const count = scope.document_ids.length
-    // Find the bundle name if all selected docs share a bundle (look up via BundleDocumentEntry)
     const docIdSet = new Set(scope.document_ids)
-    const matchingBundles = bundles.filter((b) =>
-      b.documents.some((bd) => docIdSet.has(bd.document_id))
-    )
-    const bundleName = matchingBundles.length === 1 ? matchingBundles[0].title : null
-    return `${count} document${count !== 1 ? 's' : ''}${bundleName ? ` — ${bundleName}` : ''}`
+    const names = documents
+      .filter((d) => docIdSet.has(d.document_id))
+      .map((d) => d.document_name || d.filename)
+    if (names.length === 0) {
+      const count = scope.document_ids.length
+      return `${count} document${count !== 1 ? 's' : ''}`
+    }
+    // Show names joined by a separator — the badge truncates naturally for long lists.
+    return names.join(' · ')
   }
   return 'All documents'
+}
+
+/**
+ * Full tooltip text for the scope badge — shown on hover for multi-document scopes
+ * so the user can see names that are truncated in the badge.
+ */
+function scopeTooltip(
+  scope: QueryScope,
+  documents: DocumentRecord[],
+): string | undefined {
+  if (scope.type === 'documents') {
+    const docIdSet = new Set(scope.document_ids)
+    const names = documents
+      .filter((d) => docIdSet.has(d.document_id))
+      .map((d) => d.document_name || d.filename)
+    return names.length > 0 ? names.join('\n') : undefined
+  }
+  return undefined
 }
 
 /** Documents visible in the current scope — used to populate the mention popover. */
@@ -165,6 +190,7 @@ export function QueryBar({
   voiceEnabled = false,
   hasWorkingGroup = false,
   disabled = false,
+  activeArchivedBundle = null,
 }: QueryBarProps) {
   const [query, setQuery] = useState('')
   const [mentionState, setMentionState] = useState<{ start: number; filter: string; selectedIndex: number; pos: { x: number; y: number } } | null>(null)
@@ -408,7 +434,10 @@ export function QueryBar({
             <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
               {/* Scope badge + tier selector — stacked on mobile, side-by-side on desktop */}
               <div className={`mb-2 flex min-w-0 gap-2 ${mobile ? 'flex-col items-stretch' : 'flex-row items-center'}`}>
-                <div className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-lg border px-2.5 py-1.5 ${scopeBadgeStyle}`}>
+                <div
+                  className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-lg border px-2.5 py-1.5 ${scopeBadgeStyle}`}
+                  title={scopeTooltip(scope, documents)}
+                >
                   {isBundleScope ? (
                     <svg className={`h-3.5 w-3.5 shrink-0 ${scopeIconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
@@ -423,7 +452,7 @@ export function QueryBar({
                     </svg>
                   )}
                   <span className={`flex-1 truncate text-xs font-medium ${scopeTextColor}`}>
-                    {scopeLabel(scope, documents, bundles)}
+                    {scopeLabel(scope, documents, bundles, activeArchivedBundle)}
                   </span>
                   <button
                     onClick={() => onScopeChange(null)}

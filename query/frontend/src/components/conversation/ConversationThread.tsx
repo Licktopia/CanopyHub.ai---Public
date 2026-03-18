@@ -8,6 +8,7 @@
  *     so the user can read at their own pace.
  */
 import { useEffect, useRef } from 'react'
+import type { BundleRecord } from '@/types/api'
 import type { Message } from '@/hooks/useConversation'
 import { MessageBubble } from './MessageBubble'
 import { prefetchPdf } from '@/utils/pdfCache'
@@ -28,6 +29,8 @@ interface ConversationThreadProps {
   activeConversationBundleId?: string | null
   /** True when the conversation's source documents are gone and no further queries are possible. */
   isReadOnly?: boolean
+  /** Archived bundle fetched on-demand when the conversation references it. */
+  activeArchivedBundle?: BundleRecord | null
 }
 
 /** Returns true when expiry is within 30 days from now. */
@@ -46,7 +49,7 @@ function formatExpiryDate(expiresAt: string): string {
 const isActivelyStreaming = (messages: Message[]) =>
   messages.some(m => m.isStreaming && (m.answer?.length ?? 0) > 0)
 
-export function ConversationThread({ messages, onNew, mobile = false, conversationTitle, bundleTitle, bundleExpiresAt, activeConversationBundleId, isReadOnly = false }: ConversationThreadProps) {
+export function ConversationThread({ messages, onNew, mobile = false, conversationTitle, bundleTitle, bundleExpiresAt, activeConversationBundleId, isReadOnly = false, activeArchivedBundle = null }: ConversationThreadProps) {
   const streaming = isActivelyStreaming(messages)
   const bottomRef = useRef<HTMLDivElement>(null)
   const prevCountRef = useRef(0)
@@ -112,6 +115,46 @@ export function ConversationThread({ messages, onNew, mobile = false, conversati
         )}
       </div>
 
+      {/* Pinned banners — sit between toolbar and scroll area, never scroll away */}
+      {messages.length > 0 && (isReadOnly || activeArchivedBundle || (isExpiringSoon(bundleExpiresAt) && activeConversationBundleId !== null)) && (
+        <div className="shrink-0 flex flex-col gap-1.5 border-b border-slate-100 bg-white px-4 py-2">
+          {/* Read-only banner — shown when the source documents have been deleted */}
+          {isReadOnly && !activeArchivedBundle && (
+            <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
+              <svg className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <span>Source documents for this research session have been removed. This conversation is read-only.</span>
+            </div>
+          )}
+
+          {/* Archived bundle info — shown when the conversation's bundle has been superseded */}
+          {activeArchivedBundle && (
+            <div className="flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs text-blue-800">
+              <svg className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <span>
+                This conversation uses an older document set. Follow-up questions still work, but consider starting a new chat to use the latest documents.
+              </span>
+            </div>
+          )}
+
+          {/* Expiry warning — shown when bundle will be deleted within 30 days */}
+          {isExpiringSoon(bundleExpiresAt) && activeConversationBundleId !== null && (
+            <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
+              <svg className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+              <span>
+                The documents this research was based on will be removed on{' '}
+                <strong>{formatExpiryDate(bundleExpiresAt!)}</strong>. Export any findings you need before then.
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Empty state */}
       {messages.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center px-6">
@@ -140,30 +183,6 @@ export function ConversationThread({ messages, onNew, mobile = false, conversati
         </div>
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4 custom-scrollbar">
           <div className="shrink-0" />
-
-          {/* Read-only banner — shown when the source documents have been deleted */}
-          {isReadOnly && (
-            <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
-              <svg className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <span>Source documents for this research session have been removed. This conversation is read-only.</span>
-            </div>
-          )}
-
-          {/* Expiry warning — shown when bundle will be deleted within 30 days */}
-          {isExpiringSoon(bundleExpiresAt) && activeConversationBundleId !== null && (
-            <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
-              <svg className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-              <span>
-                The documents this research was based on will be removed on{' '}
-                <strong>{formatExpiryDate(bundleExpiresAt!)}</strong>. Export any findings you need before then.
-              </span>
-            </div>
-          )}
-
           {messages.map((message) => (
             <div key={message.id} className="animate-message-in">
               <MessageBubble message={message} />
