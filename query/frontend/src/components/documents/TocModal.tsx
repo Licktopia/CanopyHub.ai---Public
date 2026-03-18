@@ -16,9 +16,80 @@ interface TocModalProps {
   hasToc?: boolean | null
   /** Whether the document is an Excel file — hides PDF Pages column, labels doc pages as Sheet. */
   isExcel?: boolean
+  /** Desktop only — hide the pop-out button on mobile. */
+  isMobile?: boolean
 }
 
-export function TocModal({ documentName, sections, loading, onClose, hasToc, isExcel }: TocModalProps) {
+function openInWindow(documentName: string, sections: DocumentSection[], hasToc: boolean | null | undefined, isExcel: boolean | undefined) {
+  const label = hasToc === true ? 'Table of Contents' : 'Detected Sections'
+  const docColHeader = isExcel ? 'Sheet' : 'Doc Pages'
+
+  const rows = sections.map((sec) => {
+    const indent = sec.level && sec.level > 1 ? sec.level - 1 : 0
+    const docRange = sec.start_doc_page
+      ? sec.start_doc_page === sec.end_doc_page
+        ? sec.start_doc_page
+        : `${sec.start_doc_page}–${sec.end_doc_page}`
+      : '—'
+    const pdfRange = isExcel ? null : (sec.start_page === sec.end_page
+      ? String(sec.start_page)
+      : `${sec.start_page}–${sec.end_page}`)
+
+    return `<tr>
+      <td style="padding:6px 16px 6px ${indent * 20 + 12}px">${sec.section_title}</td>
+      <td style="padding:6px 12px;text-align:right;color:#64748b;white-space:nowrap">${docRange}</td>
+      ${!isExcel ? `<td style="padding:6px 12px;text-align:right;color:#64748b;white-space:nowrap">${pdfRange}</td>` : ''}
+    </tr>`
+  }).join('')
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${label} — ${documentName}</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0 }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #1e293b; padding: 40px 32px; }
+    .header { margin-bottom: 28px; }
+    .label { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #94a3b8; margin-bottom: 4px; }
+    h1 { font-size: 18px; font-weight: 600; color: #0f172a; line-height: 1.4; }
+    .badge { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 3px 10px; font-size: 11px; font-weight: 500; color: #92400e; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.08); font-size: 13px; }
+    thead tr { background: #f1f5f9; }
+    th { padding: 10px 12px; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #94a3b8; text-align: left; }
+    th:not(:first-child) { text-align: right; }
+    tbody tr { border-top: 1px solid #f1f5f9; }
+    tbody tr:hover { background: #f8fafc; }
+    td { vertical-align: middle; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="label">${label}</div>
+    <h1>${documentName}</h1>
+    ${hasToc !== true ? `<div class="badge">⚠ No formal table of contents — sections inferred from document formatting</div>` : ''}
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="padding-left:12px">Section</th>
+        <th style="padding-right:12px;white-space:nowrap">${docColHeader}</th>
+        ${!isExcel ? `<th style="padding-right:12px;white-space:nowrap">PDF Pages</th>` : ''}
+      </tr>
+    </thead>
+    <tbody>${rows}</tbody>
+  </table>
+</body>
+</html>`
+
+  const win = window.open('', '_blank')
+  if (win) {
+    win.document.write(html)
+    win.document.close()
+  }
+}
+
+export function TocModal({ documentName, sections, loading, onClose, hasToc, isExcel, isMobile }: TocModalProps) {
   const label = hasToc === true ? 'Table of Contents' : 'Detected Sections'
   const subtitle = hasToc !== true
     ? 'No formal table of contents — sections inferred from document formatting'
@@ -60,6 +131,17 @@ export function TocModal({ documentName, sections, loading, onClose, hasToc, isE
               </p>
             )}
           </div>
+          {!isMobile && !loading && sections.length > 0 && (
+            <button
+              onClick={() => openInWindow(documentName, sections, hasToc, isExcel)}
+              className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors mr-1"
+              title="Open in new window"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+              </svg>
+            </button>
+          )}
           <button
             onClick={onClose}
             className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
