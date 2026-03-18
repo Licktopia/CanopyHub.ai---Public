@@ -89,8 +89,10 @@ export async function getDocumentSections(documentId: string): Promise<DocumentS
 
 // ── Bundles ───────────────────────────────────────────────────────────────────
 
-export async function listBundles(includeDrafts = false): Promise<BundleRecord[]> {
-  const res = await client.get<BundleRecord[]>('/bundles', { params: { include_drafts: includeDrafts } })
+export async function listBundles(includeDrafts = false, includeSuperseded = false): Promise<BundleRecord[]> {
+  const res = await client.get<BundleRecord[]>('/bundles', {
+    params: { include_drafts: includeDrafts, include_superseded: includeSuperseded },
+  })
   return res.data
 }
 

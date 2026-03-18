@@ -65,6 +65,7 @@ export interface DocumentRecord {
   document_id: string
   filename: string
   document_name: string
+  description?: string | null
   page_count: number
   chunk_count: number
   // Bundle membership (bundle_id, bundle_role, role, description) has moved to

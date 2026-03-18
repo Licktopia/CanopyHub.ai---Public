@@ -18,6 +18,7 @@ import { DocumentUpload } from '@/components/DocumentUpload'
 import { DocumentList, DocumentRow } from '@/components/DocumentList'
 import { FilterBar } from '@/components/FilterBar'
 import client, { setActiveAccountId } from '@/api/client'
+import { listBundles } from '@/api/documents'
 import { LANDING_URL } from '@/auth/cognitoConfig'
 import type { BundleRecord, ProgramType } from '@/types/api'
 import { PROGRAM_LABELS } from '@/types/api'
@@ -175,6 +176,8 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
     updateQualityNotes,
   } = useDocuments()
 
+  const [showArchived, setShowArchived] = useState(false)
+  const [archivedBundles, setArchivedBundles] = useState<BundleRecord[]>([])
   const [creatingBundle, setCreatingBundle] = useState(false)
   const [newBundleTitle, setNewBundleTitle] = useState('')
   const [newBundleProgram, setNewBundleProgram] = useState<ProgramType>('regional_haze')
@@ -278,9 +281,30 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
           {/* Column 2: document groups */}
           <section className="min-w-0">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
-                Document Groups ({bundles.length})
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+                  Document Groups ({bundles.length})
+                </h2>
+                <button
+                  onClick={async () => {
+                    const next = !showArchived
+                    setShowArchived(next)
+                    if (next) {
+                      const all = await listBundles(true, true)
+                      setArchivedBundles(all.filter(b => b.superseded_at !== null))
+                    } else {
+                      setArchivedBundles([])
+                    }
+                  }}
+                  className={`text-[10px] rounded px-1.5 py-0.5 border transition-colors ${
+                    showArchived
+                      ? 'border-slate-400 bg-slate-100 text-slate-600'
+                      : 'border-slate-200 text-slate-400 hover:border-slate-300 hover:text-slate-500'
+                  }`}
+                >
+                  {showArchived ? 'Hide archived' : 'Show archived'}
+                </button>
+              </div>
               {creatingBundle ? (
                 <form
                   className="flex items-center gap-1.5"
@@ -362,6 +386,28 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
                 setCarryOverDocs(Object.fromEntries(bundle.documents.map(d => [d.document_id, true])))
               }}
             />
+
+            {/* Archived bundles */}
+            {showArchived && archivedBundles.length > 0 && (
+              <div className="mt-4">
+                <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-300">Archived</p>
+                <DocumentList
+                  documents={documents}
+                  bundles={archivedBundles}
+                  isLoading={false}
+                  onDelete={remove}
+                  onDeleteBundle={removeBundle}
+                  onUpdateDocument={updateDocumentName}
+                  onUpdateBundleTitle={updateBundleTitle}
+                  onAssignToBundle={assignToBundle}
+                  onRemoveFromBundle={removeFromBundle}
+                  onUpdateQualityNotes={updateQualityNotes}
+                />
+              </div>
+            )}
+            {showArchived && archivedBundles.length === 0 && (
+              <p className="mt-4 text-center text-xs text-slate-400 italic">No archived groups.</p>
+            )}
           </section>
 
           {/* Column 3: standalone documents */}
@@ -396,9 +442,9 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
             <h3 className="mb-1 text-base font-semibold text-slate-800">Create new version</h3>
             <p className="mb-4 text-sm text-slate-500">
-              A new document group will be created. The current group{' '}
+              A new draft document group will be created. Once you promote it,{' '}
               <strong>{supersedingBundle.title}</strong> will be marked as archived and retained
-              for 180 days.
+              for 180 days before being automatically removed.
             </p>
             <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-400">New group name</p>
             <input
@@ -481,6 +527,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
                       })
                     ))
                     setSupersedingBundle(null)
+                    await fetchBundles()
                   } finally {
                     setSuperseding(false)
                   }

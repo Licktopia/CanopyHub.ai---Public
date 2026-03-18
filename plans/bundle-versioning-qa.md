@@ -134,7 +134,7 @@ Bundle A still visible and active:                     ✓ / ✗
 
 Record:
 ```
-Bundle B id: ___________________   (copy from ingestion UI or API)
+Bundle B id: 77e9263a-d147-46cf-b3eb-66fc6f9ef4b8   (copy from ingestion UI or API)
 ```
 
 Verify in the query UI:
@@ -167,7 +167,7 @@ If skipping, note here: ___________________
 
 Record (if applicable):
 ```
-New doc id: ___________________
+New doc id: 752c22ed-c4a7-49a7-8ec6-9f35c1aa3572
 ```
 
 ---
@@ -252,9 +252,13 @@ In Conversation 2, ask a follow-up:
 Expected: coherent multi-turn answer still citing Bundle A documents.
 
 ```
-Answer coherent:                   ✓ / ✗
-Citations from Bundle A documents: ✓ / ✗
+Answer coherent:                   ✓
+Citations from Bundle A documents: ✓
 ```
+
+Also verified: scope restoration works for all three conversation types —
+full-bundle, single-document, and multi-document scopes all restore
+correctly in the Documents tab when switching conversations.
 
 ---
 
@@ -269,20 +273,20 @@ Run Q1, Q2, Q3 from Phase 1.2 verbatim.
 **Q1:**
 Expected: identical answer and page numbers (same documents carried over).
 ```
-Answer matches baseline: ✓ / ✗
-Page numbers match:      ✓ / ✗
+Answer matches baseline: ✓
+Page numbers match:      ✓
 ```
 
 **Q2:**
 Expected: answer still comes from the same document (carried over, not re-ingested).
 If a new document was added in Phase 2.4, check whether the new doc contributes.
 ```
-Answer reasonable:       ✓ / ✗
+Answer reasonable:       ✓
 ```
 
 **Q3:**
 ```
-Cross-document answer reasonable: ✓ / ✗
+Cross-document answer reasonable: ✓
 ```
 
 ---
@@ -307,21 +311,19 @@ Reload the query UI.
 - A warning indicator should appear next to each
 
 ```
-Warning icon visible in sidebar: ✓ / ✗
+Warning icon visible in sidebar: ✓
 ```
 
 ### 7.2 Thread Warning Banner
 
 - Open Conversation 1
-- A dismissible warning banner should appear:
+- A warning banner should appear:
   "The documents this research was based on will be removed on [date]..."
-- Dismiss the banner; verify it disappears
-- Reload the page; verify the banner re-appears (dismissal is per-session only)
 
 ```
-Warning banner appears:           ✓ / ✗
-Banner cites correct expiry date: ✓ / ✗
-Banner dismissible:               ✓ / ✗
+Warning banner appears:           ✓
+Banner cites correct expiry date: ✓
+Banner dismissible:               N/A — intentionally non-dismissable (user preference)
 ```
 
 ---
@@ -351,7 +353,7 @@ curl http://localhost:8001/api/bundles?include_superseded=true
 ```
 
 ```
-Bundle A absent from API response: ✓ / ✗
+Bundle A absent from API response: ✓
 ```
 
 ### 8.2 Conversations Survive
@@ -362,9 +364,9 @@ curl http://localhost:8000/api/conversations/<conv-1-id>
 ```
 
 ```
-Conversation 1 bundle_id = null: ✓ / ✗
-Conversation 2 bundle_id = null: ✓ / ✗
-Conversation 3 bundle_id = null: ✓ / ✗
+Conversation 1 bundle_id = null: ✓
+Conversation 2 bundle_id = null: ✓
+Conversation 3 bundle_id = null: ✓
 ```
 
 ### 8.3 Saved Answers Still Render
@@ -372,10 +374,14 @@ Conversation 3 bundle_id = null: ✓ / ✗
 Load each conversation in the query UI.
 
 ```
-Answer text renders:      Conv1 ✓/✗  Conv2 ✓/✗  Conv3 ✓/✗
-Source panels show:       Conv1 ✓/✗  Conv2 ✓/✗  Conv3 ✓/✗
-Quoted excerpts visible:  Conv1 ✓/✗  Conv2 ✓/✗  Conv3 ✓/✗
+Answer text renders:      Conv1 ✓  Conv2 ✓  Conv3 ✓
+Source panels show:       Conv1 ✓  Conv2 ✓  Conv3 ✓
+Quoted excerpts visible:  Conv1 ✓  Conv2 ✓  Conv3 ✓
 ```
+
+Note: PDF citation highlighting works after purge — quoted_text is saved in the JSONB
+snapshot at send time; PDF.js searches for it in the file on disk. Chunks are only
+needed for retrieval (new queries), not for rendering saved citations.
 
 ### 8.4 "Source Documents Removed" Banner
 
@@ -384,7 +390,7 @@ Each conversation should show a soft info banner:
 citations are still available."
 
 ```
-Info banner visible: Conv1 ✓/✗  Conv2 ✓/✗  Conv3 ✓/✗
+Info banner visible: Conv1 ✓  Conv2 ✓  Conv3 ✓
 ```
 
 ### 8.5 Follow-up Queries Blocked
@@ -392,9 +398,9 @@ Info banner visible: Conv1 ✓/✗  Conv2 ✓/✗  Conv3 ✓/✗
 Attempt to type a follow-up in Conversation 1. The query input should be disabled.
 
 ```
-Query input disabled:      ✓ / ✗
-Submit button disabled:    ✓ / ✗
-No API call on attempt:    ✓ / ✗
+Query input disabled:      ✓
+Submit button disabled:    ✓
+No API call on attempt:    ✓
 ```
 
 ---

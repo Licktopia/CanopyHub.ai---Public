@@ -121,18 +121,27 @@ const PROGRAM_COLORS: Record<string, string> = {
 interface DocumentRowProps {
   doc: DocumentRecord
   onDelete: (id: string) => void
-  onUpdate?: (id: string, fields: { document_name?: string }) => Promise<void>
+  onUpdate?: (id: string, fields: { document_name?: string; description?: string }) => Promise<void>
   onRemoveFromBundle?: (id: string) => void
   onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
   showBundleActions?: boolean
   /** Role label from the bundle membership entry, for display in bundle context. */
   bundleRoleLabel?: string | null
+  /** Called when user clicks the role label to edit it. */
+  onEditRoleLabel?: () => void
+  editingRoleLabel?: boolean
+  roleLabelDraft?: string
+  onRoleLabelDraftChange?: (v: string) => void
+  onRoleLabelSave?: () => Promise<void>
+  onRoleLabelCancel?: () => void
 }
 
-export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpdateQualityNotes, showBundleActions, draggable: isDraggable, bundleRoleLabel }: DocumentRowProps & { draggable?: boolean }) {
+export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpdateQualityNotes, showBundleActions, draggable: isDraggable, bundleRoleLabel, onEditRoleLabel, editingRoleLabel, roleLabelDraft, onRoleLabelDraftChange, onRoleLabelSave, onRoleLabelCancel }: DocumentRowProps & { draggable?: boolean }) {
   const [confirming, setConfirming] = useState(false)
   const [editingName, setEditingName] = useState(false)
   const [nameValue, setNameValue] = useState(doc.document_name || doc.filename)
+  const [editingDescription, setEditingDescription] = useState(false)
+  const [descriptionValue, setDescriptionValue] = useState(doc.description ?? '')
   const [saving, setSaving] = useState(false)
   const [showSignals, setShowSignals] = useState(false)
   const [dismissingAll, setDismissingAll] = useState(false)
@@ -182,6 +191,7 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
 
   // Keep local values in sync if the doc prop changes (e.g. after a save refresh)
   useEffect(() => { setNameValue(doc.document_name || doc.filename) }, [doc.document_name, doc.filename])
+  useEffect(() => { setDescriptionValue(doc.description ?? '') }, [doc.description])
 
   useEffect(() => { if (editingName) nameInputRef.current?.focus() }, [editingName])
 
@@ -217,20 +227,36 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
 
         <div className="min-w-0 flex-1">
           {/* Role label from bundle membership — shown first as the primary descriptor */}
-          {bundleRoleLabel
-            ? (
-              <p className="truncate text-base font-medium text-slate-700 italic">
-                <span className="inline-flex items-center gap-1.5">
-                  {bundleRoleLabel}
-                  <span className="not-italic font-normal text-slate-400">({doc.page_count}p)</span>
-                </span>
-              </p>
-            ) : (
-              <p className="text-xs text-slate-400">
-                {doc.page_count}p · {doc.chunk_count} chunks
-              </p>
-            )
-          }
+          {editingRoleLabel ? (
+            <input
+              autoFocus
+              value={roleLabelDraft ?? ''}
+              onChange={e => onRoleLabelDraftChange?.(e.target.value)}
+              onBlur={() => void onRoleLabelSave?.()}
+              onKeyDown={e => { if (e.key === 'Enter') void onRoleLabelSave?.(); if (e.key === 'Escape') onRoleLabelCancel?.() }}
+              className="w-full rounded border border-blue-300 px-1 py-0.5 text-sm italic text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400"
+              placeholder="e.g. Appendix A — Emissions Inventory"
+            />
+          ) : bundleRoleLabel ? (
+            <p
+              className="truncate text-base font-medium text-slate-700 italic cursor-pointer hover:text-blue-500 transition-colors"
+              title="Click to edit role label"
+              onClick={() => onEditRoleLabel?.()}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                {bundleRoleLabel}
+                <span className="not-italic font-normal text-slate-400">({doc.page_count}p)</span>
+              </span>
+            </p>
+          ) : (
+            <p
+              className="text-xs text-slate-400 cursor-pointer hover:text-blue-500 transition-colors"
+              title="Click to add role label"
+              onClick={() => onEditRoleLabel?.()}
+            >
+              {doc.page_count}p · {doc.chunk_count} chunks · <span className="italic">add label</span>
+            </p>
+          )}
           {/* Document name — click to edit */}
           {editingName ? (
             <input
@@ -249,6 +275,29 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
               onClick={() => setEditingName(true)}
             >
               {doc.document_name || doc.filename}
+            </p>
+          )}
+          {/* Document description — click to edit */}
+          {editingDescription ? (
+            <textarea
+              autoFocus
+              value={descriptionValue}
+              onChange={e => setDescriptionValue(e.target.value)}
+              onBlur={async () => {
+                setEditingDescription(false)
+                if (onUpdate) await onUpdate(doc.document_id, { description: descriptionValue.trim() || undefined })
+              }}
+              onKeyDown={e => { if (e.key === 'Escape') { setEditingDescription(false); setDescriptionValue(doc.description ?? '') } }}
+              rows={3}
+              className="mt-0.5 w-full rounded border border-blue-300 px-1 py-0.5 text-[10px] text-slate-500 italic focus:outline-none focus:ring-1 focus:ring-blue-400 resize-none"
+            />
+          ) : (
+            <p
+              className="mt-0.5 line-clamp-2 text-[10px] text-slate-400 italic leading-relaxed cursor-pointer hover:text-blue-500 transition-colors"
+              title="Click to edit description"
+              onClick={() => setEditingDescription(true)}
+            >
+              {doc.description || <span className="not-italic text-slate-300">add description…</span>}
             </p>
           )}
         </div>
@@ -437,7 +486,7 @@ interface BundleSectionProps {
   documents: DocumentRecord[]
   onDeleteBundle: (bundleId: string) => void
   onDelete: (id: string) => void
-  onUpdate?: (id: string, fields: { document_name?: string }) => Promise<void>
+  onUpdate?: (id: string, fields: { document_name?: string; description?: string }) => Promise<void>
   onUpdateBundleTitle?: (bundleId: string, title: string) => Promise<void>
   onRemoveFromBundle: (id: string) => void
   onAssignToBundle?: (documentId: string, req: AssignDocumentRequest) => Promise<void>
@@ -468,6 +517,8 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
   const [pendingAssign, setPendingAssign] = useState<PendingAssign | null>(null)
   const [assigning, setAssigning] = useState(false)
   const [editingRoleFor, setEditingRoleFor] = useState<string | null>(null)
+  const [editingRoleLabelFor, setEditingRoleLabelFor] = useState<string | null>(null)
+  const [roleLabelDraft, setRoleLabelDraft] = useState('')
   const titleInputRef = useRef<HTMLInputElement>(null)
   const ROLE_ORDER: Record<string, number> = { master: 0, appendix: 1, supporting: 2 }
   // Build a map from document_id → BundleDocumentEntry for this bundle.
@@ -521,7 +572,7 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
           docName: doc?.document_name || doc?.filename || documentId,
           bundleRole: 'supporting',
           roleLabel: '',
-          description: '',
+          description: doc?.description ?? '',
         })
       }}
     >
@@ -688,6 +739,24 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
                     onUpdateQualityNotes={onUpdateQualityNotes}
                     showBundleActions
                     bundleRoleLabel={entry?.role ?? null}
+                    onEditRoleLabel={entry ? () => {
+                      setEditingRoleLabelFor(doc.document_id)
+                      setRoleLabelDraft(entry.role ?? '')
+                    } : undefined}
+                    editingRoleLabel={editingRoleLabelFor === doc.document_id}
+                    roleLabelDraft={roleLabelDraft}
+                    onRoleLabelDraftChange={setRoleLabelDraft}
+                    onRoleLabelSave={async () => {
+                      setEditingRoleLabelFor(null)
+                      if (!onAssignToBundle || !entry) return
+                      await onAssignToBundle(doc.document_id, {
+                        bundle_id: bundle.bundle_id,
+                        bundle_role: entry.bundle_role,
+                        role: roleLabelDraft.trim() || null,
+                        description: entry.description ?? null,
+                      })
+                    }}
+                    onRoleLabelCancel={() => setEditingRoleLabelFor(null)}
                   />
                 </div>
               )

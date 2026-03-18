@@ -98,7 +98,7 @@ export interface UseDocuments {
   createBundle: (title: string, program: ProgramType, isDraft?: boolean, predecessorBundleId?: string) => Promise<BundleRecord>
   removeBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
   promoteBundle: (bundleId: string) => Promise<BundleRecord>
-  updateDocumentName: (documentId: string, fields: { document_name?: string }) => Promise<void>
+  updateDocumentName: (documentId: string, fields: { document_name?: string; description?: string }) => Promise<void>
   updateBundleTitle: (bundleId: string, title: string) => Promise<void>
   supersedeBundle: (oldBundleId: string, newBundleId: string) => Promise<BundleRecord>
   assignToBundle: (documentId: string, req: AssignDocumentRequest) => Promise<void>
@@ -172,7 +172,7 @@ export function useDocuments(): UseDocuments {
 
           if (job.status === 'complete') {
             stopJobPolling(jobId)
-            const [docs, buns] = await Promise.all([listDocuments(), listBundles()])
+            const [docs, buns] = await Promise.all([listDocuments(), listBundles(true)])
             setDocuments(docs)
             setBundles(buns)
           } else if (job.status === 'error') {
@@ -317,7 +317,7 @@ export function useDocuments(): UseDocuments {
     try {
       await deleteDocument(id)
       setDocuments(prev => prev.filter(d => d.document_id !== id))
-      const buns = await listBundles()
+      const buns = await listBundles(true)
       setBundles(buns)
     } catch (err) {
       console.error('Failed to delete document:', err)
@@ -351,7 +351,7 @@ export function useDocuments(): UseDocuments {
   }, [])
 
   const updateDocumentName = useCallback(
-    async (documentId: string, fields: { document_name?: string }) => {
+    async (documentId: string, fields: { document_name?: string; description?: string }) => {
       const updatedDoc = await apiUpdateDocument(documentId, fields)
       setDocuments(prev => prev.map(d => d.document_id === documentId ? updatedDoc : d))
     },
@@ -374,7 +374,7 @@ export function useDocuments(): UseDocuments {
       const updatedDoc = await assignDocumentToBundle(documentId, req)
       setDocuments(prev => prev.map(d => d.document_id === documentId ? updatedDoc : d))
       try {
-        const [docs, buns] = await Promise.all([listDocuments(), listBundles()])
+        const [docs, buns] = await Promise.all([listDocuments(), listBundles(true)])
         setDocuments(docs)
         setBundles(buns)
       } catch (err) {
@@ -388,7 +388,7 @@ export function useDocuments(): UseDocuments {
     const updatedDoc = await removeDocumentFromBundle(documentId)
     setDocuments(prev => prev.map(d => d.document_id === documentId ? updatedDoc : d))
     try {
-      const [docs, buns] = await Promise.all([listDocuments(), listBundles()])
+      const [docs, buns] = await Promise.all([listDocuments(), listBundles(true)])
       setDocuments(docs)
       setBundles(buns)
     } catch (err) {
