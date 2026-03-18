@@ -255,13 +255,15 @@ export function PdfViewer() {
     // Mutable state — safe because useMemo creates a new closure per citation click.
     let charsHighlighted = 0
     let isHighlighting = false
-    let isDone = false
     // Accumulate normalized text from PDF items to find the passage start across
     // item boundaries (e.g. the passage start spans two text items).
     let accumulatedText = ''
     // Track which page we're currently rendering — set via setPage() before
     // each page's text items are processed.
     let currentPage = 0
+    // Only scroll to the first match; subsequent occurrences are also highlighted
+    // but don't steal the scroll position.
+    let highlightPageSet = false
 
     return {
       /**
@@ -273,11 +275,9 @@ export function PdfViewer() {
       /** The actual customTextRenderer function passed to react-pdf <Page>. */
       render: ({ str }: { str: string }): string => {
         if (!str.trim()) return str
-        // Once we've finished highlighting the passage, skip all further items.
-        if (isDone) return str
         const trimmed = str.trim()
 
-        // ── Active: we're inside the passage ──────────────────────────────────
+        // ── Active: we're inside a passage ────────────────────────────────────
         if (isHighlighting) {
           // +1 approximates the inter-word space that PDF.js omits from each
           // text item. Without it charsHighlighted (word chars only) never reaches
@@ -285,8 +285,12 @@ export function PdfViewer() {
           // overshoot past the intended passage end.
           charsHighlighted += trimmed.length + 1
           if (charsHighlighted >= fullText.length) {
-            // This is the last item in the passage. Mark it and stop.
-            isDone = true
+            // End of this passage — reset to scan for the next occurrence.
+            // Chunks are short (~600 tokens) so continuing to scan is cheap,
+            // and duplicate sentences within a chunk should all be highlighted.
+            isHighlighting = false
+            charsHighlighted = 0
+            accumulatedText = ''
           }
           return MARK(str)
         }
@@ -310,10 +314,12 @@ export function PdfViewer() {
         const matchIdx = accumulatedText.indexOf(searchWords)
         if (matchIdx !== -1) {
           isHighlighting = true
-          // Notify React which page the highlight landed on. Using setState
-          // (not a ref) means the scroll-correction effect fires reactively
-          // after PDF.js's async text-layer callback — not one rAF too early.
-          setHighlightFoundPage(currentPage)
+          // Scroll to the first match only — subsequent occurrences are highlighted
+          // but don't override the scroll position.
+          if (!highlightPageSet) {
+            setHighlightFoundPage(currentPage)
+            highlightPageSet = true
+          }
           // The match may have started in a previous text item. Calculate how
           // much of the current item falls within the match.
           const preMatchLen = accumulatedText.length - normalizedItem.length
@@ -322,12 +328,20 @@ export function PdfViewer() {
             const offsetInItem = matchIdx - preMatchLen
             const approxOffset = Math.min(offsetInItem, str.length)
             charsHighlighted = (trimmed.length - approxOffset) + 1
-            if (charsHighlighted >= fullText.length) isDone = true
+            if (charsHighlighted >= fullText.length) {
+              isHighlighting = false
+              charsHighlighted = 0
+              accumulatedText = ''
+            }
             return str.slice(0, approxOffset) + MARK(str.slice(approxOffset))
           } else {
             // Match started in a prior item — this entire item is inside the passage.
             charsHighlighted = trimmed.length + 1
-            if (charsHighlighted >= fullText.length) isDone = true
+            if (charsHighlighted >= fullText.length) {
+              isHighlighting = false
+              charsHighlighted = 0
+              accumulatedText = ''
+            }
             return MARK(str)
           }
         }
