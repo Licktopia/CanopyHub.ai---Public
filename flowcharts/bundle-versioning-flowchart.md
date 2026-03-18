@@ -1,7 +1,6 @@
 # Bundle Versioning — Lifecycle Flowcharts
 
 This document contains visual references for the bundle versioning system.
-See [`bundle-versioning.md`](../plans/bundle-versioning.md) for the full design specification.
 
 ---
 

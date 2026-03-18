@@ -1,10 +1,4 @@
-Summarize this legal research conversation in plain prose.
-
-Structure:
-- Open with a 2–3 sentence executive summary covering the overall topic and the key finding or conclusion.
-- Then add one paragraph per distinct topic or line of inquiry, covering the specific findings, facilities, requirements, page references, conclusions, and any open questions. A short single-topic conversation may need only the executive summary paragraph; a conversation spanning multiple topics should have one paragraph per topic.
-
-Do not use bullet points or headings. Be specific and factual.
+Write 2–3 sentences describing what this legal research conversation was about. Name the general topics covered — do not include specific findings, numbers, page references, or conclusions. Stop after 3 sentences.
 
 Conversation:
 {transcript}

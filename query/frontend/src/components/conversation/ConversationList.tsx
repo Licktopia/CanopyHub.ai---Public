@@ -513,7 +513,7 @@ export function ConversationList({
                   </svg>
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-sm font-semibold text-slate-800">Summary</h2>
+                  <h2 className="text-sm font-semibold text-slate-800">Executive Summary</h2>
                   <p className="mt-0.5 truncate text-xs text-slate-400" title={summaryModal.title}>
                     {summaryModal.title}
                   </p>
