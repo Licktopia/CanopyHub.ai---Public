@@ -67,6 +67,7 @@ class TestCase:
     description: str
     query: str
     document_id: str | None = None
+    bundle_id: str | None = None
     n_results: int = 10
     # Retrieval quality checks.
     # expected_chunk_ids: specific chunk IDs that should appear in top-n.
@@ -315,6 +316,7 @@ class EvalRunner:
                 query=test_case.query,
                 n_results=test_case.n_results,
                 document_id=test_case.document_id,
+                bundle_id=test_case.bundle_id,
             )
         except Exception as exc:
             logger.exception("Retrieval failed for test case %s", test_case.id)
@@ -355,6 +357,7 @@ class EvalRunner:
             request = AgentRequest(
                 query=test_case.query,
                 document_id=test_case.document_id,
+                bundle_id=test_case.bundle_id,
             )
             response = self._agent_service.query(request)
         except Exception as exc:

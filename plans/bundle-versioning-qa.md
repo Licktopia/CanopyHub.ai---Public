@@ -1,38 +1,17 @@
 # Bundle Versioning — QA Test Spec
 
 Live end-to-end test run locally with Docker Compose. Verifies the full versioning
-lifecycle: baseline research, v2 creation with partial re-ingest, conversation isolation,
-expiry warnings, and cleanup.
+lifecycle: baseline research, v2 creation as a draft, carry-over documents, promotion
+to live, conversation isolation, expiry warnings, and cleanup.
 
 ---
 
-## Test Documents
+## Current State
 
-You need two PDFs that have clearly distinct content so queries can be targeted at one
-document or the other. Good candidates from the existing SIP library:
+The Hawaii Regional Haze SIP bundle already exists with several documents ingested.
 
-| Slot | Role | Example |
-|------|------|---------|
-| **Doc1** | Master (main SIP body) | Arizona RH SIP main document |
-| **Doc2** | Appendix (BART analysis) | Appendix B — BART Determination |
-
-Doc2 is the one that will be "re-ingested" in Phase 2. To make the re-ingestion observable,
-use a different PDF for the v2 re-ingest of Doc2 — even a slightly revised version or a
-different appendix that covers the same facilities. If no revised version is available,
-re-ingest the same file; the test still validates the structural behaviour (new document_id,
-new chunks, correct bundle membership) even if query answers are identical.
-
----
-
-## Setup
-
-```bash
-# Start all services
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up
-
-# Confirm services healthy
-curl http://localhost:8000/health
-curl http://localhost:8001/health
+```
+Bundle A id: c1105578-fb72-4114-89f0-d39fa5f4bb3c
 ```
 
 Keep the ingestion UI (http://localhost:5174) and query UI (http://localhost:5173) open
@@ -40,41 +19,32 @@ in separate browser tabs throughout.
 
 ---
 
-## Phase 1 — Baseline Bundle and Research
+## Phase 1 — Baseline Research on Bundle A
 
-### 1.1 Create Bundle v1
+### 1.1 Confirm Bundle A State
 
 In the ingestion UI:
-- Create bundle: title = **"[State] Regional Haze SIP"**, program = `regional_haze`
-- Ingest **Doc1**, assign as master
-- Ingest **Doc2**, assign as appendix with a descriptive role label
-
-Confirm both documents show green quality signals (or note any warnings).
-
-Record:
-```
-Bundle A id: ___________________
-Doc1 id:     ___________________
-Doc2 id:     ___________________
-```
+- Hawaii bundle is visible in the active bundle list (no DRAFT badge)
+- Documents appear with correct roles and quality signals
 
 ### 1.2 Run Reference Queries
 
-In the query UI, select Bundle A. Run the following three queries and **record the full
-answer text, cited page numbers, and at least one quoted excerpt per query**. These are
-your baseline — Phase 4 will verify they are reproduced exactly.
+In the query UI, select Bundle A (Hawaii Regional Haze SIP). Run the following three
+queries and **record the full answer text, cited page numbers, and at least one quoted
+excerpt per query**. These are your baseline — Phase 5 will verify they are reproduced
+exactly.
 
 ---
 
-**Query 1 — Doc1-only** (pick something clearly in the main SIP body, not the appendix)
+**Query 1 — Main SIP body**
 
-> Suggested: "What is the state's overall reasonable progress goal for visibility
-> improvement at [Class I area]?"
+> "What is Hawaii's reasonable progress goal for visibility improvement at Hawaii
+> Volcanoes National Park?"
 
 Record:
 ```
 Q1 answer summary: ___________________
-Q1 cited doc:      Doc1 ✓ / Doc2 / Both
+Q1 cited doc:      ___________________
 Q1 page numbers:   ___________________
 Q1 quoted excerpt: ___________________
 Conversation 1 id: ___________________
@@ -82,15 +52,15 @@ Conversation 1 id: ___________________
 
 ---
 
-**Query 2 — Doc2-only** (pick something only in the BART appendix)
+**Query 2 — Source-specific** (a question clearly answered in one document)
 
-> Suggested: "What control technology was selected for [specific facility] under the
-> BART determination, and what emission rate was calculated?"
+> "What emission reduction measures did the state analyze for the Puna Power Plant
+> in the Four-Factor Analysis?"
 
 Record:
 ```
 Q2 answer summary: ___________________
-Q2 cited doc:      Doc1 / Doc2 ✓ / Both
+Q2 cited doc:      ___________________
 Q2 page numbers:   ___________________
 Q2 quoted excerpt: ___________________
 Conversation 2 id: ___________________
@@ -98,28 +68,27 @@ Conversation 2 id: ___________________
 
 ---
 
-**Query 3 — Cross-document** (pick something that requires both)
+**Query 3 — Cross-document**
 
-> Suggested: "Which facilities in the state were subject to BART, and does the SIP's
-> reasonable progress analysis reference those same facilities?"
+> "Which facilities in Hawaii were subject to BART, and does the SIP's reasonable
+> progress analysis reference those same facilities?"
 
 Record:
 ```
-Q3 answer summary: ___________________
-Q3 cited docs:     Doc1 ✓ / Doc2 ✓
-Q3 page numbers (Doc1): ___________________
-Q3 page numbers (Doc2): ___________________
-Conversation 3 id: ___________________
+Q3 answer summary:      ___________________
+Q3 cited docs:          ___________________
+Q3 page numbers:        ___________________
+Conversation 3 id:      ___________________
 ```
 
 ---
 
 ### 1.3 Add Follow-up Turns
 
-In **Conversation 2** (Doc2-only), add one follow-up question to verify multi-turn
-retrieval against the old bundle is preserved later:
+In **Conversation 2**, add one follow-up question so multi-turn history is preserved
+for Phase 5:
 
-> Suggested follow-up: "What was the baseline emission rate used in that determination?"
+> "What was the cost-effectiveness calculation for the selected measure?"
 
 Record:
 ```
@@ -129,105 +98,140 @@ Follow-up page numbers:   ___________________
 
 ---
 
-## Phase 2 — Create Bundle v2 with Partial Re-ingest
+## Phase 2 — Create Draft Bundle v2
 
-### 2.1 Create the New Bundle
+### 2.1 Open the "New version" Modal
 
-In the ingestion UI:
-- Create bundle: title = **same title as Bundle A**, program = `regional_haze`
-  (title must be identical — version is stored in the `version` column, not the name)
+In the ingestion UI, find Bundle A. Click **"New version"**.
+
+The modal should:
+- Pre-fill the title (same as Bundle A)
+- Show program selector (pre-set to `regional_haze`)
+- Show a **carry-over documents checklist** with all current bundle documents
+  pre-checked and All / None toggle buttons
+
+```
+Modal opens:                     ✓ / ✗
+Title pre-filled:                ✓ / ✗
+Carry-over checklist visible:    ✓ / ✗
+All documents pre-checked:       ✓ / ✗
+All / None toggles work:         ✓ / ✗
+```
+
+### 2.2 Create the Draft
+
+Leave all documents checked and click **Create**.
+
+Expected behaviour:
+- A new bundle appears in the ingestion UI with a blue **DRAFT** badge
+- Bundle A is **still visible and active** (not yet superseded)
+- The query UI **does not show** the new draft bundle in the scope picker
+
+```
+Draft bundle visible in ingestion UI with DRAFT badge: ✓ / ✗
+Bundle A still visible and active:                     ✓ / ✗
+```
 
 Record:
 ```
-Bundle B id: ___________________
+Bundle B id: ___________________   (copy from ingestion UI or API)
 ```
 
-### 2.2 Assign Doc1 Unchanged
-
-Using the API directly (Doc1 does not need re-ingestion — just add its membership to v2):
-
-```bash
-curl -X PUT http://localhost:8001/api/documents/<Doc1-id>/bundle \
-  -H "Content-Type: application/json" \
-  -d '{"bundle_id": "<Bundle-B-id>", "bundle_role": "master", "role": "Main SIP Document"}'
-```
-
-Verify Doc1 now appears in Bundle B in the ingestion UI **and** still appears in Bundle A.
-This confirms the many-to-many join table is working — the document has not moved.
+Verify in the query UI:
+- Open scope picker → Bundle A appears, Bundle B does NOT appear
 
 ```
-Doc1 in Bundle A: ✓ / ✗
-Doc1 in Bundle B: ✓ / ✗
+Bundle A in query picker:      ✓ / ✗
+Bundle B NOT in query picker:  ✓ / ✗
 ```
 
-### 2.3 Re-ingest Doc2
+### 2.3 Inspect Carry-over Documents
 
-In the ingestion UI, upload the v2 PDF for Doc2 into **Bundle B** as an appendix.
-This creates a brand new document_id and new chunks.
+In the ingestion UI, expand Bundle B.
 
-Record:
+- Carried-over documents should be listed with the same roles they had in Bundle A
+- Document IDs should be the **same** as in Bundle A (no re-ingestion — just membership)
+
 ```
-Doc2-v2 id: ___________________
-```
-
-### 2.4 Supersede Bundle A with Bundle B
-
-```bash
-curl -X POST http://localhost:8001/api/bundles/<Bundle-A-id>/supersede \
-  -H "Content-Type: application/json" \
-  -d '{"superseded_by": "<Bundle-B-id>"}'
+Carried-over docs listed:              ✓ / ✗
+Roles match Bundle A:                  ✓ / ✗
+Document IDs same as Bundle A docs:    ✓ / ✗
 ```
 
-Expected response: Bundle A record with `superseded_at` set and `version = 1`.
-Bundle B should now have `version = 2`.
+### 2.4 Upload a New Document to Bundle B (Optional)
 
-Record:
+If you have a new or revised PDF, upload it directly to Bundle B as an appendix.
+This simulates adding new material to the updated bundle before going live.
+
+If skipping, note here: ___________________
+
+Record (if applicable):
 ```
-Bundle A superseded_at: ___________________
-Bundle B version:       2 ✓ / ___
+New doc id: ___________________
 ```
 
 ---
 
-## Phase 3 — Bundle UI Verification
+## Phase 3 — Promote Bundle B to Live
 
-### 3.1 Ingestion UI — Active Bundle List
+### 3.1 Click "Go live"
 
-- Reload the bundle list page
-- **Bundle B should appear**, title unchanged
+In the ingestion UI, find Bundle B (the DRAFT). Click **"Go live"**.
+
+Expected:
+- DRAFT badge disappears from Bundle B
+- Bundle B version increments to **2** (Bundle A was version 1)
+- Bundle A is now **archived** (superseded) — `superseded_at` is set
+- "New version" button disappears from Bundle B (cannot version a draft — now it's live)
+
+```
+DRAFT badge gone from Bundle B:      ✓ / ✗
+Bundle B version = 2:                ✓ / ✗
+Bundle A superseded_at set:          ✓ / ✗
+```
+
+### 3.2 Ingestion UI — Active Bundle List
+
+- Reload the bundle list
+- **Bundle B should appear** with the same title as Bundle A, version badge shows "v2"
 - **Bundle A should NOT appear** in the default view (hidden as archived)
-- Enable "Show archived" toggle → Bundle A appears with an "Archived" badge and
-  `superseded_at` date visible
-- Bundle A detail page shows: "Superseded on [date] · Deleted on [date]" banner
-- "View current version" link on Bundle A navigates to Bundle B
 
 ```
-Bundle B visible in active list:       ✓ / ✗
-Bundle A hidden by default:            ✓ / ✗
-Bundle A visible with archived toggle: ✓ / ✗
-Banner on Bundle A:                    ✓ / ✗
-"View current version" link works:     ✓ / ✗
+Bundle B visible in active list:  ✓ / ✗
+Bundle A hidden by default:       ✓ / ✗
 ```
 
-### 3.2 Query UI — Bundle Picker
+### 3.3 Query UI — Bundle Picker
 
-- Open "New conversation"
-- Open the bundle/scope picker
-- **Bundle B should appear** (title unchanged)
+- Open "New conversation" → scope picker
+- **Bundle B should appear** (same title as Bundle A)
 - **Bundle A should NOT appear**
 
 ```
-Bundle B in picker:   ✓ / ✗
-Bundle A NOT in picker: ✓ / ✗
+Bundle B in query picker:      ✓ / ✗
+Bundle A NOT in query picker:  ✓ / ✗
 ```
 
 ---
 
-## Phase 4 — Old Conversation Integrity (Bundle A)
+## Phase 4 — Bundle A Cannot Be Re-versioned
+
+In the ingestion UI, check Bundle A (archived):
+- The **"New version" button should not be visible** on Bundle A
+- The **"Go live" button should not be visible** (Bundle A is not a draft)
+
+```
+No "New version" button on archived Bundle A: ✓ / ✗
+No "Go live" button on archived Bundle A:     ✓ / ✗
+```
+
+---
+
+## Phase 5 — Old Conversation Integrity (Bundle A)
 
 Load each of the three conversations saved in Phase 1.
 
-### 4.1 Citation Display
+### 5.1 Citation Display
 
 For each conversation, verify the saved answers and citations render correctly:
 
@@ -239,93 +243,51 @@ For each conversation, verify the saved answers and citations render correctly:
 | Page numbers match baseline | ✓/✗ | ✓/✗ | ✓/✗ |
 | PDF navigation opens correct page | ✓/✗ | ✓/✗ | ✓/✗ |
 
-### 4.2 Follow-up Retrieval Against Bundle A
+### 5.2 Follow-up Retrieval Against Bundle A
 
-In each conversation, ask a follow-up question that requires retrieving from each document.
-These test that Bundle A's `bundle_documents` membership remains intact after Doc1 was
-also added to Bundle B.
+In Conversation 2, ask a follow-up:
 
-**Conversation 1 — follow-up targeting Doc1:**
-> Ask Q1 again with a small variation: "What year did the state adopt this goal?"
+> "How does that cost-effectiveness figure compare to the EPA threshold for BART?"
 
-Expected: retrieves from Doc1, same page range as baseline.
-```
-Retrieved from Doc1:     ✓ / ✗
-Page numbers consistent: ✓ / ✗
-```
-
-**Conversation 2 — follow-up targeting Doc2 (old version):**
-> Ask: "What control options were evaluated before selecting the BART technology?"
-
-Expected: retrieves from the **original Doc2** (old document_id), not Doc2-v2.
-Confirm by checking cited document_id in the source panel — it should match the recorded
-`Doc2 id` from Phase 1, not `Doc2-v2 id`.
+Expected: coherent multi-turn answer still citing Bundle A documents.
 
 ```
-Cited document_id = original Doc2 id: ✓ / ✗
-```
-
-**Conversation 3 — follow-up requiring both documents:**
-> Ask: "Are the facility-level emission limits in the BART appendix consistent with
-> the state-wide targets in the main SIP?"
-
-Expected: retrieves from Doc1 AND original Doc2.
-
-```
-Retrieved from Doc1:         ✓ / ✗
-Retrieved from original Doc2: ✓ / ✗
-Retrieved from Doc2-v2:      should be ✗ — ✓ / ✗
-```
-
-### 4.3 Multi-turn Follow-up (Conversation 2)
-
-Continue the follow-up chain started in Phase 1.3. Add another question:
-
-> "How does that baseline compare to the post-control projection?"
-
-Expected: coherent multi-turn answer citing original Doc2.
-
-```
-Answer coherent:           ✓ / ✗
-Still citing original Doc2: ✓ / ✗
+Answer coherent:                   ✓ / ✗
+Citations from Bundle A documents: ✓ / ✗
 ```
 
 ---
 
-## Phase 5 — New Research on Bundle B (v2)
+## Phase 6 — New Research on Bundle B (v2)
 
 Start a **new conversation** and select Bundle B.
 
-### 5.1 Run the Same Three Queries
+### 6.1 Run the Same Three Queries
 
 Run Q1, Q2, Q3 from Phase 1.2 verbatim.
 
-**Q1 (Doc1-based):**
-Expected: identical answer and page numbers to baseline — Doc1 is unchanged.
+**Q1:**
+Expected: identical answer and page numbers (same documents carried over).
 ```
 Answer matches baseline: ✓ / ✗
 Page numbers match:      ✓ / ✗
 ```
 
-**Q2 (Doc2-based):**
-Expected: answer comes from Doc2-v2 (new document_id). If the re-ingested PDF was
-different, the answer content may differ. If the same PDF was re-ingested, content
-should be equivalent but chunk boundaries may differ.
+**Q2:**
+Expected: answer still comes from the same document (carried over, not re-ingested).
+If a new document was added in Phase 2.4, check whether the new doc contributes.
 ```
-Cited document_id = Doc2-v2 id: ✓ / ✗
-Answer reasonable:              ✓ / ✗
+Answer reasonable:       ✓ / ✗
 ```
 
-**Q3 (cross-document):**
-Expected: Doc1 chunks same as baseline, Doc2 chunks from Doc2-v2.
+**Q3:**
 ```
-Doc1 citations match baseline: ✓ / ✗
-Doc2 cites Doc2-v2:           ✓ / ✗
+Cross-document answer reasonable: ✓ / ✗
 ```
 
 ---
 
-## Phase 6 — Expiry Warning
+## Phase 7 — Expiry Warning
 
 Manually advance Bundle A's `superseded_at` to within the 30-day warning window:
 
@@ -333,45 +295,45 @@ Manually advance Bundle A's `superseded_at` to within the 30-day warning window:
 -- In psql / pgAdmin:
 UPDATE bundles
    SET superseded_at = now() - INTERVAL '155 days'
- WHERE bundle_id = '<Bundle-A-id>';
+ WHERE bundle_id = 'c1105578-fb72-4114-89f0-d39fa5f4bb3c';
 -- With default 180-day retention, this puts expiry 25 days away (within 30-day window).
 ```
 
 Reload the query UI.
 
-### 6.1 Sidebar Warning
+### 7.1 Sidebar Warning
 
 - Navigate to Conversations 1, 2, or 3 in the sidebar
-- A yellow clock icon or warning indicator should appear next to each
+- A warning indicator should appear next to each
 
 ```
 Warning icon visible in sidebar: ✓ / ✗
 ```
 
-### 6.2 Thread Warning Banner
+### 7.2 Thread Warning Banner
 
 - Open Conversation 1
-- A dismissible warning banner should appear at the top:
+- A dismissible warning banner should appear:
   "The documents this research was based on will be removed on [date]..."
 - Dismiss the banner; verify it disappears
-- Reload the page; verify the banner re-appears (dismissal is not persisted across reload)
+- Reload the page; verify the banner re-appears (dismissal is per-session only)
 
 ```
-Warning banner appears:         ✓ / ✗
+Warning banner appears:           ✓ / ✗
 Banner cites correct expiry date: ✓ / ✗
-Banner dismissible:             ✓ / ✗
+Banner dismissible:               ✓ / ✗
 ```
 
 ---
 
-## Phase 7 — Cleanup Job
+## Phase 8 — Cleanup Job
 
 Advance Bundle A past the retention cutoff:
 
 ```sql
 UPDATE bundles
    SET superseded_at = now() - INTERVAL '185 days'
- WHERE bundle_id = '<Bundle-A-id>';
+ WHERE bundle_id = 'c1105578-fb72-4114-89f0-d39fa5f4bb3c';
 ```
 
 Trigger the cleanup task manually:
@@ -381,7 +343,7 @@ docker compose exec worker \
   uv run celery -A ingestion.celery_app call ingestion.tasks.purge_expired_bundles
 ```
 
-### 7.1 Bundle Deleted
+### 8.1 Bundle Deleted
 
 ```bash
 curl http://localhost:8001/api/bundles?include_superseded=true
@@ -392,14 +354,12 @@ curl http://localhost:8001/api/bundles?include_superseded=true
 Bundle A absent from API response: ✓ / ✗
 ```
 
-### 7.2 Conversations Survive
+### 8.2 Conversations Survive
 
 ```bash
-# Conversations 1, 2, 3 should still exist with bundle_id = null
 curl http://localhost:8000/api/conversations/<conv-1-id>
+# bundle_id field should be null
 ```
-
-Check `bundle_id` field is `null` in the response.
 
 ```
 Conversation 1 bundle_id = null: ✓ / ✗
@@ -407,9 +367,9 @@ Conversation 2 bundle_id = null: ✓ / ✗
 Conversation 3 bundle_id = null: ✓ / ✗
 ```
 
-### 7.3 Saved Answers Still Render
+### 8.3 Saved Answers Still Render
 
-Load each of the three conversations in the query UI.
+Load each conversation in the query UI.
 
 ```
 Answer text renders:      Conv1 ✓/✗  Conv2 ✓/✗  Conv3 ✓/✗
@@ -417,9 +377,9 @@ Source panels show:       Conv1 ✓/✗  Conv2 ✓/✗  Conv3 ✓/✗
 Quoted excerpts visible:  Conv1 ✓/✗  Conv2 ✓/✗  Conv3 ✓/✗
 ```
 
-### 7.4 "Source Documents Removed" Banner
+### 8.4 "Source Documents Removed" Banner
 
-Each conversation should now show a soft info banner:
+Each conversation should show a soft info banner:
 "Source documents for this research session have been removed. Saved answers and
 citations are still available."
 
@@ -427,18 +387,12 @@ citations are still available."
 Info banner visible: Conv1 ✓/✗  Conv2 ✓/✗  Conv3 ✓/✗
 ```
 
-### 7.5 Follow-up Queries Blocked
+### 8.5 Follow-up Queries Blocked
 
-Attempt to type a follow-up question in Conversation 1. The query input should be
-disabled with a tooltip explaining why:
-
-> "Source documents have been removed. This conversation is read-only."
-
-The submit button and voice input should also be disabled. No API call should fire.
+Attempt to type a follow-up in Conversation 1. The query input should be disabled.
 
 ```
 Query input disabled:      ✓ / ✗
-Tooltip visible on hover:  ✓ / ✗
 Submit button disabled:    ✓ / ✗
 No API call on attempt:    ✓ / ✗
 ```
@@ -450,10 +404,11 @@ No API call on attempt:    ✓ / ✗
 The feature passes if all ✓/✗ cells above are ✓ with no exceptions.
 
 Critical failures (block release):
+- Draft bundle visible in query UI before promotion
+- Bundle A visible in query UI after promotion
 - Any old conversation fails to render saved citations
-- Doc1 retrieved from wrong bundle in Phase 4 follow-ups
-- Bundle A appears in the query UI bundle picker after superseding
+- Carry-over documents have wrong roles in Bundle B
 - Cleanup job deletes conversations or their JSONB data
 
 Non-critical (track as issues, do not block):
-- Dismiss state not persisted across reload (Phase 6.2)
+- Dismiss state not persisted across reload (Phase 7.2)
