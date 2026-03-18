@@ -170,11 +170,26 @@ function AuthenticatedAppInner() {
     }
   }, [conversationId, conversations])
 
-  // Build a map from document_id → bundle context from active bundles.
+  // When a conversation referencing an archived bundle is active, merge that bundle
+  // into the working set so its documents appear in DocumentLibrary. The archived
+  // bundle is intentionally excluded from WorkingGroupPicker (Sidebar receives only
+  // the active `bundles` list), but DocumentLibrary needs the merged set to render
+  // the document checkboxes correctly when navigating to the Documents tab.
+  const effectiveBundles = useMemo(() => {
+    if (
+      activeArchivedBundle &&
+      !bundles.some((b) => b.bundle_id === activeArchivedBundle.bundle_id)
+    ) {
+      return [...bundles, activeArchivedBundle]
+    }
+    return bundles
+  }, [bundles, activeArchivedBundle])
+
+  // Build a map from document_id → bundle context from active + archived bundles.
   // Used to: (1) filter bundled documents, (2) look up bundle_id/role by doc_id.
   const docBundleMap = useMemo(() => {
     const map = new Map<string, { bundle_id: string; bundle_role: string }>()
-    for (const bundle of bundles) {
+    for (const bundle of effectiveBundles) {
       for (const entry of bundle.documents) {
         if (!map.has(entry.document_id)) {
           map.set(entry.document_id, { bundle_id: bundle.bundle_id, bundle_role: entry.bundle_role })
@@ -182,7 +197,7 @@ function AuthenticatedAppInner() {
       }
     }
     return map
-  }, [bundles])
+  }, [effectiveBundles])
 
   // Filter out standalone documents (no bundle) — they are not scopeable in the query app.
   const bundledDocuments = useMemo(
@@ -448,6 +463,7 @@ function DesktopLayout({
             pendingNew={pendingNew}
             tutorialStep={tutorial.step}
             onWorkingGroupChange={onWorkingGroupChange}
+            activeArchivedBundle={activeArchivedBundle}
           />
         </Panel>
 
@@ -679,6 +695,7 @@ function MobileLayout({
           pendingNew={pendingNew}
           tutorialStep={tutorial.step}
           onWorkingGroupChange={onWorkingGroupChange}
+          activeArchivedBundle={activeArchivedBundle}
           mobile
         />
       </div>

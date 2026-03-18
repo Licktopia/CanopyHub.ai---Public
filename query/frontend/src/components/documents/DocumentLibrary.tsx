@@ -541,11 +541,16 @@ function BundleSection({
 
 interface DocumentLibraryProps {
   documents: DocumentRecord[]
+  /** Active bundles only — never includes archived bundles (WorkingGroupPicker must not show them). */
   bundles: BundleRecord[]
   isLoading: boolean
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope | null) => void
   onWorkingGroupChange?: (bundleId: string | null) => void
+  /** Archived bundle for the active conversation. When set, it is shown as the visible
+   *  bundle section (replacing the picker-driven view) so the user can see which documents
+   *  were in scope. Never shown in WorkingGroupPicker or selectable as a new group. */
+  activeArchivedBundle?: BundleRecord | null
 }
 
 export function DocumentLibrary({
@@ -555,6 +560,7 @@ export function DocumentLibrary({
   scope,
   onScopeChange,
   onWorkingGroupChange,
+  activeArchivedBundle,
 }: DocumentLibraryProps) {
   const { step } = useTutorial()
   const isTutorialActive = step !== null
@@ -581,7 +587,9 @@ export function DocumentLibrary({
     prevTutorialActiveRef.current = isTutorialActive
   }, [isTutorialActive, bundles])
 
-  // If the active bundle is removed from the list (deleted), clear it.
+  // If the active bundle is removed (deleted or superseded) from the active list, clear it.
+  // This only applies to activeBundleId (the working-group-picker-driven bundle) — archived
+  // bundles are displayed via activeArchivedBundle directly and never stored in activeBundleId.
   useEffect(() => {
     if (activeBundleId && !bundles.find((b) => b.bundle_id === activeBundleId)) {
       setActiveBundleId(null)
@@ -590,11 +598,23 @@ export function DocumentLibrary({
   }, [bundles, activeBundleId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync the working group picker when scope is set externally (e.g. loading a conversation).
-  const externalBundleId = scope?.type === 'bundle' ? scope.bundle_id : null
+  // Read bundle_id from all typed scope variants — document and documents scopes carry it.
+  // IMPORTANT: only set activeBundleId for ACTIVE bundles. Archived bundles are displayed via
+  // activeArchivedBundle (set asynchronously after getBundle resolves) — setting activeBundleId
+  // for an archived bundle would race with the cleanup above, which would then call
+  // onScopeChange(null) before activeArchivedBundle is populated.
+  const externalBundleId =
+    scope?.type === 'bundle' ? scope.bundle_id
+    : scope?.type === 'document' ? scope.bundle_id
+    : scope?.type === 'documents' ? scope.bundle_id
+    : null
   useEffect(() => {
     if (externalBundleId && externalBundleId !== activeBundleId) {
-      setActiveBundleId(externalBundleId)
-      onWorkingGroupChange?.(externalBundleId)
+      const isActive = bundles.some((b) => b.bundle_id === externalBundleId)
+      if (isActive) {
+        setActiveBundleId(externalBundleId)
+        onWorkingGroupChange?.(externalBundleId)
+      }
     }
   }, [externalBundleId]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -602,10 +622,14 @@ export function DocumentLibrary({
   const [dragOverBundleId, setDragOverBundleId] = useState<string | null>(null)
 
   // During the tutorial, only show the Hawaii bundle so it's easy to find.
-  // When a working group is active, restrict to that bundle only.
-  // When no group is selected (and not in tutorial), show nothing — prompt user to pick a group.
+  // When an archived bundle is active (loaded from a conversation), show it directly —
+  //   activeBundleId is never set for archived bundles to avoid the cleanup-race condition.
+  // When a working group is active, show that bundle only.
+  // When no group is selected (and not in tutorial), show nothing.
   const visibleBundles = isTutorialActive
     ? bundles.filter((b) => b.title.toLowerCase().includes('hawaii'))
+    : activeArchivedBundle
+    ? [activeArchivedBundle]
     : activeBundleId
     ? bundles.filter((b) => b.bundle_id === activeBundleId)
     : []
@@ -656,14 +680,14 @@ export function DocumentLibrary({
       )}
 
       {/* Prompt to pick a group when none is selected */}
-      {!isTutorialActive && !activeBundleId && documents.length > 0 && (
+      {!isTutorialActive && !activeBundleId && !activeArchivedBundle && documents.length > 0 && (
         <p className="px-3 py-3 text-xs text-slate-400 italic">
           Select a working group above to begin.
         </p>
       )}
 
-      {/* Scope tip — only shown when a group is active */}
-      {activeBundleId && (
+      {/* Scope tip — shown when a group is active or when an archived bundle is loaded */}
+      {(activeBundleId || activeArchivedBundle) && (
         <div className="flex items-center justify-center gap-1.5 px-3 pb-1 pt-3">
           <p className="text-sm font-semibold text-slate-500">Query Scope</p>
           <div className="relative group">
