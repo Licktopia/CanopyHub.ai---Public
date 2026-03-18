@@ -433,7 +433,14 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
                   </div>
                 </div>
                 <div className="mb-4 max-h-40 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
-                  {supersedingBundle.documents.map(entry => (
+                  {[...supersedingBundle.documents]
+                    .sort((a, b) => {
+                      const roleOrder: Record<string, number> = { master: 0, appendix: 1, supporting: 2 }
+                      const ro = (roleOrder[a.bundle_role ?? ''] ?? 2) - (roleOrder[b.bundle_role ?? ''] ?? 2)
+                      if (ro !== 0) return ro
+                      return (a.role || a.filename).localeCompare(b.role || b.filename)
+                    })
+                    .map(entry => (
                     <label key={entry.document_id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 hover:bg-slate-50">
                       <input
                         type="checkbox"
