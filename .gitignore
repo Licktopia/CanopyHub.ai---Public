@@ -54,3 +54,4 @@ ingestion/frontend/.vite/
 # Local dev runner
 .dev-pids
 logs/dev/
+plans/
