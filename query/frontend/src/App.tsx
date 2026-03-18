@@ -11,7 +11,8 @@
  * accidentally affect the other's behaviour or styling.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { QueryScope, ConversationSummary } from '@/types/api'
+import type { BundleRecord, DocumentRecord, QueryScope, ConversationSummary } from '@/types/api'
+import { getBundle } from '@/api/documents'
 import { useConfig } from '@/context/ConfigContext'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import { useDocuments } from '@/hooks/useDocuments'
@@ -31,8 +32,7 @@ import { useTutorial } from '@/context/TutorialContext'
 import { TutorialOverlay } from '@/components/tutorial/TutorialOverlay'
 import { TutorialWelcomeModal } from '@/components/tutorial/TutorialWelcomeModal'
 import type { Message } from '@/hooks/useConversation'
-import type { BundleRecord, DocumentRecord } from '@/types/api'
-import { getConversation } from '@/api/conversations'
+import { getConversation, patchConversationScope } from '@/api/conversations'
 import { ConversationLimitModal } from '@/components/conversation/ConversationLimitModal'
 
 export default function App() {
@@ -97,6 +97,8 @@ interface LayoutProps {
   voiceInputEnabled: boolean
   hasWorkingGroup: boolean
   onWorkingGroupChange: (bundleId: string | null) => void
+  /** Archived bundle fetched on-demand when the active conversation references it. */
+  activeArchivedBundle: BundleRecord | null
 }
 
 // --- Shared state ---
@@ -156,6 +158,7 @@ function AuthenticatedAppInner() {
   const { voiceInputEnabled } = useConfig()
 
   const [scope, setScope] = useState<QueryScope | null>(null)
+  const [activeArchivedBundle, setActiveArchivedBundle] = useState<BundleRecord | null>(null)
   const [hasWorkingGroup, setHasWorkingGroup] = useState(false)
   const [pendingNew, setPendingNew] = useState(false)
 
@@ -218,20 +221,34 @@ function AuthenticatedAppInner() {
   }
 
   function handleScopeChange(newScope: QueryScope | null) {
+    // Extract bundle_id from a scope (or null for 'all'/null scopes).
+    function scopeBundleId(s: QueryScope | null): string | null {
+      if (!s) return null
+      if (s.type === 'bundle' || s.type === 'document' || s.type === 'documents') return s.bundle_id
+      return null
+    }
+
+    const newBundleId = scopeBundleId(newScope)
+    const currentBundleId = scopeBundleId(scope)
+
     // If the user switches to a different bundle while a conversation has messages,
     // start fresh so conversations stay scoped to a single document group.
-    if (newScope && messages.length > 0) {
-      const newBundleId = newScope.type === 'bundle' ? newScope.bundle_id
-        : newScope.type === 'document' ? (docBundleMap.get(newScope.document_id)?.bundle_id ?? null)
-        : null
-      const currentBundleId = scope?.type === 'bundle' ? scope.bundle_id
-        : scope?.type === 'document' ? (docBundleMap.get(scope.document_id)?.bundle_id ?? null)
-        : null
-      if (newBundleId !== currentBundleId) {
-        newConversation()
-      }
+    if (newScope && messages.length > 0 && newBundleId !== currentBundleId) {
+      newConversation()
     }
+
     setScope(newScope)
+
+    // Rule 3: keep document_ids in sync in the DB whenever scope changes mid-conversation.
+    // Only fires if a conversation is already active (conversationId set) and we're staying
+    // within the same bundle (cross-bundle transitions start a new conversation above).
+    if (conversationId && newBundleId === currentBundleId) {
+      const docIds = newScope?.type === 'document' ? [newScope.document_id]
+        : newScope?.type === 'documents' ? newScope.document_ids
+        : null  // bundle or null scope = full bundle, clear document_ids
+      void patchConversationScope(conversationId, docIds)
+    }
+
     if (!newScope) return
     const isValidTutorialScope =
       newScope.type === 'bundle' ||
@@ -248,24 +265,40 @@ function AuthenticatedAppInner() {
     documentIds?: string[] | null,
     mentionedDocumentIds?: string[] | null,
   ) {
+    // For document-scoped queries, pass the bundle_id carried by the scope so
+    // the conversation always records which bundle it belongs to (rule 1:
+    // bundle_id is always stored on the conversation after the first message).
+    const parentBundleId = bundleId ? null
+      : (scope?.type === 'document' || scope?.type === 'documents') ? scope.bundle_id
+      : null
     tutorial.notifyQuerySubmitted()
-    sendMessage(query, documentId, bundleId, agentMode, documentIds, mentionedDocumentIds)
+    sendMessage(query, documentId, bundleId, agentMode, documentIds, mentionedDocumentIds, parentBundleId)
   }
 
   async function handleSelectConversation(id: string) {
     setPendingNew(false)
+    setActiveArchivedBundle(null)
     try {
       const detail = await getConversation(id)
       loadConversation(detail)
       // Restore the exact scope that was active when the conversation was started.
-      if (detail.document_ids && detail.document_ids.length > 1) {
-        setScope({ type: 'documents', document_ids: detail.document_ids })
-      } else if (detail.document_ids && detail.document_ids.length === 1) {
-        setScope({ type: 'document', document_id: detail.document_ids[0] })
+      // bundle_id is always present on document/documents scopes (stored via parent_bundle_id).
+      if (detail.document_ids && detail.document_ids.length > 1 && detail.bundle_id) {
+        setScope({ type: 'documents', document_ids: detail.document_ids, bundle_id: detail.bundle_id })
+      } else if (detail.document_ids && detail.document_ids.length === 1 && detail.bundle_id) {
+        setScope({ type: 'document', document_id: detail.document_ids[0], bundle_id: detail.bundle_id })
       } else if (detail.bundle_id) {
         setScope({ type: 'bundle', bundle_id: detail.bundle_id })
       } else {
         setScope(null)
+      }
+      // If the conversation's bundle was superseded, fetch it so the thread
+      // can show the "older document set" banner. Applies to all scope types —
+      // document-scoped conversations still belong to a bundle that may be archived.
+      if (detail.bundle_superseded_at && detail.bundle_id) {
+        getBundle(detail.bundle_id).then(b => {
+          if (b) setActiveArchivedBundle(b)
+        })
       }
     } catch {
       // If load fails, just ignore — don't break the UI.
@@ -315,6 +348,7 @@ function AuthenticatedAppInner() {
     voiceInputEnabled,
     hasWorkingGroup,
     onWorkingGroupChange: handleWorkingGroupChange,
+    activeArchivedBundle,
   }
 
   return (
@@ -363,6 +397,7 @@ function DesktopLayout({
   voiceInputEnabled,
   hasWorkingGroup,
   onWorkingGroupChange,
+  activeArchivedBundle,
 }: LayoutProps) {
   const { viewerState } = usePdfViewer()
   const sidebarRef = usePanelRef()
@@ -450,6 +485,7 @@ function DesktopLayout({
             bundleTitle={bundleTitle}
             bundleExpiresAt={bundleExpiresAt}
             activeConversationBundleId={activeConversationBundleId}
+            activeArchivedBundle={activeArchivedBundle}
             voiceEnabled={voiceInputEnabled}
             hasWorkingGroup={hasWorkingGroup}
           />
@@ -501,6 +537,7 @@ function MobileLayout({
   voiceInputEnabled,
   hasWorkingGroup,
   onWorkingGroupChange,
+  activeArchivedBundle,
 }: LayoutProps) {
   const { viewerState, closeViewer } = usePdfViewer()
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -584,7 +621,8 @@ function MobileLayout({
           bundleTitle={bundleTitle}
           bundleExpiresAt={bundleExpiresAt}
           activeConversationBundleId={activeConversationBundleId}
-          isReadOnly={messages.length > 0 && scope === null}
+          activeArchivedBundle={activeArchivedBundle}
+          isReadOnly={messages.length > 0 && scope === null && !activeArchivedBundle}
         />
       </div>
 
@@ -600,7 +638,8 @@ function MobileLayout({
           isQuerying={isQuerying}
           voiceEnabled={voiceInputEnabled}
           hasWorkingGroup={hasWorkingGroup}
-          disabled={messages.length > 0 && scope === null}
+          activeArchivedBundle={activeArchivedBundle}
+          disabled={messages.length > 0 && scope === null && !activeArchivedBundle}
           mobile
         />
       </div>

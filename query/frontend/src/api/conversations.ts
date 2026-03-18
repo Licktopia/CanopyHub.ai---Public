@@ -16,11 +16,13 @@ export async function createConversation(
   title: string,
   bundleId: string | null,
   documentIds: string[] | null = null,
+  parentBundleId: string | null = null,
 ): Promise<string> {
   const res = await client.post<{ conversation_id: string }>('/conversations', {
     title,
     bundle_id: bundleId,
     document_ids: documentIds,
+    parent_bundle_id: parentBundleId,
   })
   return res.data.conversation_id
 }
@@ -111,6 +113,20 @@ export async function downloadConversation(
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
+}
+
+/**
+ * Update the active document subset for a conversation.
+ *
+ * Keeps document_ids in sync with the frontend scope state (rule 3 of the
+ * scope-tracking contract). Fires whenever the user changes scope while a
+ * conversation is active. document_ids=null resets to full-bundle scope.
+ */
+export async function patchConversationScope(
+  conversationId: string,
+  documentIds: string[] | null,
+): Promise<void> {
+  await client.patch(`/conversations/${conversationId}/scope`, { document_ids: documentIds })
 }
 
 /** Import a conversation from a JSON export file. Returns the new conversation_id. */

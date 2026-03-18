@@ -7,6 +7,7 @@ Provides CRUD endpoints for multi-conversation threads:
   GET    /api/conversations                         List user's conversations
   GET    /api/conversations/{id}                    Get conversation + messages
   PATCH  /api/conversations/{id}                    Rename conversation
+  PATCH  /api/conversations/{id}/scope              Update active document subset
   DELETE /api/conversations/{id}                    Delete conversation
 
   POST   /api/conversations/{id}/messages           Append a completed turn
@@ -31,6 +32,7 @@ from shared.models.schemas import (
     ConversationListResponse,
     ConversationMessage,
     ConversationMessageCreate,
+    ConversationScopeUpdate,
     ConversationSummaryResponse,
     ConversationSummaryUpdate,
     ConversationTitleUpdate,
@@ -122,6 +124,34 @@ async def update_conversation_title(
         conversation_id=conversation_id,
         user_id=str(user.user_id),
         title=body.title,
+    )
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    return {"status": "ok"}
+
+
+@router.patch("/conversations/{conversation_id}/scope", status_code=status.HTTP_200_OK)
+async def update_conversation_scope(
+    conversation_id: str,
+    body: ConversationScopeUpdate,
+    request: Request,
+    user: CurrentUser = Depends(require_auth),
+) -> dict[str, str]:
+    """
+    Update the active document subset for a conversation.
+
+    Keeps document_ids in sync with the frontend scope state throughout a
+    conversation (rule 3 of the scope-tracking contract). Called by the
+    frontend whenever the user changes scope mid-conversation.
+
+    document_ids=null resets to full-bundle scope.
+    Returns 404 if the conversation is not found or owned by another user.
+    """
+    svc = _get_service(request)
+    updated = svc.update_scope(
+        conversation_id=conversation_id,
+        user_id=str(user.user_id),
+        document_ids=body.document_ids,
     )
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")

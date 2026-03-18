@@ -249,6 +249,8 @@ class DocumentRecord(BaseModel):
     """
     document_id: str
     filename: str
+    document_name: str
+    description: str | None = None
     page_count: int
     chunk_count: int
     # ── Ingestion quality signal columns ─────────────────────────────────────
@@ -469,8 +471,7 @@ class AssignDocumentRequest(BaseModel):
 class UpdateDocumentRequest(BaseModel):
     """Request body for PATCH /api/documents/{document_id}."""
     document_name: str | None = None
-    # Note: role and description are now per-bundle-membership fields stored
-    # in bundle_documents. They are set/updated via AssignDocumentRequest, not here.
+    description: str | None = None
 
 
 class UpdateBundleRequest(BaseModel):
@@ -636,6 +637,10 @@ class ConversationCreate(BaseModel):
     document_ids: list[str] | None = None
     """Specific document subset in scope when the conversation was started.
     None = bundle-level scope. One element = single-doc. Multiple = subset."""
+    parent_bundle_id: str | None = None
+    """Parent bundle for document-scoped conversations. Used only for metadata
+    (superseded-bundle banner, bundle title); not used for retrieval scope.
+    Set only when all document_ids belong to the same bundle."""
 
 
 class ConversationSummary(BaseModel):
@@ -712,6 +717,19 @@ class ConversationTitleUpdate(BaseModel):
 class ConversationSummaryUpdate(BaseModel):
     """Payload for PATCH /api/conversations/{id}/summary — manual edit."""
     summary: str
+
+
+class ConversationScopeUpdate(BaseModel):
+    """
+    Payload for PATCH /api/conversations/{id}/scope.
+
+    Updates the active document subset stored on the conversation so the DB
+    always reflects the latest scope state (rule 3 of the scope-tracking
+    contract: document_ids are kept current throughout the conversation).
+
+    document_ids=None resets to full-bundle scope (all documents).
+    """
+    document_ids: list[str] | None = None
 
 
 class ConversationSummaryResponse(BaseModel):

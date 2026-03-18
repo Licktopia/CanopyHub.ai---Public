@@ -79,6 +79,7 @@ export interface DocumentRecord {
   document_id: string
   filename: string
   document_name?: string | null
+  description?: string | null
   page_count: number
   chunk_count: number
   // Bundle membership fields (bundle_id, bundle_role, role, description) have
@@ -118,13 +119,18 @@ export interface IngestionJob {
 /**
  * Discriminated union for scoping a query.
  * null (not this type) = no scope selected yet (show prompt in QueryBar).
+ *
+ * The `bundle_id` field on `document` and `documents` variants carries the
+ * parent bundle context so that conversations can always be linked to their
+ * bundle (rule 1 of the scope-tracking contract: bundle_id is always stored
+ * on the conversation after the first message).
  */
 export type QueryScope =
   | { type: 'all' }
   | { type: 'bundle'; bundle_id: string }
-  | { type: 'document'; document_id: string }
+  | { type: 'document'; document_id: string; bundle_id: string }
   /** Explicit subset of documents within a bundle — multi-doc selection. */
-  | { type: 'documents'; document_ids: string[] }
+  | { type: 'documents'; document_ids: string[]; bundle_id: string }
 
 // ── Query ────────────────────────────────────────────────────────────────────
 

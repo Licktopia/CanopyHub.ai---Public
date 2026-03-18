@@ -306,21 +306,22 @@ function BundleSection({
   }
 
   function handleDocToggle(docId: string) {
+    const bid = bundle.bundle_id
     if (scope?.type === 'document' && scope.document_id === docId) {
       onScopeChange(null)
     } else if (scope?.type === 'document') {
-      onScopeChange({ type: 'documents', document_ids: [scope.document_id, docId] })
+      onScopeChange({ type: 'documents', document_ids: [scope.document_id, docId], bundle_id: bid })
     } else if (scope?.type === 'documents') {
       if (scope.document_ids.includes(docId)) {
         const newIds = scope.document_ids.filter((id) => id !== docId)
         if (newIds.length === 0) onScopeChange(null)
-        else if (newIds.length === 1) onScopeChange({ type: 'document', document_id: newIds[0] })
-        else onScopeChange({ type: 'documents', document_ids: newIds })
+        else if (newIds.length === 1) onScopeChange({ type: 'document', document_id: newIds[0], bundle_id: bid })
+        else onScopeChange({ type: 'documents', document_ids: newIds, bundle_id: bid })
       } else {
-        onScopeChange({ type: 'documents', document_ids: [...scope.document_ids, docId] })
+        onScopeChange({ type: 'documents', document_ids: [...scope.document_ids, docId], bundle_id: bid })
       }
     } else {
-      onScopeChange({ type: 'document', document_id: docId })
+      onScopeChange({ type: 'document', document_id: docId, bundle_id: bid })
     }
   }
 
@@ -705,7 +706,7 @@ export function DocumentLibrary({
                 key={doc.document_id}
                 doc={doc}
                 isSelected={scope?.type === 'document' && scope.document_id === doc.document_id}
-                onSelect={() => onScopeChange({ type: 'document', document_id: doc.document_id })}
+                onSelect={() => onScopeChange({ type: 'document', document_id: doc.document_id, bundle_id: '' })}
                 onView={() => openViewer({
                   document_id: doc.document_id,
                   document_name: doc.document_name || doc.filename,

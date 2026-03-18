@@ -162,7 +162,7 @@ class ConversationService:
                         user_id,
                         account_id,
                         payload.title,
-                        payload.bundle_id,
+                        payload.bundle_id or payload.parent_bundle_id,
                         payload.program,
                         payload.document_ids or None,
                     ),
@@ -307,6 +307,39 @@ class ConversationService:
                     WHERE conversation_id = %s AND user_id = %s
                     """,
                     (title, conversation_id, user_id),
+                )
+                updated = cur.rowcount > 0
+            conn.commit()
+        finally:
+            conn.close()
+        return updated
+
+    def update_scope(
+        self,
+        conversation_id: str,
+        user_id: str,
+        document_ids: list[str] | None,
+    ) -> bool:
+        """
+        Update the active document subset for a conversation.
+
+        Implements rule 3 of the scope-tracking contract: document_ids are kept
+        current in the DB throughout the conversation so that the archived-bundle
+        banner and scope restoration both work correctly after page reload.
+
+        document_ids=None resets to full-bundle scope (all documents).
+        Returns False if the conversation is not found or not owned by user.
+        """
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE conversations
+                    SET document_ids = %s, updated_at = now()
+                    WHERE conversation_id = %s AND user_id = %s
+                    """,
+                    (document_ids or None, conversation_id, user_id),
                 )
                 updated = cur.rowcount > 0
             conn.commit()
