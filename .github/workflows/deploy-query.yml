@@ -243,6 +243,7 @@ jobs:
           service: ${{ env.ECS_SERVICE_QUERY }}
           cluster: ${{ env.ECS_CLUSTER }}
           wait-for-service-stability: true
+          desired-count: 1
 
   # ---------------------------------------------------------------------------
   # 4. Deploy the frontend to Vercel -- only after ECS is stable (if backend

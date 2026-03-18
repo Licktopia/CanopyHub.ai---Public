@@ -159,6 +159,7 @@ jobs:
           service: ${{ env.ECS_SERVICE_ACCOUNTS }}
           cluster: ${{ env.ECS_CLUSTER }}
           wait-for-service-stability: true
+          desired-count: 1
 
   # ---------------------------------------------------------------------------
   # 4. Deploy the landing page frontend to Vercel.

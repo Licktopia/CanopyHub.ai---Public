@@ -266,6 +266,7 @@ jobs:
           service: ${{ env.ECS_SERVICE_INGESTION }}
           cluster: ${{ env.ECS_CLUSTER }}
           wait-for-service-stability: true
+          desired-count: 1
 
   # ---------------------------------------------------------------------------
   # 4b. Deploy the Celery worker to ECS (runs in parallel with 4a).
@@ -305,6 +306,7 @@ jobs:
           service: ${{ env.ECS_SERVICE_WORKER }}
           cluster: ${{ env.ECS_CLUSTER }}
           wait-for-service-stability: true
+          desired-count: 1
 
   # ---------------------------------------------------------------------------
   # 4. Deploy the frontend to Vercel -- only after ECS is stable (if backend
