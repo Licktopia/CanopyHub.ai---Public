@@ -43,6 +43,10 @@ interface SidebarProps {
   tutorialStep?: number | null
   /** Notifies parent when the user changes the active working group. */
   onWorkingGroupChange?: (bundleId: string | null) => void
+  /** Archived bundle for the active conversation — passed to DocumentLibrary so it
+   *  can show the archived bundle's documents when the user switches to the Documents tab.
+   *  Never shown in WorkingGroupPicker. */
+  activeArchivedBundle?: BundleRecord | null
 }
 
 type Tab = 'chats' | 'documents'
@@ -69,6 +73,7 @@ export function Sidebar({
   mobile = false,
   tutorialStep,
   onWorkingGroupChange,
+  activeArchivedBundle,
 }: SidebarProps) {
   const { version } = useConfig()
   const { user, logout } = useUser()
@@ -203,6 +208,7 @@ export function Sidebar({
             scope={scope}
             onScopeChange={onScopeChange}
             onWorkingGroupChange={onWorkingGroupChange}
+            activeArchivedBundle={activeArchivedBundle}
           />
         </div>
       </div>

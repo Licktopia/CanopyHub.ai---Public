@@ -65,7 +65,6 @@ from shared.models.schemas import (
     ChunkType,
     DocumentChunk,
     DocumentRecord,
-    DocumentType,
     DocumentUploadResponse,
 )
 
@@ -113,7 +112,6 @@ class IngestionService:
         self,
         file_path: str | Path,
         document_name: str | None = None,
-        document_type: DocumentType = DocumentType.UNKNOWN,
         document_id: str | None = None,
         on_progress: Callable[[str, str, int, int], None] | None = None,
         bundle_id: str | None = None,
@@ -133,7 +131,6 @@ class IngestionService:
             document_name: Human-readable citation name (e.g. "Hawaii SIP Appendix C").
                            Used in every citation: "Page 12 of Hawaii SIP Appendix C".
                            Defaults to the filename stem if not provided.
-            document_type: Classification of the document for metadata tagging.
             document_id:   Pre-assigned UUID (used by the upload endpoint so the
                            job entry and the registry share the same ID).
             on_progress:   Callback invoked at each pipeline stage with
@@ -180,10 +177,7 @@ class IngestionService:
             if on_progress:
                 on_progress(status, label, progress, total)
 
-        logger.info(
-            "Starting ingestion: %s (id=%s, type=%s)",
-            filename, document_id, document_type.value,
-        )
+        logger.info("Starting ingestion: %s (id=%s)", filename, document_id)
 
         _total_steps = 7 if self._entity_extractor is not None else 6
 
@@ -204,7 +198,6 @@ class IngestionService:
                 pdf_path=file_path,
                 document_id=document_id,
                 document_name=document_name,
-                document_type=document_type,
                 on_page_progress=lambda p, t: report("parsing", f"Parsing page {p:,} / {t:,}", p, t),
             )
         logger.info(
@@ -340,6 +333,13 @@ class IngestionService:
         entity_count = len(entity_index.entities) if entity_index is not None else None
 
         # ── Step 7 (or 6): Store ───────────────────────────────────────────────
+        # Purge any stale chunks from a previous (possibly partial) ingestion run
+        # before writing new ones. This ensures a clean slate if the chunk_id
+        # generation logic changed between deployments or if a previous run was
+        # interrupted mid-way through add_chunks(). The document row (and its
+        # bundle membership) is intentionally preserved — only chunks are wiped.
+        self._vector_store.delete_document_chunks(document_id)
+
         # register_document() runs FIRST so the FK constraint on chunks.document_id
         # is satisfied when we start inserting chunk rows.  chunk_count is already
         # known (all processing steps are complete before storage begins).
@@ -347,13 +347,9 @@ class IngestionService:
             document_id=document_id,
             filename=filename,
             document_name=document_name,
-            document_type=document_type.value,
             page_count=parsed_doc.page_count,
             chunk_count=len(all_chunks),
             abbreviations=parsed_doc.abbreviations,
-            bundle_id=bundle_id,
-            bundle_role=bundle_role,
-            role=role,
             description=description,
             has_toc=parsed_doc.has_toc,
             table_count=parsed_doc.table_count,
@@ -364,6 +360,15 @@ class IngestionService:
             entity_count=entity_count,
             toc=parsed_doc.toc or None,
         )
+        # If a bundle was specified at upload time, assign the document to it now.
+        if bundle_id is not None:
+            self._vector_store.assign_document_to_bundle(
+                document_id=document_id,
+                bundle_id=bundle_id,
+                bundle_role=bundle_role or "supporting",
+                role=role,
+                description=description,
+            )
 
         # Batch inserts spread the HNSW index work and keep the progress bar
         # responsive for large documents (7,000+ chunks).
@@ -377,7 +382,7 @@ class IngestionService:
 
         for start in range(0, n, _STORE_BATCH_SIZE):
             batch = embedded_chunks[start : start + _STORE_BATCH_SIZE]
-            self._vector_store.add_chunks(batch, bundle_id=bundle_id)
+            self._vector_store.add_chunks(batch)
             stored = min(start + _STORE_BATCH_SIZE, n)
             logger.info(
                 "[%d/%d] Stored %d / %d chunks",
@@ -467,7 +472,6 @@ class IngestionService:
         self._vector_store.update_document_metadata(
             document_id=document_id,
             document_name=document_name,
-            role=role,
             description=description,
         )
         docs = self._vector_store.list_documents()
@@ -556,35 +560,65 @@ class IngestionService:
             self._vector_store.update_bundle_title(bundle_id=bundle_id, title=title)
         if program is not None:
             self._vector_store.update_bundle_program(bundle_id=bundle_id, program=program)
-        bundles = self._vector_store.list_bundles()
+        bundles = self._vector_store.list_bundles(include_superseded=True, include_drafts=True)
         return next(b for b in bundles if b.bundle_id == bundle_id)
 
     def update_bundle_title(self, bundle_id: str, title: str) -> BundleRecord:
         """Rename a bundle. Kept for backward compatibility — prefer update_bundle()."""
         return self.update_bundle(bundle_id=bundle_id, title=title)
 
-    def create_bundle(self, title: str, program: str) -> BundleRecord:
+    def create_bundle(
+        self,
+        title: str,
+        program: str,
+        is_draft: bool = False,
+        predecessor_bundle_id: str | None = None,
+    ) -> BundleRecord:
         """
         Create a new empty bundle.
 
         Args:
-            title:   Human-readable name for the bundle (e.g. "Hawaii 2024 Regional Haze SIP").
-            program: Regulatory program identifier (e.g. 'regional_haze', 'naaqs').
+            title:                Human-readable name for the bundle.
+            program:              Regulatory program identifier.
+            is_draft:             When True, bundle is hidden from the query app
+                                  until promoted via promote_bundle().
+            predecessor_bundle_id: bundle_id this draft will supersede on promotion.
 
         Returns:
             The newly created BundleRecord.
         """
         bundle_id = str(uuid.uuid4())
-        return self._vector_store.create_bundle(bundle_id=bundle_id, title=title, program=program)
+        return self._vector_store.create_bundle(
+            bundle_id=bundle_id,
+            title=title,
+            program=program,
+            is_draft=is_draft,
+            predecessor_bundle_id=predecessor_bundle_id,
+        )
 
-    def list_bundles(self) -> list[BundleRecord]:
+    def list_bundles(self, include_superseded: bool = False, include_drafts: bool = False) -> list[BundleRecord]:
         """
-        Return all bundles, each hydrated with their member documents.
+        Return bundles, each hydrated with their member documents.
+
+        Args:
+            include_superseded: When False (default), only active bundles
+                are returned. Pass True for the ingestion UI's archived view.
+            include_drafts: When True, draft bundles are included. Only the
+                ingestion UI should pass True.
 
         Returns:
             One BundleRecord per bundle, in creation order.
         """
-        return self._vector_store.list_bundles()
+        return self._vector_store.list_bundles(
+            include_superseded=include_superseded,
+            include_drafts=include_drafts,
+        )
+
+    def promote_bundle(self, draft_bundle_id: str) -> BundleRecord:
+        """
+        Promote a draft bundle to live status, optionally superseding its predecessor.
+        """
+        return self._vector_store.promote_bundle(draft_bundle_id)
 
     def assign_document_to_bundle(
         self,
@@ -625,23 +659,27 @@ class IngestionService:
         docs = self._vector_store.list_documents()
         return next(d for d in docs if d.document_id == document_id)
 
-    def remove_document_from_bundle(self, document_id: str) -> DocumentRecord:
+    def remove_document_from_bundle(
+        self, document_id: str, bundle_id: str | None = None
+    ) -> DocumentRecord:
         """
-        Remove a document from its bundle, making it standalone.
+        Remove a document from one or all bundles.
 
-        Clears all bundle fields in both the document registry and ChromaDB
-        chunk metadata. The document remains fully indexed and queryable.
+        If bundle_id is provided, removes only that specific bundle membership.
+        If bundle_id is None, removes all memberships (makes the document
+        standalone). The document remains fully indexed and queryable.
 
         Args:
-            document_id: The document to make standalone.
+            document_id: The document to remove.
+            bundle_id:   The specific bundle to remove from, or None for all.
 
         Returns:
-            Updated DocumentRecord (bundle_id, bundle_role, etc. are now None).
+            Updated DocumentRecord.
 
         Raises:
             KeyError: If document_id is not registered.
         """
-        self._vector_store.remove_document_from_bundle(document_id)
+        self._vector_store.remove_document_from_bundle(document_id, bundle_id=bundle_id)
         docs = self._vector_store.list_documents()
         return next(d for d in docs if d.document_id == document_id)
 
@@ -659,32 +697,60 @@ class IngestionService:
         """
         self._vector_store.update_quality_notes(document_id, signals)
 
+    def supersede_bundle(self, old_bundle_id: str, new_bundle_id: str) -> BundleRecord:
+        """
+        Mark old_bundle_id as superseded by new_bundle_id.
+
+        Sets superseded_at = now() and superseded_by = new_bundle_id on the old
+        bundle, and increments the new bundle's version to old.version + 1.
+
+        Returns the updated BundleRecord for the old (superseded) bundle.
+
+        Raises:
+            ValueError: old_bundle_id == new_bundle_id, or old_bundle_id is
+                        already superseded by a different bundle.
+            KeyError:   either bundle does not exist.
+        """
+        self._vector_store.supersede_bundle(
+            old_bundle_id=old_bundle_id,
+            new_bundle_id=new_bundle_id,
+        )
+        # Return the updated old bundle record so the API can echo it.
+        result = self._vector_store.get_bundle(old_bundle_id)
+        if result is None:
+            raise KeyError(f"Bundle {old_bundle_id!r} not found after supersede.")
+        return result
+
     def delete_bundle(self, bundle_id: str, delete_documents: bool = False) -> None:
         """
         Delete a bundle, with the option to also delete all its member documents.
 
         Two modes:
-          delete_documents=False (default): The bundle is removed from the registry,
-            but member documents become standalone — their data is preserved.
-          delete_documents=True: All member documents are deleted from all stores
-            (ChromaDB + BM25) before the bundle is removed.
+          delete_documents=False (default): The bundle row is removed; member
+            documents whose only membership was this bundle become standalone.
+            Documents shared with other bundles (via bundle_documents) remain
+            members of those bundles.
+          delete_documents=True: All documents that belong EXCLUSIVELY to this
+            bundle are deleted. Documents shared with other bundles are not
+            deleted — only their membership in this bundle is removed.
 
         Args:
             bundle_id:        The bundle to delete.
-            delete_documents: If True, also delete all documents in the bundle.
+            delete_documents: If True, also delete exclusive member documents.
         """
+        doc_ids: list[str] = []
         if delete_documents:
-            # Delete all member documents before removing the bundle
             doc_ids = self._vector_store.get_bundle_document_ids(bundle_id)
             for doc_id in doc_ids:
-                logger.info("Deleting bundle member document %s", doc_id)
-                self.delete_document(doc_id)
-        else:
-            # Make all members standalone before removing the bundle entry
-            doc_ids = self._vector_store.get_bundle_document_ids(bundle_id)
-            for doc_id in doc_ids:
-                self._vector_store.remove_document_from_bundle(doc_id)
-
+                # Only delete docs that belong solely to this bundle.
+                all_bundles = self._vector_store.get_document_all_bundle_ids(doc_id)
+                if set(all_bundles) == {bundle_id}:
+                    logger.info("Deleting bundle-exclusive document %s", doc_id)
+                    self.delete_document(doc_id)
+                else:
+                    # Shared with other bundles — just remove the membership.
+                    self._vector_store.remove_document_from_bundle(doc_id, bundle_id=bundle_id)
+        # bundle_documents has ON DELETE CASCADE — rows are cleaned automatically.
         self._vector_store.delete_bundle(bundle_id)
         logger.info(
             "Deleted bundle %s (delete_documents=%s, %d members affected)",

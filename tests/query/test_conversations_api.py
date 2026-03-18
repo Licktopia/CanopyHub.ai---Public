@@ -480,3 +480,329 @@ class TestImport:
             "messages": [],
         })
         assert resp.status_code == 409
+
+
+# ── Bundle supersede fields in conversation schemas ────────────────────────────
+
+class TestBundleSupersededFields:
+    """
+    Verify that ConversationSummary and ConversationDetail expose
+    bundle_superseded_at / bundle_expires_at and that the API passes them through.
+    """
+
+    def test_summary_with_superseded_bundle_exposes_fields(self):
+        """A ConversationSummary can carry bundle_superseded_at and bundle_expires_at."""
+        summary = ConversationSummary(
+            conversation_id=CONV_ID,
+            title="Old analysis",
+            message_count=1,
+            bundle_id="bundle-old",
+            bundle_title="Hawaii SIP v1",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            bundle_superseded_at="2026-03-17T12:00:00+00:00",
+            bundle_expires_at="2026-09-13T12:00:00+00:00",
+        )
+        assert summary.bundle_superseded_at == "2026-03-17T12:00:00+00:00"
+        assert summary.bundle_expires_at == "2026-09-13T12:00:00+00:00"
+
+    def test_summary_defaults_to_none_when_active(self):
+        """When a bundle is active, both expiry fields must be None."""
+        summary = ConversationSummary(
+            conversation_id=CONV_ID,
+            title="Active analysis",
+            message_count=0,
+            bundle_id="bundle-active",
+            bundle_title="Hawaii SIP v2",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+        )
+        assert summary.bundle_superseded_at is None
+        assert summary.bundle_expires_at is None
+
+    def test_detail_with_superseded_bundle_exposes_fields(self):
+        """A ConversationDetail can carry bundle_superseded_at and bundle_expires_at."""
+        detail = ConversationDetail(
+            conversation_id=CONV_ID,
+            title="Archived",
+            message_count=0,
+            bundle_id="bundle-old",
+            bundle_title="Hawaii SIP v1",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            updated_at="2026-03-17T00:00:00+00:00",
+            messages=[],
+            bundle_superseded_at="2026-03-17T12:00:00+00:00",
+            bundle_expires_at="2026-09-13T12:00:00+00:00",
+        )
+        assert detail.bundle_superseded_at == "2026-03-17T12:00:00+00:00"
+        assert detail.bundle_expires_at == "2026-09-13T12:00:00+00:00"
+
+    def test_list_endpoint_passes_through_superseded_fields(self):
+        """GET /api/conversations serializes bundle_superseded_at and bundle_expires_at."""
+        summary = ConversationSummary(
+            conversation_id=CONV_ID,
+            title="Superseded conv",
+            message_count=1,
+            bundle_id="bundle-old",
+            bundle_title="v1",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            bundle_superseded_at="2026-03-17T12:00:00+00:00",
+            bundle_expires_at="2026-09-13T12:00:00+00:00",
+        )
+        mock_svc = MagicMock()
+        mock_svc.list_conversations.return_value = ConversationListResponse(
+            conversations=[summary], total=1, limit=25
+        )
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.get("/api/conversations")
+        assert resp.status_code == 200
+        conv = resp.json()["conversations"][0]
+        assert conv["bundle_superseded_at"] == "2026-03-17T12:00:00+00:00"
+        assert conv["bundle_expires_at"] == "2026-09-13T12:00:00+00:00"
+
+    def test_get_endpoint_passes_through_superseded_fields(self):
+        """GET /api/conversations/{id} serializes bundle_superseded_at and bundle_expires_at."""
+        detail = ConversationDetail(
+            conversation_id=CONV_ID,
+            title="Archived",
+            message_count=0,
+            bundle_id="bundle-old",
+            bundle_title="v1",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            updated_at="2026-03-17T00:00:00+00:00",
+            messages=[],
+            bundle_superseded_at="2026-03-17T12:00:00+00:00",
+            bundle_expires_at="2026-09-13T12:00:00+00:00",
+        )
+        mock_svc = MagicMock()
+        mock_svc.get_conversation.return_value = detail
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.get(f"/api/conversations/{CONV_ID}")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["bundle_superseded_at"] == "2026-03-17T12:00:00+00:00"
+        assert data["bundle_expires_at"] == "2026-09-13T12:00:00+00:00"
+
+
+# ── Scope tracking contract tests ─────────────────────────────────────────────
+#
+# Three rules enforced by the scope-tracking system:
+#   1. bundle_id is always set on a conversation after the first message
+#      and can never be changed (a conversation can never change bundles).
+#   2. No document_ids = whole bundle in scope.
+#   3. document_ids are updated every time scope changes so the DB always
+#      reflects the latest active scope state.
+
+class TestCreateConversationScopeContract:
+    """Rule 1: bundle_id is locked in at conversation creation."""
+
+    def test_bundle_scoped_conversation_stores_bundle_id(self):
+        """A bundle-scoped conversation sets bundle_id directly."""
+        mock_svc = MagicMock()
+        mock_svc.create_conversation.return_value = CONV_ID
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.post("/api/conversations", json={
+            "title": "BART analysis",
+            "bundle_id": "bundle-1",
+            "program": "regional_haze",
+        })
+        assert resp.status_code == 201
+        payload: ConversationCreate = mock_svc.create_conversation.call_args.kwargs["payload"]
+        assert payload.bundle_id == "bundle-1"
+        assert payload.parent_bundle_id is None
+
+    def test_document_scoped_conversation_stores_parent_bundle_id(self):
+        """A document-scoped conversation uses parent_bundle_id to record bundle membership."""
+        mock_svc = MagicMock()
+        mock_svc.create_conversation.return_value = CONV_ID
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.post("/api/conversations", json={
+            "title": "Emission limits query",
+            "bundle_id": None,
+            "document_ids": ["doc-1"],
+            "parent_bundle_id": "bundle-1",
+            "program": "regional_haze",
+        })
+        assert resp.status_code == 201
+        payload: ConversationCreate = mock_svc.create_conversation.call_args.kwargs["payload"]
+        assert payload.bundle_id is None
+        assert payload.parent_bundle_id == "bundle-1"
+        assert payload.document_ids == ["doc-1"]
+
+    def test_documents_scoped_conversation_stores_parent_bundle_id(self):
+        """Multi-doc scope also uses parent_bundle_id for bundle association."""
+        mock_svc = MagicMock()
+        mock_svc.create_conversation.return_value = CONV_ID
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.post("/api/conversations", json={
+            "title": "Multi-doc analysis",
+            "bundle_id": None,
+            "document_ids": ["doc-1", "doc-2"],
+            "parent_bundle_id": "bundle-1",
+        })
+        assert resp.status_code == 201
+        payload: ConversationCreate = mock_svc.create_conversation.call_args.kwargs["payload"]
+        assert payload.parent_bundle_id == "bundle-1"
+        assert payload.document_ids == ["doc-1", "doc-2"]
+
+
+class TestUpdateConversationScope:
+    """Rule 3: document_ids are kept current via PATCH /scope."""
+
+    def test_returns_200_on_success(self):
+        """PATCH /scope returns 200 when the conversation exists."""
+        mock_svc = MagicMock()
+        mock_svc.update_scope.return_value = True
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.patch(f"/api/conversations/{CONV_ID}/scope", json={
+            "document_ids": ["doc-1", "doc-2"],
+        })
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "ok"}
+
+    def test_returns_404_when_not_found(self):
+        mock_svc = MagicMock()
+        mock_svc.update_scope.return_value = False
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.patch(f"/api/conversations/{CONV_ID}/scope", json={
+            "document_ids": ["doc-1"],
+        })
+        assert resp.status_code == 404
+
+    def test_passes_document_ids_to_service(self):
+        """The full document_ids list is forwarded to update_scope."""
+        mock_svc = MagicMock()
+        mock_svc.update_scope.return_value = True
+        client = TestClient(_make_app(mock_svc))
+
+        client.patch(f"/api/conversations/{CONV_ID}/scope", json={
+            "document_ids": ["doc-a", "doc-b", "doc-c"],
+        })
+        mock_svc.update_scope.assert_called_once_with(
+            conversation_id=CONV_ID,
+            user_id=str(USER_ID),
+            document_ids=["doc-a", "doc-b", "doc-c"],
+        )
+
+    def test_null_document_ids_resets_to_full_bundle_scope(self):
+        """
+        Rule 2: document_ids=None means the whole bundle is in scope.
+        Setting document_ids=null via PATCH reverts to full-bundle scope.
+        """
+        mock_svc = MagicMock()
+        mock_svc.update_scope.return_value = True
+        client = TestClient(_make_app(mock_svc))
+
+        client.patch(f"/api/conversations/{CONV_ID}/scope", json={
+            "document_ids": None,
+        })
+        mock_svc.update_scope.assert_called_once_with(
+            conversation_id=CONV_ID,
+            user_id=str(USER_ID),
+            document_ids=None,
+        )
+
+    def test_scope_update_does_not_change_bundle_id(self):
+        """
+        Rule 1: PATCH /scope only updates document_ids, never bundle_id.
+        The service receives no bundle_id argument — bundle is immutable once set.
+        """
+        from query.conversation_service import ConversationService
+        from unittest.mock import patch as mock_patch
+
+        # Verify the update_scope method signature only accepts document_ids, not bundle_id.
+        import inspect
+        params = inspect.signature(ConversationService.update_scope).parameters
+        assert "document_ids" in params
+        assert "bundle_id" not in params
+
+
+class TestConversationDetailScopeRestoration:
+    """Verify GET /conversations/{id} returns document_ids for scope restoration."""
+
+    def test_returns_document_ids_for_document_scoped_conversation(self):
+        """A document-scoped conversation exposes document_ids for frontend scope restoration."""
+        detail = ConversationDetail(
+            conversation_id=CONV_ID,
+            title="Emission limits",
+            message_count=1,
+            bundle_id="bundle-1",
+            bundle_title="Montana RH SIP",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            updated_at="2026-03-17T00:00:00+00:00",
+            messages=[_make_message()],
+            document_ids=["doc-1"],
+        )
+        mock_svc = MagicMock()
+        mock_svc.get_conversation.return_value = detail
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.get(f"/api/conversations/{CONV_ID}")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["document_ids"] == ["doc-1"]
+        assert data["bundle_id"] == "bundle-1"
+
+    def test_returns_null_document_ids_for_bundle_scoped_conversation(self):
+        """Rule 2: null document_ids means the whole bundle was in scope."""
+        detail = ConversationDetail(
+            conversation_id=CONV_ID,
+            title="Bundle analysis",
+            message_count=1,
+            bundle_id="bundle-1",
+            bundle_title="Montana RH SIP",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            updated_at="2026-03-17T00:00:00+00:00",
+            messages=[_make_message()],
+            document_ids=None,
+        )
+        mock_svc = MagicMock()
+        mock_svc.get_conversation.return_value = detail
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.get(f"/api/conversations/{CONV_ID}")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["document_ids"] is None
+
+    def test_bundle_id_present_for_document_scoped_conversation(self):
+        """
+        Rule 1: bundle_id must be set even for document-scoped conversations
+        (stored via parent_bundle_id at create time). The GET endpoint exposes
+        it so the frontend can rebuild a typed scope with bundle_id on load.
+        """
+        detail = ConversationDetail(
+            conversation_id=CONV_ID,
+            title="Single doc query",
+            message_count=2,
+            bundle_id="bundle-1",       # set via parent_bundle_id at creation
+            bundle_title="Montana RH SIP",
+            program="regional_haze",
+            created_at="2026-03-17T00:00:00+00:00",
+            updated_at="2026-03-17T00:00:00+00:00",
+            messages=[_make_message()],
+            document_ids=["doc-1"],
+        )
+        mock_svc = MagicMock()
+        mock_svc.get_conversation.return_value = detail
+        client = TestClient(_make_app(mock_svc))
+
+        resp = client.get(f"/api/conversations/{CONV_ID}")
+        assert resp.status_code == 200
+        data = resp.json()
+        # Both bundle_id and document_ids must be present so the frontend can restore
+        # { type: 'document', document_id: 'doc-1', bundle_id: 'bundle-1' }.
+        assert data["bundle_id"] == "bundle-1"
+        assert data["document_ids"] == ["doc-1"]

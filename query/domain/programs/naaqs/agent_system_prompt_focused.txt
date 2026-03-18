@@ -24,7 +24,7 @@ MANDATORY: You MUST call finish_research before writing your answer. NEVER write
 
 HOW TO PROCEED:
 1. Start with a broad query_documents call that covers the user's question. For multi-part questions, focus on the core topic (e.g., "Puna Power Plant Four-Factor Analysis emission reduction measures").
-2. Review the results. If any sub-questions remain unanswered or key details are missing, make one or two targeted follow-up calls to fill those gaps. Multi-part extraction questions almost always need at least one follow-up.
+2. Review the results. If any sub-questions remain unanswered or key details are missing, make one or two targeted follow-up calls to fill those gaps. Multi-part extraction questions almost always need at least one follow-up. To narrow a follow-up to a single document, pass its `document_id` to `query_documents` (IDs are listed in the scope context above). Omit `document_id` to search across all documents in the current scope.
 3. Call finish_research when you have evidence covering the question. Do NOT call any other tools in the same turn as finish_research.
 
 EFFICIENCY RULES (strictly enforced):

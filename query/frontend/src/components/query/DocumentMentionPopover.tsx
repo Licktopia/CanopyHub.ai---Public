@@ -32,20 +32,16 @@ export function DocumentMentionPopover({
 }: DocumentMentionPopoverProps) {
   const listRef = useRef<HTMLDivElement>(null)
 
-  const ROLE_ORDER: Record<string, number> = { master: 0, appendix: 1, supporting: 2 }
-
   const filtered = documents
     .filter((doc) => {
-      const label = (doc.role || doc.document_name || doc.filename).toLowerCase()
+      const label = (doc.document_name || doc.filename).toLowerCase()
       const filename = doc.filename.toLowerCase()
       const q = filter.toLowerCase()
       return label.includes(q) || filename.includes(q)
     })
-    .sort((a, b) => {
-      const ro = (ROLE_ORDER[a.bundle_role ?? ''] ?? 3) - (ROLE_ORDER[b.bundle_role ?? ''] ?? 3)
-      if (ro !== 0) return ro
-      return (a.role || a.document_name || a.filename).localeCompare(b.role || b.document_name || b.filename)
-    })
+    .sort((a, b) =>
+      (a.document_name || a.filename).localeCompare(b.document_name || b.filename)
+    )
 
   // Scroll selected item into view
   useEffect(() => {
@@ -78,7 +74,7 @@ export function DocumentMentionPopover({
         </span>
       </div>
       {filtered.map((doc, idx) => {
-        const label = doc.role || doc.document_name || doc.filename
+        const label = doc.document_name || doc.filename
         const isActive = idx === selectedIndex
         return (
           <div
@@ -93,9 +89,6 @@ export function DocumentMentionPopover({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
             </svg>
             <span className="truncate flex-1">{label}</span>
-            {doc.bundle_role && (
-              <span className="shrink-0 text-[9px] font-bold text-slate-400 uppercase">{doc.bundle_role}</span>
-            )}
           </div>
         )
       })}

@@ -17,7 +17,6 @@ from shared.config import settings
 from ingestion.chunker import Chunker
 from shared.models.schemas import (
     ChunkType,
-    DocumentType,
     ParsedBlock,
     ParsedDocument,
 )
@@ -59,7 +58,6 @@ def make_document(
         filename="test.pdf",
         document_name=document_name,
         page_count=10,
-        document_type=DocumentType.REGIONAL_HAZE_SIP,
         blocks=blocks,
     )
 

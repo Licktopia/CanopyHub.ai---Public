@@ -692,6 +692,16 @@ export function MessageBubble({ message }: MessageBubbleProps) {
   }, [message.answer, message.isStreaming, allSources])
 
   const badgesDisabled = (message.isStreaming ?? false) || (message.isLoadingCitations ?? false)
+  // Build a chunk_id → source map from the cited sources list so inline badges
+  // can look up the same source object that source cards use — it's the copy that
+  // comes directly from the server with quoted_text already set, not the copy in
+  // allSources that depends on a client-side quoteMap back-propagation step.
+  const citedSources = message.sources ?? []
+  const citedByChunkId = useMemo(
+    () => new Map(citedSources.filter(s => s.chunk_id).map(s => [s.chunk_id, s])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [message.sources],
+  )
   const mdComponents = useMemo(
     () => ({
       // Intercept links whose href is #source-N and render an inline badge
@@ -708,7 +718,11 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         const idx = parseInt(href.slice('#source-'.length), 10) - 1
         if (idx < 0 || idx >= allSources.length) return <>{children}</>
 
-        const source = allSources[idx]
+        const baseSource = allSources[idx]
+        // Prefer the cited-sources copy — it has quoted_text set directly by the
+        // server, identical to what the source card's openViewer call receives.
+        // Fall back to allSources[idx] for uncited sources (bare p. X references).
+        const source = citedByChunkId.get(baseSource.chunk_id) ?? baseSource
         const isExcel = source.file_format === 'excel'
         const colorCls = isExcel
           ? EXCEL_BADGE_STYLE
@@ -730,7 +744,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         )
       },
     }),
-    [allSources, openViewer, badgesDisabled],
+    [allSources, citedByChunkId, openViewer, badgesDisabled],
   )
 
   if (message.role === 'user') {

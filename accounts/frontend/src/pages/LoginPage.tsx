@@ -20,6 +20,8 @@ export function LoginPage({ navigate }: LoginPageProps) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
+  // True while we check for an existing valid session — avoids flashing the form.
+  const [checkingAuth, setCheckingAuth] = useState(true)
 
   // If user is already signed in (e.g. after confirmSignUp auto-sign-in), redirect immediately
   useEffect(() => {
@@ -28,9 +30,11 @@ export function LoginPage({ navigate }: LoginPageProps) {
         const params = new URLSearchParams(window.location.search)
         const redirect = params.get('redirect')
         void redirectWithTokens(redirect || SIPSQUIRREL_URL)
+        // Keep checkingAuth=true so we stay on the spinner until the redirect fires
       })
       .catch(() => {
-        // Not signed in — stay on login page
+        // Not signed in — show the form
+        setCheckingAuth(false)
       })
   }, [])
 
@@ -75,6 +79,20 @@ export function LoginPage({ navigate }: LoginPageProps) {
     } finally {
       setIsLoading(false)
     }
+  }
+
+  if (checkingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#faf8f4]">
+        <div className="flex flex-col items-center gap-3">
+          <img src="/logo.png" alt="" className="h-12 w-12 object-contain mix-blend-multiply opacity-80" />
+          <svg className="h-5 w-5 animate-spin text-[#6B7A2A]" fill="none" viewBox="0 0 24 24">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+          </svg>
+        </div>
+      </div>
+    )
   }
 
   return (

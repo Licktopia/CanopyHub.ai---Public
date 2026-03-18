@@ -43,7 +43,6 @@ from shared.models.schemas import (
     AssignDocumentRequest,
     BundleRole,
     DocumentRecord,
-    DocumentType,
     ErrorResponse,
     IngestionJobResponse,
     IngestionJobStatus,
@@ -228,7 +227,6 @@ async def upload_document(
     request: Request,
     file: UploadFile = File(..., description="PDF document to ingest"),
     document_name: str | None = Form(None),
-    document_type: DocumentType = Form(DocumentType.UNKNOWN),
     # Optional bundle assignment — when provided, bundle_role is required.
     bundle_id: str | None = Form(None),
     bundle_role: BundleRole | None = Form(None),
@@ -271,7 +269,6 @@ async def upload_document(
     celery_result = ingest_document_task.delay(
         file_path=str(file_path),
         document_name=document_name,
-        document_type=document_type.value,
         document_id=document_id,
         bundle_id=bundle_id,
         bundle_role=bundle_role.value if bundle_role else None,
@@ -418,7 +415,12 @@ async def delete_document(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Document {document_id!r} not found.",
         )
-    if doc.bundle_id and doc.bundle_id in settings.protected_bundle_id_list:
+    doc_bundle_ids = {
+        b.bundle_id
+        for b in service.list_bundles(include_superseded=True)
+        if any(d.document_id == document_id for d in b.documents)
+    }
+    if doc_bundle_ids & set(settings.protected_bundle_id_list):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This document is part of the tutorial bundle and cannot be removed.",
@@ -450,7 +452,6 @@ async def update_document(
     return service.update_document_name(
         document_id=document_id,
         document_name=body.document_name,
-        role=body.role,
         description=body.description,
     )
 

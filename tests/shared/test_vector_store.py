@@ -33,7 +33,6 @@ from shared.models.schemas import (
     DocumentChunk,
     DocumentEntityIndex,
     DocumentRecord,
-    DocumentType,
     EmbeddedChunk,
     EntityIndexEntry,
 )
@@ -150,7 +149,7 @@ def _register(store: PGVectorStore, document_id: str = "doc1") -> None:
         document_id=document_id,
         filename=f"{document_id}.pdf",
         document_name=f"Document {document_id}",
-        document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+
         page_count=50,
         chunk_count=0,
     )
@@ -363,7 +362,7 @@ class TestDocumentRegistry:
             document_id="doc123",
             filename="test.pdf",
             document_name="Test SIP",
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+    
             page_count=50,
             chunk_count=120,
         )
@@ -372,7 +371,6 @@ class TestDocumentRegistry:
         doc = docs[0]
         assert doc.document_id == "doc123"
         assert doc.filename == "test.pdf"
-        assert doc.document_type == DocumentType.REGIONAL_HAZE_SIP
         assert doc.page_count == 50
         assert doc.chunk_count == 120
 
@@ -382,7 +380,7 @@ class TestDocumentRegistry:
                 document_id=f"doc{i}",
                 filename=f"doc{i}.pdf",
                 document_name=f"Document {i}",
-                document_type=DocumentType.UNKNOWN.value,
+        
                 page_count=10,
                 chunk_count=20,
             )
@@ -393,8 +391,8 @@ class TestDocumentRegistry:
 
     def test_register_is_idempotent(self, store):
         """Re-registering the same document_id updates the row (no duplicate)."""
-        store.register_document("doc1", "a.pdf", "Doc A", DocumentType.UNKNOWN.value, 10, 5)
-        store.register_document("doc1", "a.pdf", "Doc A Updated", DocumentType.UNKNOWN.value, 10, 50)
+        store.register_document("doc1", "a.pdf", "Doc A", 10, 5)
+        store.register_document("doc1", "a.pdf", "Doc A Updated", 10, 50)
         docs = store.list_documents()
         assert len(docs) == 1
         assert docs[0].chunk_count == 50
@@ -405,7 +403,7 @@ class TestDocumentRegistry:
 class TestUpdateQualityNotes:
     def test_merge_new_signal(self, store):
         """Dismissing a signal writes it into quality_notes."""
-        store.register_document("doc1", "a.pdf", "Doc A", DocumentType.UNKNOWN.value, 10, 5)
+        store.register_document("doc1", "a.pdf", "Doc A", 10, 5)
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": True, "note": "expected"}})
         doc = next(d for d in store.list_documents() if d.document_id == "doc1")
         assert doc.quality_notes["no_toc"].dismissed is True
@@ -413,7 +411,7 @@ class TestUpdateQualityNotes:
 
     def test_merge_preserves_existing_signals(self, store):
         """Updating one signal must not overwrite other existing signals."""
-        store.register_document("doc1", "a.pdf", "Doc A", DocumentType.UNKNOWN.value, 10, 5)
+        store.register_document("doc1", "a.pdf", "Doc A", 10, 5)
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": True, "note": ""}})
         store.update_quality_notes("doc1", {"vision_errors": {"dismissed": True, "note": "1 page"}})
         doc = next(d for d in store.list_documents() if d.document_id == "doc1")
@@ -423,7 +421,7 @@ class TestUpdateQualityNotes:
 
     def test_update_existing_signal(self, store):
         """Re-updating a signal key merges (overwrites) that key's value."""
-        store.register_document("doc1", "a.pdf", "Doc A", DocumentType.UNKNOWN.value, 10, 5)
+        store.register_document("doc1", "a.pdf", "Doc A", 10, 5)
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": True, "note": "first"}})
         store.update_quality_notes("doc1", {"no_toc": {"dismissed": False, "note": "reconsidered"}})
         doc = next(d for d in store.list_documents() if d.document_id == "doc1")
@@ -448,7 +446,7 @@ class TestDeleteDocument:
         assert store.get_chunk_count("doc1") == 0
 
     def test_delete_removes_registry_entry(self, store):
-        store.register_document("doc1", "test.pdf", "Test", DocumentType.UNKNOWN.value, 10, 5)
+        store.register_document("doc1", "test.pdf", "Test", 10, 5)
         assert len(store.list_documents()) == 1
 
         store.delete_document("doc1")
@@ -485,7 +483,7 @@ class TestDocumentAbbreviations:
             document_id="doc1",
             filename="hawaii.pdf",
             document_name="Hawaii SIP",
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+    
             page_count=156,
             chunk_count=400,
             abbreviations=abbrevs,
@@ -497,7 +495,7 @@ class TestDocumentAbbreviations:
             document_id="doc1",
             filename="test.pdf",
             document_name="Test Document",
-            document_type=DocumentType.UNKNOWN.value,
+    
             page_count=10,
             chunk_count=20,
         )
@@ -507,9 +505,9 @@ class TestDocumentAbbreviations:
         assert store.get_document_abbreviations("does_not_exist") == {}
 
     def test_get_documents_abbreviations_merges(self, store):
-        store.register_document("d1", "a.pdf", "A", DocumentType.UNKNOWN.value, 1, 1,
+        store.register_document("d1", "a.pdf", "A", 1, 1,
                                  abbreviations={"BART": "Best Available Retrofit Technology"})
-        store.register_document("d2", "b.pdf", "B", DocumentType.UNKNOWN.value, 1, 1,
+        store.register_document("d2", "b.pdf", "B", 1, 1,
                                  abbreviations={"SIP": "State Implementation Plan"})
         merged = store.get_documents_abbreviations(["d1", "d2"])
         assert merged == {
@@ -576,7 +574,7 @@ class TestEntityIndex:
                 document_id="doc_persist",
                 filename="sip.pdf",
                 document_name="Test SIP",
-                document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+        
                 page_count=50,
                 chunk_count=100,
             )
@@ -616,11 +614,12 @@ class TestListEntities:
             document_id=document_id,
             filename=f"{document_id}.pdf",
             document_name=f"Document {document_id}",
-            document_type=DocumentType.REGIONAL_HAZE_SIP.value,
+    
             page_count=50,
             chunk_count=100,
-            bundle_id=bundle_id,
         )
+        if bundle_id is not None:
+            store.assign_document_to_bundle(document_id, bundle_id, "supporting", None, None)
         store.store_entity_index(_make_entity_index(document_id, entries))
 
     def test_list_all_entities_no_filter(self, store):
@@ -673,7 +672,7 @@ class TestListEntities:
             document_id="doc1",
             filename="doc1.pdf",
             document_name="Doc 1",
-            document_type=DocumentType.UNKNOWN.value,
+    
             page_count=10,
             chunk_count=20,
         )
@@ -691,3 +690,157 @@ class TestListEntities:
         assert entries[1].entity_type == "pollutants"
         assert entries[1].name == "SO2"    # higher count first
         assert entries[2].name == "NOx"
+
+
+# ── get_bundle_membership_for_documents ───────────────────────────────────────
+
+
+class TestGetBundleMembershipForDocuments:
+    """Tests for the batch bundle-membership lookup used by tool_list_documents."""
+
+    def _reg(self, store: PGVectorStore, doc_id: str) -> None:
+        store.register_document(
+            document_id=doc_id,
+            filename=f"{doc_id}.pdf",
+            document_name=doc_id,
+    
+            page_count=10,
+            chunk_count=20,
+        )
+
+    def test_returns_membership_for_all_bundle_members(self, store):
+        store.create_bundle("bun-1", "Bundle One", "regional_haze")
+        self._reg(store, "doc-a")
+        self._reg(store, "doc-b")
+        store.assign_document_to_bundle("doc-a", "bun-1", "master", "main", None)
+        store.assign_document_to_bundle("doc-b", "bun-1", "supporting", "Appendix A", None)
+
+        result = store.get_bundle_membership_for_documents(["doc-a", "doc-b"])
+
+        assert "doc-a" in result
+        assert result["doc-a"][0] == "bun-1"
+        assert result["doc-a"][1] == "master"
+        assert result["doc-a"][2] == "main"
+
+        assert "doc-b" in result
+        assert result["doc-b"][0] == "bun-1"
+        assert result["doc-b"][1] == "supporting"
+        assert result["doc-b"][2] == "Appendix A"
+
+    def test_standalone_document_omitted(self, store):
+        self._reg(store, "standalone")
+        result = store.get_bundle_membership_for_documents(["standalone"])
+        assert "standalone" not in result
+
+    def test_mixed_bundle_and_standalone(self, store):
+        store.create_bundle("bun-2", "Bundle Two", "regional_haze")
+        self._reg(store, "doc-member")
+        self._reg(store, "doc-alone")
+        store.assign_document_to_bundle("doc-member", "bun-2", "master", None, None)
+
+        result = store.get_bundle_membership_for_documents(["doc-member", "doc-alone"])
+
+        assert "doc-member" in result
+        assert "doc-alone" not in result
+
+    def test_empty_input_returns_empty_dict(self, store):
+        result = store.get_bundle_membership_for_documents([])
+        assert result == {}
+
+    def test_superseded_bundle_excluded(self, store):
+        store.create_bundle("bun-old", "Old", "regional_haze")
+        store.create_bundle("bun-new", "New", "regional_haze")
+        self._reg(store, "doc-x")
+        store.assign_document_to_bundle("doc-x", "bun-old", "master", None, None)
+        store.supersede_bundle("bun-old", "bun-new")
+
+        result = store.get_bundle_membership_for_documents(["doc-x"])
+
+        # doc-x is only in the superseded bundle — should be omitted
+        assert "doc-x" not in result
+
+
+class TestDraftBundles:
+    """Tests for draft bundle state: create, list filtering, and promotion."""
+
+    def test_create_bundle_is_draft_stored(self, store):
+        bundle = store.create_bundle("draft-1", "Draft SIP", "regional_haze", is_draft=True)
+        assert bundle.is_draft is True
+
+    def test_create_bundle_not_draft_by_default(self, store):
+        bundle = store.create_bundle("live-1", "Live SIP", "regional_haze")
+        assert bundle.is_draft is False
+
+    def test_create_bundle_predecessor_stored(self, store):
+        store.create_bundle("pred-1", "Predecessor", "regional_haze")
+        bundle = store.create_bundle("draft-2", "Draft v2", "regional_haze", is_draft=True, predecessor_bundle_id="pred-1")
+        assert bundle.predecessor_bundle_id == "pred-1"
+
+    def test_list_bundles_excludes_drafts_by_default(self, store):
+        store.create_bundle("live-2", "Live", "regional_haze")
+        store.create_bundle("draft-3", "Draft", "regional_haze", is_draft=True)
+
+        bundles = store.list_bundles()
+        ids = {b.bundle_id for b in bundles}
+        assert "live-2" in ids
+        assert "draft-3" not in ids
+
+    def test_list_bundles_includes_drafts_when_requested(self, store):
+        store.create_bundle("live-3", "Live", "regional_haze")
+        store.create_bundle("draft-4", "Draft", "regional_haze", is_draft=True)
+
+        bundles = store.list_bundles(include_drafts=True)
+        ids = {b.bundle_id for b in bundles}
+        assert "live-3" in ids
+        assert "draft-4" in ids
+
+    def test_promote_bundle_clears_is_draft(self, store):
+        store.create_bundle("draft-5", "Draft SIP", "regional_haze", is_draft=True)
+
+        promoted = store.promote_bundle("draft-5")
+
+        assert promoted.is_draft is False
+        # Verify persisted, not just the return value.
+        reloaded = store.get_bundle("draft-5")
+        assert reloaded.is_draft is False
+
+    def test_promote_bundle_supersedes_predecessor(self, store):
+        store.create_bundle("pred-2", "SIP v1", "regional_haze")
+        store.create_bundle("draft-6", "SIP v2", "regional_haze", is_draft=True, predecessor_bundle_id="pred-2")
+
+        promoted = store.promote_bundle("draft-6")
+
+        # New bundle is now live.
+        assert promoted.is_draft is False
+        # Predecessor is archived.
+        predecessor = store.get_bundle("pred-2")
+        assert predecessor.superseded_at is not None
+        assert predecessor.superseded_by == "draft-6"
+        # New bundle's version is incremented (predecessor was v1, new is v2).
+        assert promoted.version == 2
+
+    def test_promote_bundle_without_predecessor_leaves_version_at_1(self, store):
+        store.create_bundle("draft-7", "Standalone Draft", "regional_haze", is_draft=True)
+
+        promoted = store.promote_bundle("draft-7")
+
+        assert promoted.version == 1
+
+    def test_promote_bundle_raises_key_error_for_missing_bundle(self, store):
+        with pytest.raises(KeyError):
+            store.promote_bundle("nonexistent-bundle")
+
+    def test_promote_bundle_raises_value_error_for_live_bundle(self, store):
+        store.create_bundle("live-4", "Already Live", "regional_haze")
+
+        with pytest.raises(ValueError):
+            store.promote_bundle("live-4")
+
+    def test_draft_bundle_fields_roundtrip_via_list(self, store):
+        store.create_bundle("pred-3", "Predecessor", "regional_haze")
+        store.create_bundle("draft-8", "Draft", "regional_haze", is_draft=True, predecessor_bundle_id="pred-3")
+
+        bundles = store.list_bundles(include_drafts=True)
+        draft = next(b for b in bundles if b.bundle_id == "draft-8")
+        assert draft.is_draft is True
+        assert draft.predecessor_bundle_id == "pred-3"

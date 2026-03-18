@@ -264,12 +264,16 @@ function BundleSection({
 
   // Derive member docs from props sorted: Master → Appendix (A-Z) → Supporting (A-Z).
   const ROLE_ORDER: Record<string, number> = { master: 0, appendix: 1, supporting: 2 }
+  const bundleEntryMap = new Map(bundle.documents.map((bd) => [bd.document_id, bd]))
+  const memberDocIds = new Set(bundleEntryMap.keys())
   const memberDocsFromProps = documents
-    .filter((d) => d.bundle_id === bundle.bundle_id)
+    .filter((d) => memberDocIds.has(d.document_id))
     .sort((a, b) => {
-      const ro = (ROLE_ORDER[a.bundle_role ?? ''] ?? 2) - (ROLE_ORDER[b.bundle_role ?? ''] ?? 2)
+      const entryA = bundleEntryMap.get(a.document_id)
+      const entryB = bundleEntryMap.get(b.document_id)
+      const ro = (ROLE_ORDER[entryA?.bundle_role ?? ''] ?? 2) - (ROLE_ORDER[entryB?.bundle_role ?? ''] ?? 2)
       if (ro !== 0) return ro
-      return (a.role || a.document_name || a.filename).localeCompare(b.role || b.document_name || b.filename)
+      return (entryA?.role || a.document_name || a.filename).localeCompare(entryB?.role || b.document_name || b.filename)
     })
 
   // Local doc order for drag reordering. Synced when documents prop changes
@@ -281,16 +285,14 @@ function BundleSection({
   const [dragOverDocId, setDragOverDocId] = useState<string | null>(null)
 
   useEffect(() => {
-    const incomingIds = documents
-      .filter((d) => d.bundle_id === bundle.bundle_id)
-      .map((d) => d.document_id)
+    const incomingIds = bundle.documents.map((bd) => bd.document_id)
     setDocOrder((prev) => {
       const validSet = new Set(incomingIds)
       const existingSet = new Set(prev)
       const newIds = incomingIds.filter((id) => !existingSet.has(id))
       return [...prev.filter((id) => validSet.has(id)), ...newIds]
     })
-  }, [documents, bundle.bundle_id])
+  }, [documents, bundle.documents])
 
   const orderedDocs = docOrder
     .map((id) => memberDocsFromProps.find((d) => d.document_id === id))
@@ -304,21 +306,22 @@ function BundleSection({
   }
 
   function handleDocToggle(docId: string) {
+    const bid = bundle.bundle_id
     if (scope?.type === 'document' && scope.document_id === docId) {
       onScopeChange(null)
     } else if (scope?.type === 'document') {
-      onScopeChange({ type: 'documents', document_ids: [scope.document_id, docId] })
+      onScopeChange({ type: 'documents', document_ids: [scope.document_id, docId], bundle_id: bid })
     } else if (scope?.type === 'documents') {
       if (scope.document_ids.includes(docId)) {
         const newIds = scope.document_ids.filter((id) => id !== docId)
         if (newIds.length === 0) onScopeChange(null)
-        else if (newIds.length === 1) onScopeChange({ type: 'document', document_id: newIds[0] })
-        else onScopeChange({ type: 'documents', document_ids: newIds })
+        else if (newIds.length === 1) onScopeChange({ type: 'document', document_id: newIds[0], bundle_id: bid })
+        else onScopeChange({ type: 'documents', document_ids: newIds, bundle_id: bid })
       } else {
-        onScopeChange({ type: 'documents', document_ids: [...scope.document_ids, docId] })
+        onScopeChange({ type: 'documents', document_ids: [...scope.document_ids, docId], bundle_id: bid })
       }
     } else {
-      onScopeChange({ type: 'document', document_id: docId })
+      onScopeChange({ type: 'document', document_id: docId, bundle_id: bid })
     }
   }
 
@@ -453,8 +456,9 @@ function BundleSection({
             <p className="py-1 text-xs text-slate-400 italic">No documents assigned</p>
           ) : (
             orderedDocs.map((doc) => {
-              const roleBadge = doc.bundle_role ? BUNDLE_ROLE_BADGES[doc.bundle_role] : null
-              const roleColor = doc.bundle_role ? BUNDLE_ROLE_COLORS[doc.bundle_role] : ''
+              const entry = bundleEntryMap.get(doc.document_id)
+              const roleBadge = entry?.bundle_role ? BUNDLE_ROLE_BADGES[entry.bundle_role] : null
+              const roleColor = entry?.bundle_role ? BUNDLE_ROLE_COLORS[entry.bundle_role] : ''
               const isDocSelected =
                 isBundleSelected ||
                 (scope?.type === 'document' && scope.document_id === doc.document_id) ||
@@ -473,7 +477,7 @@ function BundleSection({
                   {roleBadge && (
                     <span
                       className={`ml-6 inline-flex items-center gap-1 max-w-[calc(100%-1.5rem)] truncate rounded px-1 py-0.5 text-[9px] font-bold tracking-wide transition-opacity cursor-pointer hover:opacity-70 ${roleColor}`}
-                      title={doc.description || undefined}
+                      title={entry?.description || undefined}
                     >
                       {roleBadge}
                       {doc.filename.toLowerCase().endsWith('.xlsx') && (
@@ -502,7 +506,7 @@ function BundleSection({
                         onShowToc={() => void handleShowToc(doc)}
                         onView={() => openViewer({
                           document_id: doc.document_id,
-                          document_name: doc.role || doc.document_name || doc.filename,
+                          document_name: entry?.role || doc.document_name || doc.filename,
                           page_numbers: [1],
                           text: '',
                           chunk_type: 'text',
@@ -521,7 +525,7 @@ function BundleSection({
 
       {tocDocument && (
         <TocModal
-          documentName={tocDocument.role || tocDocument.document_name || tocDocument.filename}
+          documentName={bundleEntryMap.get(tocDocument.document_id)?.role || tocDocument.document_name || tocDocument.filename}
           sections={tocSections}
           loading={tocLoading}
           onClose={() => setTocDocumentId(null)}
@@ -537,11 +541,16 @@ function BundleSection({
 
 interface DocumentLibraryProps {
   documents: DocumentRecord[]
+  /** Active bundles only — never includes archived bundles (WorkingGroupPicker must not show them). */
   bundles: BundleRecord[]
   isLoading: boolean
   scope: QueryScope | null
   onScopeChange: (scope: QueryScope | null) => void
   onWorkingGroupChange?: (bundleId: string | null) => void
+  /** Archived bundle for the active conversation. When set, it is shown as the visible
+   *  bundle section (replacing the picker-driven view) so the user can see which documents
+   *  were in scope. Never shown in WorkingGroupPicker or selectable as a new group. */
+  activeArchivedBundle?: BundleRecord | null
 }
 
 export function DocumentLibrary({
@@ -551,6 +560,7 @@ export function DocumentLibrary({
   scope,
   onScopeChange,
   onWorkingGroupChange,
+  activeArchivedBundle,
 }: DocumentLibraryProps) {
   const { step } = useTutorial()
   const isTutorialActive = step !== null
@@ -577,7 +587,9 @@ export function DocumentLibrary({
     prevTutorialActiveRef.current = isTutorialActive
   }, [isTutorialActive, bundles])
 
-  // If the active bundle is removed from the list (deleted), clear it.
+  // If the active bundle is removed (deleted or superseded) from the active list, clear it.
+  // This only applies to activeBundleId (the working-group-picker-driven bundle) — archived
+  // bundles are displayed via activeArchivedBundle directly and never stored in activeBundleId.
   useEffect(() => {
     if (activeBundleId && !bundles.find((b) => b.bundle_id === activeBundleId)) {
       setActiveBundleId(null)
@@ -586,11 +598,23 @@ export function DocumentLibrary({
   }, [bundles, activeBundleId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync the working group picker when scope is set externally (e.g. loading a conversation).
-  const externalBundleId = scope?.type === 'bundle' ? scope.bundle_id : null
+  // Read bundle_id from all typed scope variants — document and documents scopes carry it.
+  // IMPORTANT: only set activeBundleId for ACTIVE bundles. Archived bundles are displayed via
+  // activeArchivedBundle (set asynchronously after getBundle resolves) — setting activeBundleId
+  // for an archived bundle would race with the cleanup above, which would then call
+  // onScopeChange(null) before activeArchivedBundle is populated.
+  const externalBundleId =
+    scope?.type === 'bundle' ? scope.bundle_id
+    : scope?.type === 'document' ? scope.bundle_id
+    : scope?.type === 'documents' ? scope.bundle_id
+    : null
   useEffect(() => {
     if (externalBundleId && externalBundleId !== activeBundleId) {
-      setActiveBundleId(externalBundleId)
-      onWorkingGroupChange?.(externalBundleId)
+      const isActive = bundles.some((b) => b.bundle_id === externalBundleId)
+      if (isActive) {
+        setActiveBundleId(externalBundleId)
+        onWorkingGroupChange?.(externalBundleId)
+      }
     }
   }, [externalBundleId]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -598,10 +622,14 @@ export function DocumentLibrary({
   const [dragOverBundleId, setDragOverBundleId] = useState<string | null>(null)
 
   // During the tutorial, only show the Hawaii bundle so it's easy to find.
-  // When a working group is active, restrict to that bundle only.
-  // When no group is selected (and not in tutorial), show nothing — prompt user to pick a group.
+  // When an archived bundle is active (loaded from a conversation), show it directly —
+  //   activeBundleId is never set for archived bundles to avoid the cleanup-race condition.
+  // When a working group is active, show that bundle only.
+  // When no group is selected (and not in tutorial), show nothing.
   const visibleBundles = isTutorialActive
     ? bundles.filter((b) => b.title.toLowerCase().includes('hawaii'))
+    : activeArchivedBundle
+    ? [activeArchivedBundle]
     : activeBundleId
     ? bundles.filter((b) => b.bundle_id === activeBundleId)
     : []
@@ -652,14 +680,14 @@ export function DocumentLibrary({
       )}
 
       {/* Prompt to pick a group when none is selected */}
-      {!isTutorialActive && !activeBundleId && documents.length > 0 && (
+      {!isTutorialActive && !activeBundleId && !activeArchivedBundle && documents.length > 0 && (
         <p className="px-3 py-3 text-xs text-slate-400 italic">
           Select a working group above to begin.
         </p>
       )}
 
-      {/* Scope tip — only shown when a group is active */}
-      {activeBundleId && (
+      {/* Scope tip — shown when a group is active or when an archived bundle is loaded */}
+      {(activeBundleId || activeArchivedBundle) && (
         <div className="flex items-center justify-center gap-1.5 px-3 pb-1 pt-3">
           <p className="text-sm font-semibold text-slate-500">Query Scope</p>
           <div className="relative group">
@@ -702,10 +730,10 @@ export function DocumentLibrary({
                 key={doc.document_id}
                 doc={doc}
                 isSelected={scope?.type === 'document' && scope.document_id === doc.document_id}
-                onSelect={() => onScopeChange({ type: 'document', document_id: doc.document_id })}
+                onSelect={() => onScopeChange({ type: 'document', document_id: doc.document_id, bundle_id: '' })}
                 onView={() => openViewer({
                   document_id: doc.document_id,
-                  document_name: doc.role || doc.document_name || doc.filename,
+                  document_name: doc.document_name || doc.filename,
                   page_numbers: [1],
                   text: '',
                   chunk_type: 'text',

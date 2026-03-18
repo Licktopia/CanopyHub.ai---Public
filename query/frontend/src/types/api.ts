@@ -13,13 +13,6 @@ export const PROGRAM_LABELS: Record<ProgramType, string> = {
   naaqs: 'NAAQS',
 }
 
-export type DocumentType =
-  | 'regional_haze_sip'
-  | 'epa_proposal'
-  | 'epa_final_rule'
-  | 'rtc'
-  | 'unknown'
-
 export type ChunkType = 'text' | 'table' | 'table_description' | 'figure_description'
 
 /** User-selected quality/cost tier for agent queries. */
@@ -50,6 +43,12 @@ export interface BundleRecord {
   master_document_id: string | null
   documents: BundleDocumentEntry[]
   program: ProgramType
+  /** Monotonically increasing version number within this logical filing. */
+  version: number
+  /** ISO-8601 UTC. Set when this bundle has been replaced by a newer version. null = active. */
+  superseded_at: string | null
+  /** bundle_id of the successor bundle. null if not superseded or successor deleted. */
+  superseded_by: string | null
 }
 
 export interface CreateBundleRequest {
@@ -80,14 +79,11 @@ export interface DocumentRecord {
   document_id: string
   filename: string
   document_name?: string | null
-  document_type: DocumentType
+  description?: string | null
   page_count: number
   chunk_count: number
-  // Bundle membership — null when standalone
-  bundle_id?: string | null
-  bundle_role?: BundleRole | null
-  role?: string | null
-  description?: string | null
+  // Bundle membership fields (bundle_id, bundle_role, role, description) have
+  // moved to BundleDocumentEntry. A document can now belong to multiple bundles.
   has_toc?: boolean | null
 }
 
@@ -123,13 +119,18 @@ export interface IngestionJob {
 /**
  * Discriminated union for scoping a query.
  * null (not this type) = no scope selected yet (show prompt in QueryBar).
+ *
+ * The `bundle_id` field on `document` and `documents` variants carries the
+ * parent bundle context so that conversations can always be linked to their
+ * bundle (rule 1 of the scope-tracking contract: bundle_id is always stored
+ * on the conversation after the first message).
  */
 export type QueryScope =
   | { type: 'all' }
   | { type: 'bundle'; bundle_id: string }
-  | { type: 'document'; document_id: string }
+  | { type: 'document'; document_id: string; bundle_id: string }
   /** Explicit subset of documents within a bundle — multi-doc selection. */
-  | { type: 'documents'; document_ids: string[] }
+  | { type: 'documents'; document_ids: string[]; bundle_id: string }
 
 // ── Query ────────────────────────────────────────────────────────────────────
 
@@ -327,6 +328,10 @@ export interface ConversationSummary {
   summary: string | null
   summary_generated_at: string | null
   created_at: string
+  /** ISO-8601 UTC. Set when the referenced bundle has been superseded. null if active. */
+  bundle_superseded_at: string | null
+  /** ISO-8601 UTC. superseded_at + retention days. null if active. */
+  bundle_expires_at: string | null
 }
 
 export interface ConversationMessage {
@@ -357,6 +362,10 @@ export interface ConversationDetail {
   updated_at: string
   messages: ConversationMessage[]
   summary?: string | null
+  /** ISO-8601 UTC. Set when the referenced bundle has been superseded. null if active. */
+  bundle_superseded_at?: string | null
+  /** ISO-8601 UTC. superseded_at + retention days. null if active. */
+  bundle_expires_at?: string | null
   summary_generated_at?: string | null
   /** Specific document subset active when conversation started. null = full bundle scope. */
   document_ids?: string[] | null

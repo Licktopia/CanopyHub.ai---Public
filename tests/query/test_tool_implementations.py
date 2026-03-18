@@ -30,7 +30,6 @@ from shared.models.schemas import (
     ChunkType,
     DocumentEntityIndex,
     DocumentRecord,
-    DocumentType,
     EntityIndexEntry,
     SourceChunk,
 )
@@ -113,7 +112,7 @@ def _make_document_chunk(
 
 def _seed_entity_index(store, document_id: str, entities: list[EntityIndexEntry]) -> None:
     """Register a document and store an entity index for it."""
-    store.register_document(document_id, f"{document_id}.pdf", "Test Doc", "regional_haze_sip", 100, 10)
+    store.register_document(document_id, f"{document_id}.pdf", "Test Doc",100, 10)
     index = DocumentEntityIndex(
         document_id=document_id,
         entities=entities,
@@ -271,16 +270,16 @@ def test_build_result_summary_unknown_tool():
 
 
 def test_tool_list_documents_returns_all_when_unscoped(store):
-    store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP", "regional_haze_sip", 250, 400)
-    store.register_document("doc-2", "epa.pdf", "EPA Rule", "regional_haze_sip", 100, 200)
+    store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP",250, 400)
+    store.register_document("doc-2", "epa.pdf", "EPA Rule",100, 200)
     result = tool_list_documents(document_id=None, bundle_id=None, vector_store=store)
     assert "doc-1" in result
     assert "epa.pdf" in result
 
 
 def test_tool_list_documents_scoped_to_document_id(store):
-    store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP", "regional_haze_sip", 250, 400)
-    store.register_document("doc-2", "other.pdf", "Other Doc", "regional_haze_sip", 50, 80)
+    store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP",250, 400)
+    store.register_document("doc-2", "other.pdf", "Other Doc",50, 80)
     result = tool_list_documents(document_id="doc-1", bundle_id=None, vector_store=store)
     assert "doc-1" in result
     assert "other.pdf" not in result
@@ -288,8 +287,8 @@ def test_tool_list_documents_scoped_to_document_id(store):
 
 def test_tool_list_documents_scoped_to_bundle_id(store):
     store.create_bundle("bundle-x", "Test Bundle", "regional_haze")
-    store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP", "regional_haze_sip", 250, 400)
-    store.register_document("doc-2", "out.pdf", "Other", "regional_haze_sip", 50, 100)
+    store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP",250, 400)
+    store.register_document("doc-2", "out.pdf", "Other",50, 100)
     store.assign_document_to_bundle("doc-1", "bundle-x", "master", None, None)
     result = tool_list_documents(document_id=None, bundle_id="bundle-x", vector_store=store)
     assert "doc-1" in result
@@ -297,9 +296,9 @@ def test_tool_list_documents_scoped_to_bundle_id(store):
 
 
 def test_tool_list_documents_scoped_to_document_ids_list(store):
-    store.register_document("doc-1", "a.pdf", "Doc A", "regional_haze_sip", 100, 100)
-    store.register_document("doc-2", "b.pdf", "Doc B", "regional_haze_sip", 100, 100)
-    store.register_document("doc-3", "c.pdf", "Doc C", "regional_haze_sip", 100, 100)
+    store.register_document("doc-1", "a.pdf", "Doc A",100, 100)
+    store.register_document("doc-2", "b.pdf", "Doc B",100, 100)
+    store.register_document("doc-3", "c.pdf", "Doc C",100, 100)
     result = tool_list_documents(
         document_id=None, bundle_id=None, vector_store=store, document_ids=["doc-1", "doc-3"]
     )
@@ -315,17 +314,18 @@ def test_tool_list_documents_empty_returns_notice(store):
 
 def test_tool_list_documents_includes_bundle_info_when_present(store):
     store.create_bundle("bundle-xyz", "Test Bundle", "regional_haze")
-    store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP", "regional_haze_sip", 250, 400)
+    store.register_document("doc-1", "hawaii.pdf", "Hawaii SIP",250, 400)
     store.assign_document_to_bundle("doc-1", "bundle-xyz", "master", None, None)
     result = tool_list_documents(document_id=None, bundle_id=None, vector_store=store)
-    assert "bundle-xyz"[:8] in result or "Bundle" in result
+    assert "hawaii.pdf" in result
+    assert "bundle-x" in result  # first 8 chars of bundle-xyz
 
 
 # ── tool_get_document_sections ─────────────────────────────────────────────────
 
 
 def test_tool_get_document_sections_returns_table(store):
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 50, 2)
+    store.register_document("doc-abc", "test.pdf", "Test",50, 2)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "chunk-001", section_title="Introduction", page_numbers=[1], doc_page_numbers=["1"]),
         make_embedded_chunk("doc-abc", "chunk-002", section_title="Four-Factor Analysis", page_numbers=[6], doc_page_numbers=["2"]),
@@ -338,7 +338,7 @@ def test_tool_get_document_sections_returns_table(store):
 
 
 def test_tool_get_document_sections_table_has_header(store):
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 10, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",10, 1)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "chunk-001", section_title="S1", page_numbers=[1]),
     ])
@@ -349,7 +349,7 @@ def test_tool_get_document_sections_table_has_header(store):
 
 def test_tool_get_document_sections_duplicate_guard(store):
     """Calling get_document_sections twice for the same doc returns a reminder."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 10, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",10, 1)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "chunk-001", section_title="S1", page_numbers=[1]),
     ])
@@ -360,14 +360,14 @@ def test_tool_get_document_sections_duplicate_guard(store):
 
 def test_tool_get_document_sections_no_sections(store):
     # Register document but seed no chunks → get_document_sections returns empty
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 10, 0)
+    store.register_document("doc-abc", "test.pdf", "Test",10, 0)
     result = tool_get_document_sections("doc-abc", store, set())
     assert "No sections found" in result
 
 
 def test_tool_get_document_sections_truncates_at_25(store):
     """More than 25 sections should be capped and a notice appended."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 100, 30)
+    store.register_document("doc-abc", "test.pdf", "Test",100, 30)
     # Seed 30 chunks each with a unique section title on a different page
     chunks = [
         make_embedded_chunk("doc-abc", f"chunk-{i:03d}", section_title=f"Section {i}", page_numbers=[i + 1])
@@ -382,7 +382,7 @@ def test_tool_get_document_sections_truncates_at_25(store):
 
 
 def test_tool_get_document_sections_no_truncation_notice_under_cap(store):
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 50, 10)
+    store.register_document("doc-abc", "test.pdf", "Test",50, 10)
     # Seed 10 chunks each with a DIFFERENT section_title (10 distinct sections)
     chunks = [
         make_embedded_chunk("doc-abc", f"chunk-{i:03d}", section_title=f"Section {i}", page_numbers=[i + 1])
@@ -395,7 +395,7 @@ def test_tool_get_document_sections_no_truncation_notice_under_cap(store):
 
 def test_tool_get_document_sections_single_page_range(store):
     """Section on a single page should show just the page number, not a range."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 10, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",10, 1)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "chunk-001", section_title="Intro", page_numbers=[5]),
     ])
@@ -407,7 +407,7 @@ def test_tool_get_document_sections_single_page_range(store):
 
 def test_tool_get_document_sections_with_doc_page_range(store):
     """Section spanning pages 10–20 with doc_page_numbers should show doc page range."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 30, 2)
+    store.register_document("doc-abc", "test.pdf", "Test",30, 2)
     # Two chunks with same section_title but different pages; the store reconstructs the range
     store.add_chunks([
         make_embedded_chunk("doc-abc", "chunk-001", section_title="BART Analysis", page_numbers=[10], doc_page_numbers=["3"]),
@@ -621,7 +621,7 @@ def test_build_result_summary_get_surrounding_context():
 
 
 def test_tool_get_page_returns_text_when_found(store):
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 20, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",20, 1)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Page 10 content.", page_numbers=[10], doc_page_numbers=["5"])
     ])
@@ -631,7 +631,7 @@ def test_tool_get_page_returns_text_when_found(store):
 
 def test_tool_get_page_includes_page_number_in_header(store):
     """When only PDF lookup returns results, header says 'PDF Page N'."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 50, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",50, 1)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0042", page_numbers=[42])
     ])
@@ -640,7 +640,7 @@ def test_tool_get_page_includes_page_number_in_header(store):
 
 
 def test_tool_get_page_includes_document_name_in_header(store):
-    store.register_document("doc-abc", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 20, 1)
+    store.register_document("doc-abc", "hawaii_sip.pdf", "Hawaii SIP",20, 1)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", document_name="Hawaii SIP", page_numbers=[10])
     ])
@@ -649,7 +649,7 @@ def test_tool_get_page_includes_document_name_in_header(store):
 
 
 def test_tool_get_page_not_found_returns_notice(store):
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 20, 0)
+    store.register_document("doc-abc", "test.pdf", "Test",20, 0)
     result, _ = tool_get_page(document_id="doc-abc", page_number=999, vector_store=store)
     assert "No content found" in result
     assert "999" in result
@@ -657,7 +657,7 @@ def test_tool_get_page_not_found_returns_notice(store):
 
 def test_tool_get_page_deduplicates_chunks_with_same_id(store):
     """chunk_id is a PK in the DB — only one copy can exist; dedup is a no-op."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 20, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",20, 1)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Deduplicated text.", page_numbers=[10])
     ])
@@ -666,7 +666,7 @@ def test_tool_get_page_deduplicates_chunks_with_same_id(store):
 
 
 def test_tool_get_page_concatenates_multiple_chunks(store):
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 20, 2)
+    store.register_document("doc-abc", "test.pdf", "Test",20, 2)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="First chunk.", page_numbers=[10]),
         make_embedded_chunk("doc-abc", "doc-abc_0011", text="Second chunk.", page_numbers=[10]),
@@ -678,7 +678,7 @@ def test_tool_get_page_concatenates_multiple_chunks(store):
 
 def test_tool_get_page_same_page_shows_single_block(store):
     """When PDF and doc lookups return identical chunks, only one block is shown."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 20, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",20, 1)
     # Seed chunk with both page_numbers=[10] and doc_page_numbers=["10"]
     # get_chunks_by_page(10) and get_chunks_by_doc_page("10") both find this chunk
     store.add_chunks([
@@ -692,7 +692,7 @@ def test_tool_get_page_same_page_shows_single_block(store):
 
 def test_tool_get_page_different_pages_shows_two_blocks(store):
     """When PDF and doc pages differ, both blocks are returned with distinct headers."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 50, 2)
+    store.register_document("doc-abc", "test.pdf", "Test",50, 2)
     # pdf_chunk: PDF page 43, doc page "50" (won't match get_chunks_by_doc_page("43"))
     store.add_chunks([
         make_embedded_chunk("doc-abc", "pdf-chunk", text="PDF page content.", page_numbers=[43], doc_page_numbers=["50"]),
@@ -708,7 +708,7 @@ def test_tool_get_page_different_pages_shows_two_blocks(store):
 
 def test_tool_get_page_only_doc_page_match(store):
     """When only doc page lookup returns results, that block is shown."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 50, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",50, 1)
     # doc_page_numbers=["43"] but PDF page is 47 → get_chunks_by_page(43) misses,
     # get_chunks_by_doc_page("43") finds it
     store.add_chunks([
@@ -725,7 +725,7 @@ def test_tool_get_page_only_doc_page_match(store):
 
 def test_tool_get_page_returns_source_chunks(store):
     """get_page should return SourceChunk objects for all unique chunks found."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 20, 2)
+    store.register_document("doc-abc", "test.pdf", "Test",20, 2)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Chunk 1.", page_numbers=[10]),
         make_embedded_chunk("doc-abc", "doc-abc_0011", text="Chunk 2.", page_numbers=[10]),
@@ -737,14 +737,14 @@ def test_tool_get_page_returns_source_chunks(store):
 
 
 def test_tool_get_page_returns_empty_chunks_when_not_found(store):
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 20, 0)
+    store.register_document("doc-abc", "test.pdf", "Test",20, 0)
     _, source_chunks = tool_get_page(document_id="doc-abc", page_number=999, vector_store=store)
     assert source_chunks == []
 
 
 def test_tool_get_page_deduplicates_source_chunks_across_lookups(store):
     """When PDF and doc lookups return the same chunk, it appears once in source_chunks."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 20, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",20, 1)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Same.", page_numbers=[10], doc_page_numbers=["10"])
     ])
@@ -789,7 +789,7 @@ def test_tool_get_surrounding_context_no_page_metadata(store):
 
 def test_tool_get_surrounding_context_returns_all_three_zones(store):
     """Preceding page, same-page neighbours, and following page all appear."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 10, 5)
+    store.register_document("doc-abc", "test.pdf", "Test",10, 5)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0008", text="Prev page text.", page_numbers=[4]),
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Source text.", page_numbers=[5]),
@@ -808,7 +808,7 @@ def test_tool_get_surrounding_context_returns_all_three_zones(store):
 
 
 def test_tool_get_surrounding_context_excludes_source_chunk_from_same_page(store):
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 10, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",10, 1)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Source text.", page_numbers=[5]),
     ])
@@ -822,7 +822,7 @@ def test_tool_get_surrounding_context_excludes_source_chunk_from_same_page(store
 
 def test_tool_get_surrounding_context_no_preceding_on_first_page(store):
     """When excerpt is on page 1, there is no preceding page to fetch."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 5, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",5, 1)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0001", text="First page.", page_numbers=[1]),
     ])
@@ -835,7 +835,7 @@ def test_tool_get_surrounding_context_no_preceding_on_first_page(store):
 
 
 def test_tool_get_surrounding_context_no_context_returns_notice(store):
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 10, 1)
+    store.register_document("doc-abc", "test.pdf", "Test",10, 1)
     # Only seed the source chunk itself; no adjacent pages
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Source.", page_numbers=[5]),
@@ -848,7 +848,7 @@ def test_tool_get_surrounding_context_no_context_returns_notice(store):
 
 
 def test_tool_get_surrounding_context_header_includes_excerpt_number_and_doc(store):
-    store.register_document("doc-abc", "test.pdf", "Hawaii SIP", "regional_haze_sip", 10, 2)
+    store.register_document("doc-abc", "test.pdf", "Hawaii SIP",10, 2)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0009", text="Adj text.", page_numbers=[4]),
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Source.", page_numbers=[5]),
@@ -863,7 +863,7 @@ def test_tool_get_surrounding_context_header_includes_excerpt_number_and_doc(sto
 
 def test_tool_get_surrounding_context_deduplicates_same_page_chunks(store):
     """A chunk that spans the same page as the source shouldn't appear twice."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 10, 2)
+    store.register_document("doc-abc", "test.pdf", "Test",10, 2)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Source.", page_numbers=[5]),
         make_embedded_chunk("doc-abc", "doc-abc_0011", text="Shared chunk.", page_numbers=[5, 6]),
@@ -880,7 +880,7 @@ def test_tool_get_surrounding_context_deduplicates_same_page_chunks(store):
 
 def test_tool_get_surrounding_context_returns_source_chunks(store):
     """get_surrounding_context returns SourceChunks for surrounding chunks (not the source itself)."""
-    store.register_document("doc-abc", "test.pdf", "Test", "regional_haze_sip", 10, 3)
+    store.register_document("doc-abc", "test.pdf", "Test",10, 3)
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0008", text="Prev.", page_numbers=[4]),
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Source.", page_numbers=[5]),

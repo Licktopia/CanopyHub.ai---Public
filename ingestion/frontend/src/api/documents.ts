@@ -8,9 +8,9 @@ import type {
   CreateBundleRequest,
   DocumentRecord,
   DocumentSection,
-  DocumentType,
   IngestionJob,
   QualitySignalDismissal,
+  SupersedeBundleRequest,
   UploadAcceptedResponse,
 } from '@/types/api'
 import client from './client'
@@ -25,7 +25,6 @@ export async function listDocuments(): Promise<DocumentRecord[]> {
 export async function uploadDocument(
   file: File,
   documentName?: string,
-  documentType: DocumentType = 'unknown',
   bundleId?: string | null,
   bundleRole?: string | null,
   role?: string | null,
@@ -34,7 +33,6 @@ export async function uploadDocument(
   const form = new FormData()
   form.append('file', file)
   if (documentName) form.append('document_name', documentName)
-  form.append('document_type', documentType)
   if (bundleId) form.append('bundle_id', bundleId)
   if (bundleRole) form.append('bundle_role', bundleRole)
   if (role) form.append('role', role)
@@ -57,7 +55,7 @@ export async function deleteDocument(documentId: string): Promise<void> {
 
 export async function updateDocument(
   documentId: string,
-  fields: { document_name?: string; role?: string; description?: string },
+  fields: { document_name?: string },
 ): Promise<DocumentRecord> {
   const res = await client.patch<DocumentRecord>(`/documents/${documentId}`, fields)
   return res.data
@@ -91,14 +89,26 @@ export async function getDocumentSections(documentId: string): Promise<DocumentS
 
 // ── Bundles ───────────────────────────────────────────────────────────────────
 
-export async function listBundles(): Promise<BundleRecord[]> {
-  const res = await client.get<BundleRecord[]>('/bundles')
+export async function listBundles(includeDrafts = false, includeSuperseded = false): Promise<BundleRecord[]> {
+  const res = await client.get<BundleRecord[]>('/bundles', {
+    params: { include_drafts: includeDrafts, include_superseded: includeSuperseded },
+  })
   return res.data
 }
 
-export async function createBundle(title: string, program: CreateBundleRequest['program']): Promise<BundleRecord> {
-  const body: CreateBundleRequest = { title, program }
+export async function createBundle(
+  title: string,
+  program: CreateBundleRequest['program'],
+  isDraft = false,
+  predecessorBundleId?: string,
+): Promise<BundleRecord> {
+  const body: CreateBundleRequest = { title, program, is_draft: isDraft, predecessor_bundle_id: predecessorBundleId ?? null }
   const res = await client.post<BundleRecord>('/bundles', body)
+  return res.data
+}
+
+export async function promoteBundle(bundleId: string): Promise<BundleRecord> {
+  const res = await client.post<BundleRecord>(`/bundles/${bundleId}/promote`)
   return res.data
 }
 
@@ -110,5 +120,11 @@ export async function deleteBundle(bundleId: string, deleteDocuments = false): P
 
 export async function updateBundle(bundleId: string, title: string): Promise<BundleRecord> {
   const res = await client.patch<BundleRecord>(`/bundles/${bundleId}`, { title })
+  return res.data
+}
+
+export async function supersedeBundle(oldBundleId: string, newBundleId: string): Promise<BundleRecord> {
+  const body: SupersedeBundleRequest = { superseded_by: newBundleId }
+  const res = await client.post<BundleRecord>(`/bundles/${oldBundleId}/supersede`, body)
   return res.data
 }

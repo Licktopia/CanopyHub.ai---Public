@@ -27,6 +27,12 @@ interface MainAreaProps {
   onNew: () => void
   conversationTitle?: string | null
   bundleTitle?: string | null
+  /** ISO-8601 UTC. Set when the active conversation's bundle will be deleted soon. */
+  bundleExpiresAt?: string | null
+  /** bundle_id of the active conversation. null means bundle was deleted (read-only). */
+  activeConversationBundleId?: string | null
+  /** Archived bundle fetched on-demand when the conversation references it. */
+  activeArchivedBundle?: BundleRecord | null
   voiceEnabled?: boolean
   hasWorkingGroup?: boolean
 }
@@ -43,9 +49,20 @@ export function MainArea({
   onNew,
   conversationTitle,
   bundleTitle,
+  bundleExpiresAt,
+  activeConversationBundleId,
+  activeArchivedBundle,
   voiceEnabled = false,
   hasWorkingGroup,
 }: MainAreaProps) {
+  // The conversation is read-only when there are messages but no scope is available —
+  // meaning the source documents (bundle or individual docs) have been deleted.
+  // Using scope === null (not activeConversationBundleId === null) is critical:
+  // document-scoped conversations also have bundle_id = null in the DB, so the
+  // old check would incorrectly disable the textarea for those conversations.
+  // Archived-bundle conversations are NOT read-only — documents still exist.
+  const isReadOnly = messages.length > 0 && scope === null && !activeArchivedBundle
+
   return (
     <Group orientation="vertical" className="h-full">
 
@@ -55,6 +72,10 @@ export function MainArea({
           onNew={onNew}
           conversationTitle={conversationTitle}
           bundleTitle={bundleTitle}
+          bundleExpiresAt={bundleExpiresAt}
+          activeConversationBundleId={activeConversationBundleId}
+          activeArchivedBundle={activeArchivedBundle}
+          isReadOnly={isReadOnly}
         />
       </Panel>
 
@@ -72,6 +93,8 @@ export function MainArea({
           mobile={false}
           voiceEnabled={voiceEnabled}
           hasWorkingGroup={hasWorkingGroup}
+          activeArchivedBundle={activeArchivedBundle}
+          disabled={isReadOnly}
         />
       </Panel>
 

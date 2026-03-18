@@ -39,7 +39,7 @@ from typing import Any
 import openpyxl
 from openpyxl.worksheet.worksheet import Worksheet
 
-from shared.models.schemas import ChunkMetadata, DocumentChunk, DocumentType, ParsedBlock, ParsedDocument
+from shared.models.schemas import ChunkMetadata, DocumentChunk, ParsedBlock, ParsedDocument
 
 logger = logging.getLogger(__name__)
 
@@ -567,7 +567,6 @@ class ExcelParser:
             filename=file_path.name,
             document_name=document_name,
             page_count=len(sheet_names),
-            document_type=DocumentType.UNKNOWN,
             blocks=all_blocks,
             abbreviations={},
             has_toc=bool(sheet_descriptions),

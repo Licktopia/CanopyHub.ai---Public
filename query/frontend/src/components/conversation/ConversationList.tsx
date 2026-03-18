@@ -54,6 +54,19 @@ function isSummaryStale(conv: ConversationSummary): boolean {
   return conv.last_message_at > conv.summary_generated_at
 }
 
+/** Returns true when the conversation's source documents have been purged. */
+function isBundleRemoved(conv: ConversationSummary): boolean {
+  return conv.bundle_id === null && conv.message_count > 0
+}
+
+/** Returns true when the bundle expires within BUNDLE_WARNING_DAYS (30 days). */
+function isBundleSoonExpiring(conv: ConversationSummary): boolean {
+  if (!conv.bundle_expires_at) return false
+  const expiresMs = new Date(conv.bundle_expires_at).getTime()
+  const warnMs = 30 * 24 * 60 * 60 * 1000 // 30 days
+  return expiresMs - Date.now() <= warnMs && expiresMs > Date.now()
+}
+
 // ── Item action menu ──────────────────────────────────────────────────────────
 
 interface ActionMenuProps {
@@ -381,8 +394,8 @@ export function ConversationList({
             <button
               key={conv.conversation_id}
               onClick={() => onSelect(conv.conversation_id)}
-              className={`group relative w-full border-b border-slate-100 px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-slate-100 ${
-                isActive ? 'bg-[#6B7A2A]/10' : ''
+              className={`group relative w-full border-b border-slate-100 px-3 py-2.5 text-left transition-colors last:border-0 ${
+                isActive ? 'bg-[#6B7A2A]/10 hover:bg-[#6B7A2A]/10' : 'hover:bg-slate-100'
               }`}
             >
               {isActive && (
@@ -405,6 +418,32 @@ export function ConversationList({
                     )}
                   </p>
                 </div>
+
+                {/* Source removed icon — shown when the bundle has been purged */}
+                {isBundleRemoved(conv) && (
+                  <span
+                    title="Source documents have been removed"
+                    className="shrink-0 mt-0.5 text-slate-400"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8l1 12a2 2 0 002 2h8a2 2 0 002-2L19 8M10 12v4M14 12v4" />
+                    </svg>
+                  </span>
+                )}
+
+                {/* Expiry warning clock — shown when bundle expires within 30 days */}
+                {isBundleSoonExpiring(conv) && (
+                  <span
+                    title={`Source documents expire ${new Date(conv.bundle_expires_at!).toLocaleDateString()}`}
+                    className="shrink-0 mt-0.5 text-amber-500"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                  </span>
+                )}
 
                 {/* Right-side button column: summary icons + action menu in one row */}
                 <div className="shrink-0 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>

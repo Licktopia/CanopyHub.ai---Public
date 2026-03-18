@@ -154,14 +154,13 @@ def test_query_documents_has_n_results_with_default():
     assert n_results.get("default") == 5
 
 
-def test_query_documents_has_optional_document_id_and_bundle_id():
+def test_query_documents_has_optional_document_id():
     tool = _get_tool("query_documents")
     props = tool["function"]["parameters"]["properties"]
     assert "document_id" in props
-    assert "bundle_id" in props
-    # These are optional — must NOT be in required
+    # bundle_id is not exposed as a tool arg — scope is inferred from request context
+    assert "bundle_id" not in props
     assert "document_id" not in tool["function"]["parameters"]["required"]
-    assert "bundle_id" not in tool["function"]["parameters"]["required"]
 
 
 def test_get_document_sections_requires_document_id():
@@ -180,7 +179,8 @@ def test_list_entities_has_entity_type_and_scoping_params():
     props = tool["function"]["parameters"]["properties"]
     assert "entity_type" in props
     assert "document_id" in props
-    assert "bundle_id" in props
+    # bundle_id is not exposed as a tool arg — scope is inferred from request context
+    assert "bundle_id" not in props
 
 
 def test_finish_research_has_no_required_fields():

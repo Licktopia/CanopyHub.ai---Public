@@ -3,24 +3,27 @@ Tests for the Document Bundle feature (pgvector backend).
 
 Coverage:
   - Bundle CRUD (create, list, get, delete)
-  - assign_document_to_bundle: DB update, chunk metadata update, one-master rule
-  - remove_document_from_bundle: clears all bundle fields
+  - assign_document_to_bundle: bundle_documents join table, one-master rule
+  - remove_document_from_bundle: clears membership
   - delete_bundle: standalone mode (keep docs) vs delete-all mode
   - get_bundle_document_ids, get_bundle_master_document_id, get_document_bundle_id
+  - get_document_all_bundle_ids: multi-bundle membership
   - Abbreviation resolution: bundle master, single doc, fallback
   - Retriever bundle filtering
+  - Bundle versioning: supersede_bundle, list_bundles(include_superseded),
+    list_expired_bundles
 
 Tests require a running PostgreSQL + pgvector instance.
 Set DATABASE_TEST_URL before running (see test_vector_store.py for setup instructions).
 
-Run: uv run pytest tests/test_bundle_service.py -v
+Run: uv run pytest tests/shared/test_bundle_service.py -v
 """
 
 import math
 import os
 import uuid
+from datetime import datetime, timedelta, timezone
 
-import psycopg2
 import pytest
 
 from shared.db.vector_store import PGVectorStore
@@ -28,7 +31,6 @@ from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
     DocumentChunk,
-    DocumentType,
     EmbeddedChunk,
 )
 
@@ -111,19 +113,10 @@ def _register(
         document_id=document_id,
         filename=filename,
         document_name=f"Doc {document_id[:6]}",
-        document_type=DocumentType.UNKNOWN.value,
         page_count=10,
         chunk_count=1,
         abbreviations=abbreviations or {},
     )
-
-
-def _get_chunk_bundle_id(store: PGVectorStore, document_id: str) -> str | None:
-    """Direct DB query to read the bundle_id stored on a chunk row."""
-    with store._db.cursor() as cur:
-        cur.execute("SELECT bundle_id FROM chunks WHERE document_id = %s LIMIT 1", (document_id,))
-        row = cur.fetchone()
-    return row[0] if row else None
 
 
 # ── Bundle CRUD ────────────────────────────────────────────────────────────────
@@ -138,6 +131,9 @@ class TestBundleCRUD:
         assert record.master_document_id is None
         assert record.documents == []
         assert record.created_at  # non-empty ISO string
+        assert record.version == 1
+        assert record.superseded_at is None
+        assert record.superseded_by is None
 
     def test_list_bundles_empty(self, store):
         assert store.list_bundles() == []
@@ -174,7 +170,8 @@ class TestBundleCRUD:
 # ── assign_document_to_bundle ──────────────────────────────────────────────────
 
 class TestAssignDocument:
-    def test_assign_updates_documents_table(self, store):
+    def test_assign_creates_membership(self, store):
+        """assign_document_to_bundle writes to bundle_documents, visible via get_bundle()."""
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
         store.create_bundle(bid, "My Bundle", "regional_haze")
@@ -182,23 +179,13 @@ class TestAssignDocument:
 
         store.assign_document_to_bundle(doc_id, bid, "master", "Main SIP", None)
 
-        doc = next(d for d in store.list_documents() if d.document_id == doc_id)
-        assert doc.bundle_id == bid
-        assert doc.bundle_role == "master"
-        assert doc.role == "Main SIP"
-        assert doc.description is None
-
-    def test_assign_updates_chunk_bundle_id(self, store):
-        """bundle_id on chunk rows must be updated when a document is assigned."""
-        bid = str(uuid.uuid4())
-        doc_id = "doc_assign_test"
-        store.create_bundle(bid, "My Bundle", "regional_haze")
-        _register(store, doc_id)
-        store.add_chunks([_make_embedded(doc_id, "Legal text about BART")])
-
-        store.assign_document_to_bundle(doc_id, bid, "appendix", "Appendix A", None)
-
-        assert _get_chunk_bundle_id(store, doc_id) == bid
+        bundle = store.get_bundle(bid)
+        assert bundle is not None
+        assert bundle.master_document_id == doc_id
+        entry = next((d for d in bundle.documents if d.document_id == doc_id), None)
+        assert entry is not None
+        assert entry.bundle_role == "master"
+        assert entry.role == "Main SIP"
 
     def test_assign_enforces_one_master(self, store):
         bid = str(uuid.uuid4())
@@ -214,7 +201,7 @@ class TestAssignDocument:
             store.assign_document_to_bundle(doc2, bid, "master", None, None)
 
     def test_reassign_same_master_is_idempotent(self, store):
-        """Reassigning the same doc as master should not raise."""
+        """Reassigning the same doc as master should not raise and updates role label."""
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
         store.create_bundle(bid, "Bundle", "regional_haze")
@@ -223,8 +210,9 @@ class TestAssignDocument:
         store.assign_document_to_bundle(doc_id, bid, "master", None, None)
         store.assign_document_to_bundle(doc_id, bid, "master", "Updated label", None)
 
-        doc = next(d for d in store.list_documents() if d.document_id == doc_id)
-        assert doc.role == "Updated label"
+        bundle = store.get_bundle(bid)
+        entry = next(d for d in bundle.documents if d.document_id == doc_id)
+        assert entry.role == "Updated label"
 
     def test_assign_unregistered_doc_raises(self, store):
         bid = str(uuid.uuid4())
@@ -244,42 +232,59 @@ class TestAssignDocument:
             "EPA's 2023 proposal to partially approve the Hawaii SIP.",
         )
 
-        doc = next(d for d in store.list_documents() if d.document_id == doc_id)
-        assert doc.bundle_role == "supporting"
-        assert doc.role == "EPA Proposal"
-        assert doc.description == "EPA's 2023 proposal to partially approve the Hawaii SIP."
+        bundle = store.get_bundle(bid)
+        entry = next(d for d in bundle.documents if d.document_id == doc_id)
+        assert entry.bundle_role == "supporting"
+        assert entry.role == "EPA Proposal"
+        assert entry.description == "EPA's 2023 proposal to partially approve the Hawaii SIP."
+
+    def test_assign_document_to_multiple_bundles(self, store):
+        """A document can belong to more than one bundle (shared across versions)."""
+        bid1 = str(uuid.uuid4())
+        bid2 = str(uuid.uuid4())
+        doc_id = str(uuid.uuid4())
+        store.create_bundle(bid1, "Bundle v1", "regional_haze")
+        store.create_bundle(bid2, "Bundle v2", "regional_haze")
+        _register(store, doc_id)
+
+        store.assign_document_to_bundle(doc_id, bid1, "appendix", "Appendix A", None)
+        store.assign_document_to_bundle(doc_id, bid2, "appendix", "Appendix A", None)
+
+        all_bundle_ids = set(store.get_document_all_bundle_ids(doc_id))
+        assert bid1 in all_bundle_ids
+        assert bid2 in all_bundle_ids
 
 
 # ── remove_document_from_bundle ────────────────────────────────────────────────
 
 class TestRemoveDocument:
-    def test_remove_clears_documents_fields(self, store):
+    def test_remove_deletes_membership(self, store):
+        """After removal, document should no longer appear in bundle.documents."""
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
         store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, doc_id)
         store.assign_document_to_bundle(doc_id, bid, "master", "Main SIP", None)
 
-        store.remove_document_from_bundle(doc_id)
+        store.remove_document_from_bundle(doc_id, bid)
 
-        doc = next(d for d in store.list_documents() if d.document_id == doc_id)
-        assert doc.bundle_id is None
-        assert doc.bundle_role is None
-        assert doc.role is None
+        bundle = store.get_bundle(bid)
+        assert not any(d.document_id == doc_id for d in bundle.documents)
 
-    def test_remove_clears_chunk_bundle_id(self, store):
-        """After removal, chunk bundle_id must be NULL (not the bundle value)."""
-        bid = str(uuid.uuid4())
-        doc_id = "doc_remove_test"
-        store.create_bundle(bid, "Bundle", "regional_haze")
+    def test_remove_all_memberships_when_no_bundle_id(self, store):
+        """remove_document_from_bundle(doc_id) with no bundle_id removes all memberships."""
+        bid1 = str(uuid.uuid4())
+        bid2 = str(uuid.uuid4())
+        doc_id = str(uuid.uuid4())
+        store.create_bundle(bid1, "Bundle 1", "regional_haze")
+        store.create_bundle(bid2, "Bundle 2", "regional_haze")
         _register(store, doc_id)
-        store.add_chunks([_make_embedded(doc_id, "Some text")])
+        store.assign_document_to_bundle(doc_id, bid1, "master", None, None)
+        store.assign_document_to_bundle(doc_id, bid2, "appendix", None, None)
 
-        store.assign_document_to_bundle(doc_id, bid, "appendix", None, None)
-        assert _get_chunk_bundle_id(store, doc_id) == bid
+        store.remove_document_from_bundle(doc_id)  # no bundle_id → remove all
 
-        store.remove_document_from_bundle(doc_id)
-        assert _get_chunk_bundle_id(store, doc_id) is None
+        assert store.get_document_all_bundle_ids(doc_id) == []
 
     def test_remove_unregistered_raises(self, store):
         with pytest.raises(KeyError):
@@ -349,6 +354,41 @@ class TestLookupHelpers:
         _register(store, doc_id)
         assert store.get_document_bundle_id(doc_id) is None
 
+    def test_get_document_all_bundle_ids_returns_all(self, store):
+        """A document shared across two bundles should appear in both."""
+        bid1 = str(uuid.uuid4())
+        bid2 = str(uuid.uuid4())
+        doc_id = str(uuid.uuid4())
+        store.create_bundle(bid1, "v1", "regional_haze")
+        store.create_bundle(bid2, "v2", "regional_haze")
+        _register(store, doc_id)
+
+        store.assign_document_to_bundle(doc_id, bid1, "appendix", None, None)
+        store.assign_document_to_bundle(doc_id, bid2, "appendix", None, None)
+
+        all_ids = set(store.get_document_all_bundle_ids(doc_id))
+        assert all_ids == {bid1, bid2}
+
+    def test_get_document_all_bundle_ids_standalone(self, store):
+        doc_id = str(uuid.uuid4())
+        _register(store, doc_id)
+        assert store.get_document_all_bundle_ids(doc_id) == []
+
+    def test_get_document_bundle_id_ignores_superseded(self, store):
+        """get_document_bundle_id() should return the active bundle, not a superseded one."""
+        old_bid = str(uuid.uuid4())
+        new_bid = str(uuid.uuid4())
+        doc_id = str(uuid.uuid4())
+        store.create_bundle(old_bid, "v1", "regional_haze")
+        store.create_bundle(new_bid, "v2", "regional_haze")
+        _register(store, doc_id)
+        store.assign_document_to_bundle(doc_id, old_bid, "master", None, None)
+        store.assign_document_to_bundle(doc_id, new_bid, "master", None, None)
+
+        store.supersede_bundle(old_bid, new_bid)
+
+        assert store.get_document_bundle_id(doc_id) == new_bid
+
 
 # ── Bundle listing with hydrated docs ─────────────────────────────────────────
 
@@ -393,21 +433,31 @@ class TestBundleHydration:
 # ── delete_bundle integration ──────────────────────────────────────────────────
 
 class TestDeleteBundle:
-    def test_delete_bundle_keeps_docs_standalone(self, store):
+    def test_delete_bundle_keeps_standalone_docs(self, store):
+        """Docs are not deleted when their bundle is deleted."""
         bid = str(uuid.uuid4())
         doc_id = str(uuid.uuid4())
         store.create_bundle(bid, "Bundle", "regional_haze")
         _register(store, doc_id)
         store.assign_document_to_bundle(doc_id, bid, "master", None, None)
 
-        store.remove_document_from_bundle(doc_id)
         store.delete_bundle(bid)
 
         docs = store.list_documents()
         assert any(d.document_id == doc_id for d in docs)
-        doc = next(d for d in docs if d.document_id == doc_id)
-        assert doc.bundle_id is None
         assert store.get_bundle(bid) is None
+
+    def test_delete_bundle_removes_memberships(self, store):
+        """bundle_documents rows for the deleted bundle should be gone."""
+        bid = str(uuid.uuid4())
+        doc_id = str(uuid.uuid4())
+        store.create_bundle(bid, "Bundle", "regional_haze")
+        _register(store, doc_id)
+        store.assign_document_to_bundle(doc_id, bid, "master", None, None)
+
+        store.delete_bundle(bid)
+
+        assert store.get_document_all_bundle_ids(doc_id) == []
 
     def test_delete_bundle_removes_entry(self, store):
         bid = str(uuid.uuid4())
@@ -474,24 +524,226 @@ class TestQueryWithDocumentIds:
         assert store.query(_unit_vec(1, 0, 0, 0), n_results=5, document_ids=[]) == []
 
 
-# ── add_chunks bundle_id handling ─────────────────────────────────────────────
+# ── Bundle versioning ──────────────────────────────────────────────────────────
 
-class TestAddChunksBundleId:
-    def test_add_chunks_stores_bundle_id(self, store):
-        """bundle_id passed to add_chunks should be stored on the chunk row."""
-        bid = "bundle-xyz"
-        doc_id = "doc_bundle"
-        # Must create the bundle and register the doc first (FK constraints)
-        store.create_bundle(bid, "Test Bundle", "regional_haze")
-        _register(store, doc_id, "doc_bundle.pdf")
-        store.add_chunks([_make_embedded(doc_id, "Legal text")], bundle_id=bid)
+class TestBundleVersioning:
+    def test_supersede_sets_superseded_at_and_by(self, store):
+        """supersede_bundle marks the old bundle and is visible via get_bundle()."""
+        old_bid = str(uuid.uuid4())
+        new_bid = str(uuid.uuid4())
+        store.create_bundle(old_bid, "v1", "regional_haze")
+        store.create_bundle(new_bid, "v2", "regional_haze")
 
-        assert _get_chunk_bundle_id(store, doc_id) == bid
+        store.supersede_bundle(old_bid, new_bid)
 
-    def test_add_chunks_without_bundle_id_stores_null(self, store):
-        """When bundle_id is omitted, chunk.bundle_id should be NULL."""
-        doc_id = "doc_no_bundle"
-        _register(store, doc_id)
-        store.add_chunks([_make_embedded(doc_id, "Text")])  # no bundle_id
+        old = store.get_bundle(old_bid)
+        assert old.superseded_at is not None
+        assert old.superseded_by == new_bid
 
-        assert _get_chunk_bundle_id(store, doc_id) is None
+    def test_supersede_increments_new_bundle_version(self, store):
+        old_bid = str(uuid.uuid4())
+        new_bid = str(uuid.uuid4())
+        store.create_bundle(old_bid, "v1", "regional_haze")
+        store.create_bundle(new_bid, "v2", "regional_haze")
+
+        store.supersede_bundle(old_bid, new_bid)
+
+        new = store.get_bundle(new_bid)
+        assert new.version == 2  # old was version 1, new becomes old.version + 1
+
+    def test_supersede_idempotent(self, store):
+        """Calling supersede_bundle again with the same pair is a no-op (no error)."""
+        old_bid = str(uuid.uuid4())
+        new_bid = str(uuid.uuid4())
+        store.create_bundle(old_bid, "v1", "regional_haze")
+        store.create_bundle(new_bid, "v2", "regional_haze")
+
+        store.supersede_bundle(old_bid, new_bid)
+        store.supersede_bundle(old_bid, new_bid)  # second call should not raise
+
+        old = store.get_bundle(old_bid)
+        assert old.superseded_by == new_bid
+
+    def test_supersede_raises_when_already_superseded_by_different(self, store):
+        old_bid = str(uuid.uuid4())
+        new_bid_a = str(uuid.uuid4())
+        new_bid_b = str(uuid.uuid4())
+        store.create_bundle(old_bid, "v1", "regional_haze")
+        store.create_bundle(new_bid_a, "v2a", "regional_haze")
+        store.create_bundle(new_bid_b, "v2b", "regional_haze")
+
+        store.supersede_bundle(old_bid, new_bid_a)
+
+        with pytest.raises(ValueError, match="already superseded"):
+            store.supersede_bundle(old_bid, new_bid_b)
+
+    def test_supersede_raises_when_same_id(self, store):
+        bid = str(uuid.uuid4())
+        store.create_bundle(bid, "Bundle", "regional_haze")
+
+        with pytest.raises(ValueError, match="itself"):
+            store.supersede_bundle(bid, bid)
+
+    def test_supersede_raises_when_old_not_found(self, store):
+        new_bid = str(uuid.uuid4())
+        store.create_bundle(new_bid, "v2", "regional_haze")
+
+        with pytest.raises(KeyError):
+            store.supersede_bundle("nonexistent", new_bid)
+
+    def test_supersede_raises_when_new_not_found(self, store):
+        old_bid = str(uuid.uuid4())
+        store.create_bundle(old_bid, "v1", "regional_haze")
+
+        with pytest.raises(KeyError):
+            store.supersede_bundle(old_bid, "nonexistent")
+
+    def test_list_bundles_excludes_superseded_by_default(self, store):
+        active_bid = str(uuid.uuid4())
+        old_bid = str(uuid.uuid4())
+        store.create_bundle(old_bid, "v1", "regional_haze")
+        store.create_bundle(active_bid, "v2", "regional_haze")
+        store.supersede_bundle(old_bid, active_bid)
+
+        bundles = store.list_bundles()  # default: include_superseded=False
+
+        ids = {b.bundle_id for b in bundles}
+        assert active_bid in ids
+        assert old_bid not in ids
+
+    def test_list_bundles_includes_superseded_when_requested(self, store):
+        active_bid = str(uuid.uuid4())
+        old_bid = str(uuid.uuid4())
+        store.create_bundle(old_bid, "v1", "regional_haze")
+        store.create_bundle(active_bid, "v2", "regional_haze")
+        store.supersede_bundle(old_bid, active_bid)
+
+        bundles = store.list_bundles(include_superseded=True)
+
+        ids = {b.bundle_id for b in bundles}
+        assert active_bid in ids
+        assert old_bid in ids
+
+    def test_list_expired_bundles_returns_old_superseded(self, store):
+        old_bid = str(uuid.uuid4())
+        new_bid = str(uuid.uuid4())
+        store.create_bundle(old_bid, "v1", "regional_haze")
+        store.create_bundle(new_bid, "v2", "regional_haze")
+        store.supersede_bundle(old_bid, new_bid)
+
+        # Use a cutoff far in the future — any superseded bundle qualifies.
+        cutoff = datetime.now(timezone.utc) + timedelta(days=365)
+        expired = store.list_expired_bundles(cutoff)
+
+        assert old_bid in expired
+        assert new_bid not in expired
+
+    def test_list_expired_bundles_excludes_recent_superseded(self, store):
+        """A bundle superseded after the cutoff should not be returned."""
+        old_bid = str(uuid.uuid4())
+        new_bid = str(uuid.uuid4())
+        store.create_bundle(old_bid, "v1", "regional_haze")
+        store.create_bundle(new_bid, "v2", "regional_haze")
+        store.supersede_bundle(old_bid, new_bid)
+
+        # Use a cutoff in the past — nothing was superseded before this.
+        cutoff = datetime.now(timezone.utc) - timedelta(days=365)
+        expired = store.list_expired_bundles(cutoff)
+
+        assert old_bid not in expired
+
+    def test_list_expired_bundles_excludes_active(self, store):
+        """Active (never superseded) bundles must never appear in expired list."""
+        active_bid = str(uuid.uuid4())
+        store.create_bundle(active_bid, "Active Bundle", "regional_haze")
+
+        cutoff = datetime.now(timezone.utc) + timedelta(days=365)
+        expired = store.list_expired_bundles(cutoff)
+
+        assert active_bid not in expired
+
+    def test_bundle_deletion_sets_conversations_bundle_id_null(self, store, db_url):
+        """
+        ON DELETE SET NULL: deleting a bundle must NULL-out conversations.bundle_id
+        so conversations survive as read-only records with JSONB citations intact.
+        """
+        import psycopg2
+        import psycopg2.extras
+
+        bid = str(uuid.uuid4())
+        user_id = str(uuid.uuid4())
+        account_id = str(uuid.uuid4())
+        store.create_bundle(bid, "SIP v1", "regional_haze")
+
+        conn = psycopg2.connect(db_url)
+        conv_id = None
+        try:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # Minimal user + account rows to satisfy FKs.
+                cur.execute(
+                    "INSERT INTO accounts (account_id, name) VALUES (%s, %s)",
+                    (account_id, "Test Account"),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO users (user_id, cognito_sub, email)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (user_id, f"sub-{user_id}", f"test-{user_id}@example.com"),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO conversations (user_id, account_id, title, bundle_id)
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING conversation_id
+                    """,
+                    (user_id, account_id, "Hawaii SIP Research", bid),
+                )
+                conv_id = cur.fetchone()["conversation_id"]
+            conn.commit()
+
+            # Delete the bundle — ON DELETE SET NULL must fire.
+            store.delete_bundle(bid)
+
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "SELECT bundle_id FROM conversations WHERE conversation_id = %s",
+                    (conv_id,),
+                )
+                row = cur.fetchone()
+
+            assert row is not None, "Conversation row should survive bundle deletion"
+            assert row["bundle_id"] is None, \
+                "bundle_id must be NULL after bundle deleted (ON DELETE SET NULL)"
+        finally:
+            with conn.cursor() as cur:
+                if conv_id:
+                    cur.execute("DELETE FROM conversations WHERE conversation_id = %s", (conv_id,))
+                cur.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+                cur.execute("DELETE FROM accounts WHERE account_id = %s", (account_id,))
+            conn.commit()
+            conn.close()
+
+    def test_chunks_have_no_bundle_id_column(self, store, db_url):
+        """
+        Sanity check: the bundle_id column dropped in migration b2c3d4e5f6a1
+        must not exist on the chunks table.
+        """
+        import psycopg2
+        conn = psycopg2.connect(db_url)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_name = 'chunks'
+                      AND column_name = 'bundle_id'
+                    """,
+                )
+                row = cur.fetchone()
+        finally:
+            conn.close()
+
+        assert row is None, \
+            "chunks.bundle_id column still exists — migration b2c3d4e5f6a1 may not have run"

@@ -11,14 +11,6 @@
  */
 import type { DocumentRecord } from '@/types/api'
 
-const DOC_TYPE_LABELS: Record<string, string> = {
-  regional_haze_sip: 'SIP',
-  epa_proposal: 'Proposal',
-  epa_final_rule: 'Final Rule',
-  rtc: 'RTC',
-  unknown: '',
-}
-
 interface DocumentItemProps {
   doc: DocumentRecord
   isSelected?: boolean
@@ -35,7 +27,6 @@ interface DocumentItemProps {
 }
 
 export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, onShowToc, onView, onDownload }: DocumentItemProps) {
-  const label = DOC_TYPE_LABELS[doc.document_type] ?? ''
   const hasCheckbox = onCheck !== undefined
 
   function handleRowClick() {
@@ -49,7 +40,7 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, on
   return (
     <div
       onClick={handleRowClick}
-      className={`group flex items-start gap-2 rounded-lg px-2 py-2 cursor-pointer ${
+      className={`group flex items-center gap-2 rounded-lg px-2 py-2 cursor-pointer ${
         isSelected
           ? 'bg-blue-50 ring-1 ring-inset ring-blue-200'
           : isChecked
@@ -64,11 +55,11 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, on
           checked={isChecked ?? false}
           onChange={(e) => onCheck(e.target.checked)}
           onClick={(e) => e.stopPropagation()}
-          className="mt-1 h-3.5 w-3.5 shrink-0 accent-green-600 cursor-pointer"
+          className="h-3.5 w-3.5 shrink-0 accent-green-600 cursor-pointer"
         />
       ) : (
         <svg
-          className={`mt-0.5 h-4 w-4 shrink-0 ${isSelected ? 'text-blue-500' : 'text-slate-400'}`}
+          className={`h-4 w-4 shrink-0 ${isSelected ? 'text-blue-500' : 'text-slate-400'}`}
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -80,15 +71,15 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, on
       <div className="min-w-0 flex-1">
         <p className={`flex items-baseline min-w-0 text-xs font-medium italic ${
           isSelected ? 'text-blue-700' : isChecked ? 'text-green-700' : 'text-slate-700'
-        }`} title={doc.role || doc.document_name || doc.filename}>
-          <span className="truncate">{doc.role || doc.document_name || doc.filename}</span>
+        }`} title={doc.document_name || doc.filename}>
+          <span className="truncate">{doc.document_name || doc.filename}</span>
           <span className={`ml-1 shrink-0 not-italic font-normal text-[10px] ${
             isSelected ? 'text-blue-500' : isChecked ? 'text-green-600' : 'text-slate-400'
           }`}>
-            ({doc.page_count}p{label ? ` · ${label}` : ''})
+            ({doc.page_count}p)
           </span>
         </p>
-        {(doc.role || doc.document_name) && (
+        {doc.document_name && doc.document_name !== doc.filename && (
           <p className="truncate text-[10px] text-slate-300" title={doc.filename}>
             {doc.filename}
           </p>

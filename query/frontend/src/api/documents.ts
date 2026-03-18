@@ -8,7 +8,6 @@ import type {
   CreateBundleRequest,
   DocumentRecord,
   DocumentSection,
-  DocumentType,
   IngestionJob,
   UploadAcceptedResponse,
 } from '@/types/api'
@@ -29,7 +28,6 @@ export async function listDocuments(): Promise<DocumentRecord[]> {
 export async function uploadDocument(
   file: File,
   documentName?: string,
-  documentType: DocumentType = 'unknown',
   bundleId?: string | null,
   bundleRole?: string | null,
   role?: string | null,
@@ -38,7 +36,6 @@ export async function uploadDocument(
   const form = new FormData()
   form.append('file', file)
   if (documentName) form.append('document_name', documentName)
-  form.append('document_type', documentType)
   if (bundleId) form.append('bundle_id', bundleId)
   if (bundleRole) form.append('bundle_role', bundleRole)
   if (role) form.append('role', role)
@@ -87,6 +84,16 @@ export async function getDocumentSections(documentId: string): Promise<DocumentS
 export async function listBundles(): Promise<BundleRecord[]> {
   const res = await client.get<BundleRecord[]>('/bundles')
   return res.data
+}
+
+/** Fetch a single bundle by ID — works for archived and draft bundles too. */
+export async function getBundle(bundleId: string): Promise<BundleRecord | null> {
+  try {
+    const res = await client.get<BundleRecord>(`/bundles/${bundleId}`)
+    return res.data
+  } catch {
+    return null
+  }
 }
 
 /** Create a new empty bundle. */

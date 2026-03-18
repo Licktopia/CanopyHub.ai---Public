@@ -4,6 +4,48 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-037 — Textarea disabled after switching to a document-scoped conversation
+**Status:** Fixed
+**Discovered:** March 2026, QA testing of bundle versioning — switching between conversations.
+
+**Symptom:** After clicking a conversation in the sidebar, the query textarea became non-clickable (disabled). Only affected conversations scoped to individual documents (not a bundle).
+
+**Root cause:** `MainArea.tsx` computed `isReadOnly = messages.length > 0 && activeConversationBundleId === null`. The intent was to detect conversations whose bundle had been deleted. But document-scoped conversations (scoped to individual document IDs, not a bundle) also have `bundle_id = null` in the DB — so switching to any document-scoped conversation with messages immediately set `isReadOnly = true` and disabled the textarea and the read-only banner appeared too.
+
+**Fix (`MainArea.tsx`, `ConversationThread.tsx`, `App.tsx` MobileLayout):**
+- Changed `isReadOnly` to `scope === null && messages.length > 0`. The `scope` state is only null when no documents are available at all (bundle deleted with no fallback document_ids), not merely because the conversation is document-scoped.
+- Added `isReadOnly` prop to `ConversationThread` so the "source documents removed" banner uses the same corrected condition.
+
+---
+
+## BUG-036 — Agent passes document_id as `bundle_id` in tool args, returning 0 excerpts
+**Status:** Fixed
+**Discovered:** March 2026, QA testing of bundle versioning — cross-document query with two documents selected.
+
+**Symptom:** Agent returned "Agent reached the maximum number of reasoning steps" with 0 excerpts. Logs showed `HybridRetriever: bundle '<document_id>' has no member documents`. The master document's ID (`85fbb155-...`) was being used as a `bundle_id` in the `query_documents` tool call.
+
+**Root cause:** With `document_ids` scope (no bundle), the Haiku model called `query_documents(bundle_id='<master_doc_id>')` — confusing the master document's ID with a bundle ID. The request-level scope (`document_ids`) was correctly set, but `_execute_tool` unconditionally trusted any `bundle_id` present in the tool arguments, overriding the request scope. `get_bundle_document_ids` found no bundle with that ID, logged "has no member documents", and returned empty results.
+
+**Fix (`query/agent_service.py`):**
+- Added a `get_bundle()` validation check before trusting `tool_bundle_id` in `_execute_tool`.
+- If the ID doesn't resolve to a real bundle, logs a warning and falls back to the request-level scope (`bundle_id` / `document_ids` / `document_id` from the original request).
+
+---
+
+## BUG-035 — AttributeError on `doc.role` when querying with document_ids scope
+**Status:** Fixed
+**Discovered:** March 2026, QA testing of bundle versioning — query 3 with two documents selected.
+
+**Symptom:** `AttributeError: 'DocumentRecord' object has no attribute 'role'` crash in `agent_service.py:_build_scope_context` whenever a query was issued with an explicit `document_ids` list or with `@mentioned` documents.
+
+**Root cause:** `_build_scope_context` in `query/agent_service.py` accessed `doc.role` and `doc.description` on `DocumentRecord` objects in the `document_ids` and `mentioned_document_ids` branches. These fields were removed from `DocumentRecord` when the schema migrated to many-to-many bundle membership (role/description now live on `BundleDocumentEntry`, not the document itself). The `bundle_id` branch was unaffected because it iterates `bundle.documents` which are `BundleDocumentEntry` objects.
+
+**Fix (`query/agent_service.py`):**
+- Removed the `doc.role` and `doc.description` lookups from the `document_ids` and `mentioned_document_ids` branches of `_build_scope_context`.
+- These branches now emit only filename and document_id — role context is not available outside a single-bundle scope and is not needed for the agent's document enumeration hint.
+
+---
+
 ## BUG-034 — Section doc-page range reversed for multi-digit page labels
 **Status:** Fixed
 **Discovered:** March 2026, real-DB test suite for `tool_get_document_sections`.

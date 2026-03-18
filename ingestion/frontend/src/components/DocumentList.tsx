@@ -97,14 +97,6 @@ const SEVERITY_ICON: Record<QualitySignal['severity'], string> = {
   info: 'ℹ️',
 }
 
-const DOC_TYPE_LABELS: Record<string, string> = {
-  regional_haze_sip: 'SIP',
-  epa_proposal: 'Proposal',
-  epa_final_rule: 'Final Rule',
-  rtc: 'RTC',
-  unknown: '',
-}
-
 const BUNDLE_ROLE_BADGES: Record<string, string> = {
   master:     'MASTER',
   appendix:   'APPENDIX',
@@ -129,19 +121,26 @@ const PROGRAM_COLORS: Record<string, string> = {
 interface DocumentRowProps {
   doc: DocumentRecord
   onDelete: (id: string) => void
-  onUpdate?: (id: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
+  onUpdate?: (id: string, fields: { document_name?: string; description?: string }) => Promise<void>
   onRemoveFromBundle?: (id: string) => void
   onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
   showBundleActions?: boolean
+  /** Role label from the bundle membership entry, for display in bundle context. */
+  bundleRoleLabel?: string | null
+  /** Called when user clicks the role label to edit it. */
+  onEditRoleLabel?: () => void
+  editingRoleLabel?: boolean
+  roleLabelDraft?: string
+  onRoleLabelDraftChange?: (v: string) => void
+  onRoleLabelSave?: () => Promise<void>
+  onRoleLabelCancel?: () => void
 }
 
-export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpdateQualityNotes, showBundleActions, draggable: isDraggable }: DocumentRowProps & { draggable?: boolean }) {
+export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpdateQualityNotes, showBundleActions, draggable: isDraggable, bundleRoleLabel, onEditRoleLabel, editingRoleLabel, roleLabelDraft, onRoleLabelDraftChange, onRoleLabelSave, onRoleLabelCancel }: DocumentRowProps & { draggable?: boolean }) {
   const [confirming, setConfirming] = useState(false)
   const [editingName, setEditingName] = useState(false)
-  const [editingRole, setEditingRole] = useState(false)
-  const [editingDescription, setEditingDescription] = useState(false)
   const [nameValue, setNameValue] = useState(doc.document_name || doc.filename)
-  const [roleValue, setRoleValue] = useState(doc.role ?? '')
+  const [editingDescription, setEditingDescription] = useState(false)
   const [descriptionValue, setDescriptionValue] = useState(doc.description ?? '')
   const [saving, setSaving] = useState(false)
   const [showSignals, setShowSignals] = useState(false)
@@ -150,9 +149,6 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
   const [tocSections, setTocSections] = useState<DocumentSection[] | null>(null)
   const [tocLoading, setTocLoading] = useState(false)
   const nameInputRef = useRef<HTMLInputElement>(null)
-  const roleInputRef = useRef<HTMLInputElement>(null)
-  const descriptionRef = useRef<HTMLTextAreaElement>(null)
-  const label = DOC_TYPE_LABELS[doc.document_type] ?? ''
 
   // Quality signals: compute which are active, then filter by dismissal state.
   const allSignals = useMemo(() => computeActiveSignals(doc), [doc])
@@ -195,12 +191,9 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
 
   // Keep local values in sync if the doc prop changes (e.g. after a save refresh)
   useEffect(() => { setNameValue(doc.document_name || doc.filename) }, [doc.document_name, doc.filename])
-  useEffect(() => { setRoleValue(doc.role ?? '') }, [doc.role])
   useEffect(() => { setDescriptionValue(doc.description ?? '') }, [doc.description])
 
   useEffect(() => { if (editingName) nameInputRef.current?.focus() }, [editingName])
-  useEffect(() => { if (editingRole) roleInputRef.current?.focus() }, [editingRole])
-  useEffect(() => { if (editingDescription) descriptionRef.current?.focus() }, [editingDescription])
 
   async function saveName() {
     const trimmed = nameValue.trim()
@@ -208,20 +201,6 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
     setSaving(true)
     try { await onUpdate(doc.document_id, { document_name: trimmed }) }
     finally { setSaving(false); setEditingName(false) }
-  }
-
-  async function saveRole() {
-    if (!onUpdate) { setEditingRole(false); return }
-    setSaving(true)
-    try { await onUpdate(doc.document_id, { role: roleValue.trim() || '' }) }
-    finally { setSaving(false); setEditingRole(false) }
-  }
-
-  async function saveDescription() {
-    if (!onUpdate) { setEditingDescription(false); return }
-    setSaving(true)
-    try { await onUpdate(doc.document_id, { description: descriptionValue.trim() }) }
-    finally { setSaving(false); setEditingDescription(false) }
   }
 
   return (
@@ -236,49 +215,49 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
     >
       {/* Main row */}
       <div className="flex items-start gap-3 px-3 py-2.5">
-        <svg className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-        </svg>
+        {doc.filename.toLowerCase().endsWith('.xlsx') ? (
+          <svg className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
+          </svg>
+        ) : (
+          <svg className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+        )}
 
         <div className="min-w-0 flex-1">
-          {/* Role label — click to edit; shown first as the primary descriptor */}
-          {editingRole ? (
+          {/* Role label from bundle membership — shown first as the primary descriptor */}
+          {editingRoleLabel ? (
             <input
-              ref={roleInputRef}
-              value={roleValue}
-              onChange={(e) => setRoleValue(e.target.value)}
-              onBlur={() => void saveRole()}
-              onKeyDown={(e) => { if (e.key === 'Enter') void saveRole(); if (e.key === 'Escape') setEditingRole(false) }}
-              disabled={saving}
-              placeholder="Role label (e.g. Appendix A — Emissions Inventory)"
-              className="w-full rounded border border-blue-300 px-1 py-0.5 text-sm text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-400"
+              autoFocus
+              value={roleLabelDraft ?? ''}
+              onChange={e => onRoleLabelDraftChange?.(e.target.value)}
+              onBlur={() => void onRoleLabelSave?.()}
+              onKeyDown={e => { if (e.key === 'Enter') void onRoleLabelSave?.(); if (e.key === 'Escape') onRoleLabelCancel?.() }}
+              className="w-full rounded border border-blue-300 px-1 py-0.5 text-sm italic text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400"
+              placeholder="e.g. Appendix A — Emissions Inventory"
             />
-          ) : (
+          ) : bundleRoleLabel ? (
             <p
               className="truncate text-base font-medium text-slate-700 italic cursor-pointer hover:text-blue-500 transition-colors"
               title="Click to edit role label"
-              onClick={() => setEditingRole(true)}
+              onClick={() => onEditRoleLabel?.()}
             >
-              {doc.role
-                ? <span className="inline-flex items-center gap-1.5">
-                    {doc.role}
-                    {doc.filename.toLowerCase().endsWith('.xlsx') && (
-                      <svg className="h-3 w-3 shrink-0 text-emerald-500" viewBox="0 0 16 16" fill="currentColor">
-                        <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
-                      </svg>
-                    )}
-                    <span className="not-italic font-normal text-slate-400">({doc.page_count}p{label ? ` · ${label}` : ''})</span>
-                  </span>
-                : <span className="text-slate-300 not-italic">+ add role label</span>
-              }
+              <span className="inline-flex items-center gap-1.5">
+                {bundleRoleLabel}
+                <span className="not-italic font-normal text-slate-400">({doc.page_count}p)</span>
+              </span>
+            </p>
+          ) : (
+            <p
+              className="text-xs text-slate-400 cursor-pointer hover:text-blue-500 transition-colors"
+              title="Click to add role label"
+              onClick={() => onEditRoleLabel?.()}
+            >
+              {doc.page_count}p · {doc.chunk_count} chunks · <span className="italic">add label</span>
             </p>
           )}
-          {!doc.role && (
-            <p className="text-xs text-slate-400">
-              {doc.page_count}p · {doc.chunk_count} chunks{label ? ` · ${label}` : ''}
-            </p>
-          )}
-          {/* Document name — click to edit; shown below as secondary info */}
+          {/* Document name — click to edit */}
           {editingName ? (
             <input
               ref={nameInputRef}
@@ -298,50 +277,32 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
               {doc.document_name || doc.filename}
             </p>
           )}
-          {/* Description — auto-generated summary, click to edit */}
+          {/* Document description — click to edit */}
           {editingDescription ? (
             <textarea
-              ref={descriptionRef}
+              autoFocus
               value={descriptionValue}
-              onChange={(e) => setDescriptionValue(e.target.value)}
-              onBlur={() => void saveDescription()}
-              onKeyDown={(e) => { if (e.key === 'Escape') setEditingDescription(false) }}
-              disabled={saving}
+              onChange={e => setDescriptionValue(e.target.value)}
+              onBlur={async () => {
+                setEditingDescription(false)
+                if (onUpdate) await onUpdate(doc.document_id, { description: descriptionValue.trim() || undefined })
+              }}
+              onKeyDown={e => { if (e.key === 'Escape') { setEditingDescription(false); setDescriptionValue(doc.description ?? '') } }}
               rows={3}
-              placeholder="1-2 sentence summary injected into AI context…"
-              className="mt-1 w-full resize-none rounded border border-blue-300 px-2 py-1 text-xs text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-400"
+              className="mt-0.5 w-full rounded border border-blue-300 px-1 py-0.5 text-[10px] text-slate-500 italic focus:outline-none focus:ring-1 focus:ring-blue-400 resize-none"
             />
           ) : (
             <p
-              className="mt-1 text-xs text-slate-400 cursor-pointer hover:text-blue-500 transition-colors line-clamp-2"
-              title="Click to edit summary"
+              className="mt-0.5 line-clamp-2 text-[10px] text-slate-400 italic leading-relaxed cursor-pointer hover:text-blue-500 transition-colors"
+              title="Click to edit description"
               onClick={() => setEditingDescription(true)}
             >
-              {doc.description
-                ? doc.description
-                : <span className="text-slate-200">+ add summary</span>
-              }
+              {doc.description || <span className="not-italic text-slate-300">add description…</span>}
             </p>
           )}
         </div>
 
         <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-1 mt-0.5">
-          {/* TOC button */}
-          <button
-            onClick={() => void handleTocToggle()}
-            className={cn(
-              'flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors',
-              showToc
-                ? 'bg-slate-100 text-slate-600'
-                : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600',
-            )}
-            title="View table of contents"
-          >
-            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h10" />
-            </svg>
-            TOC
-          </button>
           {/* Quality signal badge */}
           {hasAnySignals && onUpdateQualityNotes && (
             allDismissed ? (
@@ -361,6 +322,22 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
               </button>
             )
           )}
+          {/* TOC button */}
+          <button
+            onClick={() => void handleTocToggle()}
+            className={cn(
+              'flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors',
+              showToc
+                ? 'bg-slate-100 text-slate-600'
+                : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600',
+            )}
+            title="View table of contents"
+          >
+            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h10" />
+            </svg>
+            TOC
+          </button>
           {!confirming ? (
             <>
               {showBundleActions && onRemoveFromBundle && (
@@ -509,11 +486,13 @@ interface BundleSectionProps {
   documents: DocumentRecord[]
   onDeleteBundle: (bundleId: string) => void
   onDelete: (id: string) => void
-  onUpdate?: (id: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
+  onUpdate?: (id: string, fields: { document_name?: string; description?: string }) => Promise<void>
   onUpdateBundleTitle?: (bundleId: string, title: string) => Promise<void>
   onRemoveFromBundle: (id: string) => void
   onAssignToBundle?: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
+  onNewVersion?: (bundle: BundleRecord) => void
+  onPromoteBundle?: (bundleId: string) => Promise<BundleRecord>
 }
 
 type DeleteMode = 'keep' | 'delete-all'
@@ -526,25 +505,33 @@ interface PendingAssign {
   description: string
 }
 
-function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, onUpdateBundleTitle, onRemoveFromBundle, onAssignToBundle, onUpdateQualityNotes }: BundleSectionProps) {
+function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, onUpdateBundleTitle, onRemoveFromBundle, onAssignToBundle, onUpdateQualityNotes, onNewVersion, onPromoteBundle }: BundleSectionProps) {
   const [expanded, setExpanded] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [deleteMode, setDeleteMode] = useState<DeleteMode>('keep')
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleValue, setTitleValue] = useState(bundle.title)
   const [savingTitle, setSavingTitle] = useState(false)
+  const [promoting, setPromoting] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
   const [pendingAssign, setPendingAssign] = useState<PendingAssign | null>(null)
   const [assigning, setAssigning] = useState(false)
   const [editingRoleFor, setEditingRoleFor] = useState<string | null>(null)
+  const [editingRoleLabelFor, setEditingRoleLabelFor] = useState<string | null>(null)
+  const [roleLabelDraft, setRoleLabelDraft] = useState('')
   const titleInputRef = useRef<HTMLInputElement>(null)
   const ROLE_ORDER: Record<string, number> = { master: 0, appendix: 1, supporting: 2 }
+  // Build a map from document_id → BundleDocumentEntry for this bundle.
+  const bundleEntryMap = new Map(bundle.documents.map((bd) => [bd.document_id, bd]))
+  const memberDocIds = new Set(bundleEntryMap.keys())
   const memberDocs = documents
-    .filter((d) => d.bundle_id === bundle.bundle_id)
+    .filter((d) => memberDocIds.has(d.document_id))
     .sort((a, b) => {
-      const ro = (ROLE_ORDER[a.bundle_role ?? ''] ?? 2) - (ROLE_ORDER[b.bundle_role ?? ''] ?? 2)
+      const entryA = bundleEntryMap.get(a.document_id)
+      const entryB = bundleEntryMap.get(b.document_id)
+      const ro = (ROLE_ORDER[entryA?.bundle_role ?? ''] ?? 2) - (ROLE_ORDER[entryB?.bundle_role ?? ''] ?? 2)
       if (ro !== 0) return ro
-      return (a.role || a.document_name || a.filename).localeCompare(b.role || b.document_name || b.filename)
+      return (entryA?.role || a.document_name || a.filename).localeCompare(entryB?.role || b.document_name || b.filename)
     })
 
   useEffect(() => { setTitleValue(bundle.title) }, [bundle.title])
@@ -567,8 +554,10 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
   return (
     <div
       className={cn(
-        'rounded-xl border bg-amber-50/40 transition-colors',
-        isDragOver ? 'border-amber-400 bg-amber-100/60 shadow-sm' : 'border-amber-200',
+        'rounded-xl border transition-colors',
+        bundle.is_draft
+          ? isDragOver ? 'border-blue-400 bg-blue-50 shadow-sm' : 'border-blue-200 bg-blue-50/40'
+          : isDragOver ? 'border-amber-400 bg-amber-100/60 shadow-sm' : 'border-amber-200 bg-amber-50/40',
       )}
       onDragOver={e => { e.preventDefault(); setIsDragOver(true) }}
       onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setIsDragOver(false) }}
@@ -582,7 +571,7 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
           documentId,
           docName: doc?.document_name || doc?.filename || documentId,
           bundleRole: 'supporting',
-          roleLabel: doc?.role ?? '',
+          roleLabel: '',
           description: doc?.description ?? '',
         })
       }}
@@ -634,6 +623,21 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
                 {PROGRAM_LABELS[bundle.program]}
               </span>
             )}
+            {bundle.version > 1 && (
+              <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide bg-slate-100 text-slate-500">
+                v{bundle.version}
+              </span>
+            )}
+            {bundle.superseded_at && (
+              <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide bg-slate-200 text-slate-500">
+                ARCHIVED
+              </span>
+            )}
+            {bundle.is_draft && (
+              <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide bg-blue-100 text-blue-600">
+                DRAFT
+              </span>
+            )}
           </>
         )}
         {isDragOver && (
@@ -642,6 +646,29 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
           </span>
         )}
 
+        {bundle.is_draft && onPromoteBundle && (
+          <button
+            disabled={promoting}
+            onClick={async () => {
+              setPromoting(true)
+              try { await onPromoteBundle(bundle.bundle_id) }
+              finally { setPromoting(false) }
+            }}
+            className="shrink-0 rounded px-2 py-1 text-xs font-medium text-white bg-blue-500 hover:bg-blue-600 disabled:opacity-50 transition-colors"
+            title="Promote this draft — archives the previous version and makes this one live"
+          >
+            {promoting ? 'Promoting…' : 'Go live'}
+          </button>
+        )}
+        {onNewVersion && !bundle.superseded_at && !bundle.is_draft && (
+          <button
+            onClick={() => onNewVersion(bundle)}
+            className="shrink-0 rounded px-2 py-1 text-xs text-blue-400 hover:bg-blue-50 hover:text-blue-600 transition-colors"
+            title="Create a new version of this document group"
+          >
+            New version
+          </button>
+        )}
         <button
           onClick={() => { setConfirmingDelete(true); setDeleteMode('keep') }}
           className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-50 hover:text-red-600 transition-colors"
@@ -657,8 +684,9 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
             <p className="py-1 text-xs text-slate-400 italic">No documents in this group yet.</p>
           ) : (
             memberDocs.map((doc) => {
-              const roleBadge = doc.bundle_role ? BUNDLE_ROLE_BADGES[doc.bundle_role] : null
-              const roleColor = doc.bundle_role ? BUNDLE_ROLE_COLORS[doc.bundle_role] : ''
+              const entry = bundleEntryMap.get(doc.document_id)
+              const roleBadge = entry?.bundle_role ? BUNDLE_ROLE_BADGES[entry.bundle_role] : null
+              const roleColor = entry?.bundle_role ? BUNDLE_ROLE_COLORS[entry.bundle_role] : ''
               const isEditingRole = editingRoleFor === doc.document_id
               return (
                 <div key={doc.document_id}>
@@ -674,11 +702,6 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
                       >
                         {roleBadge} ▾
                       </button>
-                      {doc.filename.toLowerCase().endsWith('.xlsx') && (
-                        <svg className="h-3 w-3 shrink-0 text-emerald-500" viewBox="0 0 16 16" fill="currentColor">
-                          <path d="M14 4.5V14a2 2 0 01-2 2H4a2 2 0 01-2-2V2a2 2 0 012-2h5.5L14 4.5zm-3 0A1.5 1.5 0 019.5 3V1H4a1 1 0 00-1 1v12a1 1 0 001 1h8a1 1 0 001-1V4.5h-2z"/>
-                        </svg>
-                      )}
                       {isEditingRole && (
                         <div className="absolute left-0 top-full z-20 mt-1 flex flex-col gap-0.5 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
                           {(['master', 'appendix', 'supporting'] as const).map(r => (
@@ -686,17 +709,17 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
                               key={r}
                               onClick={async () => {
                                 setEditingRoleFor(null)
-                                if (r === doc.bundle_role || !onAssignToBundle) return
+                                if (r === entry?.bundle_role || !onAssignToBundle) return
                                 await onAssignToBundle(doc.document_id, {
                                   bundle_id: bundle.bundle_id,
                                   bundle_role: r,
-                                  role: doc.role ?? null,
-                                  description: doc.description ?? null,
+                                  role: entry?.role ?? null,
+                                  description: entry?.description ?? null,
                                 })
                               }}
                               className={cn(
                                 'rounded px-2 py-1 text-left text-[9px] font-bold tracking-wide capitalize transition-colors',
-                                r === doc.bundle_role
+                                r === entry?.bundle_role
                                   ? BUNDLE_ROLE_COLORS[r] + ' opacity-50 cursor-default'
                                   : 'text-slate-500 hover:' + BUNDLE_ROLE_COLORS[r],
                               )}
@@ -715,6 +738,25 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
                     onRemoveFromBundle={onRemoveFromBundle}
                     onUpdateQualityNotes={onUpdateQualityNotes}
                     showBundleActions
+                    bundleRoleLabel={entry?.role ?? null}
+                    onEditRoleLabel={entry ? () => {
+                      setEditingRoleLabelFor(doc.document_id)
+                      setRoleLabelDraft(entry.role ?? '')
+                    } : undefined}
+                    editingRoleLabel={editingRoleLabelFor === doc.document_id}
+                    roleLabelDraft={roleLabelDraft}
+                    onRoleLabelDraftChange={setRoleLabelDraft}
+                    onRoleLabelSave={async () => {
+                      setEditingRoleLabelFor(null)
+                      if (!onAssignToBundle || !entry) return
+                      await onAssignToBundle(doc.document_id, {
+                        bundle_id: bundle.bundle_id,
+                        bundle_role: entry.bundle_role,
+                        role: roleLabelDraft.trim() || null,
+                        description: entry.description ?? null,
+                      })
+                    }}
+                    onRoleLabelCancel={() => setEditingRoleLabelFor(null)}
                   />
                 </div>
               )
@@ -852,11 +894,13 @@ interface DocumentListProps {
   isLoading: boolean
   onDelete: (id: string) => void
   onDeleteBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
-  onUpdateDocument?: (id: string, fields: { document_name?: string; role?: string; description?: string }) => Promise<void>
+  onUpdateDocument?: (id: string, fields: { document_name?: string }) => Promise<void>
   onUpdateBundleTitle?: (bundleId: string, title: string) => Promise<void>
   onAssignToBundle?: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   onRemoveFromBundle: (id: string) => void
   onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
+  onNewVersion?: (bundle: BundleRecord) => void
+  onPromoteBundle?: (bundleId: string) => Promise<BundleRecord>
 }
 
 const PAGE_SIZE = 5
@@ -872,6 +916,8 @@ export function DocumentList({
   onAssignToBundle,
   onRemoveFromBundle,
   onUpdateQualityNotes,
+  onNewVersion,
+  onPromoteBundle,
 }: DocumentListProps) {
   const [page, setPage] = useState(0)
 
@@ -924,6 +970,8 @@ export function DocumentList({
             onRemoveFromBundle={onRemoveFromBundle}
             onAssignToBundle={onAssignToBundle}
             onUpdateQualityNotes={onUpdateQualityNotes}
+            onNewVersion={onNewVersion}
+            onPromoteBundle={onPromoteBundle}
           />
         ))}
       </div>

@@ -43,7 +43,6 @@ from shared.models.schemas import (
     DocumentChunk,
     DocumentEntityIndex,
     DocumentRecord,
-    DocumentType,
     EmbeddedChunk,
     EntityIndexEntry,
 )
@@ -217,16 +216,18 @@ class PGVectorStore:
 
     # ── Write Operations ───────────────────────────────────────────────────────
 
-    def add_chunks(self, embedded_chunks: list[EmbeddedChunk], bundle_id: str | None = None) -> None:
+    def add_chunks(self, embedded_chunks: list[EmbeddedChunk]) -> None:
         """
         Store a batch of embedded chunks in PostgreSQL.
 
         Uses ON CONFLICT DO UPDATE so re-ingesting the same document is safe —
         existing chunks are overwritten with fresh embeddings rather than duplicated.
 
+        Bundle membership is managed separately via the bundle_documents join table;
+        chunks no longer carry a bundle_id column.
+
         Args:
             embedded_chunks: Output of the Embedder — chunks paired with their vectors.
-            bundle_id:       The bundle this document belongs to (None for standalone docs).
         """
         if not embedded_chunks:
             return
@@ -239,7 +240,7 @@ class PGVectorStore:
                     chunk_id, document_id, document_name, text, embedding,
                     page_numbers, doc_page_numbers, section_title,
                     chunk_type, token_count, page_bboxes,
-                    has_figure, figure_caption, entity_mentions, file_format, bundle_id
+                    has_figure, figure_caption, entity_mentions, file_format
                 ) VALUES %s
                 ON CONFLICT (chunk_id) DO UPDATE SET
                     text            = EXCLUDED.text,
@@ -253,8 +254,7 @@ class PGVectorStore:
                     has_figure      = EXCLUDED.has_figure,
                     figure_caption  = EXCLUDED.figure_caption,
                     entity_mentions = EXCLUDED.entity_mentions,
-                    file_format     = EXCLUDED.file_format,
-                    bundle_id       = EXCLUDED.bundle_id
+                    file_format     = EXCLUDED.file_format
                 """,
                 [
                     (
@@ -275,12 +275,11 @@ class PGVectorStore:
                         psycopg2.extras.Json(ec.chunk.metadata.entity_mentions)
                         if ec.chunk.metadata.entity_mentions is not None else None,
                         ec.chunk.metadata.file_format,
-                        bundle_id,
                     )
                     for ec in embedded_chunks
                 ],
                 # %s::vector casts the string literal '[1.0,2.0,...]' to pgvector type
-                template="(%s, %s, %s, %s, %s::vector, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                template="(%s, %s, %s, %s, %s::vector, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             )
         self._db.commit()
         logger.debug("Stored %d chunks in PostgreSQL", len(embedded_chunks))
@@ -290,13 +289,9 @@ class PGVectorStore:
         document_id: str,
         filename: str,
         document_name: str,
-        document_type: str,
         page_count: int,
         chunk_count: int,
         abbreviations: dict[str, str] | None = None,
-        bundle_id: str | None = None,
-        bundle_role: BundleRole | None = None,
-        role: str | None = None,
         description: str | None = None,
         # Ingestion quality signal columns — all optional; None = not computed.
         has_toc: bool | None = None,
@@ -314,6 +309,9 @@ class PGVectorStore:
         Called by IngestionService after add_chunks() completes.
         Uses ON CONFLICT DO UPDATE so re-ingesting is safe.
 
+        Bundle membership is managed separately via assign_document_to_bundle()
+        (stored in the bundle_documents join table, not on the document row).
+
         Quality signal columns are optional keyword arguments; pass them when
         the value is available at ingestion time.  quality_notes is never
         touched here — it is written only by update_quality_notes() when the
@@ -323,27 +321,21 @@ class PGVectorStore:
             cur.execute(
                 """
                 INSERT INTO documents (
-                    document_id, filename, document_name, document_type,
-                    page_count, chunk_count, abbreviations,
-                    bundle_id, bundle_role, role, description,
+                    document_id, filename, document_name,
+                    page_count, chunk_count, abbreviations, description,
                     has_toc, table_count, avg_chars_per_chunk,
                     section_title_coverage, vision_chunk_count,
                     figure_extraction_error_count, entity_count, toc
                 ) VALUES (
                     %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (document_id) DO UPDATE SET
                     filename                      = EXCLUDED.filename,
                     document_name                 = EXCLUDED.document_name,
-                    document_type                 = EXCLUDED.document_type,
                     page_count                    = EXCLUDED.page_count,
                     chunk_count                   = EXCLUDED.chunk_count,
                     abbreviations                 = EXCLUDED.abbreviations,
-                    bundle_id                     = EXCLUDED.bundle_id,
-                    bundle_role                   = EXCLUDED.bundle_role,
-                    role                          = EXCLUDED.role,
                     description                   = EXCLUDED.description,
                     has_toc                       = EXCLUDED.has_toc,
                     table_count                   = EXCLUDED.table_count,
@@ -355,10 +347,10 @@ class PGVectorStore:
                     toc                           = EXCLUDED.toc
                 """,
                 (
-                    document_id, filename, document_name, document_type,
+                    document_id, filename, document_name,
                     page_count, chunk_count,
                     psycopg2.extras.Json(abbreviations or {}),
-                    bundle_id, bundle_role, role, description,
+                    description,
                     has_toc, table_count, avg_chars_per_chunk,
                     section_title_coverage, vision_chunk_count,
                     figure_extraction_error_count, entity_count,
@@ -439,23 +431,38 @@ class PGVectorStore:
 
     # ── Bundle Write Operations ────────────────────────────────────────────────
 
-    def create_bundle(self, bundle_id: str, title: str, program: str) -> BundleRecord:
+    def create_bundle(
+        self,
+        bundle_id: str,
+        title: str,
+        program: str,
+        is_draft: bool = False,
+        predecessor_bundle_id: str | None = None,
+    ) -> BundleRecord:
         """
         Create a new empty bundle row.
 
         Args:
-            bundle_id: UUID for the new bundle (caller generates it).
-            title:     Human-readable name for the bundle.
-            program:   Regulatory program (e.g. 'regional_haze', 'naaqs').
+            bundle_id:            UUID for the new bundle (caller generates it).
+            title:                Human-readable name for the bundle.
+            program:              Regulatory program (e.g. 'regional_haze', 'naaqs').
+            is_draft:             When True, the bundle is hidden from the query app
+                                  until promoted via promote_bundle().
+            predecessor_bundle_id: bundle_id this draft will supersede on promotion.
         """
         now = datetime.now(timezone.utc).isoformat()
         with self._cur() as cur:
             cur.execute(
-                "INSERT INTO bundles (bundle_id, title, created_at, program) VALUES (%s, %s, %s, %s)",
-                (bundle_id, title, now, program),
+                """
+                INSERT INTO bundles (bundle_id, title, created_at, program, is_draft, predecessor_bundle_id)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (bundle_id, title, now, program, is_draft, predecessor_bundle_id),
             )
         self._db.commit()
-        logger.info("Created bundle %s (%r, program=%s)", bundle_id, title, program)
+        logger.info(
+            "Created bundle %s (%r, program=%s, is_draft=%s)", bundle_id, title, program, is_draft
+        )
         return BundleRecord(
             bundle_id=bundle_id,
             title=title,
@@ -463,6 +470,9 @@ class PGVectorStore:
             master_document_id=None,
             documents=[],
             program=program,
+            version=1,
+            is_draft=is_draft,
+            predecessor_bundle_id=predecessor_bundle_id,
         )
 
     def delete_bundle(self, bundle_id: str) -> None:
@@ -486,7 +496,11 @@ class PGVectorStore:
         description: str | None,
     ) -> None:
         """
-        Assign a document to a bundle and update all its chunk rows.
+        Assign a document to a bundle by inserting a row in bundle_documents.
+
+        A document can now belong to multiple bundles simultaneously (this is
+        what makes partial re-ingestion work — unchanged documents are shared
+        across bundle versions without re-embedding).
 
         Enforces the one-master-per-bundle rule.
 
@@ -512,16 +526,14 @@ class PGVectorStore:
         with self._cur() as cur:
             cur.execute(
                 """
-                UPDATE documents
-                SET bundle_id = %s, bundle_role = %s, role = %s,
-                    description = COALESCE(%s, description)
-                WHERE document_id = %s
+                INSERT INTO bundle_documents (bundle_id, document_id, bundle_role, role, description)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (bundle_id, document_id) DO UPDATE
+                    SET bundle_role = EXCLUDED.bundle_role,
+                        role        = EXCLUDED.role,
+                        description = COALESCE(EXCLUDED.description, bundle_documents.description)
                 """,
-                (bundle_id, bundle_role, role, description, document_id),
-            )
-            cur.execute(
-                "UPDATE chunks SET bundle_id = %s WHERE document_id = %s",
-                (bundle_id, document_id),
+                (bundle_id, document_id, bundle_role, role, description),
             )
         self._db.commit()
         logger.info(
@@ -532,43 +544,31 @@ class PGVectorStore:
         self,
         document_id: str,
         document_name: str | None = None,
-        role: str | None = None,
         description: str | None = None,
     ) -> None:
         """
-        Update mutable metadata fields on a document row.
-
-        Only the fields provided (not None) are updated. This lets callers
-        change the display name, role label, or description without touching
-        other fields.
+        Update mutable metadata on a document row.
 
         Args:
             document_id:   The document to update.
             document_name: New human-readable name for citations (if changing).
-            role:          New free-text role label within its bundle (if changing).
-            description:   New auto-generated or user-edited summary (if changing).
+            description:   New auto-generated summary text (if changing).
         """
-        updates: list[str] = []
-        params: list[object] = []
+        updates = {}
         if document_name is not None:
-            updates.append("document_name = %s")
-            params.append(document_name)
-        if role is not None:
-            updates.append("role = %s")
-            params.append(role)
+            updates["document_name"] = document_name
         if description is not None:
-            updates.append("description = %s")
-            params.append(description)
+            updates["description"] = description
         if not updates:
             return
-        params.append(document_id)
+        set_clause = ", ".join(f"{col} = %s" for col in updates)
         with self._cur() as cur:
             cur.execute(
-                f"UPDATE documents SET {', '.join(updates)} WHERE document_id = %s",
-                params,
+                f"UPDATE documents SET {set_clause} WHERE document_id = %s",
+                (*updates.values(), document_id),
             )
         self._db.commit()
-        logger.info("Updated document %s metadata: %s", document_id, updates)
+        logger.info("Updated document %s metadata: %s", document_id, list(updates))
 
     def update_bundle_title(self, bundle_id: str, title: str) -> None:
         """
@@ -602,11 +602,16 @@ class PGVectorStore:
         self._db.commit()
         logger.info("Updated bundle %s program to %r", bundle_id, program)
 
-    def remove_document_from_bundle(self, document_id: str) -> None:
+    def remove_document_from_bundle(self, document_id: str, bundle_id: str | None = None) -> None:
         """
-        Remove a document from its bundle, making it standalone.
+        Remove a document from one or all bundles.
 
-        Sets bundle_id to NULL in both documents and chunks.
+        If bundle_id is provided, removes only the membership for that specific
+        bundle (the document may still belong to other bundles). If bundle_id is
+        None, removes ALL bundle memberships for the document (makes it standalone).
+
+        Raises:
+            KeyError: document_id not registered.
         """
         with self._cur() as cur:
             cur.execute(
@@ -615,20 +620,21 @@ class PGVectorStore:
             if cur.fetchone() is None:
                 raise KeyError(f"Document {document_id!r} not registered")
 
-            cur.execute(
-                """
-                UPDATE documents
-                SET bundle_id = NULL, bundle_role = NULL, role = NULL
-                WHERE document_id = %s
-                """,
-                (document_id,),
-            )
-            cur.execute(
-                "UPDATE chunks SET bundle_id = NULL WHERE document_id = %s",
-                (document_id,),
-            )
+            if bundle_id is not None:
+                cur.execute(
+                    "DELETE FROM bundle_documents WHERE document_id = %s AND bundle_id = %s",
+                    (document_id, bundle_id),
+                )
+            else:
+                cur.execute(
+                    "DELETE FROM bundle_documents WHERE document_id = %s",
+                    (document_id,),
+                )
         self._db.commit()
-        logger.info("Removed document %s from bundle (now standalone)", document_id)
+        if bundle_id:
+            logger.info("Removed document %s from bundle %s", document_id, bundle_id)
+        else:
+            logger.info("Removed document %s from all bundles (now standalone)", document_id)
 
     # ── Read Operations ────────────────────────────────────────────────────────
 
@@ -931,12 +937,16 @@ class PGVectorStore:
         Reads directly from the documents table so the query service always
         reflects documents written by the Celery ingestion worker after startup
         (no in-memory cache that could be stale across processes).
+
+        Bundle membership (which bundles a document belongs to) is available
+        via list_bundles() / get_bundle() — not on DocumentRecord directly,
+        since a document can now belong to multiple bundles.
         """
         with self._cur() as cur:
             cur.execute(
                 """
-                SELECT document_id, filename, document_type, page_count,
-                       chunk_count, bundle_id, bundle_role, role, description,
+                SELECT document_id, filename, document_name, description, page_count,
+                       chunk_count,
                        has_toc, table_count, avg_chars_per_chunk,
                        section_title_coverage, vision_chunk_count,
                        figure_extraction_error_count, entity_count,
@@ -950,13 +960,10 @@ class PGVectorStore:
             DocumentRecord(
                 document_id=row["document_id"],
                 filename=row["filename"],
-                document_type=DocumentType(row["document_type"]),
+                document_name=row["document_name"],
+                description=row["description"],
                 page_count=row["page_count"],
                 chunk_count=row["chunk_count"],
-                bundle_id=row["bundle_id"],
-                bundle_role=row["bundle_role"],
-                role=row["role"],
-                description=row["description"],
                 has_toc=row["has_toc"],
                 table_count=row["table_count"],
                 avg_chars_per_chunk=row["avg_chars_per_chunk"],
@@ -969,12 +976,32 @@ class PGVectorStore:
             for row in rows
         ]
 
-    def list_bundles(self) -> list[BundleRecord]:
+    def list_bundles(
+        self,
+        include_superseded: bool = False,
+        include_drafts: bool = False,
+    ) -> list[BundleRecord]:
         """
-        Return all bundles, each hydrated with their member documents.
+        Return bundles, each hydrated with their member documents.
+
+        Args:
+            include_superseded: When False (default), only active bundles are
+                returned (superseded_at IS NULL). The bundle picker and new-
+                conversation flow should always use the default so users are
+                naturally routed to the latest version. Pass True to show the
+                archived view in the ingestion UI.
+            include_drafts: When True, draft bundles (is_draft = true) are
+                included. Should only be True in the ingestion UI — the query
+                app must never expose drafts to lawyers.
         """
+        conditions = []
+        if not include_superseded:
+            conditions.append("superseded_at IS NULL")
+        if not include_drafts:
+            conditions.append("is_draft = false")
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         with self._cur() as cur:
-            cur.execute("SELECT bundle_id FROM bundles ORDER BY bundle_id")
+            cur.execute(f"SELECT bundle_id FROM bundles {where} ORDER BY bundle_id")
             bundle_ids = [row["bundle_id"] for row in cur.fetchall()]
         return [self._build_bundle_record(bid) for bid in bundle_ids]
 
@@ -993,11 +1020,11 @@ class PGVectorStore:
         Return all document IDs that belong to a bundle.
 
         Used by the retriever to translate a bundle_id into a list of document IDs
-        for filtering both the vector search and BM25.
+        for filtering both the vector search and FTS.
         """
         with self._cur() as cur:
             cur.execute(
-                "SELECT document_id FROM documents WHERE bundle_id = %s",
+                "SELECT document_id FROM bundle_documents WHERE bundle_id = %s",
                 (bundle_id,),
             )
             return [row["document_id"] for row in cur.fetchall()]
@@ -1012,7 +1039,7 @@ class PGVectorStore:
         with self._cur() as cur:
             cur.execute(
                 """
-                SELECT document_id FROM documents
+                SELECT document_id FROM bundle_documents
                 WHERE bundle_id = %s AND bundle_role = 'master'
                 """,
                 (bundle_id,),
@@ -1022,19 +1049,201 @@ class PGVectorStore:
 
     def get_document_bundle_id(self, document_id: str) -> str | None:
         """
-        Return the bundle_id a document belongs to, or None if standalone.
+        Return one bundle_id the document belongs to, or None if standalone.
 
-        Used by the query service to inherit abbreviations from the bundle master.
+        When a document belongs to multiple bundles (partial re-ingest), returns
+        the most recently created bundle. Used by the query service to inherit
+        abbreviations from the bundle master when a single-document query is made.
         """
         with self._cur() as cur:
             cur.execute(
-                "SELECT bundle_id FROM documents WHERE document_id = %s",
+                """
+                SELECT bd.bundle_id
+                FROM bundle_documents bd
+                JOIN bundles b ON b.bundle_id = bd.bundle_id
+                WHERE bd.document_id = %s
+                  AND b.superseded_at IS NULL
+                ORDER BY b.created_at DESC
+                LIMIT 1
+                """,
                 (document_id,),
             )
             row = cur.fetchone()
         if row is None:
             return None
         return row["bundle_id"]
+
+    def get_bundle_membership_for_documents(
+        self, document_ids: list[str]
+    ) -> dict[str, tuple[str, str, str | None]]:
+        """
+        Return bundle membership info for a batch of documents in one query.
+
+        Returns a dict keyed by document_id. Each value is a tuple of
+        (bundle_id, bundle_role, role) drawn from the most recently created
+        non-superseded bundle the document belongs to.
+
+        Documents that belong to no active bundle are omitted from the result.
+
+        Args:
+            document_ids: List of document IDs to look up.
+        """
+        if not document_ids:
+            return {}
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT ON (bd.document_id)
+                    bd.document_id,
+                    bd.bundle_id,
+                    bd.bundle_role,
+                    bd.role
+                FROM bundle_documents bd
+                JOIN bundles b ON b.bundle_id = bd.bundle_id
+                WHERE bd.document_id = ANY(%s)
+                  AND b.superseded_at IS NULL
+                ORDER BY bd.document_id, b.created_at DESC
+                """,
+                (document_ids,),
+            )
+            return {
+                row["document_id"]: (row["bundle_id"], row["bundle_role"], row["role"])
+                for row in cur.fetchall()
+            }
+
+    def get_document_all_bundle_ids(self, document_id: str) -> list[str]:
+        """
+        Return all bundle_ids a document belongs to.
+
+        Used by delete_bundle to detect whether a document is shared across
+        multiple bundles (in which case it should not be deleted, only its
+        membership in the target bundle).
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT bundle_id FROM bundle_documents WHERE document_id = %s",
+                (document_id,),
+            )
+            return [row["bundle_id"] for row in cur.fetchall()]
+
+    def supersede_bundle(self, old_bundle_id: str, new_bundle_id: str) -> None:
+        """
+        Mark old_bundle_id as superseded by new_bundle_id and increment the
+        new bundle's version to old.version + 1.
+
+        Both bundles must exist. Idempotent: if old_bundle_id is already
+        superseded by new_bundle_id, this is a no-op.
+
+        Raises:
+            ValueError: old_bundle_id == new_bundle_id.
+            ValueError: old_bundle_id already superseded by a different bundle.
+            KeyError:   either bundle does not exist.
+        """
+        if old_bundle_id == new_bundle_id:
+            raise ValueError("A bundle cannot supersede itself.")
+
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT bundle_id, version, superseded_at, superseded_by FROM bundles WHERE bundle_id = %s",
+                (old_bundle_id,),
+            )
+            old_row = cur.fetchone()
+            if old_row is None:
+                raise KeyError(f"Bundle {old_bundle_id!r} not found.")
+
+            cur.execute(
+                "SELECT bundle_id, version FROM bundles WHERE bundle_id = %s",
+                (new_bundle_id,),
+            )
+            new_row = cur.fetchone()
+            if new_row is None:
+                raise KeyError(f"Bundle {new_bundle_id!r} not found.")
+
+        # Idempotency: already superseded by the same target — nothing to do.
+        if old_row["superseded_at"] is not None:
+            if old_row["superseded_by"] == new_bundle_id:
+                return
+            raise ValueError(
+                f"Bundle {old_bundle_id!r} is already superseded by {old_row['superseded_by']!r}, "
+                f"not {new_bundle_id!r}."
+            )
+
+        new_version = old_row["version"] + 1
+        with self._cur() as cur:
+            cur.execute(
+                """
+                UPDATE bundles
+                   SET superseded_at = now(),
+                       superseded_by = %s
+                 WHERE bundle_id = %s
+                """,
+                (new_bundle_id, old_bundle_id),
+            )
+            cur.execute(
+                "UPDATE bundles SET version = %s WHERE bundle_id = %s",
+                (new_version, new_bundle_id),
+            )
+        self._db.commit()
+        logger.info(
+            "Bundle %s superseded by %s (new version %d)",
+            old_bundle_id, new_bundle_id, new_version,
+        )
+
+    def promote_bundle(self, draft_bundle_id: str) -> BundleRecord:
+        """
+        Promote a draft bundle to live status.
+
+        - Clears is_draft on the draft bundle.
+        - If predecessor_bundle_id is set, calls supersede_bundle() so the
+          predecessor is archived and the new bundle's version is incremented.
+
+        Raises:
+            KeyError:   draft bundle not found.
+            ValueError: bundle is not a draft.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT is_draft, predecessor_bundle_id FROM bundles WHERE bundle_id = %s",
+                (draft_bundle_id,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise KeyError(f"Bundle {draft_bundle_id!r} not found.")
+            if not row["is_draft"]:
+                raise ValueError(f"Bundle {draft_bundle_id!r} is not a draft.")
+            predecessor_id = row["predecessor_bundle_id"]
+
+            cur.execute(
+                "UPDATE bundles SET is_draft = false WHERE bundle_id = %s",
+                (draft_bundle_id,),
+            )
+        self._db.commit()
+
+        if predecessor_id:
+            self.supersede_bundle(predecessor_id, draft_bundle_id)
+
+        logger.info("Promoted draft bundle %s (predecessor=%s)", draft_bundle_id, predecessor_id)
+        return self._build_bundle_record(draft_bundle_id)
+
+    def list_expired_bundles(self, cutoff: datetime) -> list[str]:
+        """
+        Return bundle_ids of superseded bundles whose retention period has elapsed.
+
+        Used by the nightly cleanup job to find bundles ready for deletion.
+
+        Args:
+            cutoff: Delete bundles superseded before this UTC datetime.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT bundle_id FROM bundles
+                WHERE superseded_at IS NOT NULL
+                  AND superseded_at < %s
+                """,
+                (cutoff,),
+            )
+            return [row["bundle_id"] for row in cur.fetchall()]
 
     @staticmethod
     def _clean_section_title(raw: str) -> str:
@@ -1196,6 +1405,27 @@ class PGVectorStore:
 
     # ── Delete Operations ──────────────────────────────────────────────────────
 
+    def delete_document_chunks(self, document_id: str) -> int:
+        """
+        Delete all chunks for a document without touching the document row.
+
+        Called at the start of ingest_document() so that a retry or re-ingest
+        always starts from a clean slate — prevents orphaned chunks when the
+        chunk_id generation logic changes between deployments.
+
+        Returns the number of chunks deleted.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                "DELETE FROM chunks WHERE document_id = %s",
+                (document_id,),
+            )
+            deleted = cur.rowcount
+        self._db.commit()
+        if deleted:
+            logger.info("Deleted %d stale chunks for document %s", deleted, document_id)
+        return deleted
+
     def delete_document(self, document_id: str) -> None:
         """
         Remove all chunks and the documents row for a document.
@@ -1339,11 +1569,15 @@ class PGVectorStore:
 
     def _build_bundle_record(self, bundle_id: str) -> BundleRecord:
         """
-        Build a BundleRecord by joining bundles + documents tables.
+        Build a BundleRecord by joining bundles + bundle_documents + documents.
         """
         with self._cur() as cur:
             cur.execute(
-                "SELECT title, created_at, program FROM bundles WHERE bundle_id = %s",
+                """
+                SELECT title, created_at, program, version, superseded_at, superseded_by,
+                       is_draft, predecessor_bundle_id
+                FROM bundles WHERE bundle_id = %s
+                """,
                 (bundle_id,),
             )
             bundle_row = cur.fetchone()
@@ -1352,9 +1586,11 @@ class PGVectorStore:
 
             cur.execute(
                 """
-                SELECT document_id, filename, bundle_role, role, description
-                FROM documents
-                WHERE bundle_id = %s
+                SELECT bd.document_id, d.filename, bd.bundle_role, bd.role,
+                       COALESCE(bd.description, d.description) AS description
+                FROM bundle_documents bd
+                JOIN documents d ON d.document_id = bd.document_id
+                WHERE bd.bundle_id = %s
                 """,
                 (bundle_id,),
             )
@@ -1374,6 +1610,7 @@ class PGVectorStore:
                 description=row["description"],
             ))
 
+        superseded_at = bundle_row["superseded_at"]
         return BundleRecord(
             bundle_id=bundle_id,
             title=bundle_row["title"],
@@ -1381,6 +1618,11 @@ class PGVectorStore:
             master_document_id=master_doc_id,
             documents=docs,
             program=bundle_row["program"],
+            version=bundle_row["version"],
+            superseded_at=superseded_at.isoformat() if superseded_at else None,
+            superseded_by=bundle_row["superseded_by"],
+            is_draft=bundle_row["is_draft"],
+            predecessor_bundle_id=bundle_row["predecessor_bundle_id"],
         )
 
 

@@ -93,6 +93,7 @@ export interface UseConversation {
     agentMode?: boolean,
     documentIds?: string[] | null,
     mentionedDocumentIds?: string[] | null,
+    parentBundleId?: string | null,
   ) => void
   stopQuery: () => void
   /** Load a previously-saved conversation. Stops any active streaming. */
@@ -138,6 +139,7 @@ type PendingCall = [
   agentMode: boolean,
   documentIds: string[] | null | undefined,
   mentionedDocumentIds: string[] | null | undefined,
+  parentBundleId: string | null | undefined,
 ]
 
 export function useConversation(): UseConversation {
@@ -185,9 +187,10 @@ export function useConversation(): UseConversation {
       agentMode = false,
       documentIds?: string[] | null,
       mentionedDocumentIds?: string[] | null,
+      parentBundleId?: string | null,
     ) => {
       if (isQueryingRef.current) {
-        pendingRef.current = [queryText, documentId ?? null, bundleId ?? null, agentMode, documentIds ?? null, mentionedDocumentIds ?? null]
+        pendingRef.current = [queryText, documentId ?? null, bundleId ?? null, agentMode, documentIds ?? null, mentionedDocumentIds ?? null, parentBundleId ?? null]
         return
       }
 
@@ -248,7 +251,7 @@ export function useConversation(): UseConversation {
         ? Promise.resolve(conversationIdRef.current)
         : ((): Promise<string | null> => {
             const title = queryText.slice(0, 60)
-            return createConversation(title, bundleId ?? null, storedDocumentIds)
+            return createConversation(title, bundleId ?? null, storedDocumentIds, parentBundleId ?? null)
               .then((id) => {
                 conversationIdRef.current = id
                 setConversationId(id)

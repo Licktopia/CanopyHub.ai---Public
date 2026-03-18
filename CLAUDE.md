@@ -206,8 +206,7 @@ ingestion/                   # Ingestion service (FastAPI, port 8001)
 │       │   ├── entity_taxonomy.yaml
 │       │   ├── figure_extraction.txt
 │       │   ├── table_extraction.txt
-│       │   ├── document_summary.txt
-│       │   └── sip_structure.yaml
+│       │   └── document_summary.txt
 │       ├── regional_haze/   # Regional Haze program overrides
 │       │   ├── entity_taxonomy.yaml
 │       │   ├── figure_extraction.txt
@@ -270,7 +269,6 @@ docker-compose.gpu.yml       # GPU-enabled compose (RTX 4090)
   2. **Domain Glossary** (`query/domain_context.py`, data in `query/domain/programs/{global,regional_haze,naaqs}/glossary.yaml`) — definitions of BART, Four-Factor Analysis, RPG, FLM, Class I areas, etc., injected into prompts; per-program vocabulary loaded based on `bundle.program`
   3. **Query Templates** (`query/templates.py`) — pre-built structured extraction patterns (Four-Factor Analysis, BART Determination, EPA Proposal, Response to Comments, etc.) that guide Claude's output format for common legal analysis tasks
   4. **Entity Taxonomy** (`ingestion/domain/programs/global/entity_taxonomy.yaml` + per-program overrides) — 12 named entity types (facilities, Class I areas, pollutants, agencies, etc.) extracted at ingestion time and indexed for exhaustive enumeration queries via the agent's `list_entities` tool; this is what handles "list all facilities in this SIP" queries
-  5. **Chunking hints** (`ingestion/domain/programs/global/sip_structure.yaml`) — patterns for recognizing SIP document structure during parsing
 - **Regulatory program** (`ProgramType` enum: `regional_haze`, `naaqs`) is set on each bundle at creation and routes the correct domain vocabulary and prompt context for all queries against that bundle
 - Claude already has substantial environmental law knowledge from training — the prompt layer activates and focuses it
 - **Key principle: the tool extracts information, the lawyer does the legal reasoning**

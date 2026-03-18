@@ -42,7 +42,7 @@ from shared.cost.tracker import (
     CALL_TYPE_ABBREVIATION_EXTRACTION,
     CALL_TYPE_TOC_EXTRACTION,
 )
-from shared.models.schemas import DocumentType, ParsedBlock, ParsedDocument
+from shared.models.schemas import ParsedBlock, ParsedDocument
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +154,6 @@ class PDFParser:
         pdf_path: Path,
         document_id: str,
         document_name: str,
-        document_type: DocumentType = DocumentType.UNKNOWN,
         on_page_progress: Callable[[int, int], None] | None = None,
     ) -> ParsedDocument:
         """
@@ -164,7 +163,6 @@ class PDFParser:
             pdf_path: Path to the PDF file.
             document_id: Unique identifier for this document (assigned by the caller).
             document_name: Human-readable name used in citations, e.g. "Appendix C".
-            document_type: Classification of the document (SIP, EPA proposal, etc.).
 
         Returns:
             ParsedDocument containing all extracted blocks in page order.
@@ -287,7 +285,6 @@ class PDFParser:
             filename=pdf_path.name,
             document_name=document_name,
             page_count=page_count,
-            document_type=document_type,
             blocks=all_blocks,
             abbreviations=abbreviations,
             has_toc=use_toc,

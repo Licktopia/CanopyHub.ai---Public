@@ -3,13 +3,6 @@
  * Keep in sync with the backend when schemas change.
  */
 
-export type DocumentType =
-  | 'regional_haze_sip'
-  | 'epa_proposal'
-  | 'epa_final_rule'
-  | 'rtc'
-  | 'unknown'
-
 export type BundleRole = 'master' | 'appendix' | 'supporting'
 
 export interface BundleDocumentEntry {
@@ -34,11 +27,22 @@ export interface BundleRecord {
   master_document_id: string | null
   documents: BundleDocumentEntry[]
   program: ProgramType
+  version: number
+  superseded_at: string | null
+  superseded_by: string | null
+  is_draft: boolean
+  predecessor_bundle_id: string | null
+}
+
+export interface SupersedeBundleRequest {
+  superseded_by: string
 }
 
 export interface CreateBundleRequest {
   title: string
   program: ProgramType
+  is_draft?: boolean
+  predecessor_bundle_id?: string | null
 }
 
 export interface AssignDocumentRequest {
@@ -61,13 +65,11 @@ export interface DocumentRecord {
   document_id: string
   filename: string
   document_name: string
-  document_type: DocumentType
+  description?: string | null
   page_count: number
   chunk_count: number
-  bundle_id?: string | null
-  bundle_role?: BundleRole | null
-  role?: string | null
-  description?: string | null
+  // Bundle membership (bundle_id, bundle_role, role, description) has moved to
+  // BundleDocumentEntry. A document can now belong to multiple bundles.
   // Ingestion quality signals (nullable — null if not yet computed)
   has_toc?: boolean | null
   table_count?: number | null

@@ -253,10 +253,14 @@ _CITATIONS_BLOCK_RE = re.compile(
     r'\s*<citations>\s*(.*?)\s*</citations>\s*',
     re.DOTALL | re.IGNORECASE,
 )
-# Matches a single line inside the <citations> block: [Excerpt N]: "quoted text"
+# Matches a single line inside the <citations> block.
+# The prompt instructs Claude to use double quotes, but it sometimes omits them.
+# Two alternatives handle both cases:
+#   "([^"]+)"  — text wrapped in double quotes (preferred format)
+#   (.+)       — bare text to end of line (fallback when quotes are absent)
 _CITATION_LINE_RE = re.compile(
-    r'\[Excerpt\s+(\d+)\]\s*:\s*"(.+?)"',
-    re.IGNORECASE,
+    r'\[Excerpt\s+(\d+)\]\s*:\s*(?:"([^"]+)"|(.+))',
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
@@ -288,7 +292,10 @@ def _parse_citation_quotes(
     quotes: dict[int, str] = {}
     for line_match in _CITATION_LINE_RE.finditer(raw_block):
         excerpt_num = int(line_match.group(1))
-        quoted_text = line_match.group(2).strip()
+        # group(2) = quoted form "text"; group(3) = bare form (no quotes)
+        quoted_text = (line_match.group(2) or line_match.group(3) or '').strip()
+        if not quoted_text:
+            continue
         idx = excerpt_num - 1  # Convert 1-indexed to 0-indexed
 
         if idx < 0 or idx >= len(sources):
@@ -298,14 +305,17 @@ def _parse_citation_quotes(
             )
             continue
 
-        # Validate: at least 75% of the quote's words must appear in the chunk.
+        # Validate: at least 60% of the quote's words must appear in the chunk.
+        # 60% (down from 75%) tolerates minor paraphrasing, number formatting
+        # differences, and ligature/encoding variations while still rejecting
+        # clearly hallucinated quotes.
         chunk_words = set(re.findall(r'\w+', sources[idx].text.lower()))
         quote_words = re.findall(r'\w+', quoted_text.lower())
         if not quote_words:
             continue
         overlap = sum(1 for w in quote_words if w in chunk_words)
         ratio = overlap / len(quote_words)
-        if ratio < 0.75:
+        if ratio < 0.60:
             logger.debug(
                 "_parse_citation_quotes: quote for excerpt %d has only %.0f%% word overlap, discarding",
                 excerpt_num, ratio * 100,

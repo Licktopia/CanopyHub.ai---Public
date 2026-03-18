@@ -58,17 +58,6 @@ class QualityTier(str, Enum):
     QUICK = "quick"
 
 
-class DocumentType(str, Enum):
-    """
-    Classification of SIP-related document types.
-    Used to tag uploaded documents and potentially adjust parsing or prompting behavior.
-    """
-    REGIONAL_HAZE_SIP = "regional_haze_sip"
-    EPA_PROPOSAL = "epa_proposal"
-    EPA_FINAL_RULE = "epa_final_rule"
-    RTC = "rtc"                  # Response to Comments
-    UNKNOWN = "unknown"
-
 
 class IngestionJobStatus(str, Enum):
     """Lifecycle states for a background ingestion job."""
@@ -137,7 +126,6 @@ class ParsedDocument(BaseModel):
     filename: str
     document_name: str                      # Human-readable name used in citations
     page_count: int
-    document_type: DocumentType = DocumentType.UNKNOWN
     blocks: list[ParsedBlock]
     abbreviations: dict[str, str] = Field(default_factory=dict)
     # Document-specific abbreviations extracted from the front-matter
@@ -253,21 +241,18 @@ class DocumentRecord(BaseModel):
     """
     Summary record for a stored document.
     Returned by the document listing endpoint.
+
+    Bundle membership fields (bundle_id, bundle_role, role, description) have
+    been moved to BundleDocumentEntry — a document can now belong to multiple
+    bundles simultaneously (e.g., an unchanged document shared between v1 and
+    v2 of a bundle). Query bundle membership via BundleRecord.documents.
     """
     document_id: str
     filename: str
-    document_type: DocumentType
+    document_name: str
+    description: str | None = None
     page_count: int
     chunk_count: int
-    # Bundle membership — None when the document is standalone.
-    bundle_id: str | None = None
-    bundle_role: BundleRole | None = None
-    # Free-text label for this document's place in the bundle,
-    # e.g. "Appendix A — Emissions Inventory" or "EPA Proposal".
-    role: str | None = None
-    # Longer description injected into the system prompt as LLM context.
-    # Only meaningful for supporting documents.
-    description: str | None = None
     # ── Ingestion quality signal columns ─────────────────────────────────────
     # All optional (None = not yet computed, e.g. document ingested before
     # this feature was added).
@@ -449,12 +434,24 @@ class BundleRecord(BaseModel):
     master_document_id: str | None = None   # The document with bundle_role == "master"
     documents: list[BundleDocumentEntry] = Field(default_factory=list)
     program: ProgramType                    # Regulatory program this bundle addresses
+    version: int = 1
+    """Monotonically increasing version number within this logical filing. Starts at 1."""
+    superseded_at: str | None = None
+    """ISO 8601 UTC. Set when this bundle has been replaced by a newer version. None = active."""
+    superseded_by: str | None = None
+    """bundle_id of the successor bundle. None if not yet superseded or successor was deleted."""
+    is_draft: bool = False
+    """True while the bundle is being prepared. Draft bundles are hidden from the query app."""
+    predecessor_bundle_id: str | None = None
+    """bundle_id this draft will supersede when promoted. None for non-draft bundles."""
 
 
 class CreateBundleRequest(BaseModel):
     """Request body for POST /api/bundles."""
     title: str
     program: ProgramType
+    is_draft: bool = False
+    predecessor_bundle_id: str | None = None
 
 
 class AssignDocumentRequest(BaseModel):
@@ -474,7 +471,6 @@ class AssignDocumentRequest(BaseModel):
 class UpdateDocumentRequest(BaseModel):
     """Request body for PATCH /api/documents/{document_id}."""
     document_name: str | None = None
-    role: str | None = None
     description: str | None = None
 
 
@@ -482,6 +478,12 @@ class UpdateBundleRequest(BaseModel):
     """Request body for PATCH /api/bundles/{bundle_id}."""
     title: str | None = None
     program: ProgramType | None = None
+
+
+class SupersedeBundleRequest(BaseModel):
+    """Request body for POST /api/bundles/{bundle_id}/supersede."""
+    superseded_by: str
+    """bundle_id of the new bundle that replaces this one."""
 
 
 # ── Feedback Schemas ───────────────────────────────────────────────────────────
@@ -635,6 +637,10 @@ class ConversationCreate(BaseModel):
     document_ids: list[str] | None = None
     """Specific document subset in scope when the conversation was started.
     None = bundle-level scope. One element = single-doc. Multiple = subset."""
+    parent_bundle_id: str | None = None
+    """Parent bundle for document-scoped conversations. Used only for metadata
+    (superseded-bundle banner, bundle title); not used for retrieval scope.
+    Set only when all document_ids belong to the same bundle."""
 
 
 class ConversationSummary(BaseModel):
@@ -657,6 +663,10 @@ class ConversationSummary(BaseModel):
     summary_generated_at: str | None = None
     """ISO 8601 UTC. Used by the frontend to detect stale summaries."""
     created_at: str
+    bundle_superseded_at: str | None = None
+    """ISO 8601 UTC. Set when the referenced bundle has been superseded. None if active."""
+    bundle_expires_at: str | None = None
+    """ISO 8601 UTC. Computed as superseded_at + BUNDLE_RETENTION_DAYS. None if active."""
 
 
 class ConversationDetail(BaseModel):
@@ -676,6 +686,10 @@ class ConversationDetail(BaseModel):
     summary_generated_at: str | None = None
     created_at: str
     updated_at: str
+    bundle_superseded_at: str | None = None
+    """ISO 8601 UTC. Set when the referenced bundle has been superseded. None if active."""
+    bundle_expires_at: str | None = None
+    """ISO 8601 UTC. Computed as superseded_at + BUNDLE_RETENTION_DAYS. None if active."""
     last_message_at: str | None = None
     document_ids: list[str] | None = None
     """Specific document subset active when the conversation was started.
@@ -703,6 +717,19 @@ class ConversationTitleUpdate(BaseModel):
 class ConversationSummaryUpdate(BaseModel):
     """Payload for PATCH /api/conversations/{id}/summary — manual edit."""
     summary: str
+
+
+class ConversationScopeUpdate(BaseModel):
+    """
+    Payload for PATCH /api/conversations/{id}/scope.
+
+    Updates the active document subset stored on the conversation so the DB
+    always reflects the latest scope state (rule 3 of the scope-tracking
+    contract: document_ids are kept current throughout the conversation).
+
+    document_ids=None resets to full-bundle scope (all documents).
+    """
+    document_ids: list[str] | None = None
 
 
 class ConversationSummaryResponse(BaseModel):

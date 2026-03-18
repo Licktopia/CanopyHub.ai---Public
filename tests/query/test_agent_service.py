@@ -32,7 +32,6 @@ from shared.models.schemas import (
     ChunkType,
     DocumentEntityIndex,
     DocumentRecord,
-    DocumentType,
     EntityIndexEntry,
     SourceChunk,
 )
@@ -147,13 +146,14 @@ class TestToolDefinitions:
         qd = next(t for t in tools if t["function"]["name"] == "query_documents")
         assert "query" in qd["function"]["parameters"]["required"]
 
-    def test_query_documents_has_n_results_document_id_bundle_id(self):
+    def test_query_documents_has_n_results_and_document_id(self):
         tools = TOOL_DEFINITIONS
         qd = next(t for t in tools if t["function"]["name"] == "query_documents")
         props = qd["function"]["parameters"]["properties"]
         assert "n_results" in props
         assert "document_id" in props
-        assert "bundle_id" in props
+        # bundle_id removed — scope inferred from request context, not tool args
+        assert "bundle_id" not in props
 
     def test_list_documents_not_exposed(self):
         """list_documents is removed — scoped sessions get document info via scope context."""
@@ -313,36 +313,36 @@ class TestToolListDocuments:
         assert "No documents" in result
 
     def test_unscoped_returns_all_documents(self, store):
-        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
-        store.register_document("doc-2", "appendix_a.pdf", "Appendix A", "regional_haze_sip", 50, 80)
+        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP",150, 200)
+        store.register_document("doc-2", "appendix_a.pdf", "Appendix A",50, 80)
         result = tool_list_documents(document_id=None, bundle_id=None, vector_store=store)
         assert "hawaii_sip.pdf" in result
         assert "appendix_a.pdf" in result
 
     def test_document_scope_returns_only_that_document(self, store):
-        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
-        store.register_document("doc-2", "appendix_a.pdf", "Appendix A", "regional_haze_sip", 50, 80)
+        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP",150, 200)
+        store.register_document("doc-2", "appendix_a.pdf", "Appendix A",50, 80)
         result = tool_list_documents(document_id="doc-1", bundle_id=None, vector_store=store)
         assert "hawaii_sip.pdf" in result
         assert "appendix_a.pdf" not in result
 
     def test_bundle_scope_returns_only_bundle_members(self, store):
         store.create_bundle("bun-1", "Test Bundle", "regional_haze")
-        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
-        store.register_document("doc-2", "appendix_a.pdf", "Appendix A", "regional_haze_sip", 50, 80)
+        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP",150, 200)
+        store.register_document("doc-2", "appendix_a.pdf", "Appendix A",50, 80)
         store.assign_document_to_bundle("doc-2", "bun-1", "appendix", None, None)
         result = tool_list_documents(document_id=None, bundle_id="bun-1", vector_store=store)
         assert "appendix_a.pdf" in result
         assert "hawaii_sip.pdf" not in result
 
     def test_document_scope_unknown_id_returns_empty_notice(self, store):
-        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
-        store.register_document("doc-2", "appendix_a.pdf", "Appendix A", "regional_haze_sip", 50, 80)
+        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP",150, 200)
+        store.register_document("doc-2", "appendix_a.pdf", "Appendix A",50, 80)
         result = tool_list_documents(document_id="doc-unknown", bundle_id=None, vector_store=store)
         assert "No documents" in result
 
     def test_returns_document_info(self, store):
-        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP", "regional_haze_sip", 150, 200)
+        store.register_document("doc-1", "hawaii_sip.pdf", "Hawaii SIP",150, 200)
         result = tool_list_documents(document_id="doc-1", bundle_id=None, vector_store=store)
         assert "doc-1" in result
         assert "150" in result
@@ -358,12 +358,12 @@ class TestToolListDocuments:
 
 class TestToolGetDocumentSections:
     def test_returns_not_found_message_when_empty(self, store):
-        store.register_document("doc-1", "test.pdf", "Test Doc", "regional_haze_sip", 20, 0)
+        store.register_document("doc-1", "test.pdf", "Test Doc",20, 0)
         result = tool_get_document_sections("doc-1", vector_store=store, sections_retrieved=set())
         assert "No sections found" in result or "not indexed" in result
 
     def test_returns_section_table(self, store):
-        store.register_document("doc-1", "test.pdf", "Test Doc", "regional_haze_sip", 20, 1)
+        store.register_document("doc-1", "test.pdf", "Test Doc",20, 1)
         store.add_chunks([
             make_embedded_chunk("doc-1", "doc-1_0001", section_title="Chapter 1", page_numbers=[10])
         ])
@@ -372,7 +372,7 @@ class TestToolGetDocumentSections:
         assert "10" in result
 
     def test_calls_vector_store_with_document_id(self, store):
-        store.register_document("doc-xyz", "test.pdf", "Test Doc", "regional_haze_sip", 20, 0)
+        store.register_document("doc-xyz", "test.pdf", "Test Doc",20, 0)
         result = tool_get_document_sections("doc-xyz", vector_store=store, sections_retrieved=set())
         # Verifies that calling with doc-xyz returns a string result
         assert isinstance(result, str)
@@ -391,7 +391,7 @@ class TestToolListEntities:
 
     def _seed_entity_index(self, store, document_id: str, entities: list[EntityIndexEntry]) -> None:
         """Register a document and store an entity index for it."""
-        store.register_document(document_id, f"{document_id}.pdf", "Test Doc", "regional_haze_sip", 100, 10)
+        store.register_document(document_id, f"{document_id}.pdf", "Test Doc",100, 10)
         index = DocumentEntityIndex(
             document_id=document_id,
             entities=entities,
@@ -480,7 +480,8 @@ class TestToolListEntities:
         props = le["function"]["parameters"]["properties"]
         assert "entity_type" in props
         assert "document_id" in props
-        assert "bundle_id" in props
+        # bundle_id removed — scope inferred from request context, not tool args
+        assert "bundle_id" not in props
         # All parameters are optional
         assert le["function"]["parameters"].get("required", []) == []
 
@@ -509,6 +510,69 @@ class TestToolListEntities:
         summary = build_result_summary("list_entities", result_str, 0)
         assert "2" in summary
         assert "entit" in summary  # "entities" or "entity"
+
+
+# ── _execute_tool scope resolution ─────────────────────────────────────────────
+
+class TestExecuteToolScopeResolution:
+    """
+    Verify that _execute_tool resolves scope correctly:
+    - document_id in tool args narrows to that single document
+    - omitting document_id inherits the request-level scope (bundle or document_ids)
+    - any bundle_id in tool args is silently ignored (schema no longer advertises it,
+      but old cached definitions or hallucinations should not break the session)
+    """
+
+    def _call(self, service, mock_retriever, *, tool_args, request_doc=None,
+              request_bundle=None, request_doc_ids=None):
+        mock_retriever.retrieve.return_value = []
+        service._execute_tool(
+            name="query_documents",
+            arguments={"query": "test", **tool_args},
+            request_document_id=request_doc,
+            request_bundle_id=request_bundle,
+            request_document_ids=request_doc_ids,
+        )
+        return mock_retriever.retrieve.call_args.kwargs
+
+    def test_tool_document_id_overrides_request_bundle(self, store):
+        """Tool passes document_id → retriever gets that doc_id, not the request bundle."""
+        service, mock_retriever, _ = _make_service(store=store)
+        kwargs = self._call(service, mock_retriever,
+                            tool_args={"document_id": "doc-specific"},
+                            request_bundle="bundle-123")
+        assert kwargs["document_id"] == "doc-specific"
+        assert kwargs.get("bundle_id") is None
+
+    def test_omit_document_id_inherits_request_bundle_id(self, store):
+        """Tool omits document_id → retriever inherits request-level bundle_id."""
+        service, mock_retriever, _ = _make_service(store=store)
+        kwargs = self._call(service, mock_retriever,
+                            tool_args={},
+                            request_bundle="bundle-abc")
+        assert kwargs.get("bundle_id") == "bundle-abc"
+        assert kwargs.get("document_id") is None
+
+    def test_omit_document_id_inherits_request_document_ids(self, store):
+        """Tool omits document_id → retriever inherits request-level document_ids list."""
+        service, mock_retriever, _ = _make_service(store=store)
+        kwargs = self._call(service, mock_retriever,
+                            tool_args={},
+                            request_doc_ids=["doc-1", "doc-2"])
+        assert kwargs.get("document_ids") == ["doc-1", "doc-2"]
+        assert kwargs.get("bundle_id") is None
+        assert kwargs.get("document_id") is None
+
+    def test_bundle_id_in_tool_args_is_ignored(self, store):
+        """bundle_id in tool args is no longer honoured — request scope is used instead."""
+        service, mock_retriever, _ = _make_service(store=store)
+        # Simulate a hallucinated or cached bundle_id argument
+        kwargs = self._call(service, mock_retriever,
+                            tool_args={"bundle_id": "some-uuid"},
+                            request_doc_ids=["doc-1", "doc-2"])
+        # bundle_id tool arg must be ignored; request document_ids should apply
+        assert kwargs.get("document_ids") == ["doc-1", "doc-2"]
+        assert kwargs.get("bundle_id") is None
 
 
 # ── AgentService.query() ───────────────────────────────────────────────────────
@@ -895,7 +959,6 @@ class TestBuildScopeContext:
         return DocumentRecord(
             document_id=document_id,
             filename=filename,
-            document_type=DocumentType.REGIONAL_HAZE_SIP,
             page_count=100,
             chunk_count=50,
         )
@@ -928,7 +991,7 @@ class TestBuildScopeContext:
         assert ctx == ""
 
     def test_document_scope_contains_filename_and_id(self, store):
-        store.register_document("doc-abc", "Hawaii SIP.pdf", "Hawaii SIP", "regional_haze_sip", 100, 50)
+        store.register_document("doc-abc", "Hawaii SIP.pdf", "Hawaii SIP",100, 50)
         service, _, _ = _make_service(store=store)
         ctx = service._build_scope_context(AgentRequest(query="q", document_id="doc-abc"))
         assert "Hawaii SIP.pdf" in ctx
@@ -970,7 +1033,7 @@ class TestBuildScopeContext:
 
     def test_scope_context_prepended_to_user_message(self, store):
         """The scope block appears before the user's query in the message history."""
-        store.register_document("doc-abc", "Hawaii SIP.pdf", "Hawaii SIP", "regional_haze_sip", 100, 50)
+        store.register_document("doc-abc", "Hawaii SIP.pdf", "Hawaii SIP",100, 50)
         service, _, mock_llm = _make_service(
             store=store,
             chat_results=[
