@@ -427,7 +427,7 @@ class BaseLLM(ABC):
         self,
         messages: list[dict],
         tools: list[dict] | None = None,
-        tool_choice: str = "auto",
+        tool_choice: str | dict = "auto",
         model_tier: str = "heavy",
     ) -> ChatResult:
         """
@@ -691,7 +691,7 @@ class LiteLLMClient(BaseLLM):
         self,
         messages: list[dict],
         tools: list[dict] | None = None,
-        tool_choice: str = "auto",
+        tool_choice: str | dict = "auto",
         model_tier: str = "heavy",
         system_only_cache: bool = False,
         max_tokens: int | None = None,
