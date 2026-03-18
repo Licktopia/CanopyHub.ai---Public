@@ -99,6 +99,9 @@ interface LayoutProps {
   onWorkingGroupChange: (bundleId: string | null) => void
   /** Archived bundle fetched on-demand when the active conversation references it. */
   activeArchivedBundle: BundleRecord | null
+  /** Controlled sidebar tab — switches to 'chats' automatically when a query is sent. */
+  sidebarTab: 'chats' | 'documents'
+  onSidebarTabChange: (tab: 'chats' | 'documents') => void
 }
 
 // --- Shared state ---
@@ -161,6 +164,7 @@ function AuthenticatedAppInner() {
   const [activeArchivedBundle, setActiveArchivedBundle] = useState<BundleRecord | null>(null)
   const [hasWorkingGroup, setHasWorkingGroup] = useState(false)
   const [pendingNew, setPendingNew] = useState(false)
+  const [sidebarTab, setSidebarTab] = useState<'chats' | 'documents'>('documents')
 
   // Only hide the placeholder once the new conversation actually appears in the list.
   // This prevents the stub from disappearing during streaming (before fetchConversations runs).
@@ -286,6 +290,7 @@ function AuthenticatedAppInner() {
     const parentBundleId = bundleId ? null
       : (scope?.type === 'document' || scope?.type === 'documents') ? scope.bundle_id
       : null
+    setSidebarTab('chats')
     tutorial.notifyQuerySubmitted()
     sendMessage(query, documentId, bundleId, agentMode, documentIds, mentionedDocumentIds, parentBundleId)
   }
@@ -370,6 +375,8 @@ function AuthenticatedAppInner() {
     hasWorkingGroup,
     onWorkingGroupChange: handleWorkingGroupChange,
     activeArchivedBundle,
+    sidebarTab,
+    onSidebarTabChange: setSidebarTab,
   }
 
   return (
@@ -419,6 +426,8 @@ function DesktopLayout({
   hasWorkingGroup,
   onWorkingGroupChange,
   activeArchivedBundle,
+  sidebarTab,
+  onSidebarTabChange,
 }: LayoutProps) {
   const { viewerState } = usePdfViewer()
   const sidebarRef = usePanelRef()
@@ -470,6 +479,8 @@ function DesktopLayout({
             tutorialStep={tutorial.step}
             onWorkingGroupChange={onWorkingGroupChange}
             activeArchivedBundle={activeArchivedBundle}
+            activeTab={sidebarTab}
+            onActiveTabChange={onSidebarTabChange}
           />
         </Panel>
 
@@ -560,6 +571,8 @@ function MobileLayout({
   hasWorkingGroup,
   onWorkingGroupChange,
   activeArchivedBundle,
+  sidebarTab,
+  onSidebarTabChange,
 }: LayoutProps) {
   const { viewerState, closeViewer } = usePdfViewer()
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -702,6 +715,8 @@ function MobileLayout({
           tutorialStep={tutorial.step}
           onWorkingGroupChange={onWorkingGroupChange}
           activeArchivedBundle={activeArchivedBundle}
+          activeTab={sidebarTab}
+          onActiveTabChange={onSidebarTabChange}
           mobile
         />
       </div>
