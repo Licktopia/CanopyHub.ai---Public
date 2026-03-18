@@ -145,9 +145,23 @@ class AgentService:
                 resolved_bundle_id: str | None = None
                 resolved_document_ids: list[str] | None = None
             elif tool_bundle_id:
-                resolved_document_id = None
-                resolved_bundle_id = tool_bundle_id
-                resolved_document_ids = None
+                # Validate it's actually a bundle — Haiku sometimes passes a
+                # document_id here by mistake (especially with the master doc).
+                # If it doesn't resolve to a real bundle, fall back to the
+                # request-level scope rather than returning 0 results.
+                if self._vector_store.get_bundle(tool_bundle_id):
+                    resolved_document_id = None
+                    resolved_bundle_id = tool_bundle_id
+                    resolved_document_ids = None
+                else:
+                    logger.warning(
+                        "Agent passed bundle_id=%r in tool args but no bundle "
+                        "found — falling back to request-level scope",
+                        tool_bundle_id,
+                    )
+                    resolved_document_id = request_document_id
+                    resolved_bundle_id = request_bundle_id
+                    resolved_document_ids = request_document_ids
             else:
                 # Neither specified — inherit the request-level scope.
                 resolved_document_id = request_document_id
@@ -354,10 +368,7 @@ class AgentService:
             selected = [d for d in all_docs if d.document_id in id_set]
             lines = [f"[Scope: {len(selected)} selected document(s):"]
             for doc in selected:
-                role = f" [{doc.role}]" if doc.role else ""
-                lines.append(f"  • {doc.filename}{role} (document_id: {doc.document_id})")
-                if doc.description:
-                    lines.append(f"    Summary: {doc.description}")
+                lines.append(f"  • {doc.filename} (document_id: {doc.document_id})")
             lines.append("]")
             scope_str = "\n".join(lines) + "\n\n"
 
@@ -373,8 +384,7 @@ class AgentService:
                     "calls to each of these first:"
                 ]
                 for doc in mentioned:
-                    role = f" [{doc.role}]" if doc.role else ""
-                    lines.append(f"  • {doc.filename}{role} (document_id: {doc.document_id})")
+                    lines.append(f"  • {doc.filename} (document_id: {doc.document_id})")
                 lines.append("]")
                 scope_str += "\n".join(lines) + "\n\n"
 

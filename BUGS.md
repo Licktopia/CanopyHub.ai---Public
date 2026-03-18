@@ -4,6 +4,34 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-036 — Agent passes document_id as `bundle_id` in tool args, returning 0 excerpts
+**Status:** Fixed
+**Discovered:** March 2026, QA testing of bundle versioning — cross-document query with two documents selected.
+
+**Symptom:** Agent returned "Agent reached the maximum number of reasoning steps" with 0 excerpts. Logs showed `HybridRetriever: bundle '<document_id>' has no member documents`. The master document's ID (`85fbb155-...`) was being used as a `bundle_id` in the `query_documents` tool call.
+
+**Root cause:** With `document_ids` scope (no bundle), the Haiku model called `query_documents(bundle_id='<master_doc_id>')` — confusing the master document's ID with a bundle ID. The request-level scope (`document_ids`) was correctly set, but `_execute_tool` unconditionally trusted any `bundle_id` present in the tool arguments, overriding the request scope. `get_bundle_document_ids` found no bundle with that ID, logged "has no member documents", and returned empty results.
+
+**Fix (`query/agent_service.py`):**
+- Added a `get_bundle()` validation check before trusting `tool_bundle_id` in `_execute_tool`.
+- If the ID doesn't resolve to a real bundle, logs a warning and falls back to the request-level scope (`bundle_id` / `document_ids` / `document_id` from the original request).
+
+---
+
+## BUG-035 — AttributeError on `doc.role` when querying with document_ids scope
+**Status:** Fixed
+**Discovered:** March 2026, QA testing of bundle versioning — query 3 with two documents selected.
+
+**Symptom:** `AttributeError: 'DocumentRecord' object has no attribute 'role'` crash in `agent_service.py:_build_scope_context` whenever a query was issued with an explicit `document_ids` list or with `@mentioned` documents.
+
+**Root cause:** `_build_scope_context` in `query/agent_service.py` accessed `doc.role` and `doc.description` on `DocumentRecord` objects in the `document_ids` and `mentioned_document_ids` branches. These fields were removed from `DocumentRecord` when the schema migrated to many-to-many bundle membership (role/description now live on `BundleDocumentEntry`, not the document itself). The `bundle_id` branch was unaffected because it iterates `bundle.documents` which are `BundleDocumentEntry` objects.
+
+**Fix (`query/agent_service.py`):**
+- Removed the `doc.role` and `doc.description` lookups from the `document_ids` and `mentioned_document_ids` branches of `_build_scope_context`.
+- These branches now emit only filename and document_id — role context is not available outside a single-bundle scope and is not needed for the agent's document enumeration hint.
+
+---
+
 ## BUG-034 — Section doc-page range reversed for multi-digit page labels
 **Status:** Fixed
 **Discovered:** March 2026, real-DB test suite for `tool_get_document_sections`.
