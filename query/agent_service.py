@@ -637,7 +637,10 @@ class AgentService:
         # Relevance guardrail — reject clearly off-topic queries before running
         # the full agent loop.  Returns a polite refusal as a normal response so
         # the frontend handles it identically to any other answer.
-        if not is_query_relevant(request.query):
+        # Skip when the user has already scoped to specific documents: the query
+        # is by definition about uploaded content regardless of subject matter.
+        _scoped = bool(request.document_id or request.bundle_id or request.document_ids)
+        if not _scoped and not is_query_relevant(request.query):
             return AgentResponse(
                 answer=OFF_TOPIC_REPLY,
                 sources=[],
@@ -922,7 +925,10 @@ class AgentService:
         """
         # Relevance guardrail — emit the refusal as a normal token+done stream
         # so the frontend renders it identically to any other answer.
-        if not is_query_relevant(request.query):
+        # Skip when the user has already scoped to specific documents: the query
+        # is by definition about uploaded content regardless of subject matter.
+        _scoped = bool(request.document_id or request.bundle_id or request.document_ids)
+        if not _scoped and not is_query_relevant(request.query):
             yield f"data: {json.dumps({'type': 'token', 'content': OFF_TOPIC_REPLY})}\n\n"
             yield 'data: {"type": "done"}\n\n'
             return

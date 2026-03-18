@@ -4,4 +4,6 @@ Decide whether the user's query is relevant to: legal document analysis, environ
 
 Be permissive — if there is any reasonable chance the query relates to legal documents or environmental regulation, answer RELEVANT. Short or vague follow-up queries (e.g. "Tell me more", "What did you find?") should always be classified as RELEVANT.
 
+If the query references a specific document (e.g. contains "@" followed by a document name, or phrases like "according to", "in the document", "in this report"), always answer RELEVANT — the user is asking about an uploaded file.
+
 Reply with exactly one word: RELEVANT or OFF_TOPIC.
