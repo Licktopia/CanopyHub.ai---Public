@@ -732,8 +732,11 @@ class PGVectorStore:
         normalization. Cover density rewards chunks where query terms appear
         close together — important for legal phrase queries like "BART determination".
 
-        The query string is parsed with plainto_tsquery, which handles multi-word
-        phrases and punctuation safely without requiring tsquery syntax from callers.
+        Uses OR logic between query terms: plainto_tsquery builds a safe stemmed
+        tsquery from the input, then all ' & ' (AND) operators are replaced with
+        ' | ' (OR) so any chunk containing at least one query term is eligible.
+        ts_rank_cd still scores by term density and proximity, so chunks matching
+        more terms rank higher — OR only widens the candidate set, not the ranking.
 
         Args:
             query:        The user's natural-language query string.
@@ -755,7 +758,13 @@ class PGVectorStore:
         #   2. fts_vector @@ tsquery (WHERE clause)
         #   3. optional document_id / document_ids filter
         #   4. LIMIT
-        conditions: list[str] = ["fts_vector @@ plainto_tsquery('english', %s)"]
+        # OR-based tsquery: convert plainto_tsquery AND terms to OR so any
+        # matching term makes a chunk eligible. ts_rank_cd still scores by
+        # term density, so chunks with more matches rank higher.
+        conditions: list[str] = [
+            "fts_vector @@ to_tsquery('english', "
+            "regexp_replace(plainto_tsquery('english', %s)::text, ' & ', ' | ', 'g'))"
+        ]
         # where_params[0] is for the @@ condition; will be prepended with the
         # SELECT ts_rank_cd param below to get final ordered params list.
         where_params: list = [query]
@@ -778,7 +787,7 @@ class PGVectorStore:
                    page_numbers, doc_page_numbers, section_title,
                    chunk_type, token_count, page_bboxes,
                    has_figure, figure_caption, entity_mentions, file_format,
-                   ts_rank_cd(fts_vector, plainto_tsquery('english', %s), 1) AS score
+                   ts_rank_cd(fts_vector, to_tsquery('english', regexp_replace(plainto_tsquery('english', %s)::text, ' & ', ' | ', 'g')), 1) AS score
             FROM chunks
             {where}
             ORDER BY score DESC
