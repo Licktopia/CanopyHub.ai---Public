@@ -136,7 +136,7 @@ export function Sidebar({
             <span className="text-[#6B7A2A]">SIP</span>
             <span className="text-[#3D1C02]"> Squirrel</span>
           </h1>
-          <p className="text-[9px] font-semibold text-[#8B6347] tracking-widest uppercase mt-0.5">
+          <p className={`${mobile ? 'text-[11px]' : 'text-[9px]'} font-semibold text-[#8B6347] tracking-widest uppercase mt-0.5`}>
             Regulatory Document Research
           </p>
         </div>
@@ -176,7 +176,7 @@ export function Sidebar({
       <div className="flex shrink-0 border-b border-slate-200/70">
         <button
           onClick={() => onActiveTabChange('documents')}
-          className={`flex-1 py-2 text-xs font-medium transition-colors ${
+          className={`flex-1 py-2 ${mobile ? 'text-sm' : 'text-xs'} font-medium transition-colors ${
             activeTab === 'documents'
               ? 'border-b-2 border-[#6B7A2A] text-[#6B7A2A]'
               : 'text-slate-500 hover:text-slate-700'
@@ -187,7 +187,7 @@ export function Sidebar({
         </button>
         <button
           onClick={() => onActiveTabChange('chats')}
-          className={`flex-1 py-2 text-xs font-medium transition-colors ${
+          className={`flex-1 py-2 ${mobile ? 'text-sm' : 'text-xs'} font-medium transition-colors ${
             activeTab === 'chats'
               ? 'border-b-2 border-[#6B7A2A] text-[#6B7A2A]'
               : 'text-slate-500 hover:text-slate-700'
@@ -235,11 +235,11 @@ export function Sidebar({
             <div className="flex items-center justify-between min-w-0">
               <div className="min-w-0">
                 {user.username && (
-                  <p className="text-[11px] font-medium text-slate-600 truncate" title={user.username}>
+                  <p className={`${mobile ? 'text-xs' : 'text-[11px]'} font-medium text-slate-600 truncate`} title={user.username}>
                     {user.username}
                   </p>
                 )}
-                <p className="text-[10px] text-slate-400 truncate" title={user.email}>
+                <p className={`${mobile ? 'text-[11px]' : 'text-[10px]'} text-slate-400 truncate`} title={user.email}>
                   {user.email}
                 </p>
               </div>

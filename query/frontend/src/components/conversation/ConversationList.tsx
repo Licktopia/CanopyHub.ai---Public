@@ -381,10 +381,10 @@ export function ConversationList({
         {pendingNew && (
           <div className="relative border-b border-slate-100 px-3 py-2.5 bg-[#6B7A2A]/10">
             <span className="absolute inset-y-0 left-0 w-0.5 rounded-r bg-[#6B7A2A]" />
-            <p className="truncate text-xs font-medium leading-tight text-slate-500 italic">
+            <p className={`truncate ${mobile ? 'text-sm' : 'text-xs'} font-medium leading-tight text-slate-500 italic`}>
               New Conversation
             </p>
-            <p className="mt-0.5 text-[10px] text-slate-400">Just started</p>
+            <p className={`mt-0.5 ${mobile ? 'text-xs' : 'text-[10px]'} text-slate-400`}>Just started</p>
           </div>
         )}
 
@@ -404,10 +404,10 @@ export function ConversationList({
 
               <div className="flex items-start gap-1.5">
                 <div className="min-w-0 flex-1">
-                  <p className={`truncate text-xs font-medium leading-tight ${isActive ? 'text-slate-800' : 'text-slate-700'}`}>
+                  <p className={`truncate ${mobile ? 'text-sm' : 'text-xs'} font-medium leading-tight ${isActive ? 'text-slate-800' : 'text-slate-700'}`}>
                     {conv.title}
                   </p>
-                  <p className="mt-0.5 text-[10px] text-slate-400 truncate">
+                  <p className={`mt-0.5 ${mobile ? 'text-xs' : 'text-[10px]'} text-slate-400 truncate`}>
                     {conv.bundle_title
                       ? conv.bundle_title
                       : conv.message_count === 1

@@ -664,7 +664,7 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
           <button
             onClick={() => onNewVersion(bundle)}
             className="shrink-0 rounded px-2 py-1 text-xs text-blue-400 hover:bg-blue-50 hover:text-blue-600 transition-colors"
-            title="Create a new version of this document group"
+            title="Create a new version of this working group"
           >
             New version
           </button>
@@ -769,7 +769,7 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
       {confirmingDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
-            <h3 className="mb-1 text-base font-semibold text-slate-800">Delete document group?</h3>
+            <h3 className="mb-1 text-base font-semibold text-slate-800">Delete working group?</h3>
             <p className="mb-4 text-sm text-slate-600">
               <strong>{bundle.title}</strong> has {memberDocs.length} document{memberDocs.length !== 1 ? 's' : ''}. What should happen to them?
             </p>

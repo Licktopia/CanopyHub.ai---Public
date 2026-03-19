@@ -286,7 +286,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
-                  Document Groups ({bundles.length})
+                  Working Groups ({bundles.length})
                 </h2>
                 <button
                   onClick={async () => {
@@ -359,7 +359,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
                   <svg className="h-3.5 w-3.5 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
                   </svg>
-                  New Document Group
+                  New Working Group
                 </button>
               )}
             </div>
@@ -445,7 +445,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
             <h3 className="mb-1 text-base font-semibold text-slate-800">Create new version</h3>
             <p className="mb-4 text-sm text-slate-500">
-              A new draft document group will be created. Once you promote it,{' '}
+              A new draft working group will be created. Once you promote it,{' '}
               <strong>{supersedingBundle.title}</strong> will be marked as archived and retained
               for 180 days before being automatically removed.
             </p>

@@ -67,7 +67,7 @@ const STEPS: Record<NonNullable<TutorialStep>, StepConfig> = {
   3: {
     targetId: 'hawaii-bundle-header',
     title: 'Set your scope',
-    body: 'Check the Hawaii Regional Haze SIP bundle to scope your query to the full filing.\n\nYou can also expand the bundle and check individual documents to narrow your query.',
+    body: 'Check the Hawaii Regional Haze SIP working group to scope your query to the full filing.\n\nYou can also expand the working group and check individual documents to narrow your query.',
     nextLabel: null,
   },
   4: {
@@ -122,7 +122,7 @@ const STEPS: Record<NonNullable<TutorialStep>, StepConfig> = {
   9: {
     targetId: null,
     title: "You're ready!",
-    body: "You can start your own research, or replay this tutorial anytime using the ? button in the header.\n\nTip: type @ in the query bar to reference a specific document by name — useful when you want the assistant to prioritize one document in particular.\n\nTip: for broad questions, query the full document group. For targeted questions, narrow to the specific document — it's faster and more accurate.",
+    body: "You can start your own research, or replay this tutorial anytime using the ? button in the header.\n\nTip: type @ in the query bar to reference a specific document by name — useful when you want the assistant to prioritize one document in particular.\n\nTip: for broad questions, query the full working group. For targeted questions, narrow to the specific document — it's faster and more accurate.",
     nextLabel: 'Start researching →',
   },
 }
@@ -143,7 +143,11 @@ function getSpotRects(ids: string[]): Rect[] {
   })
 }
 
-export function TutorialOverlay() {
+interface TutorialOverlayProps {
+  onOpenGuide?: () => void
+}
+
+export function TutorialOverlay({ onOpenGuide }: TutorialOverlayProps) {
   const { step, advance, exit, pendingInject } = useTutorial()
   const [rects, setRects] = useState<Rect[]>([])
   const rafRef = useRef<number | null>(null)
@@ -357,12 +361,22 @@ export function TutorialOverlay() {
           </div>
 
           {config.nextLabel && (
-            <button
-              onClick={advance}
-              className="mt-4 w-full rounded-lg bg-[#6B7A2A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#5a6622]"
-            >
-              {config.nextLabel}
-            </button>
+            <div className="mt-4 flex flex-col gap-2">
+              {step === 9 && onOpenGuide && (
+                <button
+                  onClick={() => { advance(); onOpenGuide() }}
+                  className="w-full rounded-lg border border-[#6B7A2A] px-4 py-2 text-xs font-semibold text-[#6B7A2A] transition-colors hover:bg-[#6B7A2A]/10"
+                >
+                  Read Research Guide
+                </button>
+              )}
+              <button
+                onClick={advance}
+                className="w-full rounded-lg bg-[#6B7A2A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#5a6622]"
+              >
+                {config.nextLabel}
+              </button>
+            </div>
           )}
 
           {isGate && (

@@ -82,18 +82,18 @@ export function ConversationThread({ messages, onNew, mobile = false, conversati
       <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-white px-4 py-2 min-h-[40px]">
         <div className="min-w-0 flex-1">
           {conversationTitle ? (
-            <p className="truncate text-xs font-medium text-slate-700" title={conversationTitle}>
+            <p className={`truncate ${mobile ? 'text-sm' : 'text-xs'} font-medium text-slate-700`} title={conversationTitle}>
               {conversationTitle}
             </p>
           ) : (
-            <span className="text-xs font-medium text-slate-400">
+            <span className={`${mobile ? 'text-sm' : 'text-xs'} font-medium text-slate-400`}>
               {messages.length > 0
                 ? `${exchangeCount} exchange${exchangeCount !== 1 ? 's' : ''}`
                 : 'New conversation'}
             </span>
           )}
           {bundleTitle && conversationTitle && (
-            <p className="truncate text-[10px] text-slate-400" title={bundleTitle}>
+            <p className={`truncate ${mobile ? 'text-xs' : 'text-[10px]'} text-slate-400`} title={bundleTitle}>
               {bundleTitle}
             </p>
           )}
@@ -120,7 +120,7 @@ export function ConversationThread({ messages, onNew, mobile = false, conversati
         <div className="shrink-0 flex flex-col gap-1.5 border-b border-slate-100 bg-white px-4 py-2">
           {/* Read-only banner — shown when the source documents have been deleted */}
           {isReadOnly && !activeArchivedBundle && (
-            <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
+            <div className={`flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 ${mobile ? 'text-sm' : 'text-xs'} text-slate-500`}>
               <svg className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
@@ -130,7 +130,7 @@ export function ConversationThread({ messages, onNew, mobile = false, conversati
 
           {/* Archived bundle info — shown when the conversation's bundle has been superseded */}
           {activeArchivedBundle && (
-            <div className="flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs text-blue-800">
+            <div className={`flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2.5 ${mobile ? 'text-sm' : 'text-xs'} text-blue-800`}>
               <svg className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
@@ -142,7 +142,7 @@ export function ConversationThread({ messages, onNew, mobile = false, conversati
 
           {/* Expiry warning — shown when bundle will be deleted within 30 days */}
           {isExpiringSoon(bundleExpiresAt) && activeConversationBundleId !== null && (
-            <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
+            <div className={`flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 ${mobile ? 'text-sm' : 'text-xs'} text-amber-800`}>
               <svg className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
               </svg>
@@ -164,7 +164,7 @@ export function ConversationThread({ messages, onNew, mobile = false, conversati
           <div>
             <p className="font-lora text-lg font-semibold text-slate-700">SIP Squirrel</p>
             <p className="mt-1.5 text-sm text-slate-400 leading-relaxed max-w-xs">
-              Select a document or document group, then ask questions — answers come with exact page citations.
+              Select a document or working group, then ask questions — answers come with exact page citations.
             </p>
           </div>
         </div>

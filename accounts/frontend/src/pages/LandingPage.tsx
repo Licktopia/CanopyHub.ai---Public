@@ -86,10 +86,7 @@ function HeroSection({ navigate }: { navigate: (to: Route) => void }) {
             </h1>
 
             <p className="mt-5 sm:mt-6 text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl lg:mx-0 mx-auto">
-              Regulatory documents are organized and ready.
-              Ask complex questions, dig deeper with follow-ups,
-              and click any citation to jump straight to the highlighted
-              passage.
+              Built specifically for regulatory work, with deep domain knowledge baked in. Ask complex questions, dig deeper with follow-ups, and click any citation to jump straight to the highlighted passage — every answer grounded in your actual documents and ready to verify.
             </p>
 
             <div className="mt-8 flex items-center justify-center lg:justify-start">
@@ -615,7 +612,7 @@ const FEATURES = [
   {
     title: 'Excel & Workbook Support',
     description:
-      'Ingest analytical workbooks alongside PDFs. Sheet data is fully searchable within the same document group.',
+      'Ingest analytical workbooks alongside PDFs. Sheet data is fully searchable within the same working group.',
     icon: (
       <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
@@ -633,16 +630,6 @@ const FEATURES = [
     ),
   },
   {
-    title: 'Mobile-Ready',
-    description:
-      'The full SIP Squirrel research experience works beautifully on your phone. Query your documents, follow up, and review citations from anywhere.',
-    icon: (
-      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
-      </svg>
-    ),
-  },
-  {
     title: 'Multiple Research Threads',
     description:
       'Save and name your research conversations. Come back to them later, or run several in parallel — one for each facility, filing, or issue you\'re tracking.',
@@ -653,12 +640,12 @@ const FEATURES = [
     ),
   },
   {
-    title: 'Voice Queries',
+    title: 'Built for the Way You Work',
     description:
-      'Speak your query instead of typing it. Hands-free research on the go — ideal for reviewing documents in the field or between meetings.',
+      'Follow-up suggestions keep research moving. Auto-generated summaries capture what you found. Export to PDF or Word for sharing. Voice input and full mobile support for research anywhere.',
     icon: (
       <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
       </svg>
     ),
   },
@@ -676,10 +663,10 @@ function FeaturesSection() {
         </p>
       </div>
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        {FEATURES.map((feature, i) => (
+        {FEATURES.map((feature) => (
           <div
             key={feature.title}
-            className={`group rounded-xl border border-[#2B6B2B]/12 bg-white p-6 shadow-sm hover:shadow-md hover:border-[#2B6B2B]/30 transition-all duration-200${i === FEATURES.length - 1 ? ' lg:col-start-2' : ''}`}
+            className="group rounded-xl border border-[#2B6B2B]/12 bg-white p-6 shadow-sm hover:shadow-md hover:border-[#2B6B2B]/30 transition-all duration-200"
           >
             <div className="mb-4 flex items-center justify-between">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#2B6B2B]/10 text-[#2B6B2B] group-hover:bg-[#2B6B2B]/15 transition-colors">

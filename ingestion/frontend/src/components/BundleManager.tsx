@@ -79,7 +79,7 @@ export function BundleManager({
     >
       <div className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <h2 className="text-base font-semibold text-slate-800">Manage Bundles</h2>
+          <h2 className="text-base font-semibold text-slate-800">Manage Working Groups</h2>
           <button onClick={onClose} className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600">
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -91,7 +91,7 @@ export function BundleManager({
           {/* Create bundle */}
           <section>
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Create New Bundle
+              Create New Working Group
             </h3>
             <div className="flex gap-2">
               <input
@@ -125,7 +125,7 @@ export function BundleManager({
           {bundles.length > 0 && unassignedDocs.length > 0 && (
             <section>
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Assign Document to Bundle
+                Assign Document to Working Group
               </h3>
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
@@ -143,13 +143,13 @@ export function BundleManager({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-600">Bundle</label>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">Working Group</label>
                     <select
                       value={selectedBundleId}
                       onChange={(e) => setSelectedBundleId(e.target.value)}
                       className="w-full rounded-lg border border-slate-200 px-2 py-2 text-xs text-slate-700 focus:border-blue-400 focus:outline-none"
                     >
-                      <option value="">Select a bundle…</option>
+                      <option value="">Select a working group…</option>
                       {bundles.map((b) => (
                         <option key={b.bundle_id} value={b.bundle_id}>{b.title}</option>
                       ))}
@@ -158,7 +158,7 @@ export function BundleManager({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">Role in bundle</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">Role in working group</label>
                   <select
                     value={bundleRole}
                     onChange={(e) => setBundleRole(e.target.value as BundleRole)}
@@ -192,7 +192,7 @@ export function BundleManager({
                   disabled={!selectedDocId || !selectedBundleId || isAssigning}
                   className="w-full rounded-lg bg-blue-600 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400"
                 >
-                  {isAssigning ? 'Assigning…' : 'Assign to Bundle'}
+                  {isAssigning ? 'Assigning…' : 'Assign to Working Group'}
                 </button>
                 {assignError && <p className="text-xs text-red-600 mt-1">{assignError}</p>}
               </div>
@@ -200,7 +200,7 @@ export function BundleManager({
           )}
 
           {bundles.length === 0 && (
-            <p className="text-sm text-slate-400">No bundles yet. Create one above to group related documents.</p>
+            <p className="text-sm text-slate-400">No working groups yet. Create one above to group related documents.</p>
           )}
         </div>
       </div>

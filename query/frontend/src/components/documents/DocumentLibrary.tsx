@@ -412,7 +412,7 @@ function BundleSection({
           checked={isBundleSelected}
           onChange={handleBundleToggle}
           onClick={(e) => e.stopPropagation()}
-          title="Select this bundle"
+          title="Select this working group"
           className="ml-0.5 h-3.5 w-3.5 shrink-0 accent-green-600 cursor-pointer"
         />
 

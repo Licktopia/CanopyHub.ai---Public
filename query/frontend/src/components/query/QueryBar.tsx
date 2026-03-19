@@ -62,7 +62,7 @@ function scopeLabel(
     const activeBundle = bundles.find((b) => b.bundle_id === scope.bundle_id)
     const isArchived = !activeBundle && archivedBundle?.bundle_id === scope.bundle_id
     const bundle = activeBundle ?? (isArchived ? archivedBundle : undefined)
-    const title = bundle ? (isArchived ? `${bundle.title} (archived)` : bundle.title) : 'Bundle'
+    const title = bundle ? (isArchived ? `${bundle.title} (archived)` : bundle.title) : 'Working Group'
     const count = bundle?.documents.length ?? 0
     return count > 0 ? `${title} — ${count} document${count !== 1 ? 's' : ''}` : title
   }
@@ -412,14 +412,14 @@ export function QueryBar({
             {hasWorkingGroup ? (
               <>
                 <p className="text-sm font-medium text-slate-600">Select a scope to begin</p>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  Choose a document or document group from the sidebar
+                <p className={`mt-0.5 ${mobile ? 'text-sm' : 'text-xs'} text-slate-400`}>
+                  Choose a document or working group from the sidebar
                 </p>
               </>
             ) : (
               <>
                 <p className="text-sm font-medium text-slate-600">Select a working group to begin</p>
-                <p className="mt-0.5 text-xs text-slate-400">
+                <p className={`mt-0.5 ${mobile ? 'text-sm' : 'text-xs'} text-slate-400`}>
                   Choose a working group from the Documents tab in the sidebar
                 </p>
               </>
@@ -464,7 +464,7 @@ export function QueryBar({
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                     </svg>
                   )}
-                  <span className={`flex-1 truncate text-xs font-medium ${scopeTextColor}`}>
+                  <span className={`flex-1 truncate ${mobile ? 'text-sm' : 'text-xs'} font-medium ${scopeTextColor}`}>
                     {scopeLabel(scope, documents, bundles, activeArchivedBundle)}
                   </span>
                   <button

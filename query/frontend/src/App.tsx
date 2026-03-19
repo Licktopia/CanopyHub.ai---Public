@@ -386,7 +386,7 @@ function AuthenticatedAppInner() {
   return (
     <>
       {isMobile ? <MobileLayout {...layoutProps} /> : <DesktopLayout {...layoutProps} />}
-      <TutorialOverlay />
+      <TutorialOverlay onOpenGuide={() => setShowResearchGuide(true)} />
       {tutorial.showWelcomeModal && <TutorialWelcomeModal />}
       {limitReached && (
         <ConversationLimitModal
@@ -641,7 +641,7 @@ function MobileLayout({
             <span className="text-[#3D1C02]"> Squirrel</span>
           </h1>
           {conversationTitle && (
-            <p className="truncate text-[10px] text-slate-400 leading-tight">{conversationTitle}</p>
+            <p className="truncate text-xs text-slate-400 leading-tight">{conversationTitle}</p>
           )}
         </div>
         <button
