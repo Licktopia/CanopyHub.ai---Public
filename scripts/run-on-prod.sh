@@ -25,6 +25,9 @@
 
 set -euo pipefail
 
+# Prevent Git Bash (MSYS2) from converting /ecs/... paths to Windows paths
+export MSYS_NO_PATHCONV=1
+
 CLUSTER="sip-cluster"
 SUBNET="subnet-00601f81145fb9f9d"   # any private subnet in the VPC
 SG="sg-0f623200d7be0a99e"
