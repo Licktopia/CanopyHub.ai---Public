@@ -34,6 +34,7 @@ import { TutorialWelcomeModal } from '@/components/tutorial/TutorialWelcomeModal
 import type { Message } from '@/hooks/useConversation'
 import { getConversation, patchConversationScope } from '@/api/conversations'
 import { ConversationLimitModal } from '@/components/conversation/ConversationLimitModal'
+import { ResearchGuide } from '@/components/guide/ResearchGuide'
 
 export default function App() {
   const { isLoading, logout } = useAuth()
@@ -102,6 +103,7 @@ interface LayoutProps {
   /** Controlled sidebar tab — switches to 'chats' automatically when a query is sent. */
   sidebarTab: 'chats' | 'documents'
   onSidebarTabChange: (tab: 'chats' | 'documents') => void
+  onOpenGuide: () => void
 }
 
 // --- Shared state ---
@@ -165,6 +167,7 @@ function AuthenticatedAppInner() {
   const [hasWorkingGroup, setHasWorkingGroup] = useState(false)
   const [pendingNew, setPendingNew] = useState(false)
   const [sidebarTab, setSidebarTab] = useState<'chats' | 'documents'>('documents')
+  const [showResearchGuide, setShowResearchGuide] = useState(false)
 
   // Only hide the placeholder once the new conversation actually appears in the list.
   // This prevents the stub from disappearing during streaming (before fetchConversations runs).
@@ -377,6 +380,7 @@ function AuthenticatedAppInner() {
     activeArchivedBundle,
     sidebarTab,
     onSidebarTabChange: setSidebarTab,
+    onOpenGuide: () => setShowResearchGuide(true),
   }
 
   return (
@@ -389,6 +393,9 @@ function AuthenticatedAppInner() {
           limit={conversationLimit}
           onDismiss={dismissLimitReached}
         />
+      )}
+      {showResearchGuide && (
+        <ResearchGuide onClose={() => setShowResearchGuide(false)} />
       )}
     </>
   )
@@ -428,6 +435,7 @@ function DesktopLayout({
   activeArchivedBundle,
   sidebarTab,
   onSidebarTabChange,
+  onOpenGuide,
 }: LayoutProps) {
   const { viewerState } = usePdfViewer()
   const sidebarRef = usePanelRef()
@@ -465,6 +473,7 @@ function DesktopLayout({
             scope={scope}
             onScopeChange={onScopeChange}
             onStartTutorial={tutorial.start}
+            onOpenGuide={onOpenGuide}
             conversations={conversations}
             activeConversationId={activeConversationId}
             conversationsLoading={conversationsLoading}
@@ -573,6 +582,7 @@ function MobileLayout({
   activeArchivedBundle,
   sidebarTab,
   onSidebarTabChange,
+  onOpenGuide,
 }: LayoutProps) {
   const { viewerState, closeViewer } = usePdfViewer()
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -700,6 +710,7 @@ function MobileLayout({
           scope={scope}
           onScopeChange={handleScopeChange}
           onStartTutorial={tutorial.start}
+          onOpenGuide={() => { setDrawerOpen(false); onOpenGuide() }}
           conversations={conversations}
           activeConversationId={activeConversationId}
           conversationsLoading={conversationsLoading}
