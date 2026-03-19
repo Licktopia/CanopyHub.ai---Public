@@ -162,7 +162,14 @@ function AuthenticatedAppInner() {
   } = useConversations()
   const { voiceInputEnabled } = useConfig()
 
-  const [scope, setScope] = useState<QueryScope | null>(null)
+  const [scope, setScope] = useState<QueryScope | null>(() => {
+    try {
+      const stored = sessionStorage.getItem('sip-scope')
+      return stored ? (JSON.parse(stored) as QueryScope) : null
+    } catch {
+      return null
+    }
+  })
   const [activeArchivedBundle, setActiveArchivedBundle] = useState<BundleRecord | null>(null)
   const [hasWorkingGroup, setHasWorkingGroup] = useState(false)
   const [pendingNew, setPendingNew] = useState(false)
@@ -218,6 +225,17 @@ function AuthenticatedAppInner() {
   const bundleTitle = activeConv?.bundle_title ?? null
   const bundleExpiresAt = activeConv?.bundle_expires_at ?? null
   const activeConversationBundleId = activeConv?.bundle_id ?? null
+
+  // Persist scope to sessionStorage so it survives a page reload. Without this,
+  // messages restored from sessionStorage would trigger the read-only banner
+  // before the user has a chance to reselect or reload their conversation.
+  useEffect(() => {
+    if (scope === null) {
+      sessionStorage.removeItem('sip-scope')
+    } else {
+      sessionStorage.setItem('sip-scope', JSON.stringify(scope))
+    }
+  }, [scope])
 
   // Load data on mount.
   useEffect(() => {
