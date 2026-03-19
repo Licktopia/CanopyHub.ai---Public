@@ -358,8 +358,10 @@ export function useConversation(): UseConversation {
                 usage: finalUsage,
                 warning: finalWarning,
               })
-            } catch {
+            } catch (err) {
               // Non-fatal — conversation is still usable locally.
+              // Log so failures are visible in DevTools for debugging.
+              console.warn('Failed to save message to DB (non-fatal):', err)
             }
             // After the first turn: generate a title and an initial summary (background).
             // Refresh twice: once now (placeholder title), once after Haiku title arrives.

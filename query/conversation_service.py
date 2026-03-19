@@ -388,8 +388,14 @@ class ConversationService:
         try:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 # Verify ownership and get current message_count.
+                # FOR UPDATE locks the conversations row so that two concurrent
+                # append_message calls for the same conversation read different
+                # message_count values (the second waits for the first to commit).
+                # Without this, rapid back-to-back turns read the same count,
+                # both attempt INSERT with the same turn_index, and the UNIQUE
+                # constraint (conversation_id, turn_index) silently drops one.
                 cur.execute(
-                    "SELECT message_count FROM conversations WHERE conversation_id = %s AND user_id = %s",
+                    "SELECT message_count FROM conversations WHERE conversation_id = %s AND user_id = %s FOR UPDATE",
                     (conversation_id, user_id),
                 )
                 row = cur.fetchone()

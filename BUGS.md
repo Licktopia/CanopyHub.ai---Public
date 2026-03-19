@@ -4,6 +4,24 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-040 — Last Q&A turns missing from PDF/Word export (token expired during long stream)
+
+**Status:** Fixed
+**Discovered:** March 2026, reported by lawyer — exported a 10-turn conversation; last 2 Q&A not in PDF or Word. Confirmed missing from DB.
+
+**Symptom:** After a conversation with ~10 Q&A turns, exporting to PDF or Word omitted the last 2 exchanges. The answers were visible in the UI. No error was shown to the user. Verified the missing turns were not in `conversation_messages` in the database.
+
+**Root cause:** Deep/Analytical queries can stream for several minutes. The SSE connection is established with a valid Cognito token and stays alive for the duration — but the token's 1-hour TTL can expire while the stream is still running. The stream itself completes fine (the connection is already open). However, when `onDone` fires and the frontend calls `appendMessage` to save the turn, that is a new HTTP POST that needs to be authenticated. The axios request interceptor called `getAccessToken()`, which — before the BUG-039 fix — had no expiry check and returned the now-expired token. The backend rejected it with 401. The axios response interceptor redirected the page to the landing page (`window.location.href = ...`). The turn was never saved to DB, but the answer remained visible in the UI (React state / sessionStorage) until the page navigation completed. After re-login the conversation was loaded from DB, which was missing the unsaved turns.
+
+Note: the turns queries were 30–60 seconds apart, so concurrent `turn_index` collision (the original hypothesis) was not the actual cause. `FOR UPDATE` on the `SELECT message_count` in `append_message` is retained as a correct defensive measure against rapid submissions but did not fix this incident.
+
+**Fix:**
+- `query/frontend/src/api/client.ts`: Updated the 401 response interceptor to attempt a token force-refresh (`fetchAuthSession({ forceRefresh: true })`) and retry the original request once before redirecting to the login page. This means a `appendMessage` POST that 401s due to an expired token is transparently retried with a fresh token rather than silently losing the turn.
+- `query/frontend/src/hooks/useConversation.ts`: Changed `catch {}` to `catch (err) { console.warn(...) }` so any future save failures are visible in browser DevTools.
+- `query/conversation_service.py`: `FOR UPDATE` on `SELECT message_count` retained — prevents a genuine (different) bug if the user submits a second query the instant the first finishes.
+
+---
+
 ## BUG-039 — "Expected content-type" error after ~1 hour of inactivity
 
 **Status:** Fixed
