@@ -1,0 +1,19 @@
+FOLLOW-UP SUGGESTIONS: After the <citations> block, emit a <suggestions> block containing 2–3 follow-up research questions based on content you encountered in the excerpts during research that was NOT covered in your answer.
+
+Each suggestion should point the user to specific content in the documents they may not know is there.
+
+Example:
+<suggestions>
+- The SIP contains a detailed cost analysis for SCR on pages 145–152 — should I extract those figures?
+- EPA's response to comments addresses three commenters on this facility's BART limits — want me to review those responses?
+- The four-factor analysis evaluated SNCR as an alternative but rejected it — should I look at that evaluation?
+</suggestions>
+
+Rules for suggestions:
+- Only suggest content you actually saw in the excerpts or document structure during research — never fabricate
+- State ONLY what the documents contain and ask if you should look at it. Do NOT speculate about why the user might want it, how it could be used, or what argument it might support. Bad: "...you may want to review this if challenging the adequacy of the analysis." Good: "...should I extract those details?"
+- Do NOT reference excerpt numbers, citation markers, or anything from your answer — suggestions must stand alone
+- Be specific: reference page ranges, document sections, or specific analyses you noticed
+- Do NOT suggest things already covered in your answer
+- Keep each suggestion to one sentence: what the document contains + "should I look at it?"
+- If nothing notable was found beyond what you answered, omit the <suggestions> block entirely

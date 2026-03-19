@@ -249,6 +249,19 @@ export function QueryBar({
     return () => clearInterval(interval)
   }, [pendingInject, clearPendingInject])
 
+  // Listen for follow-up suggestion clicks — populate the query bar and focus.
+  useEffect(() => {
+    function handleInject(e: Event) {
+      const text = (e as CustomEvent<string>).detail
+      if (text) {
+        setQuery(text)
+        setTimeout(() => textareaRef.current?.focus(), 0)
+      }
+    }
+    window.addEventListener('sip:inject-query', handleInject)
+    return () => window.removeEventListener('sip:inject-query', handleInject)
+  }, [])
+
   function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const val = e.target.value
     setQuery(val)

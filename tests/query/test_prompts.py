@@ -15,6 +15,9 @@ from query.prompts import (
     build_agent_system_prompt,
     build_user_message,
     format_chunks_for_prompt,
+    get_final_nudge_prompt,
+    get_nudge_prompt,
+    strip_suggestions_block,
     _agent_system_prompts,
 )
 
@@ -228,3 +231,104 @@ class TestBuildAgentSystemPromptProgram:
             "ProgramType enum resolved to the wrong path — likely str(enum) "
             "produced 'ProgramType.REGIONAL_HAZE' instead of 'regional_haze'"
         )
+
+
+# ── strip_suggestions_block ──────────────────────────────────────────────────
+
+class TestStripSuggestionsBlock:
+    def test_no_block_returns_empty_list(self):
+        answer = "The SIP addresses BART for this facility. [Excerpt 1]"
+        clean, items = strip_suggestions_block(answer)
+        assert clean == answer
+        assert items == []
+
+    def test_extracts_bullet_items(self):
+        answer = (
+            "The facility is subject to BART.\n\n"
+            "<suggestions>\n"
+            "- The SIP contains a cost analysis on pages 145–152\n"
+            "- EPA's RTC addresses three commenters on BART limits\n"
+            "</suggestions>"
+        )
+        clean, items = strip_suggestions_block(answer)
+        assert len(items) == 2
+        assert "cost analysis" in items[0]
+        assert "three commenters" in items[1]
+
+    def test_strips_block_from_answer(self):
+        answer = "Answer text.\n\n<suggestions>\n- Suggestion one\n</suggestions>"
+        clean, items = strip_suggestions_block(answer)
+        assert "<suggestions>" not in clean
+        assert "</suggestions>" not in clean
+        assert "Answer text." in clean
+
+    def test_handles_bullet_variants(self):
+        """Supports both - and • bullet markers."""
+        answer = "<suggestions>\n• Item with bullet\n- Item with dash\n</suggestions>"
+        clean, items = strip_suggestions_block(answer)
+        assert len(items) == 2
+
+    def test_empty_block_returns_empty_list(self):
+        answer = "Answer.\n<suggestions>\n</suggestions>"
+        clean, items = strip_suggestions_block(answer)
+        assert items == []
+
+    def test_case_insensitive(self):
+        answer = "Answer.\n<SUGGESTIONS>\n- Item\n</SUGGESTIONS>"
+        clean, items = strip_suggestions_block(answer)
+        assert len(items) == 1
+
+    def test_preserves_answer_before_and_after(self):
+        answer = "Before text.\n<suggestions>\n- Item\n</suggestions>\nAfter text."
+        clean, items = strip_suggestions_block(answer)
+        assert "Before text." in clean
+        assert "After text." in clean
+
+
+# ── build_agent_system_prompt with suggested_followups ────────────────────────
+
+class TestBuildAgentSystemPromptFollowups:
+    def setup_method(self):
+        _agent_system_prompts.clear()
+
+    def test_followups_appended_when_true(self):
+        prompt = build_agent_system_prompt(
+            domain_glossary="", quality_tier=QualityTier.FOCUSED,
+            suggested_followups=True,
+        )
+        assert "FOLLOW-UP SUGGESTIONS" in prompt
+        assert "<suggestions>" in prompt
+
+    def test_followups_absent_when_false(self):
+        prompt = build_agent_system_prompt(
+            domain_glossary="", quality_tier=QualityTier.FOCUSED,
+            suggested_followups=False,
+        )
+        assert "FOLLOW-UP SUGGESTIONS" not in prompt
+
+    def test_followups_absent_by_default(self):
+        prompt = build_agent_system_prompt(
+            domain_glossary="", quality_tier=QualityTier.FOCUSED,
+        )
+        assert "FOLLOW-UP SUGGESTIONS" not in prompt
+
+
+# ── Nudge prompts ─────────────────────────────────────────────────────────────
+
+class TestNudgePrompts:
+    def test_nudge_prompt_includes_turn_counts(self):
+        result = get_nudge_prompt(turns_used=5, max_turns=8)
+        assert "5 of 8" in result
+        assert "finish_research" in result
+
+    def test_final_nudge_prompt_includes_turn_counts(self):
+        result = get_final_nudge_prompt(turns_used=7, max_turns=8)
+        assert "7 of 8" in result
+        assert "MUST" in result
+        assert "finish_research" in result
+
+    def test_final_nudge_is_stronger_than_regular(self):
+        regular = get_nudge_prompt(turns_used=5, max_turns=8)
+        final = get_final_nudge_prompt(turns_used=7, max_turns=8)
+        assert "FINAL WARNING" in final
+        assert "FINAL WARNING" not in regular

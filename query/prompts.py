@@ -150,6 +150,7 @@ def build_agent_system_prompt(
     quality_tier: QualityTier = QualityTier.FOCUSED,
     program_context: str = "",
     program: str | None = None,
+    suggested_followups: bool = False,
 ) -> str:
     """
     Assemble the agent system prompt with domain context for the given tier.
@@ -199,7 +200,11 @@ def build_agent_system_prompt(
     if program_context:
         prog_section = sections["program_context"].format(program_context=program_context)
 
-    return base + domain_section + abbrev_section + bundle_section + prog_section
+    followups_section = ""
+    if suggested_followups:
+        followups_section = "\n\n" + get_suggested_followups_instruction()
+
+    return base + domain_section + abbrev_section + bundle_section + prog_section + followups_section
 
 
 # ── Agent tier prompts ────────────────────────────────────────────────────────
@@ -221,6 +226,11 @@ def get_nudge_prompt(turns_used: int, max_turns: int) -> str:
     return _load_prompt("nudge.txt").format(turns_used=turns_used, max_turns=max_turns)
 
 
+def get_final_nudge_prompt(turns_used: int, max_turns: int) -> str:
+    """Return the stronger final-warning nudge for the penultimate turn."""
+    return _load_prompt("final_nudge.txt").format(turns_used=turns_used, max_turns=max_turns)
+
+
 def get_synthesis_condensed_instruction() -> str:
     """Return the instruction appended to condensed synthesis messages."""
     return _load_prompt("synthesis_condensed_instruction.txt")
@@ -229,6 +239,11 @@ def get_synthesis_condensed_instruction() -> str:
 def get_forced_synthesis_instruction() -> str:
     """Return the instruction used when max_turns is exhausted."""
     return _load_prompt("forced_synthesis.txt")
+
+
+def get_suggested_followups_instruction() -> str:
+    """Return the follow-up suggestion instruction appended to system prompts."""
+    return _load_prompt("suggested_followups.txt")
 
 
 # ── Citation parsing ───────────────────────────────────────────────────────────
@@ -248,6 +263,14 @@ _SOURCE_ANCHOR_RE = re.compile(r'\(#source-(\d+)\)', re.IGNORECASE)
 _MARKDOWN_SOURCE_RE = re.compile(r'\]\(#source-(\d+)\)', re.IGNORECASE)
 _BARE_PAGE_RE = re.compile(r'(?<!\[)(?<!\()p{1,2}\.\s+(\d+)(?:[–\-](\d+))?', re.IGNORECASE)
 
+# Matches the <suggestions>...</suggestions> block emitted after the <citations> block.
+_SUGGESTIONS_BLOCK_RE = re.compile(
+    r'\s*<suggestions>\s*(.*?)\s*</suggestions>\s*',
+    re.DOTALL | re.IGNORECASE,
+)
+# Matches a single "- ..." bullet line inside the <suggestions> block.
+_SUGGESTION_LINE_RE = re.compile(r'^\s*[-•]\s*(.+)', re.MULTILINE)
+
 # Matches the <citations>...</citations> block emitted after the answer.
 _CITATIONS_BLOCK_RE = re.compile(
     r'\s*<citations>\s*(.*?)\s*</citations>\s*',
@@ -262,6 +285,25 @@ _CITATION_LINE_RE = re.compile(
     r'\[Excerpt\s+(\d+)\]\s*:\s*(?:"([^"]+)"|(.+))',
     re.IGNORECASE | re.MULTILINE,
 )
+
+
+def strip_suggestions_block(answer: str) -> tuple[str, list[str]]:
+    """
+    Strip the <suggestions> block from the answer text and extract individual items.
+
+    Returns (clean_answer, suggestions) where suggestions is a list of follow-up
+    question strings. Returns an empty list if no block is found or the block is
+    empty — the feature is opt-in and the model may omit it.
+    """
+    m = _SUGGESTIONS_BLOCK_RE.search(answer)
+    if not m:
+        return answer, []
+    clean = answer[:m.start()] + answer[m.end():]
+    raw_block = m.group(1)
+    items = [line_m.group(1).strip() for line_m in _SUGGESTION_LINE_RE.finditer(raw_block)]
+    items = [item for item in items if item]  # drop empties
+    logger.info("strip_suggestions_block: extracted %d suggestions", len(items))
+    return clean.rstrip(), items
 
 
 def _strip_citations_block(answer: str) -> tuple[str, str | None]:

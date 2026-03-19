@@ -42,9 +42,11 @@ from query.guardrail import OFF_TOPIC_REPLY, is_query_relevant
 from query.prompts import (
     build_agent_system_prompt,
     format_chunks_for_prompt,
+    get_final_nudge_prompt,
     get_forced_synthesis_instruction,
     get_nudge_prompt,
     get_synthesis_condensed_instruction,
+    strip_suggestions_block,
 )
 from query.prompts import _parse_cited_excerpts
 from query.tier_config import TierConfig, resolve_tier
@@ -594,23 +596,29 @@ class AgentService:
         ]
 
     @staticmethod
-    def _build_nudge_message(turns_used: int, max_turns: int) -> dict:
+    def _build_nudge_message(turns_used: int, max_turns: int, final: bool = False) -> dict:
         """
         Build a system-role nudge message encouraging the agent to finish.
 
-        Injected after nudge_turn to push the agent toward calling
-        finish_research rather than continuing to search.
+        Injected from nudge_turn onwards (every subsequent turn) to push the
+        agent toward calling finish_research. Escalates to a stronger final
+        warning on the penultimate turn (final=True).
 
         Args:
             turns_used: Number of tool turns completed so far.
             max_turns:  Maximum turns allowed for this tier.
+            final:      If True, use the stronger final-warning nudge.
 
         Returns:
-            A system-role message dict.
+            A user-role message dict.
         """
+        if final:
+            content = get_final_nudge_prompt(turns_used, max_turns)
+        else:
+            content = get_nudge_prompt(turns_used, max_turns)
         return {
             "role": "user",
-            "content": get_nudge_prompt(turns_used, max_turns),
+            "content": content,
         }
 
     # ── Non-streaming query ────────────────────────────────────────────────────
@@ -672,7 +680,7 @@ class AgentService:
         prog_context = format_program_context(program)
         system_prompt = build_agent_system_prompt(
             glossary_text, quality_tier=request.quality_tier, program_context=prog_context,
-            program=program,
+            program=program, suggested_followups=tier.suggested_followups,
         )
         tools = TOOL_DEFINITIONS
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
@@ -690,9 +698,11 @@ class AgentService:
                 if turns_used >= tier.condense_after_turn:
                     self._condense_older_tool_results(messages, tier.condense_after_turn)
 
-            # Inject nudge message when the agent has used enough turns.
-            if tier.nudge_turn is not None and turns_used == tier.nudge_turn:
-                messages.append(self._build_nudge_message(turns_used, max_turns))
+            # Inject nudge message on every turn from nudge_turn onwards,
+            # escalating to a final warning on the penultimate turn.
+            if tier.nudge_turn is not None and turns_used >= tier.nudge_turn:
+                is_final = (turns_used == max_turns - 1)
+                messages.append(self._build_nudge_message(turns_used, max_turns, final=is_final))
 
             logger.debug(
                 "AgentService.query turn %d: sending %d messages [%s]",
@@ -788,6 +798,7 @@ class AgentService:
                 self._total_usage += final_result.usage
                 answer = final_result.content or ""
                 answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
+                answer, suggestions = strip_suggestions_block(answer)
                 log_retrieval_ranks(
                     query_preview=request.query,
                     document_id=request.document_id,
@@ -798,8 +809,8 @@ class AgentService:
                     quality_tier=request.quality_tier.value,
                 )
                 logger.info(
-                    "AgentService.query: %d/%d sources cited",
-                    len(used_sources), len(self._all_sources),
+                    "AgentService.query: %d/%d sources cited, %d suggestions",
+                    len(used_sources), len(self._all_sources), len(suggestions),
                 )
                 return AgentResponse(
                     answer=answer,
@@ -811,6 +822,7 @@ class AgentService:
                     bundle_id=request.bundle_id,
                     turns_used=turns_used,
                     usage=self._build_usage_info(),
+                    suggested_followups=suggestions or None,
                 )
 
             # Process tool calls and advance the conversation
@@ -875,6 +887,7 @@ class AgentService:
         self._total_usage += final_result.usage
         answer = final_result.content or ""
         answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        answer, suggestions = strip_suggestions_block(answer)
         log_retrieval_ranks(
             query_preview=request.query,
             document_id=request.document_id,
@@ -885,8 +898,8 @@ class AgentService:
             quality_tier=request.quality_tier.value,
         )
         logger.info(
-            "AgentService.query: forced synthesis after max turns — %d/%d sources cited",
-            len(used_sources), len(self._all_sources),
+            "AgentService.query: forced synthesis after max turns — %d/%d sources cited, %d suggestions",
+            len(used_sources), len(self._all_sources), len(suggestions),
         )
         return AgentResponse(
             answer=answer,
@@ -898,6 +911,7 @@ class AgentService:
             bundle_id=request.bundle_id,
             turns_used=turns_used,
             usage=self._build_usage_info(),
+            suggested_followups=suggestions or None,
         )
 
     # ── Streaming query ────────────────────────────────────────────────────────
@@ -952,7 +966,7 @@ class AgentService:
         prog_context = format_program_context(program)
         system_prompt = build_agent_system_prompt(
             glossary_text, quality_tier=request.quality_tier, program_context=prog_context,
-            program=program,
+            program=program, suggested_followups=tier.suggested_followups,
         )
         tools = TOOL_DEFINITIONS
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
@@ -971,9 +985,11 @@ class AgentService:
                     if turns_used >= tier.condense_after_turn:
                         self._condense_older_tool_results(messages, tier.condense_after_turn)
 
-                # Inject nudge message when the agent has used enough turns.
-                if tier.nudge_turn is not None and turns_used == tier.nudge_turn:
-                    messages.append(self._build_nudge_message(turns_used, max_turns))
+                # Inject nudge message on every turn from nudge_turn onwards,
+                # escalating to a final warning on the penultimate turn.
+                if tier.nudge_turn is not None and turns_used >= tier.nudge_turn:
+                    is_final = (turns_used == max_turns - 1)
+                    messages.append(self._build_nudge_message(turns_used, max_turns, final=is_final))
 
                 logger.debug(
                     "AgentService.stream_query turn %d: sending %d messages [%s]",
@@ -1226,6 +1242,7 @@ class AgentService:
 
         # Filter to only the excerpts Claude actually cited
         answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        answer, suggestions = strip_suggestions_block(answer)
         logger.info(
             "DIAG retrieval_rank pre-call: tool_call_ranges=%d all_sources=%d used_sources=%d enabled=%s sink=%s",
             len(self._query_tool_ranges),
@@ -1249,6 +1266,9 @@ class AgentService:
             logger.error("DIAG retrieval_rank CRASHED: %s", exc, exc_info=True)
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
+
+        if suggestions:
+            yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions})}\n\n"
 
         u = self._total_usage
         yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_1h_tokens': u.cache_write_1h_tokens, 'cache_write_5m_tokens': u.cache_write_5m_tokens, 'model': self._llm_client.get_model_name(synthesis_model_tier)})}\n\n"
@@ -1283,6 +1303,7 @@ class AgentService:
 
         # Filter to only the excerpts Claude actually cited
         answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
+        answer, suggestions = strip_suggestions_block(answer)
         logger.info(
             "DIAG _sse_final_answer retrieval_rank pre-call: tool_call_ranges=%d all_sources=%d used_sources=%d",
             len(self._query_tool_ranges),
@@ -1301,6 +1322,9 @@ class AgentService:
         logger.info("DIAG _sse_final_answer retrieval_rank post-call: complete")
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
+
+        if suggestions:
+            yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions})}\n\n"
 
         u = self._total_usage
         yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_1h_tokens': u.cache_write_1h_tokens, 'cache_write_5m_tokens': u.cache_write_5m_tokens, 'model': self._llm_client.get_model_name('light')})}\n\n"

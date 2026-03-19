@@ -75,6 +75,8 @@ export interface Message {
   stopped?: boolean
   /** True between answer completion and sources_filter arrival (citations being parsed). */
   isLoadingCitations?: boolean
+  /** Follow-up research suggestions from document content the agent encountered. */
+  suggestedFollowups?: string[]
 }
 
 export interface UseConversation {
@@ -302,8 +304,11 @@ export function useConversation(): UseConversation {
               if (m.id !== assistantId) return m
               if (m.isLoadingCitations) return m
               const newAnswer = (m.answer ?? '') + content
-              if (newAnswer.includes('<citations>')) {
-                const cleanAnswer = newAnswer.replace(/<citations>[\s\S]*$/gi, '').trimEnd()
+              if (newAnswer.includes('<citations>') || newAnswer.includes('<suggestions>')) {
+                const cleanAnswer = newAnswer
+                  .replace(/<citations>[\s\S]*$/gi, '')
+                  .replace(/<suggestions>[\s\S]*$/gi, '')
+                  .trimEnd()
                 answerAccumulator = cleanAnswer
                 return {
                   ...m,
@@ -417,6 +422,11 @@ export function useConversation(): UseConversation {
           usageAccumulator = usage
           setMessages((prev) =>
             prev.map((m) => (m.id === assistantId ? { ...m, usage } : m)),
+          )
+        },
+        onSuggestions(items: string[]) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, suggestedFollowups: items } : m)),
           )
         },
       }

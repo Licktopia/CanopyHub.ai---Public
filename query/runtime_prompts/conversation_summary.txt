@@ -1,4 +1,4 @@
-Write 2–3 sentences describing what this legal research conversation was about. Name the general topics covered — do not include specific findings, numbers, page references, or conclusions. Stop after 3 sentences.
+Summarize the topics covered in this conversation in 2–3 sentences. Name the documents, facilities, or regulatory issues discussed — do not include specific findings, numbers, page references, or conclusions. Write in a neutral descriptive style. Do NOT start with "This conversation" or "This legal research conversation" — lead with the substance (e.g., "Hawaii's Regional Haze SIP was examined for…"). Stop after 3 sentences.
 
 Conversation:
 {transcript}

@@ -12,7 +12,8 @@ Four tiers:
                 where missing information is unacceptable.
   - analytical: Thorough research for most queries. Fewer turns, condensed
                 history and synthesis context, Sonnet for the final answer.
-                Nudges the agent to finish research around turn 4–5.
+                Nudges the agent to finish research from turn 5 onwards,
+                escalating to a final warning on the penultimate turn.
   - focused:    Brief multi-turn research with Haiku synthesis. Supports
                 follow-up questions. Good balance of cost and capability.
   - quick:      Fast lookups. Single retrieval turn, Haiku synthesis. For
@@ -49,6 +50,9 @@ class TierConfig:
     history_condensing: bool        # Condense older tool results after condense_after_turn
     condense_after_turn: int | None # Turn number after which to condense; None = never
 
+    # Post-answer
+    suggested_followups: bool       # Append follow-up suggestion instructions to system prompt
+
 
 _TIER_CONFIGS: dict[QualityTier, TierConfig] = {
     QualityTier.DEEP: TierConfig(
@@ -61,10 +65,11 @@ _TIER_CONFIGS: dict[QualityTier, TierConfig] = {
         synthesis_condensing=False,
         history_condensing=False,
         condense_after_turn=None,
+        suggested_followups=False,
     ),
     QualityTier.ANALYTICAL: TierConfig(
         max_turns=8,
-        nudge_turn=4,
+        nudge_turn=5,
         default_n_results=5,
         top_k_rerank=12,
         include_conversation_history=True,
@@ -72,6 +77,7 @@ _TIER_CONFIGS: dict[QualityTier, TierConfig] = {
         synthesis_condensing=True,
         history_condensing=True,
         condense_after_turn=3,
+        suggested_followups=True,
     ),
     QualityTier.FOCUSED: TierConfig(
         max_turns=4,
@@ -83,6 +89,7 @@ _TIER_CONFIGS: dict[QualityTier, TierConfig] = {
         synthesis_condensing=True,
         history_condensing=False,
         condense_after_turn=None,
+        suggested_followups=True,
     ),
     QualityTier.QUICK: TierConfig(
         max_turns=1,
@@ -94,6 +101,7 @@ _TIER_CONFIGS: dict[QualityTier, TierConfig] = {
         synthesis_condensing=False,
         history_condensing=False,
         condense_after_turn=None,
+        suggested_followups=False,
     ),
 }
 

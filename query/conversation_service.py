@@ -518,10 +518,11 @@ class ConversationService:
             prompt_template = _SUMMARY_PROMPT_PATH.read_text(encoding="utf-8")
         except OSError:
             prompt_template = (
-                "Summarise this legal research conversation in 3–5 sentences. "
-                "Cover: what was being researched, the key findings, and any important "
-                "document citations (page numbers or section titles). "
-                "Write in plain prose — no bullet points.\n\n"
+                "Summarize the topics covered in this conversation in 2–3 sentences. "
+                "Name the documents, facilities, or regulatory issues discussed — "
+                "do not include specific findings, numbers, page references, or conclusions. "
+                "Do NOT start with 'This conversation' or 'This legal research conversation' — "
+                "lead with the substance. Stop after 3 sentences.\n\n"
                 "Conversation:\n{transcript}"
             )
 

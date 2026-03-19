@@ -50,6 +50,8 @@ export interface StreamCallbacks {
   onSynthesizing?: () => void
   /** Fired after every response — contains token counts, cost, and model for the full request. */
   onUsage?: (usage: UsageInfo) => void
+  /** Follow-up research suggestions generated from document content the agent encountered. */
+  onSuggestions?: (items: string[]) => void
 }
 
 function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
@@ -71,6 +73,8 @@ function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
     callbacks.onWarning?.(payload.message)
   } else if (payload.type === 'synthesizing') {
     callbacks.onSynthesizing?.()
+  } else if (payload.type === 'suggestions') {
+    callbacks.onSuggestions?.(payload.items)
   } else if (payload.type === 'usage') {
     callbacks.onUsage?.({
       cost_usd: payload.cost_usd,

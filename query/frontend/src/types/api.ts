@@ -236,6 +236,12 @@ export interface SseSynthesizingEvent {
   type: 'synthesizing'
 }
 
+/** Emitted after sources_filter — follow-up research questions. Only for Focused/Analytical tiers. */
+export interface SseSuggestionsEvent {
+  type: 'suggestions'
+  items: string[]
+}
+
 /** Emitted after sources_filter, before done — always present. */
 export interface SseUsageEvent {
   type: 'usage'
@@ -258,6 +264,7 @@ export type SseEvent =
   | SseToolResultEvent
   | SseWarningEvent
   | SseSynthesizingEvent
+  | SseSuggestionsEvent
   | SseUsageEvent
 
 // ── Agent ─────────────────────────────────────────────────────────────────────

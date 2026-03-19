@@ -17,12 +17,13 @@ def test_resolve_tier_deep():
     assert cfg.include_conversation_history is True
     assert cfg.synthesis_condensing is False
     assert cfg.history_condensing is False
+    assert cfg.suggested_followups is False
 
 
 def test_resolve_tier_analytical():
     cfg = resolve_tier(QualityTier.ANALYTICAL)
     assert cfg.max_turns == 8
-    assert cfg.nudge_turn == 4
+    assert cfg.nudge_turn == 5
     assert cfg.default_n_results == 5
     assert cfg.top_k_rerank == 12
     assert cfg.synthesis_model_tier == "heavy"
@@ -30,6 +31,7 @@ def test_resolve_tier_analytical():
     assert cfg.synthesis_condensing is True
     assert cfg.history_condensing is True
     assert cfg.condense_after_turn == 3
+    assert cfg.suggested_followups is True
 
 
 def test_resolve_tier_focused():
@@ -43,6 +45,7 @@ def test_resolve_tier_focused():
     assert cfg.synthesis_condensing is True
     assert cfg.history_condensing is False
     assert cfg.condense_after_turn is None
+    assert cfg.suggested_followups is True
 
 
 def test_resolve_tier_quick():
@@ -54,6 +57,7 @@ def test_resolve_tier_quick():
     assert cfg.synthesis_model_tier == "light"
     assert cfg.include_conversation_history is False
     assert cfg.synthesis_condensing is False
+    assert cfg.suggested_followups is False
 
 
 def test_all_tiers_resolve():

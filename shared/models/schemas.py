@@ -404,6 +404,7 @@ class AgentResponse(BaseModel):
     bundle_id: str | None = None
     turns_used: int
     usage: UsageInfo | None = None
+    suggested_followups: list[str] | None = None
 
 
 # ── Bundle Schemas ────────────────────────────────────────────────────────────

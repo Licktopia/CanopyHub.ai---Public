@@ -35,14 +35,14 @@ _handler.setFormatter(logging.Formatter(
 ))
 
 # App modules at DEBUG (this is what we want to see)
-for name in ("app.query.agent_service", "app.query.retriever", "app.query.llm"):
+for name in ("query.agent_service", "query.retriever", "query.llm"):
     lg = logging.getLogger(name)
     lg.setLevel(logging.DEBUG)
     lg.addHandler(_handler)
     lg.propagate = False
 
 # App modules at INFO (useful but not noisy)
-for name in ("app.query.reranker", "app.db.vector_store"):
+for name in ("query.reranker", "shared.db.vector_store", "query.prompts"):
     lg = logging.getLogger(name)
     lg.setLevel(logging.INFO)
     lg.addHandler(_handler)
@@ -57,7 +57,7 @@ for name in ("httpx", "httpcore", "chromadb", "sentence_transformers",
 from shared.config import settings
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
-from shared.models.schemas import AgentRequest
+from shared.models.schemas import AgentRequest, QualityTier
 from query.agent_service import AgentService
 from query.llm import get_llm_client
 from query.reranker import get_reranker
@@ -69,20 +69,19 @@ DOCUMENT_ID: str | None = None
 
 # Substring of the filename to auto-select (case-insensitive). The script will
 # pick the first indexed document whose filename contains this hint.
-DOCUMENT_NAME_HINT = "new mexico"
+DOCUMENT_NAME_HINT = "hawaii"
 
 BUNDLE_ID: str | None = None  # set to bundle_id to query the whole bundle
 
+QUALITY_TIER: QualityTier = QualityTier.ANALYTICAL
+
 QUERY = """\
-What emission reduction measures were analyzed in the Four-Factor Analysis? \
-For each measure, what did the analysis determine regarding the four reasonable \
-progress factors (cost of compliance, time necessary for compliance, \
-energy and non-air quality environmental impacts, remaining useful life)? \
-Cite the exact page and passage for each finding.\
+Can you describe how Hawaii addressed volcanic emissions in its calculation \
+of baseline, natural, and current conditions and calculation of the URP?\
 """
 
 # Cap turns low for a diagnostic run — we want to see the loop, not exhaust it.
-MAX_TURNS = 6
+MAX_TURNS = 8
 
 
 def _separator(label: str, width: int = 70) -> str:
@@ -124,7 +123,8 @@ def _resolve_document_id(vector_store: PGVectorStore) -> str | None:
 
 def main() -> None:
     print(_separator("AGENT DEBUG RUN"))
-    print(f"\nMax turns   : {MAX_TURNS}")
+    print(f"\nTier        : {QUALITY_TIER.value}")
+    print(f"Max turns   : {MAX_TURNS}")
     print(f"\nQuery:\n{textwrap.indent(QUERY, '  ')}")
 
     # ── Build the real pipeline ────────────────────────────────────────────────
@@ -163,6 +163,7 @@ def main() -> None:
         query=QUERY,
         document_id=document_id,
         bundle_id=BUNDLE_ID,
+        quality_tier=QUALITY_TIER,
     )
     response = agent.query(request)
 
@@ -206,10 +207,21 @@ def main() -> None:
         print(f"\n  [OK] answer is {answer_len} chars with no preamble detected")
 
     print(_separator("FINAL ANSWER"))
-    answer_preview = response.answer[:2000]
-    if len(response.answer) > 2000:
-        answer_preview += f"\n\n... [{len(response.answer) - 2000} more chars]"
-    print(textwrap.indent(answer_preview or "(empty)", "  "))
+    print(textwrap.indent(response.answer or "(empty)", "  "))
+
+    # ── Suggested follow-ups ──────────────────────────────────────────────────
+    print("\n")
+    print("=" * 70)
+    print("  *** SUGGESTED FOLLOW-UPS ***")
+    print("=" * 70)
+    if response.suggested_followups:
+        for i, suggestion in enumerate(response.suggested_followups, 1):
+            wrapped = textwrap.fill(suggestion, width=64, initial_indent=f"  [{i}] ",
+                                    subsequent_indent="      ")
+            print(f"\n{wrapped}")
+    else:
+        print("\n  (none generated)")
+    print("=" * 70)
     print()
 
 
