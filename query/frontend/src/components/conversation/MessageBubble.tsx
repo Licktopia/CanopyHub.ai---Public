@@ -63,16 +63,16 @@ const CHUNK_TYPE_STYLE: Record<string, string> = {
 
 const EXCEL_BADGE_STYLE = 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 active:bg-emerald-200'
 
-/** Open an Excel document in the user's default app via a blob URL in a new tab. */
-async function openExcelFile(documentId: string) {
+/** Download an Excel file — the OS opens it in the user's default spreadsheet app. */
+async function openExcelFile(documentId: string, documentName: string) {
   const { default: client } = await import('@/api/client')
   const res = await client.get(`/documents/${documentId}/file`, { responseType: 'blob' })
-  const blob = new Blob([res.data as BlobPart], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  })
-  const url = URL.createObjectURL(blob)
-  window.open(url, '_blank')
-  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+  const url = URL.createObjectURL(res.data as Blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = documentName.endsWith('.xlsx') ? documentName : `${documentName}.xlsx`
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 /** Inline SVG icon representing the chunk type. Sized to sit neatly in the badge. */
@@ -732,7 +732,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             type="button"
             disabled={badgesDisabled}
             onClick={() => isExcel
-              ? void openExcelFile(source.document_id)
+              ? void openExcelFile(source.document_id, source.document_name)
               : openViewer(source)
             }
             className={`inline-flex items-center px-1.5 py-0.5 text-xs font-medium border rounded whitespace-nowrap align-middle mx-0.5 transition-colors ${colorCls} ${badgesDisabled ? 'opacity-50 cursor-wait' : 'cursor-pointer'}`}

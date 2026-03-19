@@ -47,15 +47,15 @@ async function downloadFile(documentId: string, filename: string) {
   URL.revokeObjectURL(url)
 }
 
-/** Open an Excel file in the user's default app by opening the blob URL in a new tab. */
-async function openExcelFile(documentId: string) {
+/** Download an Excel file — the OS opens it in the user's default spreadsheet app. */
+async function openExcelFile(documentId: string, filename: string) {
   const res = await client.get(`/documents/${documentId}/file`, { responseType: 'blob' })
-  const blob = new Blob([res.data as BlobPart], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  })
-  const url = URL.createObjectURL(blob)
-  window.open(url, '_blank')
-  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+  const url = URL.createObjectURL(res.data as Blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 // ── WorkingGroupPicker ─────────────────────────────────────────────────────────
@@ -516,7 +516,7 @@ function BundleSection({
                         onCheck={(_checked) => handleDocToggle(doc.document_id)}
                         onShowToc={() => void handleShowToc(doc)}
                         onView={() => doc.filename.endsWith('.xlsx')
-                          ? void openExcelFile(doc.document_id)
+                          ? void openExcelFile(doc.document_id, doc.filename)
                           : openViewer({
                             document_id: doc.document_id,
                             document_name: entry?.role || doc.document_name || doc.filename,
@@ -746,7 +746,7 @@ export function DocumentLibrary({
                 isSelected={scope?.type === 'document' && scope.document_id === doc.document_id}
                 onSelect={() => onScopeChange({ type: 'document', document_id: doc.document_id, bundle_id: '' })}
                 onView={() => doc.filename.endsWith('.xlsx')
-                  ? void openExcelFile(doc.document_id)
+                  ? void openExcelFile(doc.document_id, doc.filename)
                   : openViewer({
                     document_id: doc.document_id,
                     document_name: doc.document_name || doc.filename,
