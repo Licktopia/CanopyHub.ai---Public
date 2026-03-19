@@ -54,6 +54,28 @@ export interface StreamCallbacks {
   onSuggestions?: (items: string[]) => void
 }
 
+/**
+ * Custom onopen handler for fetchEventSource.
+ *
+ * The library's defaultOnOpen only checks content-type, not response.ok — so a
+ * 401 response (Content-Type: application/json) throws "Expected content-type to
+ * be text/event-stream" instead of a useful error.  This handler surfaces a clear
+ * session-expired message for 401/403, and preserves the original content-type
+ * check for any other unexpected response.
+ */
+async function onSseOpen(response: Response): Promise<void> {
+  if (response.status === 401 || response.status === 403) {
+    throw new Error('Your session has expired. Please refresh the page to continue.')
+  }
+  if (!response.ok) {
+    throw new Error(`Request failed: ${response.status} ${response.statusText}`)
+  }
+  const contentType = response.headers.get('content-type')
+  if (!contentType?.startsWith('text/event-stream')) {
+    throw new Error(`Expected content-type to be text/event-stream, Actual: ${contentType}`)
+  }
+}
+
 function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
   if (payload.type === 'sources') {
     callbacks.onSources(payload.sources)
@@ -108,6 +130,7 @@ export async function streamQuery(
     body: JSON.stringify(request),
     signal: internalAbort.signal,
     openWhenHidden: true,  // prevent tab-switch from aborting and re-POSTing the request
+    onopen: onSseOpen,
 
     onmessage(event) {
       if (!event.data) return
@@ -148,6 +171,7 @@ export async function streamAgentQuery(
     body: JSON.stringify(request),
     signal: internalAbort.signal,
     openWhenHidden: true,  // prevent tab-switch from aborting and re-POSTing the request
+    onopen: onSseOpen,
 
     onmessage(event) {
       if (!event.data) return

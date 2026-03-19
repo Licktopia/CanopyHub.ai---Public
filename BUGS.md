@@ -4,6 +4,25 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-039 — "Expected content-type" error after ~1 hour of inactivity
+
+**Status:** Fixed
+**Discovered:** March 2026, reported by lawyer — returned from lunch and got an error on next query.
+
+**Symptom:** After approximately 1 hour of inactivity, submitting a new query showed a cryptic error in the chat bubble: "Expected content-type to be text/event-stream, Actual: application/json". Page refresh resolved it immediately.
+
+**Root cause:** Two compounding issues:
+
+1. **Amplify v6 stale session**: After ~1 hour the Cognito access token expires. Amplify's `fetchAuthSession()` should auto-refresh, but during long idle periods (laptop sleep, browser throttling inactive tabs) the in-memory session can be stale and `fetchAuthSession()` sometimes returns the expired token rather than refreshing it. The backend then returns HTTP 401 (`Content-Type: application/json`).
+
+2. **`fetchEventSource` swallowed the 401**: The library's `defaultOnOpen` handler checks only `Content-Type`, not `response.ok`. So a 401 response with `application/json` throws `"Expected content-type to be text/event-stream, Actual: application/json"` — which is technically correct but completely opaque to the user. They saw "Expected content-type..." which reads like "content expected".
+
+**Fix:**
+- `query/frontend/src/auth/getAccessToken.ts`: After Amplify returns a token, inspect its `exp` claim. If it's already expired, call `fetchAuthSession({ forceRefresh: true })` before using it — so we never send a token the backend will reject.
+- `query/frontend/src/api/streaming.ts`: Replaced the default `onopen` with a custom `onSseOpen` handler used by both `streamQuery` and `streamAgentQuery`. The handler checks for 401/403 first and throws `"Your session has expired. Please refresh the page to continue."`, then falls through to the original content-type check for any other unexpected response.
+
+---
+
 ## BUG-038 — Agent crashes with "Invalid tool choice" on max-turns forced finish_research
 
 **Status:** Fixed
