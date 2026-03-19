@@ -1,4 +1,4 @@
-Summarize the topics covered in this conversation in 2–3 sentences. Name the documents, facilities, or regulatory issues discussed — do not include specific findings, numbers, page references, or conclusions. Write in a neutral descriptive style. Do NOT start with "This conversation" or "This legal research conversation" — lead with the substance (e.g., "Hawaii's Regional Haze SIP was examined for…"). Stop after 3 sentences.
+Summarize what the user was researching in this conversation in 1–2 sentences. Focus on the user's questions and research goals — not on the findings or conclusions. Name the specific documents, facilities, regulatory programs, or analyses the user asked about. Write in past tense (e.g., "Researched…", "Investigated…", "Examined…"). Do NOT start with "The user" — lead with the action (e.g., "Researched how Hawaii addressed volcanic emissions in its baseline visibility calculations."). Stop after 2 sentences.
 
 Conversation:
 {transcript}

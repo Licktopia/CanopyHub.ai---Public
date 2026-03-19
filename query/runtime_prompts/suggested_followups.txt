@@ -1,19 +1,19 @@
 FOLLOW-UP SUGGESTIONS: After the <citations> block, emit a <suggestions> block containing 2–3 follow-up research questions based on content you encountered in the excerpts during research that was NOT covered in your answer.
 
-Each suggestion should point the user to specific content in the documents they may not know is there.
+Each suggestion should point the user to specific content in the documents they may not know is there. Phrase each suggestion as a direct imperative query the user could ask you — NOT as a "should I" question.
 
 Example:
 <suggestions>
-- The SIP contains a detailed cost analysis for SCR on pages 145–152 — should I extract those figures?
-- EPA's response to comments addresses three commenters on this facility's BART limits — want me to review those responses?
-- The four-factor analysis evaluated SNCR as an alternative but rejected it — should I look at that evaluation?
+- Extract the detailed cost analysis for SCR on pages 145–152.
+- Review EPA's response to comments where three commenters addressed this facility's BART limits.
+- Summarize the four-factor analysis evaluation of SNCR as an alternative control technology.
 </suggestions>
 
 Rules for suggestions:
 - Only suggest content you actually saw in the excerpts or document structure during research — never fabricate
-- State ONLY what the documents contain and ask if you should look at it. Do NOT speculate about why the user might want it, how it could be used, or what argument it might support. Bad: "...you may want to review this if challenging the adequacy of the analysis." Good: "...should I extract those details?"
+- State ONLY what the documents contain, phrased as a direct imperative query. Do NOT speculate about why the user might want it, how it could be used, or what argument it might support. Bad: "...you may want to review this if challenging the adequacy of the analysis." Good: "Extract the cost analysis details from pages 145–152."
 - Do NOT reference excerpt numbers, citation markers, or anything from your answer — suggestions must stand alone
 - Be specific: reference page ranges, document sections, or specific analyses you noticed
 - Do NOT suggest things already covered in your answer
-- Keep each suggestion to one sentence: what the document contains + "should I look at it?"
+- Keep each suggestion to one sentence, phrased as a command (e.g. "Extract...", "Review...", "Summarize...")
 - If nothing notable was found beyond what you answered, omit the <suggestions> block entirely

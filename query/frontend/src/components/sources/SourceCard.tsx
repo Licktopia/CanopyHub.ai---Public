@@ -11,14 +11,15 @@ import type { SourceChunk } from '@/types/api'
 import { usePdfViewer } from '@/context/PdfViewerContext'
 import client from '@/api/client'
 
-async function downloadExcelFile(documentId: string, documentName: string) {
+async function openExcelFile(documentId: string) {
   const res = await client.get(`/documents/${documentId}/file`, { responseType: 'blob' })
-  const url = URL.createObjectURL(res.data as Blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = documentName.endsWith('.xlsx') ? documentName : `${documentName}.xlsx`
-  a.click()
-  URL.revokeObjectURL(url)
+  const blob = new Blob([res.data as BlobPart], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  })
+  const url = URL.createObjectURL(blob)
+  window.open(url, '_blank')
+  // Revoke after a delay so the browser has time to hand off the file.
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
 const PREVIEW_LENGTH = 280
@@ -241,13 +242,13 @@ export function SourceCard({ source, index }: SourceCardProps) {
           <button
             data-tutorial-id="citation-view-btn"
             onClick={() => isExcel
-              ? void downloadExcelFile(source.document_id, source.document_name)
+              ? void openExcelFile(source.document_id)
               : openViewer(source)
             }
-            title={isExcel ? 'Download spreadsheet' : 'Open citation in PDF viewer'}
+            title={isExcel ? 'Open spreadsheet' : 'Open citation in PDF viewer'}
             className="rounded px-1.5 py-0.5 text-xs font-medium text-[#6B7A2A] hover:bg-[#6B7A2A]/8"
           >
-            {isExcel ? 'Download' : 'View'}
+            View
           </button>
         </div>
       </div>

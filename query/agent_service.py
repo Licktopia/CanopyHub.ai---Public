@@ -5,10 +5,12 @@ Unlike the single-shot QueryService, AgentService runs a tool-calling loop
 where Claude decides which documents to search, in what order, and how many
 times — then synthesises a final cited answer.
 
-Four tools are available to Claude:
+Tools available to Claude:
   - query_documents:        Run hybrid search and return globally-numbered excerpts
+  - query_section:          Search within a specific section (page range) of a document
   - get_document_sections:  Return the section outline for a specific document
   - list_entities:          Return named entities from the pre-built entity index
+  - calculate:              Perform arithmetic (does not count against max_turns)
   - finish_research:        Signal research is done and trigger synthesis
 
 Citation continuity: self._all_sources accumulates unique SourceChunks across all
@@ -54,12 +56,14 @@ from query.tools.definitions import TOOL_DEFINITIONS
 from query.eval.retrieval_rank_log import log_retrieval_ranks
 from query.tools.implementations import (
     build_result_summary,
+    tool_calculate,
     tool_get_document_sections,
     tool_get_page,
     tool_get_surrounding_context,
     tool_list_documents,
     tool_list_entities,
     tool_query_documents,
+    tool_query_section,
 )
 
 if TYPE_CHECKING:
@@ -177,6 +181,32 @@ class AgentService:
                     n_requested,
                 ))
             return result_str, excerpt_count
+        elif name == "query_section":
+            tier_default_n = self._tier.default_n_results if self._tier else 8
+            n_requested = int(arguments.get("n_results", tier_default_n))
+            pre_count = len(self._all_sources)
+            tier_top_k_rerank = self._tier.top_k_rerank if self._tier else None
+            result_str, excerpt_count = tool_query_section(
+                query=arguments["query"],
+                document_id=arguments["document_id"],
+                start_page=int(arguments["start_page"]),
+                end_page=int(arguments["end_page"]),
+                n_results=n_requested,
+                retriever=self._retriever,
+                all_sources=self._all_sources,
+                queries_run=self._queries_run,
+                top_k_rerank=tier_top_k_rerank,
+            )
+            if excerpt_count > 0:
+                self._query_tool_ranges.append((
+                    f"[section p.{arguments['start_page']}–{arguments['end_page']}] {arguments['query']}",
+                    pre_count + 1,
+                    len(self._all_sources),
+                    n_requested,
+                ))
+            return result_str, excerpt_count
+        elif name == "calculate":
+            return tool_calculate(arguments["expression"]), 0
         elif name == "list_documents":
             return tool_list_documents(
                 document_id=request_document_id,
@@ -692,7 +722,11 @@ class AgentService:
         messages.append({"role": "user", "content": scope_context + request.query})
 
         turns_used = 0
-        for _turn in range(max_turns):
+        _total_iterations = 0
+        _max_iterations = max_turns * 3  # hard cap to prevent infinite utility-only loops
+        while turns_used < max_turns and _total_iterations < _max_iterations:
+            _total_iterations += 1
+
             # Apply history condensing for Analytical tier after the threshold turn.
             if tier.history_condensing and tier.condense_after_turn is not None:
                 if turns_used >= tier.condense_after_turn:
@@ -706,7 +740,7 @@ class AgentService:
 
             logger.debug(
                 "AgentService.query turn %d: sending %d messages [%s]",
-                _turn,
+                _total_iterations - 1,
                 len(messages),
                 " → ".join(m["role"] for m in messages),
             )
@@ -719,7 +753,7 @@ class AgentService:
             self._total_usage += result.usage
             logger.debug(
                 "AgentService.query turn %d response: tool_calls=%r content_len=%d",
-                _turn,
+                _total_iterations - 1,
                 [tc.name for tc in result.tool_calls],
                 len(result.content or ""),
             )
@@ -744,7 +778,7 @@ class AgentService:
                 )
                 logger.info(
                     "AgentService.query: no tool calls on turn %d — direct answer, %d/%d sources cited",
-                    _turn, len(used_sources), len(self._all_sources),
+                    _total_iterations - 1, len(used_sources), len(self._all_sources),
                 )
                 return AgentResponse(
                     answer=answer,
@@ -828,7 +862,12 @@ class AgentService:
             # Process tool calls and advance the conversation
             raw_tc, tool_results = self._process_tool_calls(result, tool_call_log, request)
             self._append_tool_turn(messages, result, raw_tc, tool_results)
-            turns_used += 1
+            # Utility-only turns don't count against max_turns — these are
+            # metadata lookups or arithmetic, not research steps.
+            _UTILITY_TOOLS = {"calculate", "get_document_sections", "list_entities", "list_documents"}
+            tool_names = {tc.name for tc in result.tool_calls}
+            if not tool_names.issubset(_UTILITY_TOOLS):
+                turns_used += 1
 
         # max_turns exhausted — force a finish_research call, then synthesize via the
         # normal path. This avoids the contradiction between the system prompt's
@@ -978,8 +1017,12 @@ class AgentService:
         messages.append({"role": "user", "content": scope_context + request.query})
 
         turns_used = 0
+        _total_iterations = 0
+        _max_iterations = max_turns * 3  # hard cap to prevent infinite utility-only loops
         try:
-            for _turn in range(max_turns):
+            while turns_used < max_turns and _total_iterations < _max_iterations:
+                _total_iterations += 1
+
                 # Apply history condensing after the threshold turn.
                 if tier.history_condensing and tier.condense_after_turn is not None:
                     if turns_used >= tier.condense_after_turn:
@@ -993,7 +1036,7 @@ class AgentService:
 
                 logger.debug(
                     "AgentService.stream_query turn %d: sending %d messages [%s]",
-                    _turn,
+                    _total_iterations - 1,
                     len(messages),
                     " → ".join(m["role"] for m in messages),
                 )
@@ -1013,7 +1056,7 @@ class AgentService:
                 self._total_usage += result.usage
                 logger.debug(
                     "AgentService.stream_query turn %d response: tool_calls=%r content_len=%d",
-                    _turn,
+                    _total_iterations - 1,
                     [tc.name for tc in result.tool_calls],
                     len(result.content or ""),
                 )
@@ -1027,7 +1070,7 @@ class AgentService:
                     # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
                     logger.info(
                         "AgentService.stream_query: no tool calls on turn %d — direct answer",
-                        _turn,
+                        _total_iterations - 1,
                     )
                     yield from self._sse_final_answer(result.content or "", request)
                     return
@@ -1097,7 +1140,10 @@ class AgentService:
                     tool_results_for_messages.append({"tool_call_id": tc.id, "content": tool_result_str})
 
                 self._append_tool_turn(messages, result, assistant_tool_calls_raw, tool_results_for_messages)
-                turns_used += 1
+                # Utility-only turns (e.g. calculate) don't count against max_turns.
+                tool_names = {tc.name for tc in result.tool_calls}
+                if not tool_names.issubset({"calculate"}):
+                    turns_used += 1
 
         except litellm.ContextWindowExceededError:
             logger.warning(

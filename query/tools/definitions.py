@@ -65,7 +65,8 @@ TOOL_DEFINITIONS: list[dict] = [
                 "with their PDF and document page ranges. Useful when the query is "
                 "structural (e.g. 'summarise the reasonable progress section') or when "
                 "you need to identify which part of the document to search before running "
-                "query_documents. Call at most once per document per session."
+                "query_documents. Call at most once per document per session. "
+                "This is a free utility call — it does NOT count against your research turn limit."
             ),
             "parameters": {
                 "type": "object",
@@ -94,7 +95,8 @@ TOOL_DEFINITIONS: list[dict] = [
                 "Filter by entity_type to focus the response. "
                 "Available entity types: facilities, class_i_areas, pollutants, agencies, "
                 "source_categories, locations, air_quality_regions, regulatory_programs, "
-                "visibility_metrics, implementation_periods, monitoring_networks, control_technologies."
+                "visibility_metrics, implementation_periods, monitoring_networks, control_technologies. "
+                "This is a free utility call — it does NOT count against your research turn limit."
             ),
             "parameters": {
                 "type": "object",
@@ -116,6 +118,74 @@ TOOL_DEFINITIONS: list[dict] = [
                     },
                 },
                 "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "query_section",
+            "description": (
+                "Search within a specific page range of a document. Use this after "
+                "get_document_sections reveals the section you need — it combines "
+                "page-range targeting with semantic search, returning only excerpts "
+                "from the specified pages. More precise than query_documents when "
+                "you know which section contains the information. "
+                "Also useful with any known page range, even without formal sections."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The search query to run within the section.",
+                    },
+                    "document_id": {
+                        "type": "string",
+                        "description": "The document containing the section.",
+                    },
+                    "start_page": {
+                        "type": "integer",
+                        "description": "First PDF page of the section (from get_document_sections).",
+                    },
+                    "end_page": {
+                        "type": "integer",
+                        "description": "Last PDF page of the section (from get_document_sections).",
+                    },
+                    "n_results": {
+                        "type": "integer",
+                        "description": "Number of excerpts to return (default: 8, max: 15).",
+                        "default": 8,
+                    },
+                },
+                "required": ["query", "document_id", "start_page", "end_page"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "calculate",
+            "description": (
+                "Perform arithmetic calculations. Use this instead of computing in your "
+                "head — it guarantees exact results for differences, percentages, ratios, "
+                "and comparisons between values found in documents. "
+                "This is a free utility call — it does NOT count against your research turn limit. "
+                "Supports: +, -, *, /, parentheses, and functions abs(), round(), min(), max(), pow()."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "expression": {
+                        "type": "string",
+                        "description": (
+                            "A math expression to evaluate. Examples: "
+                            "'45.2 - 32.1', '(150 - 120) / 150 * 100', 'round(45.2 / 3, 2)', "
+                            "'max(12.5, 15.3, 8.7)'"
+                        ),
+                    },
+                },
+                "required": ["expression"],
             },
         },
     },

@@ -88,7 +88,7 @@ export function DocumentItem({ doc, isSelected, isChecked, onSelect, onCheck, on
 
       {/* Action buttons — appear on hover */}
       <div className="ml-1 flex shrink-0 items-center gap-0.5">
-        {onView && !doc.filename.endsWith('.xlsx') && (
+        {onView && (
           <button
             onClick={(e) => { e.stopPropagation(); onView() }}
             className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600"

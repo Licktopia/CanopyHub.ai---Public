@@ -22,6 +22,8 @@ from query.tools.definitions import TOOL_DEFINITIONS
 
 EXPECTED_TOOL_NAMES = {
     "query_documents",
+    "query_section",
+    "calculate",
     "get_document_sections",
     "list_entities",
     "get_page",

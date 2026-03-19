@@ -47,6 +47,17 @@ async function downloadFile(documentId: string, filename: string) {
   URL.revokeObjectURL(url)
 }
 
+/** Open an Excel file in the user's default app by opening the blob URL in a new tab. */
+async function openExcelFile(documentId: string) {
+  const res = await client.get(`/documents/${documentId}/file`, { responseType: 'blob' })
+  const blob = new Blob([res.data as BlobPart], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  })
+  const url = URL.createObjectURL(blob)
+  window.open(url, '_blank')
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+}
+
 // ── WorkingGroupPicker ─────────────────────────────────────────────────────────
 // Combobox: type to filter groups, click to select, clear to reset.
 
@@ -504,14 +515,17 @@ function BundleSection({
                         onSelect={() => handleDocToggle(doc.document_id)}
                         onCheck={(_checked) => handleDocToggle(doc.document_id)}
                         onShowToc={() => void handleShowToc(doc)}
-                        onView={() => openViewer({
-                          document_id: doc.document_id,
-                          document_name: entry?.role || doc.document_name || doc.filename,
-                          page_numbers: [1],
-                          text: '',
-                          chunk_type: 'text',
-                          quoted_text: null,
-                        })}
+                        onView={() => doc.filename.endsWith('.xlsx')
+                          ? void openExcelFile(doc.document_id)
+                          : openViewer({
+                            document_id: doc.document_id,
+                            document_name: entry?.role || doc.document_name || doc.filename,
+                            page_numbers: [1],
+                            text: '',
+                            chunk_type: 'text',
+                            quoted_text: null,
+                          })
+                        }
                         onDownload={() => void downloadFile(doc.document_id, doc.filename)}
                       />
                     </div>
@@ -731,14 +745,17 @@ export function DocumentLibrary({
                 doc={doc}
                 isSelected={scope?.type === 'document' && scope.document_id === doc.document_id}
                 onSelect={() => onScopeChange({ type: 'document', document_id: doc.document_id, bundle_id: '' })}
-                onView={() => openViewer({
-                  document_id: doc.document_id,
-                  document_name: doc.document_name || doc.filename,
-                  page_numbers: [1],
-                  text: '',
-                  chunk_type: 'text',
-                  quoted_text: null,
-                })}
+                onView={() => doc.filename.endsWith('.xlsx')
+                  ? void openExcelFile(doc.document_id)
+                  : openViewer({
+                    document_id: doc.document_id,
+                    document_name: doc.document_name || doc.filename,
+                    page_numbers: [1],
+                    text: '',
+                    chunk_type: 'text',
+                    quoted_text: null,
+                  })
+                }
                 onDownload={() => void downloadFile(doc.document_id, doc.filename)}
               />
             ))}

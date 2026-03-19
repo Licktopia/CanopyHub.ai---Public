@@ -37,12 +37,14 @@ from query.tools.implementations import (
     build_result_summary,
     format_page_info,
     format_query_log,
+    tool_calculate,
     tool_get_document_sections,
     tool_get_page,
     tool_get_surrounding_context,
     tool_list_documents,
     tool_list_entities,
     tool_query_documents,
+    tool_query_section,
 )
 from tests.conftest import make_embedded_chunk
 
@@ -264,6 +266,32 @@ def test_build_result_summary_list_entities_one():
 def test_build_result_summary_unknown_tool():
     result = build_result_summary("finish_research", "", 0)
     assert result == "Done"
+
+
+def test_build_result_summary_query_section_plural():
+    result = build_result_summary("query_section", "", 3)
+    assert "3 excerpts in section" in result
+
+
+def test_build_result_summary_query_section_singular():
+    result = build_result_summary("query_section", "", 1)
+    assert "1 excerpt in section" in result
+    assert "excerpts" not in result
+
+
+def test_build_result_summary_query_section_zero():
+    result = build_result_summary("query_section", "", 0)
+    assert "0 excerpts in section" in result
+
+
+def test_build_result_summary_calculate_with_equals():
+    result = build_result_summary("calculate", "2 + 3 = 5", 0)
+    assert result == "2 + 3 = 5"
+
+
+def test_build_result_summary_calculate_without_equals():
+    result = build_result_summary("calculate", "Error: division by zero", 0)
+    assert result == "Calculated"
 
 
 # ── tool_list_documents ────────────────────────────────────────────────────────
@@ -901,3 +929,304 @@ def test_tool_get_surrounding_context_returns_empty_on_error(store):
     """Error cases (invalid excerpt, no pages) return empty chunk list."""
     _, chunks = tool_get_surrounding_context(excerpt_number=99, all_sources=[], vector_store=store)
     assert chunks == []
+
+
+# ── tool_calculate ────────────────────────────────────────────────────────────
+
+
+class TestToolCalculate:
+    def test_basic_addition(self):
+        result = tool_calculate("2 + 3")
+        assert "= 5" in result
+
+    def test_subtraction(self):
+        result = tool_calculate("45.2 - 32.1")
+        assert "= 13.1" in result
+
+    def test_percentage(self):
+        result = tool_calculate("(150 - 120) / 150 * 100")
+        assert "= 20" in result
+
+    def test_round_function(self):
+        result = tool_calculate("round(45.2 / 3, 2)")
+        assert "= 15.07" in result
+
+    def test_max_function(self):
+        result = tool_calculate("max(12.5, 15.3, 8.7)")
+        assert "= 15.3" in result
+
+    def test_min_function(self):
+        result = tool_calculate("min(12.5, 15.3, 8.7)")
+        assert "= 8.7" in result
+
+    def test_abs_function(self):
+        result = tool_calculate("abs(-42)")
+        assert "= 42" in result
+
+    def test_division_by_zero(self):
+        result = tool_calculate("1 / 0")
+        assert "Error" in result
+        assert "division by zero" in result
+
+    def test_invalid_expression(self):
+        result = tool_calculate("import os")
+        assert "Error" in result
+
+    def test_rejects_function_calls(self):
+        """Only whitelisted functions should work."""
+        result = tool_calculate("eval('1+1')")
+        assert "Error" in result
+
+    def test_integer_result_no_decimal(self):
+        """Clean integer results should not show .0"""
+        result = tool_calculate("10 + 5")
+        assert "= 15" in result
+        assert ".0" not in result
+
+    def test_nested_parentheses(self):
+        result = tool_calculate("((10 + 5) * 2) / 3")
+        assert "= 10" in result
+
+
+# ── tool_query_section ────────────────────────────────────────────────────────
+
+
+class TestToolQuerySection:
+    def test_filters_to_page_range(self):
+        """Only chunks within the specified page range should be returned."""
+        mock_retriever = MagicMock()
+        # Return chunks from various pages
+        mock_retriever.retrieve.return_value = [
+            _make_chunk(chunk_id="c1", page_numbers=[5], text="Page 5 content"),
+            _make_chunk(chunk_id="c2", page_numbers=[10], text="Page 10 content"),
+            _make_chunk(chunk_id="c3", page_numbers=[15], text="Page 15 content"),
+            _make_chunk(chunk_id="c4", page_numbers=[20], text="Page 20 content"),
+        ]
+
+        all_sources: list[SourceChunk] = []
+        queries_run: list[str] = []
+
+        result_str, count = tool_query_section(
+            query="test query",
+            document_id="doc-abc",
+            start_page=8,
+            end_page=18,
+            n_results=10,
+            retriever=mock_retriever,
+            all_sources=all_sources,
+            queries_run=queries_run,
+        )
+
+        # Only chunks on pages 10 and 15 should pass the filter
+        assert count == 2
+        assert "Page 10 content" in result_str
+        assert "Page 15 content" in result_str
+        assert "Page 5 content" not in result_str
+        assert "Page 20 content" not in result_str
+
+    def test_deduplicates_against_existing_sources(self):
+        """Chunks already in all_sources should not be counted as new."""
+        mock_retriever = MagicMock()
+        mock_retriever.retrieve.return_value = [
+            _make_chunk(chunk_id="existing", page_numbers=[10], text="Already seen"),
+            _make_chunk(chunk_id="new-one", page_numbers=[12], text="Fresh content"),
+        ]
+
+        all_sources = [_make_chunk(chunk_id="existing", page_numbers=[10])]
+        queries_run: list[str] = []
+
+        result_str, count = tool_query_section(
+            query="test",
+            document_id="doc-abc",
+            start_page=8,
+            end_page=18,
+            n_results=10,
+            retriever=mock_retriever,
+            all_sources=all_sources,
+            queries_run=queries_run,
+        )
+
+        assert count == 1
+        assert "Fresh content" in result_str
+
+    def test_no_results_in_range(self):
+        """When no chunks fall in the page range, return a notice."""
+        mock_retriever = MagicMock()
+        mock_retriever.retrieve.return_value = [
+            _make_chunk(chunk_id="c1", page_numbers=[50], text="Far away"),
+        ]
+
+        all_sources: list[SourceChunk] = []
+        queries_run: list[str] = []
+
+        result_str, count = tool_query_section(
+            query="test",
+            document_id="doc-abc",
+            start_page=1,
+            end_page=10,
+            n_results=5,
+            retriever=mock_retriever,
+            all_sources=all_sources,
+            queries_run=queries_run,
+        )
+
+        assert count == 0
+        assert "No new excerpts found" in result_str
+
+    def test_logs_section_query(self):
+        """The query log should include the section page range."""
+        mock_retriever = MagicMock()
+        mock_retriever.retrieve.return_value = []
+
+        queries_run: list[str] = []
+
+        tool_query_section(
+            query="volcanic emissions",
+            document_id="doc-abc",
+            start_page=45,
+            end_page=52,
+            n_results=5,
+            retriever=mock_retriever,
+            all_sources=[],
+            queries_run=queries_run,
+        )
+
+        assert len(queries_run) == 1
+        assert "[section p.45–52]" in queries_run[0]
+        assert "volcanic emissions" in queries_run[0]
+
+    def test_multi_page_chunk_partial_overlap(self):
+        """A chunk spanning pages 7–10 should be included if range starts at 8."""
+        mock_retriever = MagicMock()
+        mock_retriever.retrieve.return_value = [
+            _make_chunk(chunk_id="overlap", page_numbers=[7, 8, 9, 10], text="Spans boundary"),
+            _make_chunk(chunk_id="outside", page_numbers=[3, 4], text="Before range"),
+        ]
+
+        all_sources: list[SourceChunk] = []
+        result_str, count = tool_query_section(
+            query="test",
+            document_id="doc-abc",
+            start_page=8,
+            end_page=18,
+            n_results=10,
+            retriever=mock_retriever,
+            all_sources=all_sources,
+            queries_run=[],
+        )
+
+        assert count == 1
+        assert "Spans boundary" in result_str
+        assert "Before range" not in result_str
+
+    def test_respects_n_results_cap(self):
+        """Should return at most n_results chunks even if more match."""
+        mock_retriever = MagicMock()
+        mock_retriever.retrieve.return_value = [
+            _make_chunk(chunk_id=f"c{i}", page_numbers=[10 + i], text=f"Chunk {i}")
+            for i in range(10)
+        ]
+
+        all_sources: list[SourceChunk] = []
+        result_str, count = tool_query_section(
+            query="test",
+            document_id="doc-abc",
+            start_page=10,
+            end_page=25,
+            n_results=3,
+            retriever=mock_retriever,
+            all_sources=all_sources,
+            queries_run=[],
+        )
+
+        assert count == 3
+        assert len(all_sources) == 3
+
+    def test_globally_continuous_numbering(self):
+        """Excerpt numbers should continue from prior query_documents calls."""
+        mock_retriever = MagicMock()
+        mock_retriever.retrieve.return_value = [
+            _make_chunk(chunk_id="sec-1", page_numbers=[10], text="Section content"),
+        ]
+
+        # Simulate 5 existing sources from prior tool calls
+        all_sources = [_make_chunk(chunk_id=f"prior-{i}", page_numbers=[i]) for i in range(5)]
+
+        result_str, count = tool_query_section(
+            query="test",
+            document_id="doc-abc",
+            start_page=8,
+            end_page=18,
+            n_results=10,
+            retriever=mock_retriever,
+            all_sources=all_sources,
+            queries_run=[],
+        )
+
+        assert count == 1
+        assert "[Excerpt 6" in result_str
+        assert len(all_sources) == 6
+
+    def test_clamps_n_results(self):
+        """n_results should be clamped to 1–15."""
+        mock_retriever = MagicMock()
+        mock_retriever.retrieve.return_value = []
+
+        tool_query_section(
+            query="test",
+            document_id="doc-abc",
+            start_page=1,
+            end_page=10,
+            n_results=50,
+            retriever=mock_retriever,
+            all_sources=[],
+            queries_run=[],
+        )
+
+        # The retriever should have been called with n_results * 3 (fetch_multiplier)
+        # but clamped at 15 * 3 = 45
+        call_args = mock_retriever.retrieve.call_args
+        assert call_args.kwargs["n_results"] == 45
+
+    def test_retriever_called_with_document_scope(self):
+        """Should pass document_id to retriever for scoping."""
+        mock_retriever = MagicMock()
+        mock_retriever.retrieve.return_value = []
+
+        tool_query_section(
+            query="test query",
+            document_id="specific-doc-123",
+            start_page=1,
+            end_page=10,
+            n_results=5,
+            retriever=mock_retriever,
+            all_sources=[],
+            queries_run=[],
+        )
+
+        call_args = mock_retriever.retrieve.call_args
+        assert call_args.kwargs["document_id"] == "specific-doc-123"
+
+    def test_single_page_section(self):
+        """A section spanning a single page should still work."""
+        mock_retriever = MagicMock()
+        mock_retriever.retrieve.return_value = [
+            _make_chunk(chunk_id="c1", page_numbers=[42], text="Single page section"),
+            _make_chunk(chunk_id="c2", page_numbers=[43], text="Next page"),
+        ]
+
+        all_sources: list[SourceChunk] = []
+        result_str, count = tool_query_section(
+            query="test",
+            document_id="doc-abc",
+            start_page=42,
+            end_page=42,
+            n_results=10,
+            retriever=mock_retriever,
+            all_sources=all_sources,
+            queries_run=[],
+        )
+
+        assert count == 1
+        assert "Single page section" in result_str
+        assert "Next page" not in result_str

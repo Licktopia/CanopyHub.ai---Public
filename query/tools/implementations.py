@@ -106,6 +106,12 @@ def build_result_summary(tool_name: str, result_str: str, excerpt_count: int) ->
         entity_count = result_str.count("  • ")
         noun = "entity" if entity_count == 1 else "entities"
         return f"Found {entity_count} {noun}"
+    elif tool_name == "query_section":
+        noun = "excerpt" if excerpt_count == 1 else "excerpts"
+        return f"Found {excerpt_count} {noun} in section"
+    elif tool_name == "calculate":
+        # Show the result directly — it's short and informative
+        return result_str if "=" in result_str else "Calculated"
     elif tool_name == "get_page":
         return "Retrieved page text"
     elif tool_name == "get_surrounding_context":
@@ -190,6 +196,160 @@ def tool_query_documents(
     header_line = f"Found {count} new excerpt(s) (Excerpt{' ' + range_label}):\n\n"
     result_text = header_line + "\n\n---\n\n".join(parts) + query_log
     return result_text, count
+
+
+def tool_query_section(
+    query: str,
+    document_id: str,
+    start_page: int,
+    end_page: int,
+    n_results: int,
+    retriever: "HybridRetriever",
+    all_sources: "list[SourceChunk]",
+    queries_run: list[str],
+    top_k_rerank: int | None = None,
+) -> tuple[str, int]:
+    """
+    Search within a specific page range of a document.
+
+    Runs the normal hybrid retrieval pipeline scoped to a single document,
+    then post-filters to chunks whose pages overlap the specified range.
+    This gives section-level precision without requiring a new DB query path.
+
+    Args:
+        query:        The search query.
+        document_id:  Document to search within.
+        start_page:   First PDF page of the section (inclusive).
+        end_page:     Last PDF page of the section (inclusive).
+        n_results:    Number of results to return (clamped to 1–15).
+        retriever:    Hybrid retriever instance.
+        all_sources:  Mutable list of accumulated SourceChunks — extended in-place.
+        queries_run:  Mutable list of query strings — appended in-place.
+        top_k_rerank: Override for reranker top-k.
+
+    Returns:
+        (formatted_excerpts_string, count_of_new_chunks)
+    """
+    n_results = max(1, min(n_results, 15))
+
+    # Retrieve more than requested so post-filtering still yields enough results.
+    # The retriever may return chunks from other sections that we'll discard.
+    fetch_multiplier = 3
+    raw_chunks = retriever.retrieve(
+        query=query,
+        n_results=n_results * fetch_multiplier,
+        document_id=document_id,
+        top_k_rerank=(top_k_rerank * fetch_multiplier) if top_k_rerank else None,
+    )
+
+    # Filter to chunks that overlap the section's page range.
+    section_chunks = [
+        c for c in raw_chunks
+        if any(start_page <= p <= end_page for p in c.page_numbers)
+    ][:n_results]
+
+    queries_run.append(f"[section p.{start_page}–{end_page}] {query}")
+    query_log = format_query_log(queries_run)
+
+    # Deduplicate against existing all_sources
+    existing_ids = {s.chunk_id for s in all_sources}
+    new_chunks = [c for c in section_chunks if c.chunk_id not in existing_ids]
+
+    if not new_chunks:
+        return (
+            f"No new excerpts found in pages {start_page}–{end_page} for this query. "
+            f"The section may not contain relevant content, or all results were "
+            f"already retrieved in a previous call.{query_log}",
+            0,
+        )
+
+    start_num = len(all_sources) + 1
+    all_sources.extend(new_chunks)
+    end_num = len(all_sources)
+
+    parts: list[str] = []
+    for i, chunk in enumerate(new_chunks, start=start_num):
+        page_info = format_page_info(chunk)
+        section = f" | Section: {chunk.section_title}" if chunk.section_title else ""
+        header = f"[Excerpt {i} | Document: {chunk.document_name}{page_info}{section}]"
+        parts.append(f"{header}\n{chunk.text}")
+
+    count = len(new_chunks)
+    range_label = f"{start_num}–{end_num}" if count > 1 else str(start_num)
+    header_line = (
+        f"Found {count} excerpt(s) in section pages {start_page}–{end_page} "
+        f"(Excerpt{' ' + range_label}):\n\n"
+    )
+    return header_line + "\n\n---\n\n".join(parts) + query_log, count
+
+
+def tool_calculate(expression: str) -> str:
+    """
+    Safely evaluate a math expression and return the result.
+
+    Uses Python's AST to restrict evaluation to arithmetic operations and
+    a small set of safe builtins. Rejects anything that could execute
+    arbitrary code (function calls other than whitelisted ones, attribute
+    access, imports, etc.).
+
+    Args:
+        expression: A math expression string (e.g. "45.2 - 32.1").
+
+    Returns:
+        The result as a string, or an error message if evaluation fails.
+    """
+    import ast
+    import operator
+    import math
+
+    SAFE_FUNCS = {
+        "abs": abs,
+        "round": round,
+        "min": min,
+        "max": max,
+        "pow": pow,
+        "sqrt": math.sqrt,
+    }
+
+    SAFE_OPS = {
+        ast.Add: operator.add,
+        ast.Sub: operator.sub,
+        ast.Mult: operator.mul,
+        ast.Div: operator.truediv,
+        ast.FloorDiv: operator.floordiv,
+        ast.Mod: operator.mod,
+        ast.Pow: operator.pow,
+        ast.USub: operator.neg,
+        ast.UAdd: operator.pos,
+    }
+
+    def _eval(node: ast.AST) -> float | int:
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value
+        elif isinstance(node, ast.UnaryOp) and type(node.op) in SAFE_OPS:
+            return SAFE_OPS[type(node.op)](_eval(node.operand))
+        elif isinstance(node, ast.BinOp) and type(node.op) in SAFE_OPS:
+            return SAFE_OPS[type(node.op)](_eval(node.left), _eval(node.right))
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in SAFE_FUNCS:
+                args = [_eval(a) for a in node.args]
+                return SAFE_FUNCS[node.func.id](*args)
+            raise ValueError(f"Unsupported function: {ast.dump(node.func)}")
+        raise ValueError(f"Unsupported expression: {ast.dump(node)}")
+
+    try:
+        tree = ast.parse(expression.strip(), mode="eval")
+        result = _eval(tree)
+        # Format: drop trailing .0 for clean integers
+        if isinstance(result, float) and result == int(result) and abs(result) < 1e15:
+            return f"{expression} = {int(result)}"
+        return f"{expression} = {result}"
+    except ZeroDivisionError:
+        return f"Error: division by zero in '{expression}'"
+    except (ValueError, TypeError, SyntaxError) as e:
+        return f"Error evaluating '{expression}': {e}"
 
 
 def tool_list_documents(
