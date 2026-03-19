@@ -49,6 +49,15 @@ export async function getJobStatus(jobId: string): Promise<IngestionJob> {
   return res.data
 }
 
+export async function cancelJob(jobId: string): Promise<void> {
+  await client.post(`/documents/jobs/${jobId}/cancel`)
+}
+
+export async function retryJob(jobId: string): Promise<UploadAcceptedResponse> {
+  const res = await client.post<UploadAcceptedResponse>(`/documents/jobs/${jobId}/retry`)
+  return res.data
+}
+
 export async function deleteDocument(documentId: string): Promise<void> {
   await client.delete(`/documents/${documentId}`)
 }

@@ -164,6 +164,8 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
     fetchBundles,
     upload,
     dismissJob,
+    cancelJob,
+    retryJob,
     remove,
     createBundle,
     removeBundle,
@@ -273,6 +275,8 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
               onUpload={upload}
               jobs={jobs}
               onDismiss={dismissJob}
+              onCancel={cancelJob}
+              onRetry={retryJob}
               activeJobCount={activeJobCount}
             />
           </aside>

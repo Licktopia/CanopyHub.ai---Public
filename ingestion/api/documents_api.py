@@ -58,6 +58,13 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 # Redis TTL for job metadata entries (24 hours — matches Celery result_expires).
 _JOB_META_TTL_SECONDS = 86400
 
+# If a non-terminal job has been running longer than this, treat it as stale.
+# When a deploy kills a worker mid-task, the Celery result backend retains the
+# last PROGRESS state indefinitely. Without a staleness threshold the frontend
+# would poll a frozen progress bar forever. 30 minutes is well above the worst-
+# case ingestion time (~10–15 min for a 300-page SIP with entity extraction).
+_STALE_JOB_THRESHOLD_SECONDS = 1800  # 30 minutes
+
 
 # ── Dependency ─────────────────────────────────────────────────────────────────
 
@@ -90,12 +97,30 @@ def _get_redis() -> redis_module.Redis:
     return _redis_client
 
 
-def _store_job_meta(job_id: str, document_id: str, filename: str) -> None:
-    """Persist filename and document_id so get_job can return them for any Celery state."""
+def _store_job_meta(
+    job_id: str,
+    document_id: str,
+    filename: str,
+    *,
+    file_path: str | None = None,
+    document_name: str | None = None,
+    bundle_id: str | None = None,
+    bundle_role: str | None = None,
+    role: str | None = None,
+    description: str | None = None,
+) -> None:
+    """Persist job metadata so get_job and retry can return/reuse them for any Celery state."""
     payload = json.dumps({
         "document_id": document_id,
         "filename": filename,
         "started_at": time.time(),
+        # Upload params stored for retry support.
+        "file_path": file_path,
+        "document_name": document_name,
+        "bundle_id": bundle_id,
+        "bundle_role": bundle_role,
+        "role": role,
+        "description": description,
     })
     _get_redis().setex(f"job_meta:{job_id}", _JOB_META_TTL_SECONDS, payload)
 
@@ -149,6 +174,26 @@ def _celery_result_to_response(
             total=0,
             elapsed_seconds=elapsed,
             error=None,
+        )
+
+    # Staleness detection: if the worker was killed mid-task (e.g. by a deploy),
+    # the Celery result backend retains the last PROGRESS/STARTED state forever.
+    # If elapsed time exceeds the threshold, report the job as failed so the
+    # frontend shows cancel/retry instead of a frozen progress bar.
+    if state in ("PROGRESS", "STARTED") and elapsed > _STALE_JOB_THRESHOLD_SECONDS:
+        return IngestionJobResponse(
+            job_id=job_id,
+            document_id=document_id,
+            filename=filename,
+            status=IngestionJobStatus.ERROR,
+            stage_label="Error",
+            progress=0,
+            total=0,
+            elapsed_seconds=elapsed,
+            error=(
+                f"Job appears stale — no completion after {int(elapsed // 60)} minutes. "
+                "The worker may have been interrupted. Use retry to re-run."
+            ),
         )
 
     if state == "STARTED":
@@ -277,8 +322,19 @@ async def upload_document(
     )
     job_id = celery_result.id  # Celery task ID is the canonical job_id
 
-    # Persist filename + document_id so get_job can return them for all Celery states.
-    _store_job_meta(job_id, document_id, file.filename)
+    # Persist filename + document_id + upload params so get_job can return them
+    # for all Celery states and retry can re-dispatch with the same parameters.
+    _store_job_meta(
+        job_id,
+        document_id,
+        file.filename,
+        file_path=str(file_path),
+        document_name=document_name,
+        bundle_id=bundle_id,
+        bundle_role=bundle_role.value if bundle_role else None,
+        role=role,
+        description=description,
+    )
 
     logger.info("Ingestion task dispatched: job_id=%s document_id=%s file=%s",
                 job_id, document_id, file.filename)
@@ -313,6 +369,118 @@ async def get_job(job_id: str) -> IngestionJobResponse:
         )
 
     return _celery_result_to_response(job_id, result, meta)
+
+
+@router.post(
+    "/jobs/{job_id}/cancel",
+    summary="Cancel a running ingestion job",
+    description=(
+        "Revoke the Celery task (sends SIGTERM to the worker) and clean up Redis "
+        "metadata. The job will transition to 'error' status with a cancellation message."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Job not found"},
+    },
+)
+async def cancel_job(
+    job_id: str,
+    _dm=Depends(require_document_manager),
+) -> dict:
+    """Revoke a Celery task and mark it as cancelled."""
+    meta = _load_job_meta(job_id)
+    if meta is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Job {job_id!r} not found.",
+        )
+
+    # Revoke with terminate=True sends SIGTERM to the worker running this task.
+    celery_app.control.revoke(job_id, terminate=True)
+
+    # Overwrite the Celery result so polling returns an error state immediately
+    # rather than a stale PROGRESS state.
+    result = AsyncResult(job_id, app=celery_app)
+    result.backend.store_result(
+        job_id,
+        result=None,
+        state="FAILURE",
+        traceback="Job cancelled by user.",
+    )
+
+    logger.info("Cancelled ingestion job: job_id=%s", job_id)
+    return {"status": "cancelled", "job_id": job_id}
+
+
+@router.post(
+    "/jobs/{job_id}/retry",
+    response_model=UploadAcceptedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Retry a failed or stuck ingestion job",
+    description=(
+        "Re-dispatch the ingestion pipeline for a job that failed or got stuck. "
+        "Uses the original upload parameters stored in Redis. The original file "
+        "must still exist on disk. Returns a new job_id."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Job not found or file missing"},
+    },
+)
+async def retry_job(
+    job_id: str,
+    _dm=Depends(require_document_manager),
+) -> UploadAcceptedResponse:
+    """Re-dispatch ingestion for a previously uploaded file."""
+    meta = _load_job_meta(job_id)
+    if meta is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Job {job_id!r} not found — metadata may have expired.",
+        )
+
+    file_path = meta.get("file_path")
+    if not file_path or not Path(file_path).exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Original file no longer exists on disk. Please re-upload.",
+        )
+
+    # Generate a fresh document_id for the retry.
+    document_id = str(uuid.uuid4())
+
+    celery_result = ingest_document_task.delay(
+        file_path=file_path,
+        document_name=meta.get("document_name"),
+        document_id=document_id,
+        bundle_id=meta.get("bundle_id"),
+        bundle_role=meta.get("bundle_role"),
+        role=meta.get("role"),
+        description=meta.get("description"),
+    )
+    new_job_id = celery_result.id
+
+    # Store metadata for the new job.
+    _store_job_meta(
+        new_job_id,
+        document_id,
+        meta["filename"],
+        file_path=file_path,
+        document_name=meta.get("document_name"),
+        bundle_id=meta.get("bundle_id"),
+        bundle_role=meta.get("bundle_role"),
+        role=meta.get("role"),
+        description=meta.get("description"),
+    )
+
+    logger.info(
+        "Retried ingestion job: old_job_id=%s new_job_id=%s document_id=%s",
+        job_id, new_job_id, document_id,
+    )
+
+    return UploadAcceptedResponse(
+        job_id=new_job_id,
+        document_id=document_id,
+        filename=meta["filename"],
+    )
 
 
 @router.get(

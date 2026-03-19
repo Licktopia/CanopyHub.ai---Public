@@ -30,6 +30,8 @@ import {
   deleteDocument,
   updateDocument as apiUpdateDocument,
   getJobStatus,
+  cancelJob as apiCancelJob,
+  retryJob as apiRetryJob,
   listBundles,
   createBundle as apiCreateBundle,
   deleteBundle as apiDeleteBundle,
@@ -94,6 +96,8 @@ export interface UseDocuments {
     description?: string | null,
   ) => Promise<void>
   dismissJob: (jobId: string) => void
+  cancelJob: (jobId: string) => Promise<void>
+  retryJob: (jobId: string) => Promise<void>
   remove: (id: string) => Promise<void>
   createBundle: (title: string, program: ProgramType, isDraft?: boolean, predecessorBundleId?: string) => Promise<BundleRecord>
   removeBundle: (bundleId: string, deleteDocuments: boolean) => Promise<void>
@@ -237,6 +241,81 @@ export function useDocuments(): UseDocuments {
       saveStoredJobs(loadStoredJobs().filter(j => j.jobId !== jobId))
     },
     [stopJobPolling],
+  )
+
+  const cancelJob = useCallback(
+    async (jobId: string) => {
+      stopJobPolling(jobId)
+      try {
+        await apiCancelJob(jobId)
+      } catch (err) {
+        console.error(`Failed to cancel job ${jobId}:`, err)
+      }
+      // Immediately mark as error in local state so the UI updates.
+      setJobs(prev => {
+        const existing = prev.get(jobId)
+        if (!existing) return prev
+        const next = new Map(prev)
+        next.set(jobId, {
+          ...existing,
+          status: 'error',
+          stage_label: 'Cancelled',
+          error: 'Cancelled by user',
+        })
+        return next
+      })
+    },
+    [stopJobPolling],
+  )
+
+  const retryJob = useCallback(
+    async (jobId: string) => {
+      stopJobPolling(jobId)
+      try {
+        const accepted = await apiRetryJob(jobId)
+
+        // Remove the old job entry and add the new one.
+        setJobs(prev => {
+          const oldJob = prev.get(jobId)
+          const next = new Map(prev)
+          next.delete(jobId)
+          next.set(accepted.job_id, {
+            job_id: accepted.job_id,
+            document_id: accepted.document_id,
+            filename: accepted.filename,
+            status: 'queued',
+            stage_label: 'Queued (retry)',
+            progress: 0,
+            total: 0,
+            elapsed_seconds: 0,
+            error: null,
+            started_at: oldJob?.started_at ?? new Date().toISOString(),
+          })
+          return next
+        })
+
+        // Update localStorage: remove old, add new.
+        const stored = loadStoredJobs().filter(j => j.jobId !== jobId)
+        stored.push({
+          jobId: accepted.job_id,
+          filename: accepted.filename,
+          startedAt: new Date().toISOString(),
+        })
+        saveStoredJobs(stored)
+
+        startJobPolling(accepted.job_id)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Retry failed'
+        setJobs(prev => {
+          const existing = prev.get(jobId)
+          if (!existing) return prev
+          const next = new Map(prev)
+          next.set(jobId, { ...existing, status: 'error', error: message })
+          return next
+        })
+      }
+    },
+    [stopJobPolling, startJobPolling],
   )
 
   const upload = useCallback(
@@ -415,6 +494,8 @@ export function useDocuments(): UseDocuments {
     fetchBundles,
     upload,
     dismissJob,
+    cancelJob,
+    retryJob,
     remove,
     createBundle,
     removeBundle,

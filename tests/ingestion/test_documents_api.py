@@ -100,7 +100,8 @@ def _make_bundle_record(bundle_id: str = "bundle-123", title: str = "Hawaii SIP 
 class TestCeleryResultToResponse:
     """Unit tests for the _celery_result_to_response helper (no HTTP needed)."""
 
-    def _run(self, state: str, info=None, result=None) -> dict:
+    def _run(self, state: str, info=None, result=None, started_at=None) -> dict:
+        import time
         from ingestion.api.documents_api import _celery_result_to_response
 
         async_result = MagicMock()
@@ -108,7 +109,11 @@ class TestCeleryResultToResponse:
         async_result.info = info or {}
         async_result.result = result or {}
 
-        meta = {"document_id": "doc-abc", "filename": "hawaii.pdf", "started_at": 0}
+        meta = {
+            "document_id": "doc-abc",
+            "filename": "hawaii.pdf",
+            "started_at": started_at if started_at is not None else time.time(),
+        }
         resp = _celery_result_to_response("job-123", async_result, meta)
         return resp
 
@@ -160,6 +165,19 @@ class TestCeleryResultToResponse:
         assert resp.status == IngestionJobStatus.QUEUED
         assert resp.document_id == ""
         assert resp.filename == ""
+
+    def test_stale_progress_maps_to_error(self):
+        """A PROGRESS job older than 30 min is reported as stale/error."""
+        info = {"status": IngestionJobStatus.EMBEDDING, "stage_label": "Embedding"}
+        resp = self._run("PROGRESS", info=info, started_at=0)
+        assert resp.status == IngestionJobStatus.ERROR
+        assert "stale" in resp.error.lower()
+
+    def test_stale_started_maps_to_error(self):
+        """A STARTED job older than 30 min is reported as stale/error."""
+        resp = self._run("STARTED", started_at=0)
+        assert resp.status == IngestionJobStatus.ERROR
+        assert "stale" in resp.error.lower()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

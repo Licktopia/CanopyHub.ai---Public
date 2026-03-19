@@ -13,6 +13,8 @@ interface DocumentUploadProps {
   onUpload: (file: File) => void
   jobs: Map<string, IngestionJob>
   onDismiss: (jobId: string) => void
+  onCancel: (jobId: string) => Promise<void>
+  onRetry: (jobId: string) => Promise<void>
   activeJobCount: number
 }
 
@@ -70,7 +72,18 @@ function isSpinning(status: IngestionJobStatus): boolean {
 
 // ── Job row ───────────────────────────────────────────────────────────────────
 
-function JobRow({ job, onDismiss }: { job: IngestionJob; onDismiss: () => void }) {
+function JobRow({
+  job,
+  onDismiss,
+  onCancel,
+  onRetry,
+}: {
+  job: IngestionJob
+  onDismiss: () => void
+  onCancel: () => void
+  onRetry: () => void
+}) {
+  const [actionPending, setActionPending] = useState(false)
   const { status, stage_label, progress, total, elapsed_seconds, filename, error } = job
   const pct = total > 0 ? Math.round((progress / total) * 100) : null
   const eta =
@@ -80,6 +93,17 @@ function JobRow({ job, onDismiss }: { job: IngestionJob; onDismiss: () => void }
   const displayLabel = stage_label === 'Starting' ? 'Worker initializing…' : stage_label
   const terminal = isTerminal(status)
   const spinning = isSpinning(status)
+  const canCancel = !terminal && status !== 'sending'
+  const canRetry = status === 'error'
+
+  const handleCancel = async () => {
+    setActionPending(true)
+    try { await onCancel() } finally { setActionPending(false) }
+  }
+  const handleRetry = async () => {
+    setActionPending(true)
+    try { await onRetry() } finally { setActionPending(false) }
+  }
 
   return (
     <div className={cn('rounded-xl border px-4 py-3', ROW_COLORS[status])}>
@@ -113,7 +137,31 @@ function JobRow({ job, onDismiss }: { job: IngestionJob; onDismiss: () => void }
           {error ? error : displayLabel}
         </p>
 
-        {/* Dismiss button — only for terminal states */}
+        {/* Action buttons */}
+        {canCancel && (
+          <button
+            onClick={handleCancel}
+            disabled={actionPending}
+            className="ml-1 shrink-0 rounded p-0.5 text-slate-400 transition-colors hover:bg-red-100 hover:text-red-600 disabled:opacity-50"
+            title="Cancel"
+          >
+            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        )}
+        {canRetry && (
+          <button
+            onClick={handleRetry}
+            disabled={actionPending}
+            className="ml-1 shrink-0 rounded p-0.5 text-red-400 transition-colors hover:bg-amber-100 hover:text-amber-600 disabled:opacity-50"
+            title="Retry"
+          >
+            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+          </button>
+        )}
         {terminal && (
           <button
             onClick={onDismiss}
@@ -160,7 +208,7 @@ function JobRow({ job, onDismiss }: { job: IngestionJob; onDismiss: () => void }
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export function DocumentUpload({ onUpload, jobs, onDismiss, activeJobCount }: DocumentUploadProps) {
+export function DocumentUpload({ onUpload, jobs, onDismiss, onCancel, onRetry, activeJobCount }: DocumentUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [isDragging, setIsDragging] = useState(false)
 
@@ -253,6 +301,8 @@ export function DocumentUpload({ onUpload, jobs, onDismiss, activeJobCount }: Do
               key={job.job_id}
               job={job}
               onDismiss={() => onDismiss(job.job_id)}
+              onCancel={() => onCancel(job.job_id)}
+              onRetry={() => onRetry(job.job_id)}
             />
           ))}
         </div>
