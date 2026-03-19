@@ -171,7 +171,9 @@ TOOL_DEFINITIONS: list[dict] = [
                 "head — it guarantees exact results for differences, percentages, ratios, "
                 "and comparisons between values found in documents. "
                 "This is a free utility call — it does NOT count against your research turn limit. "
-                "Supports: +, -, *, /, parentheses, and functions abs(), round(), min(), max(), pow()."
+                "Supports: +, -, *, /, parentheses, and functions abs(), round(), min(), max(), pow(), "
+                "sqrt(), log(), log10(), log2(), exp(), ceil(), floor(). "
+                "log() accepts an optional second argument for the base: log(x, base)."
             ),
             "parameters": {
                 "type": "object",
@@ -181,7 +183,8 @@ TOOL_DEFINITIONS: list[dict] = [
                         "description": (
                             "A math expression to evaluate. Examples: "
                             "'45.2 - 32.1', '(150 - 120) / 150 * 100', 'round(45.2 / 3, 2)', "
-                            "'max(12.5, 15.3, 8.7)'"
+                            "'max(12.5, 15.3, 8.7)', '10 * log(1.52 / 0.84)', "
+                            "'round(10 * log(bext_current / bext_natural), 2)'"
                         ),
                     },
                 },

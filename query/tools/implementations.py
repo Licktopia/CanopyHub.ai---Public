@@ -309,6 +309,12 @@ def tool_calculate(expression: str) -> str:
         "max": max,
         "pow": pow,
         "sqrt": math.sqrt,
+        "log": math.log,
+        "log10": math.log10,
+        "log2": math.log2,
+        "exp": math.exp,
+        "ceil": math.ceil,
+        "floor": math.floor,
     }
 
     SAFE_OPS = {
