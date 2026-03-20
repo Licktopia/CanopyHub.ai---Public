@@ -129,8 +129,8 @@ export function Sidebar({
   return (
     <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-[#faf8f4] overflow-hidden">
       {/* App header */}
-      <div className="border-b border-slate-200/70 px-4 py-3 flex items-center gap-2">
-        <img src="/logo.png" alt="SIP Squirrel logo" className="h-11 w-11 object-contain flex-shrink-0 mix-blend-multiply" />
+      <div className="border-b border-slate-200/70 px-4 py-3 flex items-center gap-3">
+        <img src="/logo.png" alt="SIP Squirrel logo" className="h-14 w-14 object-contain flex-shrink-0 mix-blend-multiply" />
         <div className="flex-1 min-w-0">
           <h1 className="text-lg font-semibold leading-tight" style={{ fontFamily: "'Cormorant Garamond', serif" }}>
             <span className="text-[#2B6B2B]">SIP</span>
@@ -318,7 +318,7 @@ export function Sidebar({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-0.5 opacity-80 hover:opacity-100 transition-opacity"
               >
-                <img src="/canopyhub-logo.png" alt="" className="h-10 w-10 object-contain -ml-2" />
+                <img src="/canopyhub-logo.png" alt="" className="h-7 w-7 object-contain -ml-1" />
                 <span className="text-base font-light tracking-tight" style={{ fontFamily: "'Cormorant Garamond', serif" }}>
                   <span className="text-[#2B6B2B]">Canopy</span>
                   <span className="text-[#1a2e1a]">Hub</span>

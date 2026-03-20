@@ -119,17 +119,9 @@ function MockQueryUI() {
         <span className="h-2.5 w-2.5 rounded-full bg-red-300" />
         <span className="h-2.5 w-2.5 rounded-full bg-amber-300" />
         <span className="h-2.5 w-2.5 rounded-full bg-green-300" />
-        <div className="ml-2.5 flex items-center gap-2">
-          <img src="/sipsquirrel-logo.png" alt="" className="h-7 w-7 object-contain" />
-          <div>
-            <div className="font-cormorant text-sm font-semibold leading-none">
-              <span className="text-[#2B6B2B]">SIP</span>
-              <span className="text-[#78621C]"> Squirrel</span>
-            </div>
-            <div className="font-cormorant text-[8px] font-light tracking-wider text-[#1a2e1a] uppercase leading-none mt-0.5">
-              Regulatory Document Research Assistant
-            </div>
-          </div>
+        <div className="ml-2.5 min-w-0">
+          <p className="truncate text-xs font-medium text-slate-700">Pecos River Compressor Station Controls</p>
+          <p className="truncate text-[10px] text-slate-400">NM Regional Haze SIP</p>
         </div>
       </div>
 
