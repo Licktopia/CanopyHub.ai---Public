@@ -229,12 +229,12 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
           <div className="flex items-center gap-3">
             <img src="/logo.png" alt="SIP Squirrel" className="h-10 w-10 object-contain mix-blend-multiply flex-shrink-0" />
             <div>
-              <h1 className="font-lora text-xl font-bold leading-tight">
-                <span className="text-[#6B7A2A]">SIP</span>
-                <span className="text-[#3D1C02]"> Squirrel</span>
-                <span className="ml-2 text-base font-semibold text-slate-400">— Document Manager</span>
+              <h1 className="text-xl font-semibold leading-tight" style={{ fontFamily: "'Cormorant Garamond', serif" }}>
+                <span className="text-[#2B6B2B]">SIP</span>
+                <span className="text-[#78621C]"> Squirrel</span>
+                <span className="ml-2 text-base font-light text-slate-400">— Document Manager</span>
               </h1>
-              <p className="text-[10px] font-semibold text-[#8B6347] tracking-widest uppercase mt-0.5">
+              <p className="text-[10px] font-light text-[#1a2e1a] tracking-widest uppercase mt-0.5" style={{ fontFamily: "'Cormorant Garamond', serif" }}>
                 Regulatory Document Research Assistant
               </p>
             </div>
@@ -251,10 +251,10 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
               href="https://canopyhub.ai"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-2"
+              className="flex items-center gap-1"
             >
-              <img src="/canopyhub-logo.png" alt="" className="h-7 w-7 object-contain" />
-              <span className="font-lora text-lg font-bold tracking-tight">
+              <img src="/canopyhub-logo.png" alt="" className="h-10 w-10 object-contain" />
+              <span className="text-base font-light tracking-tight" style={{ fontFamily: "'Cormorant Garamond', serif" }}>
                 <span className="text-[#2B6B2B]">Canopy</span>
                 <span className="text-[#1a2e1a]">Hub</span>
                 <span className="text-[#C9A227]">.ai</span>

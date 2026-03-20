@@ -33,10 +33,10 @@ export function LandingPage({ navigate }: LandingPageProps) {
 function NavBar({ navigate }: { navigate: (to: Route) => void }) {
   return (
     <nav className="sticky top-0 z-50 border-b border-[#2B6B2B]/10 bg-white/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6 py-3.5">
-        <div className="flex items-center gap-2">
-          <img src="/logo.png" alt="CanopyHub.ai" className="h-10 w-10 sm:h-14 sm:w-14 object-contain" />
-          <span className="font-lora text-xl sm:text-2xl font-bold tracking-tight">
+      <div className="mx-auto flex max-w-6xl items-center justify-between px-2 sm:px-4 py-3.5">
+        <div className="flex items-center gap-1">
+          <img src="/logo.png" alt="CanopyHub.ai" className="h-12 w-12 sm:h-16 sm:w-16 object-contain" />
+          <span className="font-cormorant text-xl sm:text-2xl font-light tracking-tight">
             <span className="text-[#2B6B2B]">Canopy</span>
             <span className="text-[#1a2e1a]">Hub</span>
             <span className="text-[#C9A227]">.ai</span>
@@ -86,7 +86,7 @@ function HeroSection({ navigate }: { navigate: (to: Route) => void }) {
             </h1>
 
             <p className="mt-5 sm:mt-6 text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl lg:mx-0 mx-auto">
-              Built specifically for regulatory work, with deep domain knowledge baked in. Ask complex questions, dig deeper with follow-ups, and click any citation to jump straight to the highlighted passage — every answer grounded in your actual documents and ready to verify.
+              Built specifically for regulatory work, with deep domain knowledge at its core. Ask complex questions, dig deeper with follow-ups, and click any citation to jump straight to the highlighted passage — every answer grounded in your actual documents and ready to verify.
             </p>
 
             <div className="mt-8 flex items-center justify-center lg:justify-start">
@@ -122,11 +122,11 @@ function MockQueryUI() {
         <div className="ml-2.5 flex items-center gap-2">
           <img src="/sipsquirrel-logo.png" alt="" className="h-7 w-7 object-contain" />
           <div>
-            <div className="font-lora text-xs font-bold leading-none">
-              <span className="text-[#6B7A2A]">SIP</span>
-              <span className="text-[#3D1C02]"> Squirrel</span>
+            <div className="font-cormorant text-sm font-semibold leading-none">
+              <span className="text-[#2B6B2B]">SIP</span>
+              <span className="text-[#78621C]"> Squirrel</span>
             </div>
-            <div className="text-[8px] font-semibold tracking-wider text-slate-400 uppercase leading-none mt-0.5">
+            <div className="font-cormorant text-[8px] font-light tracking-wider text-[#1a2e1a] uppercase leading-none mt-0.5">
               Regulatory Document Research Assistant
             </div>
           </div>
@@ -520,10 +520,10 @@ function SipSquirrelIntroSection() {
       <div className="mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-20 text-center">
         <p className="text-base tracking-[0.3em] uppercase font-semibold text-[#9a7a1a] mb-4">Introducing</p>
         <div className="flex items-center justify-center gap-3 mb-5">
-          <img src="/sipsquirrel-logo.png" alt="" className="h-20 w-20 object-contain [mix-blend-mode:multiply]" />
-          <span className="font-lora text-4xl sm:text-5xl font-bold">
-            <span className="text-[#6B7A2A]">SIP</span>
-            <span className="text-[#3D1C02]"> Squirrel</span>
+          <img src="/sipsquirrel-logo.png" alt="" className="h-20 w-20 object-contain" />
+          <span className="font-cormorant text-4xl sm:text-5xl font-semibold">
+            <span className="text-[#2B6B2B]">SIP</span>
+            <span className="text-[#78621C]"> Squirrel</span>
           </span>
         </div>
         <p className="text-lg text-slate-600 max-w-xl mx-auto leading-relaxed">
@@ -693,9 +693,9 @@ function CtaBanner({ navigate }: { navigate: (to: Route) => void }) {
 
       <div className="relative mx-auto max-w-4xl px-4 sm:px-6 py-16 sm:py-20 text-center">
         <img
-          src="/logo.png"
+          src="/logo-white.png"
           alt=""
-          className="mx-auto mb-6 h-28 w-28 object-contain brightness-0 invert opacity-60 [mix-blend-mode:screen]"
+          className="mx-auto mb-6 h-28 w-28 object-contain opacity-60"
         />
         <h2 className="font-lora text-2xl sm:text-3xl font-bold text-white">
           Start querying and get answers now.
@@ -729,10 +729,10 @@ function CtaBanner({ navigate }: { navigate: (to: Route) => void }) {
 function Footer() {
   return (
     <footer className="border-t border-[#2B6B2B]/10 bg-white">
-      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <img src="/logo.png" alt="" className="h-6 w-6 object-contain" />
-          <span className="font-lora text-sm font-bold tracking-tight">
+      <div className="mx-auto max-w-6xl px-2 sm:px-4 py-6 flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="flex items-center gap-1">
+          <img src="/logo.png" alt="" className="h-10 w-10 object-contain" />
+          <span className="font-cormorant text-base font-light tracking-tight">
             <span className="text-[#2B6B2B]">Canopy</span>
             <span className="text-[#1a2e1a]">Hub</span>
             <span className="text-[#C9A227]">.ai</span>

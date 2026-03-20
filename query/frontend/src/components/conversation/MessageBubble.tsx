@@ -17,6 +17,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message, ToolStep } from '@/hooks/useConversation'
 import { usePdfViewer } from '@/context/PdfViewerContext'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useConfig } from '@/context/ConfigContext'
 import { SourcePanel } from '@/components/sources/SourcePanel'
 import { preprocessAnswer } from '@/lib/citationPreprocess'
@@ -31,12 +32,17 @@ import {
   type PhraseType,
   isQuote,
   STATUS_LOG_PHRASES,
-  SYNTHESIZING_PHRASES,
   CITATION_LOADING_PHRASES,
   COMPLETION_PHRASES,
   INTERRUPTION_PHRASES,
+  MOBILE_STATUS_PHRASES,
+  MOBILE_CITATION_LOADING_PHRASES,
+  MOBILE_COMPLETION_PHRASES,
+  MOBILE_INTERRUPTION_PHRASES,
   buildToolCallSequence,
   buildSynthesisSequence,
+  buildMobileToolCallSequence,
+  buildMobileSynthesisSequence,
   getPhraseType,
   pickRandom,
 } from '@/lib/engagementContent'
@@ -161,7 +167,7 @@ function PhraseDisplay({ phrase, className }: { phrase: EngagementPhrase; classN
 
     // Proportional scale-down, clamped to a legible minimum
     const base = parseFloat(getComputedStyle(content).fontSize)
-    content.style.fontSize = `${Math.max(9, base * (available / natural))}px`
+    content.style.fontSize = `${Math.max(6, base * (available / natural))}px`
   }, [phrase])
 
   const wrapperClass = `min-w-0 overflow-hidden whitespace-nowrap ${className ?? ''}`
@@ -261,16 +267,23 @@ function PhraseIcon({ type }: { type: PhraseType }) {
 
 /** Collapsible "Thinking" section showing the agent's tool-calling trace. */
 function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCitations }: { steps: ToolStep[]; isStreaming: boolean; hasAnswer: boolean; stopped: boolean; isLoadingCitations: boolean }) {
+  const isMobile = useMediaQuery('(max-width: 768px)')
+
   // Expanded while streaming (live progress), collapsed by default once done.
   const [open, setOpen] = useState(isStreaming)
 
   // Sync open state when fully done (not streaming AND not loading citations)
   useMemo(() => {
-    if (!isStreaming && !isLoadingCitations) setOpen(false)
-  }, [isStreaming, isLoadingCitations]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!isStreaming && !isLoadingCitations) setOpen(false) // eslint-disable-line react-hooks/set-state-in-render
+  }, [isStreaming, isLoadingCitations])
+
+  // Resolve pools based on viewport
+  const statusPool = isMobile ? MOBILE_STATUS_PHRASES : STATUS_LOG_PHRASES
+  const completionPool = isMobile ? MOBILE_COMPLETION_PHRASES : COMPLETION_PHRASES
+  const interruptionPool = isMobile ? MOBILE_INTERRUPTION_PHRASES : INTERRUPTION_PHRASES
 
   // Current phrase shown in header (plain string or Quote)
-  const [phrase, setPhrase] = useState<EngagementPhrase>(() => pickRandom(STATUS_LOG_PHRASES))
+  const [phrase, setPhrase] = useState<EngagementPhrase>(() => pickRandom(statusPool))
   const [phraseType, setPhraseType] = useState<PhraseType>('status')
   const [fading, setFading] = useState(false)
 
@@ -279,24 +292,23 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
   const [synthesisActive, setSynthesisActive] = useState(false)
 
   // Both drawn once at mount; the right one is selected at render time when streaming ends.
-  const [completionPhrase] = useState<EngagementPhrase>(() => pickRandom(COMPLETION_PHRASES))
-  const [interruptionPhrase] = useState<string>(() => pickRandom(INTERRUPTION_PHRASES))
+  const [completionPhrase] = useState<EngagementPhrase>(() => pickRandom(completionPool))
+  const [interruptionPhrase] = useState<string>(() => pickRandom(interruptionPool))
 
   // Refs — always current values readable inside the interval without stale closures
   const isSynthesizingRef = useRef(false)
-  // The ref uses the latched value (first-token signal) so phrase-rotation switches
-  // to the synthesis sequence only when Claude is actually writing the final answer.
-  isSynthesizingRef.current = synthesisActive
-
   const toolCallSequenceRef = useRef<EngagementPhrase[]>([])
   const toolCallIndexRef = useRef<number>(0)
   const synthesisSequenceRef = useRef<EngagementPhrase[]>([])
   const sequenceIndexRef = useRef<number>(0)
-  // Alternates between pool (false) and synthesizing phrases (true) each tick
-  const synthesisSlotRef = useRef<boolean>(false)
   // Tracks whether the synthesis sequence has been built for this streaming session.
   // Prevents rebuilding (and resetting sequenceIndex) on every isSynthesizing toggle.
   const synthBuiltRef = useRef<boolean>(false)
+  const isMobileRef = useRef(isMobile)
+
+  // Sync refs after render so interval callbacks always read current values
+  useEffect(() => { isSynthesizingRef.current = synthesisActive }, [synthesisActive])
+  useEffect(() => { isMobileRef.current = isMobile }, [isMobile])
 
   // When synthesis begins: clear turbulence, pre-build the synthesis sequence, and
   // immediately switch to a synthesizing phrase without waiting for the 8s tick.
@@ -304,19 +316,19 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
     if (!synthesisActive) return
     if (!synthBuiltRef.current) {
       synthBuiltRef.current = true
-      synthesisSequenceRef.current = buildSynthesisSequence()
+      synthesisSequenceRef.current = isMobileRef.current
+        ? buildMobileSynthesisSequence()
+        : buildSynthesisSequence()
       sequenceIndexRef.current = 0
     }
-    // After the immediate synthesizing phrase, the next interval tick should pick from pool
-    synthesisSlotRef.current = false
-    if (SYNTHESIZING_PHRASES.length > 0) {
-      setFading(true)
-      setTimeout(() => {
-        setPhrase(pickRandom(SYNTHESIZING_PHRASES))
-        setPhraseType('synthesizing')
-        setFading(false)
-      }, 250)
-    }
+    // Immediately show the first item from the pre-built sequence (a synthesizing phrase)
+    setFading(true)
+    setTimeout(() => {
+      const first = synthesisSequenceRef.current[0]
+      setPhrase(first)
+      setPhraseType(getPhraseType(first))
+      setFading(false)
+    }, 250)
   }, [synthesisActive])
 
   // The equalizer latches on the first answer token — the only reliable signal
@@ -332,7 +344,7 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
     if (!isLoadingCitations) return
     setFading(true)
     setTimeout(() => {
-      setPhrase(pickRandom(CITATION_LOADING_PHRASES))
+      setPhrase(pickRandom(isMobileRef.current ? MOBILE_CITATION_LOADING_PHRASES : CITATION_LOADING_PHRASES))
       setPhraseType('citation_loading')
       setFading(false)
     }, 250)
@@ -349,9 +361,10 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
     // Streaming just started — reset everything
     synthBuiltRef.current = false
     setSynthesisActive(false)
-    toolCallSequenceRef.current = buildToolCallSequence()
+    const mobile = isMobileRef.current
+    toolCallSequenceRef.current = mobile ? buildMobileToolCallSequence() : buildToolCallSequence()
     toolCallIndexRef.current = 0
-    setPhrase(pickRandom(STATUS_LOG_PHRASES))  // position 0 is a status slot — pick randomly
+    setPhrase(pickRandom(mobile ? MOBILE_STATUS_PHRASES : STATUS_LOG_PHRASES))
     setPhraseType('status')
     setFading(false)
 
@@ -363,33 +376,29 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
         // First entry into synthesis phase — build sequence once
         if (!synthBuiltRef.current) {
           synthBuiltRef.current = true
-          synthesisSequenceRef.current = buildSynthesisSequence()
+          synthesisSequenceRef.current = isMobileRef.current
+            ? buildMobileSynthesisSequence()
+            : buildSynthesisSequence()
           sequenceIndexRef.current = 0
         }
 
-        // Alternate: pool pick (false) → synthesizing pick (true) → pool → …
-        const wantSynth = synthesisSlotRef.current
-        synthesisSlotRef.current = !synthesisSlotRef.current
+        // Walk the pre-built synthesis sequence (synth → pool → synth → pool → …)
         setFading(true)
         setTimeout(() => {
-          const picked = wantSynth && SYNTHESIZING_PHRASES.length > 0
-            ? pickRandom(SYNTHESIZING_PHRASES)
-            : pickRandom(synthesisSequenceRef.current)
-          setPhrase(picked)
-          setPhraseType(getPhraseType(picked))
+          sequenceIndexRef.current = (sequenceIndexRef.current + 1) % synthesisSequenceRef.current.length
+          const nextPhrase = synthesisSequenceRef.current[sequenceIndexRef.current]
+          setPhrase(nextPhrase)
+          setPhraseType(getPhraseType(nextPhrase))
           setFading(false)
         }, FADE_MS)
       } else {
-        // tool_calls phase — alternate status (random pick) / non-status (sequential)
+        // Walk the pre-built tool-call sequence (status → pool → status → pool → …)
         setFading(true)
         setTimeout(() => {
           toolCallIndexRef.current = (toolCallIndexRef.current + 1) % toolCallSequenceRef.current.length
-          const isStatusSlot = toolCallIndexRef.current % 2 === 0
-          const nextPhrase = isStatusSlot
-            ? pickRandom(STATUS_LOG_PHRASES)
-            : toolCallSequenceRef.current[toolCallIndexRef.current]
+          const nextPhrase = toolCallSequenceRef.current[toolCallIndexRef.current]
           setPhrase(nextPhrase)
-          setPhraseType(isStatusSlot ? 'status' : getPhraseType(nextPhrase))
+          setPhraseType(getPhraseType(nextPhrase))
           setFading(false)
         }, FADE_MS)
       }

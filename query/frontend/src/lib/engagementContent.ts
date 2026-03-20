@@ -180,13 +180,19 @@ export const CITATION_LOADING_PHRASES: string[] = [
 
 export const COMPLETION_PHRASES: EngagementPhrase[] = [
   'Summary complete. Slay the day',
-  "I've read the footnotes so you don't have to. You're welcome",
+  'I\'ve read the footnotes so you don\'t have to. You\'re welcome',
   'Double shot of clarity, delivered',
   'The record has been read. The rest is yours',
   "Go get 'em, counselor",
   'The documents have been digested. Bon appétit',
   'Analysis complete. Now go make the argument',
-  'Now I need a coffee break'
+  'Now I need a coffee break',
+  'All finished',
+  'All sources verified and cited',
+  "That's a wrap. Go make a difference",
+  'Research concluded. Citations attached',
+  'Your briefing is ready',
+  'Fully cited and ready for review',
 ]
 
 // ---------------------------------------------------------------------------
@@ -351,7 +357,7 @@ export const BEYONCE_THEME: EngagementPhrase[] = [
   'Beyoncé holds more Grammys than any artist in history — 32 and counting.',
   'The Renaissance World Tour grossed $580M — the highest-grossing solo tour ever at the time.',
   'Beyoncé filed 14 trademarks before Renaissance dropped. The preparation showed.',
-  'She reviews every detail of her productions herself — set design, lighting, costumes, choreography.',
+  'Beyoncé reviews every detail of her productions herself — set design, lighting, costumes, choreography.',
 ]
 
 const ALL_THEMES: EngagementPhrase[][] = [
@@ -391,13 +397,13 @@ export type PhraseType =
  */
 export function getPhraseType(phrase: EngagementPhrase): PhraseType {
   if (typeof phrase === 'string') {
-    if (STATUS_LOG_PHRASES.includes(phrase)) return 'status'
-    if (SYNTHESIZING_PHRASES.includes(phrase)) return 'synthesizing'
-    if (CITATION_LOADING_PHRASES.includes(phrase)) return 'citation_loading'
+    if (STATUS_LOG_PHRASES.includes(phrase) || MOBILE_STATUS_PHRASES.includes(phrase)) return 'status'
+    if (SYNTHESIZING_PHRASES.includes(phrase) || MOBILE_SYNTHESIZING_PHRASES.includes(phrase)) return 'synthesizing'
+    if (CITATION_LOADING_PHRASES.includes(phrase) || MOBILE_CITATION_LOADING_PHRASES.includes(phrase)) return 'citation_loading'
     if (PERSONALITY_PHRASES.includes(phrase)) return 'personality'
-    if (INTERRUPTION_PHRASES.includes(phrase)) return 'interruption'
+    if (INTERRUPTION_PHRASES.includes(phrase) || MOBILE_INTERRUPTION_PHRASES.includes(phrase)) return 'interruption'
   }
-  if (COMPLETION_PHRASES.includes(phrase)) return 'completion'
+  if (COMPLETION_PHRASES.includes(phrase) || MOBILE_COMPLETION_PHRASES.includes(phrase as string)) return 'completion'
   if (EDUCATIONAL_PHRASES.includes(phrase)) return 'educational'
   if (TR_THEME.includes(phrase)) return 'theme_tr'
   if (RBG_THEME.includes(phrase)) return 'theme_rbg'
@@ -466,10 +472,10 @@ export function getDailyThemeItems(): EngagementPhrase[] {
 export function buildToolCallSequence(): EngagementPhrase[] {
   const statusPool = [...STATUS_LOG_PHRASES].sort(() => Math.random() - 0.5)
   const nonStatusPool: EngagementPhrase[] = [
-    ...[...EDUCATIONAL_PHRASES].sort(() => Math.random() - 0.5),
-    ...[...PERSONALITY_PHRASES].sort(() => Math.random() - 0.5),
-    ...[...getDailyThemeItems()].sort(() => Math.random() - 0.5),
-  ]
+    ...EDUCATIONAL_PHRASES,
+    ...PERSONALITY_PHRASES,
+    ...getDailyThemeItems(),
+  ].sort(() => Math.random() - 0.5)
 
   const pairs = Math.max(statusPool.length, nonStatusPool.length)
   const result: EngagementPhrase[] = []
@@ -483,31 +489,91 @@ export function buildToolCallSequence(): EngagementPhrase[] {
 /**
  * Builds the synthesis rotation sequence for a session.
  *
- * All pools are shuffled randomly each session.
- * Theme items are interleaved — one every three pool items.
+ * Same structure as the tool-call sequence: alternates anchor phrases (synthesizing)
+ * with pool phrases (educational + personality + daily theme, shuffled as one unit).
  */
 export function buildSynthesisSequence(): EngagementPhrase[] {
-  const educational = [...EDUCATIONAL_PHRASES].sort(() => Math.random() - 0.5)
-  const personality = [...PERSONALITY_PHRASES].sort(() => Math.random() - 0.5)
-  const pool = [...educational, ...personality]
+  const synthPool = [...SYNTHESIZING_PHRASES].sort(() => Math.random() - 0.5)
+  const nonSynthPool: EngagementPhrase[] = [
+    ...EDUCATIONAL_PHRASES,
+    ...PERSONALITY_PHRASES,
+    ...getDailyThemeItems(),
+  ].sort(() => Math.random() - 0.5)
 
-  const themeItems = [...getDailyThemeItems()].sort(() => Math.random() - 0.5)
-
-  // Interleave: insert one theme item every 3 pool items
+  const pairs = Math.max(synthPool.length, nonSynthPool.length)
   const result: EngagementPhrase[] = []
-  let themeIdx = 0
-  pool.forEach((item, i) => {
-    result.push(item)
-    if ((i + 1) % 3 === 0 && themeIdx < themeItems.length) {
-      result.push(themeItems[themeIdx++])
-    }
-  })
-  // Append any remaining theme items
-  while (themeIdx < themeItems.length) {
-    result.push(themeItems[themeIdx++])
+  for (let i = 0; i < pairs; i++) {
+    result.push(synthPool[i % synthPool.length])
+    result.push(nonSynthPool[i % nonSynthPool.length])
   }
-
   return result
+}
+
+// ---------------------------------------------------------------------------
+// Mobile pools — ultra-short phrases (~2 words) for narrow viewports.
+// No educational/personality/theme rotation — just functional + a few light ones.
+// ---------------------------------------------------------------------------
+
+export const MOBILE_STATUS_PHRASES: string[] = [
+  'Searching...',
+  'Scanning...',
+  'Cross-referencing...',
+  'Retrieving...',
+  'Filtering...',
+  'Indexing...',
+  'Analyzing...',
+  'Reading...',
+  'Digging in...',
+  'On it...',
+  'Cooking...',
+  'Diving deep...',
+  'Squirreling...',
+]
+
+export const MOBILE_SYNTHESIZING_PHRASES: string[] = [
+  'Composing...',
+  'Drafting...',
+  'Writing...',
+  'Assembling...',
+  'Almost there...',
+  'Wrapping up...',
+]
+
+export const MOBILE_CITATION_LOADING_PHRASES: string[] = [
+  'Citing...',
+  'Linking sources...',
+  'Verifying...',
+  'Pinning quotes...',
+]
+
+export const MOBILE_COMPLETION_PHRASES: string[] = [
+  'All yours',
+  'Done',
+  'Ready',
+  'Delivered',
+  'Nailed it',
+  "Go get 'em",
+]
+
+export const MOBILE_INTERRUPTION_PHRASES: string[] = [
+  'Paused',
+  'Stopped',
+  'On hold',
+  'Saved',
+]
+
+/**
+ * Builds a mobile tool-call sequence — single shuffled pool (no alternating).
+ */
+export function buildMobileToolCallSequence(): string[] {
+  return [...MOBILE_STATUS_PHRASES].sort(() => Math.random() - 0.5)
+}
+
+/**
+ * Builds a mobile synthesis sequence — single shuffled pool (no alternating).
+ */
+export function buildMobileSynthesisSequence(): string[] {
+  return [...MOBILE_SYNTHESIZING_PHRASES].sort(() => Math.random() - 0.5)
 }
 
 /**
