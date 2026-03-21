@@ -247,12 +247,21 @@ class AgentService:
                 page_number=int(arguments["page_number"]),
                 vector_store=self._vector_store,
             )
-            # Append page chunks to _all_sources for synthesis condensing.
+            # Append page chunks to _all_sources and label them with excerpt
+            # numbers so the LLM can cite them using [Excerpt N] format.
             existing_ids = {s.chunk_id for s in self._all_sources}
+            new_excerpt_nums: list[int] = []
             for chunk in page_chunks:
                 if chunk.chunk_id not in existing_ids:
                     self._all_sources.append(chunk)
                     existing_ids.add(chunk.chunk_id)
+                    new_excerpt_nums.append(len(self._all_sources))
+            if new_excerpt_nums:
+                nums = ", ".join(str(n) for n in new_excerpt_nums)
+                result_str += (
+                    f"\n\n[These page chunks are Excerpt {nums}. "
+                    "Cite them using [Excerpt N] format in your answer.]"
+                )
             return result_str, 0
         elif name == "get_surrounding_context":
             result_str, context_chunks = tool_get_surrounding_context(
@@ -260,12 +269,21 @@ class AgentService:
                 all_sources=self._all_sources,
                 vector_store=self._vector_store,
             )
-            # Append surrounding context chunks to _all_sources for synthesis condensing.
+            # Append surrounding context chunks to _all_sources and label them
+            # with excerpt numbers so the LLM can cite them using [Excerpt N].
             existing_ids = {s.chunk_id for s in self._all_sources}
+            new_excerpt_nums = []
             for chunk in context_chunks:
                 if chunk.chunk_id not in existing_ids:
                     self._all_sources.append(chunk)
                     existing_ids.add(chunk.chunk_id)
+                    new_excerpt_nums.append(len(self._all_sources))
+            if new_excerpt_nums:
+                nums = ", ".join(str(n) for n in new_excerpt_nums)
+                result_str += (
+                    f"\n\n[These context chunks are Excerpt {nums}. "
+                    "Cite them using [Excerpt N] format in your answer.]"
+                )
             return result_str, 0
         elif name == "finish_research":
             # finish_research is intercepted by the caller before reaching here.
