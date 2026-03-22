@@ -65,11 +65,13 @@ class TestAgentApi:
 
     @pytest.fixture
     def client(self, mock_service):
+        from shared.auth import require_auth
         from query.api.agent_api import router, _get_agent_service
 
         app = FastAPI()
         app.include_router(router, prefix="/api")
         app.dependency_overrides[_get_agent_service] = lambda: mock_service
+        app.dependency_overrides[require_auth] = _fake_document_manager
         return TestClient(app)
 
     def _make_agent_response(self) -> AgentResponse:

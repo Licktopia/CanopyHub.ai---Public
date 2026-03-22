@@ -10,7 +10,7 @@ Mutable state lists/sets (all_sources, queries_run, sections_retrieved) are
 mutated in-place to keep the calling code in AgentService._execute_tool clean.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from shared.models.schemas import ChunkType, SourceChunk
 
@@ -129,6 +129,7 @@ def tool_query_documents(
     queries_run: list[str],
     document_ids: list[str] | None = None,
     top_k_rerank: int | None = None,
+    langfuse_parent: Any = None,
 ) -> tuple[str, int]:
     """
     Run hybrid retrieval and return globally-numbered excerpts.
@@ -164,6 +165,7 @@ def tool_query_documents(
         bundle_id=bundle_id,
         document_ids=document_ids,
         top_k_rerank=top_k_rerank,
+        langfuse_parent=langfuse_parent,
     )
 
     # Deduplicate: only add chunks not already in all_sources
@@ -208,6 +210,7 @@ def tool_query_section(
     all_sources: "list[SourceChunk]",
     queries_run: list[str],
     top_k_rerank: int | None = None,
+    langfuse_parent: Any = None,
 ) -> tuple[str, int]:
     """
     Search within a specific page range of a document.
@@ -240,6 +243,7 @@ def tool_query_section(
         n_results=n_results * fetch_multiplier,
         document_id=document_id,
         top_k_rerank=(top_k_rerank * fetch_multiplier) if top_k_rerank else None,
+        langfuse_parent=langfuse_parent,
     )
 
     # Filter to chunks that overlap the section's page range.

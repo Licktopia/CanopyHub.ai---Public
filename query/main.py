@@ -34,7 +34,7 @@ if settings.sentry_dsn:
         traces_sample_rate=0.1,
     )
 
-from query.api import agent_api, conversations_api, feedback_api, voice_api
+from query.api import agent_api, analytics_api, conversations_api, feedback_api, voice_api
 from shared.auth import require_auth
 from shared.db.vector_store import PGVectorStore
 from shared.embedder.embedder import get_embedder
@@ -86,10 +86,19 @@ async def lifespan(app: FastAPI):
         embedder=embedder,
         reranker=reranker,
     )
+    # Analytics store for retrieval event recording and dashboard queries.
+    # Only instantiated when Langfuse is enabled — no overhead otherwise.
+    analytics_store = None
+    if settings.langfuse_enabled:
+        from shared.db.analytics import AnalyticsStore
+        analytics_store = AnalyticsStore()
+        app.state.analytics_store = analytics_store
+
     app.state.agent_service = AgentService(
         retriever=retriever,
         llm_client=llm_client,
         vector_store=vector_store,
+        analytics_store=analytics_store,
     )
     app.state.conversation_service = ConversationService(
         dsn=settings.database_url,
@@ -99,6 +108,10 @@ async def lifespan(app: FastAPI):
     logger.info("SIP Document Analyzer ready")
     yield
     logger.info("SIP Document Analyzer shutting down")
+
+    # Flush pending Langfuse events before the process exits.
+    from shared.observability import shutdown_langfuse
+    shutdown_langfuse()
 
 
 app = FastAPI(
@@ -127,6 +140,7 @@ app.add_middleware(
 # All API routes require a valid Cognito JWT Bearer token.
 _auth = [Depends(require_auth)]
 app.include_router(agent_api.router, prefix="/api", dependencies=_auth)
+app.include_router(analytics_api.router, prefix="/api", dependencies=_auth)
 app.include_router(conversations_api.router, prefix="/api", dependencies=_auth)
 app.include_router(feedback_api.router, prefix="/api", dependencies=_auth)
 app.include_router(voice_api.router, prefix="/api", dependencies=_auth)

@@ -79,6 +79,9 @@ async def lifespan(app: FastAPI):
     yield
     logger.info("Ingestion service shutting down")
 
+    from shared.observability import shutdown_langfuse
+    shutdown_langfuse()
+
 
 app = FastAPI(
     title="SIP Document Analyzer — Ingestion Service",

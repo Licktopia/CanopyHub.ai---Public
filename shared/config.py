@@ -20,6 +20,13 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # ── Environment ─────────────────────────────────────────────────────────
+    # Global environment identifier. Used by Langfuse (release tag), Sentry,
+    # structured logging, and any future service that needs to distinguish
+    # between deployments. Keep data isolated by using separate Langfuse
+    # projects (API keys) per environment.
+    environment: str = "development"
+
     # ── LLM ──────────────────────────────────────────────────────────────────
     anthropic_api_key: str = ""
 
@@ -186,6 +193,17 @@ class Settings(BaseSettings):
     #            records directly (filter event = "retrieval_rank"). Production default.
     # "file"   — append to retrieval_rank_log_path. Override in .env for local dev.
     retrieval_rank_log_sink: str = "stdout"
+
+    # ── Observability (Langfuse) ────────────────────────────────────────────────
+    # Self-hosted Langfuse for LLM tracing, prompt inspection, and cost dashboards.
+    # Set LANGFUSE_ENABLED=true and supply keys to activate. When disabled, all
+    # tracing calls are no-ops — zero overhead and no SDK import at module level.
+    langfuse_enabled: bool = False
+    langfuse_secret_key: str = ""
+    langfuse_public_key: str = ""
+    # Base URL for the Langfuse server. Default points to the Docker Compose service.
+    # For cloud Langfuse: https://cloud.langfuse.com
+    langfuse_base_url: str = "http://localhost:3000"
 
     # ── Bundle versioning ──────────────────────────────────────────────────────
     # Days to retain a superseded bundle before the nightly cleanup job deletes

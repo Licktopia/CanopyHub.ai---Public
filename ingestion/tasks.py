@@ -110,6 +110,7 @@ def ingest_document_task(
         bundle_role=BundleRoleEnum(bundle_role) if bundle_role else None,
         role=role,
         description=description,
+        celery_task_id=self.request.id,
     )
 
     logger.info("ingest_document_task complete: document_id=%s", document_id)

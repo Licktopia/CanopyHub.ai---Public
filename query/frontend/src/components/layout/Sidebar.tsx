@@ -299,6 +299,16 @@ export function Sidebar({
                       >
                         Change password
                       </a>
+                      {user.is_document_manager && import.meta.env.VITE_DASHBOARD_URL && (
+                        <a
+                          href={import.meta.env.VITE_DASHBOARD_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 transition-colors"
+                        >
+                          Analytics Dashboard
+                        </a>
+                      )}
                       <div className="my-1 border-t border-slate-100" />
                       <button
                         onClick={() => { setMenuOpen(false); logout() }}

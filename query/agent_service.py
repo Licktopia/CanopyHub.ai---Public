@@ -24,8 +24,9 @@ Both endpoints coexist permanently; frontend has a Query / Agent toggle.
 
 import json
 import logging
+import uuid
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import litellm
 
@@ -65,6 +66,7 @@ from query.tools.implementations import (
     tool_query_documents,
     tool_query_section,
 )
+from shared.db.analytics import AnalyticsStore, QueryTraceSummary
 
 if TYPE_CHECKING:
     from shared.db.vector_store import PGVectorStore
@@ -92,24 +94,228 @@ class AgentService:
         llm_client: "BaseLLM",
         vector_store: "PGVectorStore",
         max_turns: int | None = None,
+        analytics_store: AnalyticsStore | None = None,
     ) -> None:
         """
         Args:
-            retriever:    Hybrid retriever (vector + FTS + RRF + optional reranker).
-            llm_client:   LLM client — must implement chat() for the tool-calling loop.
-            vector_store: Repository layer for document/section metadata lookups.
-            max_turns:    Maximum tool-call iterations before forcing a final answer.
-                          Defaults to settings.agent_max_turns (AGENT_MAX_TURNS env var).
+            retriever:       Hybrid retriever (vector + FTS + RRF + optional reranker).
+            llm_client:      LLM client — must implement chat() for the tool-calling loop.
+            vector_store:    Repository layer for document/section metadata lookups.
+            max_turns:       Maximum tool-call iterations before forcing a final answer.
+                             Defaults to settings.agent_max_turns (AGENT_MAX_TURNS env var).
+            analytics_store: Optional analytics repository for recording retrieval events.
+                             When None, retrieval analytics are not recorded.
         """
         self._retriever = retriever
         self._llm_client = llm_client
         self._vector_store = vector_store
         self._max_turns = max_turns if max_turns is not None else settings.agent_max_turns
+        self._analytics_store = analytics_store
         # Per-call state — always reset at the start of query() / stream_query().
         self._all_sources: list[SourceChunk] = []
         self._queries_run: list[str] = []  # all query strings passed to query_documents
         self._sections_retrieved: set[str] = set()  # doc_ids already fetched via get_document_sections
         self._tier: TierConfig | None = None  # resolved per request
+        self._langfuse_trace: Any = None  # Langfuse trace for current request
+        self._call_index: int = 0  # counter for query_documents calls (retrieval analytics)
+        self._nudge_injected: bool = False  # whether a nudge was injected this request
+        self._forced_synthesis: bool = False  # whether synthesis was forced (max turns)
+        self._user_id: str | None = None
+        self._account_id: str | None = None
+
+    # ── Langfuse tracing ─────────────────────────────────────────────────────
+
+    def _start_trace(
+        self,
+        request: AgentRequest,
+        tier: TierConfig,
+        program: str | None,
+        user_id: str | None = None,
+        account_id: str | None = None,
+    ) -> Any:
+        """
+        Create a Langfuse trace for this agent query, or return None if disabled.
+
+        The trace is the top-level container for all spans and generations
+        within a single query. It carries metadata (tier, program, scope)
+        that enables filtering and aggregation in the Langfuse dashboard.
+        """
+        from shared.observability import get_langfuse
+
+        langfuse = get_langfuse()
+        if langfuse is None:
+            return None
+
+        trace_id = str(uuid.uuid4())
+        environment = settings.environment
+        tags = [request.quality_tier.value, environment]
+        if program:
+            tags.append(program)
+
+        trace = langfuse.trace(
+            id=trace_id,
+            name="agent_query",
+            user_id=user_id,
+            input={"query": request.query[:200]},
+            metadata={
+                "quality_tier": request.quality_tier.value,
+                "program": program,
+                "environment": environment,
+                "account_id": account_id,
+                "bundle_id": str(request.bundle_id) if request.bundle_id else None,
+                "document_id": str(request.document_id) if request.document_id else None,
+                "max_turns": tier.max_turns,
+                "synthesis_model_tier": tier.synthesis_model_tier,
+                "has_conversation_history": bool(request.conversation_history),
+            },
+            tags=tags,
+        )
+        return trace
+
+    def _finalize_trace(
+        self,
+        used_sources: list[SourceChunk],
+        turns_used: int,
+        answer: str,
+    ) -> None:
+        """
+        Add final scores and output to the Langfuse trace, mark cited
+        chunks in the analytics store, and record the query trace summary.
+
+        Called at every exit point after synthesis is complete.
+        """
+        # Mark cited chunks in the retrieval_events table
+        self._mark_cited_chunks(used_sources)
+
+        total_retrieved = len(self._all_sources)
+        total_cited = len(used_sources)
+        citation_rate = total_cited / total_retrieved if total_retrieved > 0 else 0.0
+
+        # Record query trace summary for dashboard aggregation
+        trace = self._langfuse_trace
+        if self._analytics_store and trace:
+            try:
+                trace_id = trace.id if hasattr(trace, "id") else str(trace)
+                tier = self._tier
+                u = self._total_usage
+                summary = QueryTraceSummary(
+                    trace_id=trace_id,
+                    quality_tier=tier.synthesis_model_tier if tier else "unknown",
+                    program=None,  # populated below
+                    environment=settings.environment,
+                    user_id=self._user_id,
+                    account_id=self._account_id,
+                    bundle_id=None,
+                    document_id=None,
+                    query_preview=answer[:200] if answer else "",
+                    turns_used=turns_used,
+                    max_turns=tier.max_turns if tier else 0,
+                    forced_synthesis=self._forced_synthesis,
+                    nudge_injected=self._nudge_injected,
+                    total_cost_usd=u.cost_usd,
+                    prompt_tokens=u.prompt_tokens,
+                    completion_tokens=u.completion_tokens,
+                    cache_read_tokens=u.cache_read_tokens,
+                    cache_write_tokens=u.cache_write_1h_tokens + u.cache_write_5m_tokens,
+                    chunks_retrieved=total_retrieved,
+                    chunks_cited=total_cited,
+                    citation_rate=round(citation_rate, 3),
+                    synthesis_model=self._llm_client.get_model_name(
+                        tier.synthesis_model_tier if tier else "heavy"
+                    ),
+                    synthesis_condensed=tier.synthesis_condensing if tier else False,
+                    answer_length=len(answer),
+                )
+                # Fill in context from trace metadata if available
+                if hasattr(trace, "_body") and isinstance(trace._body, dict):
+                    meta = trace._body.get("metadata", {})
+                    summary.program = meta.get("program")
+                    summary.bundle_id = meta.get("bundle_id")
+                    summary.document_id = meta.get("document_id")
+                    summary.quality_tier = meta.get("quality_tier", summary.quality_tier)
+                    summary.query_preview = trace._body.get("input", {}).get("query", "")[:200]
+
+                self._analytics_store.record_query_trace(summary)
+            except Exception as exc:
+                logger.warning("Failed to record query trace summary: %s", exc)
+
+        # Update Langfuse trace with scores
+        if trace is None:
+            return
+
+        try:
+            trace.score(name="citations_retrieved", value=total_retrieved)
+            trace.score(name="citations_cited", value=total_cited)
+            trace.score(name="citation_rate", value=round(citation_rate, 3))
+            trace.score(name="turns_used", value=turns_used)
+            trace.score(name="total_cost_usd", value=round(self._total_usage.cost_usd, 6))
+
+            trace.update(
+                output={"answer_length": len(answer), "turns_used": turns_used},
+            )
+        except Exception as exc:
+            logger.warning("Langfuse trace finalization failed: %s", exc)
+
+    def _record_retrieval_analytics(
+        self,
+        tool_query: str,
+        returned_chunk_ids: set[str],
+        request: AgentRequest,
+        program: str | None = None,
+    ) -> None:
+        """
+        Record retrieval pipeline details to the analytics store.
+
+        Called after each query_documents/query_section tool call. Captures
+        the full retrieval pipeline metadata (vector rank, FTS rank, RRF rank,
+        reranker position) from retriever.last_retrieval_details.
+        """
+        trace = self._langfuse_trace
+        if not self._analytics_store or not trace:
+            return
+
+        details = self._retriever.last_retrieval_details
+        if not details:
+            return
+
+        # Build chunk_id → document_name mapping from all_sources
+        chunk_id_to_doc_name = {s.chunk_id: s.document_name for s in self._all_sources}
+        # Build chunk_id → global excerpt number mapping
+        chunk_id_to_excerpt_num = {
+            s.chunk_id: i + 1
+            for i, s in enumerate(self._all_sources)
+        }
+
+        try:
+            self._analytics_store.record_retrieval_events(
+                trace_id=trace.id if hasattr(trace, "id") else str(trace),
+                quality_tier=self._tier.name if self._tier and hasattr(self._tier, "name") else "unknown",
+                program=program,
+                bundle_id=str(request.bundle_id) if request.bundle_id else None,
+                document_id=str(request.document_id) if request.document_id else None,
+                tool_query=tool_query,
+                call_index=self._call_index,
+                details=details,
+                returned_chunk_ids=returned_chunk_ids,
+                chunk_id_to_doc_name=chunk_id_to_doc_name,
+                chunk_id_to_excerpt_num=chunk_id_to_excerpt_num,
+            )
+            self._call_index += 1
+        except Exception as exc:
+            logger.warning("Failed to record retrieval analytics: %s", exc)
+
+    def _mark_cited_chunks(self, used_sources: list[SourceChunk]) -> None:
+        """Mark cited chunks in the analytics store after synthesis."""
+        trace = self._langfuse_trace
+        if not self._analytics_store or not trace or not used_sources:
+            return
+
+        try:
+            trace_id = trace.id if hasattr(trace, "id") else str(trace)
+            cited_ids = {s.chunk_id for s in used_sources}
+            self._analytics_store.mark_citations(trace_id, cited_ids)
+        except Exception as exc:
+            logger.warning("Failed to mark citations in analytics: %s", exc)
 
     # ── Tool dispatch ─────────────────────────────────────────────────────────
 
@@ -120,6 +326,9 @@ class AgentService:
         request_document_id: str | None,
         request_bundle_id: str | None,
         request_document_ids: list[str] | None = None,
+        langfuse_parent: Any = None,
+        request: AgentRequest | None = None,
+        program: str | None = None,
     ) -> tuple[str, int]:
         """
         Dispatch a tool call to the appropriate implementation.
@@ -171,7 +380,14 @@ class AgentService:
                 queries_run=self._queries_run,
                 document_ids=resolved_document_ids,
                 top_k_rerank=tier_top_k_rerank,
+                langfuse_parent=langfuse_parent,
             )
+            # Record retrieval analytics (vector/FTS/RRF/rerank positions)
+            if request and excerpt_count > 0:
+                returned_ids = {s.chunk_id for s in self._all_sources[pre_count:]}
+                self._record_retrieval_analytics(
+                    arguments["query"], returned_ids, request, program,
+                )
             # Record range for retrieval rank logging — only when new chunks arrived.
             if excerpt_count > 0:
                 self._query_tool_ranges.append((
@@ -196,6 +412,7 @@ class AgentService:
                 all_sources=self._all_sources,
                 queries_run=self._queries_run,
                 top_k_rerank=tier_top_k_rerank,
+                langfuse_parent=langfuse_parent,
             )
             if excerpt_count > 0:
                 self._query_tool_ranges.append((
@@ -305,6 +522,8 @@ class AgentService:
         result: "ChatResult",
         tool_call_log: list[AgentToolCall],
         request: AgentRequest,
+        langfuse_parent: Any = None,
+        program: str | None = None,
     ) -> tuple[list[dict], list[dict]]:
         """
         Execute all tool calls in a ChatResult and collect conversation fragments.
@@ -312,9 +531,11 @@ class AgentService:
         Appends to tool_call_log in-place (for the AgentResponse trace).
 
         Args:
-            result:        ChatResult with tool_calls from the LLM.
-            tool_call_log: Mutable list — AgentToolCall entries are appended here.
-            request:       Original request (for default scope).
+            result:         ChatResult with tool_calls from the LLM.
+            tool_call_log:  Mutable list — AgentToolCall entries are appended here.
+            request:        Original request (for default scope).
+            langfuse_parent: Optional Langfuse span for tracing.
+            program:        Regulatory program for analytics.
 
         Returns:
             (assistant_tool_calls_raw, tool_results) ready to append to messages:
@@ -327,6 +548,9 @@ class AgentService:
             tool_result_str, excerpt_count = self._execute_tool(
                 tc.name, tc.arguments, request.document_id, request.bundle_id,
                 request.document_ids,
+                langfuse_parent=langfuse_parent,
+                request=request,
+                program=program,
             )
             result_summary = build_result_summary(tc.name, tool_result_str, excerpt_count)
 
@@ -671,7 +895,7 @@ class AgentService:
 
     # ── Non-streaming query ────────────────────────────────────────────────────
 
-    def query(self, request: AgentRequest) -> AgentResponse:
+    def query(self, request: AgentRequest, user_id: str | None = None, account_id: str | None = None) -> AgentResponse:
         """
         Run the agentic pipeline and return a complete AgentResponse.
 
@@ -715,6 +939,11 @@ class AgentService:
         self._sections_retrieved: set[str] = set()  # doc_ids already fetched via get_document_sections
         self._query_tool_ranges: list[tuple[str, int, int, int]] = []  # (query, start, end, n_requested)
         self._total_usage = CallUsage()
+        self._call_index = 0
+        self._nudge_injected = False
+        self._forced_synthesis = False
+        self._user_id = user_id
+        self._account_id = account_id
         tool_call_log: list[AgentToolCall] = []
 
         tier = resolve_tier(request.quality_tier)
@@ -733,6 +962,10 @@ class AgentService:
         tools = TOOL_DEFINITIONS
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
 
+        # Langfuse trace for this request
+        self._langfuse_trace = self._start_trace(request, tier, program, user_id=user_id, account_id=account_id)
+        trace = self._langfuse_trace
+
         scope_context = self._build_scope_context(request)
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
         if tier.include_conversation_history and request.conversation_history:
@@ -749,12 +982,20 @@ class AgentService:
             if tier.history_condensing and tier.condense_after_turn is not None:
                 if turns_used >= tier.condense_after_turn:
                     self._condense_older_tool_results(messages, tier.condense_after_turn)
+                    if trace:
+                        trace.event(name="history_condensing", metadata={"turn": turns_used})
 
             # Inject nudge message on every turn from nudge_turn onwards,
             # escalating to a final warning on the penultimate turn.
             if tier.nudge_turn is not None and turns_used >= tier.nudge_turn:
                 is_final = (turns_used == max_turns - 1)
                 messages.append(self._build_nudge_message(turns_used, max_turns, final=is_final))
+                self._nudge_injected = True
+                if trace:
+                    trace.event(
+                        name="nudge_injected",
+                        metadata={"turn": turns_used, "final": is_final},
+                    )
 
             logger.debug(
                 "AgentService.query turn %d: sending %d messages [%s]",
@@ -762,11 +1003,18 @@ class AgentService:
                 len(messages),
                 " → ".join(m["role"] for m in messages),
             )
+            # Create a Langfuse span for this agent turn
+            turn_span = trace.span(
+                name=f"agent_turn_{turns_used}",
+                metadata={"turn": turns_used, "message_count": len(messages)},
+            ) if trace else None
+
             result = self._llm_client.chat(
                 messages=messages,
                 tools=tools,
                 tool_choice="auto",
                 model_tier="light",
+                langfuse_parent=turn_span,
             )
             self._total_usage += result.usage
             logger.debug(
@@ -777,12 +1025,8 @@ class AgentService:
             )
 
             if not result.tool_calls:
-                # Haiku returned a final text answer without calling any more tools.
-                # Use that answer directly. Attempting to forward to Sonnet here breaks
-                # whenever turns_used > 0: the message history ends with a 'tool' role
-                # entry, and Sonnet (prompted to call finish_research before answering)
-                # cannot comply because tool_choice=none blocks tool calls — returning
-                # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
+                if turn_span:
+                    turn_span.end(output={"path": "direct_answer"})
                 answer = result.content or ""
                 answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
                 log_retrieval_ranks(
@@ -798,6 +1042,7 @@ class AgentService:
                     "AgentService.query: no tool calls on turn %d — direct answer, %d/%d sources cited",
                     _total_iterations - 1, len(used_sources), len(self._all_sources),
                 )
+                self._finalize_trace(used_sources, turns_used, answer)
                 return AgentResponse(
                     answer=answer,
                     sources=used_sources,
@@ -814,6 +1059,8 @@ class AgentService:
             # to synthesise. Append the call + acknowledgment to the message history,
             # then do one final chat() without tools to produce the answer.
             if any(tc.name == "finish_research" for tc in result.tool_calls):
+                if turn_span:
+                    turn_span.end(output={"path": "finish_research"})
                 finish_tc = next(tc for tc in result.tool_calls if tc.name == "finish_research")
                 messages.append({
                     "role": "assistant",
@@ -838,15 +1085,23 @@ class AgentService:
                     synth_messages = self._build_condensed_synthesis_messages(
                         system_prompt, request.query,
                     )
+                    if trace:
+                        trace.event(name="synthesis_condensing", metadata={"all_sources_count": len(self._all_sources)})
                 else:
                     synth_messages = messages
+
+                # Langfuse span for synthesis
+                synth_span = trace.span(name="synthesis", metadata={"condensed": tier.synthesis_condensing}) if trace else None
                 final_result = self._llm_client.chat(
                     messages=synth_messages,
                     tools=TOOL_DEFINITIONS,
                     tool_choice="none",
                     model_tier=tier.synthesis_model_tier,
                     system_only_cache=True,
+                    langfuse_parent=synth_span,
                 )
+                if synth_span:
+                    synth_span.end()
                 self._total_usage += final_result.usage
                 answer = final_result.content or ""
                 answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
@@ -864,6 +1119,7 @@ class AgentService:
                     "AgentService.query: %d/%d sources cited, %d suggestions",
                     len(used_sources), len(self._all_sources), len(suggestions),
                 )
+                self._finalize_trace(used_sources, turns_used, answer)
                 return AgentResponse(
                     answer=answer,
                     sources=used_sources,
@@ -878,8 +1134,16 @@ class AgentService:
                 )
 
             # Process tool calls and advance the conversation
-            raw_tc, tool_results = self._process_tool_calls(result, tool_call_log, request)
+            raw_tc, tool_results = self._process_tool_calls(
+                result, tool_call_log, request,
+                langfuse_parent=turn_span, program=program,
+            )
             self._append_tool_turn(messages, result, raw_tc, tool_results)
+            if turn_span:
+                turn_span.end(output={
+                    "tools_called": [tc.name for tc in result.tool_calls],
+                    "total_sources": len(self._all_sources),
+                })
             # Utility-only turns don't count against max_turns — these are
             # metadata lookups or arithmetic, not research steps.
             _UTILITY_TOOLS = {"calculate", "get_document_sections", "list_entities", "list_documents"}
@@ -888,13 +1152,14 @@ class AgentService:
                 turns_used += 1
 
         # max_turns exhausted — force a finish_research call, then synthesize via the
-        # normal path. This avoids the contradiction between the system prompt's
-        # "MANDATORY: call finish_research before answering" rule and tool_choice="none",
-        # which caused Haiku to write meta-commentary instead of the answer.
+        # normal path.
         logger.warning(
             "AgentService.query: max_turns=%d reached — forcing finish_research then synthesis",
             max_turns,
         )
+        self._forced_synthesis = True
+        if trace:
+            trace.event(name="forced_synthesis", metadata={"turns_used": turns_used, "max_turns": max_turns})
         messages.append({
             "role": "user",
             "content": "You have used all your research turns. Call finish_research now.",
@@ -904,6 +1169,7 @@ class AgentService:
             tools=TOOL_DEFINITIONS,
             tool_choice={"type": "function", "function": {"name": "finish_research"}},
             model_tier="light",
+            langfuse_parent=trace,
         )
         self._total_usage += fr_result.usage
 
@@ -924,7 +1190,6 @@ class AgentService:
                 "content": "Research complete. Compose your final cited answer now.",
             })
         else:
-            # Shouldn't happen with forced tool_choice, but handle gracefully.
             logger.error("AgentService.query: finish_research not called after forced turn — falling back")
             messages.append({"role": "user", "content": get_forced_synthesis_instruction()})
 
@@ -932,15 +1197,22 @@ class AgentService:
             synth_messages = self._build_condensed_synthesis_messages(
                 system_prompt, request.query,
             )
+            if trace:
+                trace.event(name="synthesis_condensing", metadata={"all_sources_count": len(self._all_sources)})
         else:
             synth_messages = messages
+
+        synth_span = trace.span(name="forced_synthesis") if trace else None
         final_result = self._llm_client.chat(
             messages=synth_messages,
             tools=TOOL_DEFINITIONS,
             tool_choice="none",
             model_tier=tier.synthesis_model_tier,
             system_only_cache=True,
+            langfuse_parent=synth_span,
         )
+        if synth_span:
+            synth_span.end()
         self._total_usage += final_result.usage
         answer = final_result.content or ""
         answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
@@ -958,6 +1230,7 @@ class AgentService:
             "AgentService.query: forced synthesis after max turns — %d/%d sources cited, %d suggestions",
             len(used_sources), len(self._all_sources), len(suggestions),
         )
+        self._finalize_trace(used_sources, turns_used, answer)
         return AgentResponse(
             answer=answer,
             sources=used_sources,
@@ -973,7 +1246,7 @@ class AgentService:
 
     # ── Streaming query ────────────────────────────────────────────────────────
 
-    def stream_query(self, request: AgentRequest) -> Iterator[str]:
+    def stream_query(self, request: AgentRequest, user_id: str | None = None, account_id: str | None = None) -> Iterator[str]:
         """
         Run the agentic pipeline and stream SSE events as they happen.
 
@@ -1010,6 +1283,11 @@ class AgentService:
         self._sections_retrieved: set[str] = set()
         self._query_tool_ranges: list[tuple[str, int, int, int]] = []  # (query, start, end, n_requested)
         self._total_usage = CallUsage()
+        self._call_index = 0
+        self._nudge_injected = False
+        self._forced_synthesis = False
+        self._user_id = user_id
+        self._account_id = account_id
         tool_call_log: list[AgentToolCall] = []
 
         tier = resolve_tier(request.quality_tier)
@@ -1028,6 +1306,10 @@ class AgentService:
         tools = TOOL_DEFINITIONS
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
 
+        # Langfuse trace for this streaming request
+        self._langfuse_trace = self._start_trace(request, tier, program, user_id=user_id, account_id=account_id)
+        trace = self._langfuse_trace
+
         scope_context = self._build_scope_context(request)
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
         if tier.include_conversation_history and request.conversation_history:
@@ -1045,12 +1327,17 @@ class AgentService:
                 if tier.history_condensing and tier.condense_after_turn is not None:
                     if turns_used >= tier.condense_after_turn:
                         self._condense_older_tool_results(messages, tier.condense_after_turn)
+                        if trace:
+                            trace.event(name="history_condensing", metadata={"turn": turns_used})
 
                 # Inject nudge message on every turn from nudge_turn onwards,
                 # escalating to a final warning on the penultimate turn.
                 if tier.nudge_turn is not None and turns_used >= tier.nudge_turn:
                     is_final = (turns_used == max_turns - 1)
                     messages.append(self._build_nudge_message(turns_used, max_turns, final=is_final))
+                    self._nudge_injected = True
+                    if trace:
+                        trace.event(name="nudge_injected", metadata={"turn": turns_used, "final": is_final})
 
                 logger.debug(
                     "AgentService.stream_query turn %d: sending %d messages [%s]",
@@ -1058,18 +1345,20 @@ class AgentService:
                     len(messages),
                     " → ".join(m["role"] for m in messages),
                 )
-                # After at least one tool call, emit a synthesizing signal before
-                # the next LLM call. If Claude returns more tool_calls the frontend
-                # will see tool_call events immediately after and can dismiss it.
-                # If Claude returns a final answer, the indicator stays until the
-                # first token arrives — bridging the silent synthesis wait.
                 if turns_used > 0:
                     yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
+
+                turn_span = trace.span(
+                    name=f"agent_turn_{turns_used}",
+                    metadata={"turn": turns_used, "message_count": len(messages)},
+                ) if trace else None
+
                 result = self._llm_client.chat(
                     messages=messages,
                     tools=tools,
                     tool_choice="auto",
                     model_tier="light",
+                    langfuse_parent=turn_span,
                 )
                 self._total_usage += result.usage
                 logger.debug(
@@ -1080,12 +1369,8 @@ class AgentService:
                 )
 
                 if not result.tool_calls:
-                    # Haiku returned a final text answer without calling any more tools.
-                    # Use that answer directly. Attempting to forward to Sonnet here breaks
-                    # whenever turns_used > 0: the message history ends with a 'tool' role
-                    # entry, and Sonnet (prompted to call finish_research before answering)
-                    # cannot comply because tool_choice=none blocks tool calls — returning
-                    # 0 chars. Haiku's answer is already complete and correct. (BUG-014)
+                    if turn_span:
+                        turn_span.end(output={"path": "direct_answer"})
                     logger.info(
                         "AgentService.stream_query: no tool calls on turn %d — direct answer",
                         _total_iterations - 1,
@@ -1094,8 +1379,9 @@ class AgentService:
                     return
 
                 # finish_research signals Claude is done gathering evidence.
-                # Append the call + acknowledgment to messages, then stream the synthesis.
                 if any(tc.name == "finish_research" for tc in result.tool_calls):
+                    if turn_span:
+                        turn_span.end(output={"path": "finish_research"})
                     finish_tc = next(tc for tc in result.tool_calls if tc.name == "finish_research")
                     messages.append({
                         "role": "assistant",
@@ -1134,11 +1420,20 @@ class AgentService:
                         f"data: {json.dumps({'type': 'tool_call', 'tool_name': tc.name, 'tool_input': tc.arguments})}\n\n"
                     )
 
+                    # Langfuse span for this tool call
+                    tool_span = turn_span.span(name=f"tool_{tc.name}", input=tc.arguments) if turn_span else None
+
                     tool_result_str, excerpt_count = self._execute_tool(
                         tc.name, tc.arguments, request.document_id, request.bundle_id,
                         request.document_ids,
+                        langfuse_parent=tool_span,
+                        request=request,
+                        program=program,
                     )
                     result_summary = build_result_summary(tc.name, tool_result_str, excerpt_count)
+
+                    if tool_span:
+                        tool_span.end(output={"excerpt_count": excerpt_count, "result_summary": result_summary})
 
                     # Emit tool_result event
                     yield (
@@ -1158,6 +1453,11 @@ class AgentService:
                     tool_results_for_messages.append({"tool_call_id": tc.id, "content": tool_result_str})
 
                 self._append_tool_turn(messages, result, assistant_tool_calls_raw, tool_results_for_messages)
+                if turn_span:
+                    turn_span.end(output={
+                        "tools_called": [tc.name for tc in result.tool_calls],
+                        "total_sources": len(self._all_sources),
+                    })
                 # Utility-only turns (e.g. calculate) don't count against max_turns.
                 tool_names = {tc.name for tc in result.tool_calls}
                 if not tool_names.issubset({"calculate"}):
@@ -1181,14 +1481,14 @@ class AgentService:
             yield 'data: {"type": "done"}\n\n'
             return
 
-        # max_turns exhausted — force a finish_research call, then stream synthesis via
-        # the normal path. This avoids the contradiction between the system prompt's
-        # "MANDATORY: call finish_research before answering" rule and tool_choice="none",
-        # which caused Haiku to write meta-commentary instead of the answer.
+        # max_turns exhausted — force synthesis.
+        self._forced_synthesis = True
         logger.warning(
             "AgentService.stream_query: max_turns=%d reached — forcing finish_research then synthesis",
             max_turns,
         )
+        if trace:
+            trace.event(name="forced_synthesis", metadata={"turns_used": turns_used, "max_turns": max_turns})
         # Quick tier always exhausts max_turns (1 turn by design) — no warning needed.
         if request.quality_tier != QualityTier.QUICK:
             warning_msg = (
@@ -1207,6 +1507,7 @@ class AgentService:
             tools=TOOL_DEFINITIONS,
             tool_choice={"type": "function", "function": {"name": "finish_research"}},
             model_tier="light",
+            langfuse_parent=trace,
         )
         self._total_usage += fr_result.usage
 
@@ -1227,7 +1528,6 @@ class AgentService:
                 "content": "Research complete. Compose your final cited answer now.",
             })
         else:
-            # Shouldn't happen with forced tool_choice, but handle gracefully.
             logger.error("AgentService.stream_query: finish_research not called after forced turn — falling back")
             messages.append({"role": "user", "content": get_forced_synthesis_instruction()})
 
@@ -1235,6 +1535,8 @@ class AgentService:
             synth_messages = self._build_condensed_synthesis_messages(
                 system_prompt, request.query,
             )
+            if trace:
+                trace.event(name="synthesis_condensing", metadata={"all_sources_count": len(self._all_sources)})
         else:
             synth_messages = messages
         yield from self._sse_stream_final_answer(synth_messages, request, tier)
@@ -1267,14 +1569,13 @@ class AgentService:
         synthesis_model_tier = tier.synthesis_model_tier if tier else "heavy"
         logger.info("AgentService._sse_stream_final_answer: starting synthesis stream (model_tier=%s)", synthesis_model_tier)
 
+        trace = self._langfuse_trace
+        synth_span = trace.span(name="synthesis_stream", metadata={"model_tier": synthesis_model_tier}) if trace else None
+
         # All accumulated sources first — UI can render the source panel immediately
         sources_data = [s.model_dump() for s in self._all_sources]
         yield f"data: {json.dumps({'type': 'sources', 'sources': sources_data})}\n\n"
 
-        # Stream the final answer token-by-token via stream_chat().
-        # Wrap in try/except: if LiteLLM raises mid-stream (rate limit, network drop,
-        # etc.) we cannot resume a partial stream, so we emit an error event and bail.
-        # done is always sent so fetchEventSource sees a clean close and doesn't retry.
         answer_parts: list[str] = []
         try:
             for token in self._llm_client.stream_chat(
@@ -1282,6 +1583,7 @@ class AgentService:
                 model_tier=synthesis_model_tier,
                 tools=TOOL_DEFINITIONS,
                 tool_choice="none",
+                langfuse_parent=synth_span,
             ):
                 answer_parts.append(token)
                 yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
@@ -1328,6 +1630,13 @@ class AgentService:
             logger.info("DIAG retrieval_rank post-call: complete")
         except Exception as exc:
             logger.error("DIAG retrieval_rank CRASHED: %s", exc, exc_info=True)
+        if synth_span:
+            synth_span.end(output={"answer_length": len(answer), "cited_sources": len(used_sources)})
+
+        # Finalize Langfuse trace with citation scores
+        # turns_used is not available here — use total_sources as a proxy signal
+        self._finalize_trace(used_sources, len(self._query_tool_ranges), answer)
+
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 
@@ -1335,7 +1644,11 @@ class AgentService:
             yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions})}\n\n"
 
         u = self._total_usage
-        yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_1h_tokens': u.cache_write_1h_tokens, 'cache_write_5m_tokens': u.cache_write_5m_tokens, 'model': self._llm_client.get_model_name(synthesis_model_tier)})}\n\n"
+        trace_id = trace.id if trace and hasattr(trace, "id") else None
+        usage_event: dict = {'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_1h_tokens': u.cache_write_1h_tokens, 'cache_write_5m_tokens': u.cache_write_5m_tokens, 'model': self._llm_client.get_model_name(synthesis_model_tier)}
+        if trace_id:
+            usage_event['trace_id'] = trace_id
+        yield f"data: {json.dumps(usage_event)}\n\n"
 
         logger.info("AgentService._sse_stream_final_answer: done event sent")
         yield 'data: {"type": "done"}\n\n'
@@ -1384,6 +1697,10 @@ class AgentService:
             quality_tier=request.quality_tier.value,
         )
         logger.info("DIAG _sse_final_answer retrieval_rank post-call: complete")
+
+        # Finalize Langfuse trace
+        self._finalize_trace(used_sources, len(self._query_tool_ranges), answer)
+
         used_data = [s.model_dump() for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 
@@ -1391,6 +1708,11 @@ class AgentService:
             yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions})}\n\n"
 
         u = self._total_usage
-        yield f"data: {json.dumps({'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_1h_tokens': u.cache_write_1h_tokens, 'cache_write_5m_tokens': u.cache_write_5m_tokens, 'model': self._llm_client.get_model_name('light')})}\n\n"
+        trace = self._langfuse_trace
+        trace_id = trace.id if trace and hasattr(trace, "id") else None
+        usage_event: dict = {'type': 'usage', 'cost_usd': u.cost_usd, 'prompt_tokens': u.prompt_tokens, 'completion_tokens': u.completion_tokens, 'cache_read_tokens': u.cache_read_tokens, 'cache_write_1h_tokens': u.cache_write_1h_tokens, 'cache_write_5m_tokens': u.cache_write_5m_tokens, 'model': self._llm_client.get_model_name('light')}
+        if trace_id:
+            usage_event['trace_id'] = trace_id
+        yield f"data: {json.dumps(usage_event)}\n\n"
 
         yield 'data: {"type": "done"}\n\n'

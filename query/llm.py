@@ -41,6 +41,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import Any
 
 import litellm
 
@@ -356,6 +357,60 @@ class ChatResult:
     usage: CallUsage = field(default_factory=CallUsage)
 
 
+# ── Langfuse helpers ───────────────────────────────────────────────────────
+
+
+def _build_langfuse_usage(usage: Any) -> dict | None:
+    """
+    Convert a LiteLLM usage object to Langfuse's usage dict format.
+
+    Returns None if usage is falsy so callers can pass it directly to
+    generation.end(usage=...) without a guard.
+    """
+    if not usage:
+        return None
+    result: dict = {}
+    if hasattr(usage, "prompt_tokens") and usage.prompt_tokens:
+        result["input"] = usage.prompt_tokens
+    if hasattr(usage, "completion_tokens") and usage.completion_tokens:
+        result["output"] = usage.completion_tokens
+    if hasattr(usage, "total_tokens") and usage.total_tokens:
+        result["total"] = usage.total_tokens
+    # Anthropic cache fields — stored as metadata for Langfuse dashboards.
+    cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+    cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
+    if cache_read or cache_write:
+        result["input_cost_details"] = {
+            "cache_read_tokens": cache_read,
+            "cache_creation_tokens": cache_write,
+        }
+    return result or None
+
+
+def _build_cache_metadata(usage: Any) -> dict:
+    """
+    Extract cache hit/miss metadata from a LiteLLM usage object.
+
+    Returns a dict suitable for merging into a Langfuse generation's metadata,
+    providing at-a-glance cache effectiveness for each LLM call.
+    """
+    if not usage:
+        return {}
+    cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+    cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
+    prompt_tokens = getattr(usage, "prompt_tokens", 0) or 0
+
+    cache_total = cache_read + cache_write
+    cache_hit_rate = cache_read / prompt_tokens if prompt_tokens > 0 else 0.0
+
+    return {
+        "cache_read_tokens": cache_read,
+        "cache_write_tokens": cache_write,
+        "cache_hit_rate": round(cache_hit_rate, 3),
+        "cache_hit": cache_read > 0,
+    }
+
+
 # ── Abstract base ──────────────────────────────────────────────────────────────
 
 class BaseLLM(ABC):
@@ -596,6 +651,7 @@ class LiteLLMClient(BaseLLM):
         system_prompt: str,
         user_message: str,
         model_tier: str = "heavy",
+        langfuse_parent: Any = None,
     ) -> str:
         """
         Send a query to the LLM and return the complete response text.
@@ -605,9 +661,10 @@ class LiteLLMClient(BaseLLM):
         Wrap in asyncio.to_thread() when calling from an async FastAPI handler.
 
         Args:
-            system_prompt: Built by prompts.build_system_prompt().
-            user_message:  Built by prompts.build_user_message().
-            model_tier:    "heavy" (default) or "light".
+            system_prompt:   Built by prompts.build_system_prompt().
+            user_message:    Built by prompts.build_user_message().
+            model_tier:      "heavy" (default) or "light".
+            langfuse_parent: Optional Langfuse trace/span for tracing.
 
         Returns:
             Complete response text, or an empty string if the LLM returned
@@ -621,6 +678,17 @@ class LiteLLMClient(BaseLLM):
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message},
         ], model)
+
+        # Langfuse generation span — captures input/output/usage for this LLM call.
+        generation = None
+        if langfuse_parent:
+            generation = langfuse_parent.generation(
+                name="llm_query",
+                model=model,
+                input={"system_prompt_length": len(system_prompt), "user_message_length": len(user_message)},
+                metadata={"model_tier": model_tier, "call_type": "query"},
+            )
+
         response = litellm.completion(model=model, messages=messages, temperature=0)
         if response.usage:
             # query() only caches the system prompt (1h); user message is untagged.
@@ -632,6 +700,14 @@ class LiteLLMClient(BaseLLM):
             self._last_call_usage = CallUsage()
         content: str | None = response.choices[0].message.content
         logger.debug("LiteLLM response: %d chars", len(content or ""))
+
+        if generation:
+            generation.end(
+                output=content or "",
+                usage=_build_langfuse_usage(response.usage),
+                metadata=_build_cache_metadata(response.usage),
+            )
+
         return content or ""
 
     def stream_query(
@@ -639,26 +715,31 @@ class LiteLLMClient(BaseLLM):
         system_prompt: str,
         user_message: str,
         model_tier: str = "heavy",
+        langfuse_parent: Any = None,
     ) -> Iterator[str]:
         """
         Stream a query, yielding text fragments as they arrive.
 
-        Uses litellm.completion(stream=True). Each yielded value is one or
-        more characters. The SSE endpoint in api/query.py can forward these
-        directly to the browser without buffering the full response.
-
         Args:
-            system_prompt: Built by prompts.build_system_prompt().
-            user_message:  Built by prompts.build_user_message().
-            model_tier:    "heavy" (default) or "light".
+            system_prompt:   Built by prompts.build_system_prompt().
+            user_message:    Built by prompts.build_user_message().
+            model_tier:      "heavy" (default) or "light".
+            langfuse_parent: Optional Langfuse trace/span for tracing.
 
         Yields:
             Text fragments from the LLM response, in order.
-            None delta.content values (e.g. the final [DONE] chunk) are
-            silently skipped so callers never receive None.
         """
         model = self.get_model_name(model_tier)
         logger.info("LiteLLM stream_query: model=%s tier=%s", model, model_tier)
+
+        generation = None
+        if langfuse_parent:
+            generation = langfuse_parent.generation(
+                name="llm_stream_query",
+                model=model,
+                input={"system_prompt_length": len(system_prompt), "user_message_length": len(user_message)},
+                metadata={"model_tier": model_tier, "call_type": "stream_query"},
+            )
 
         messages = _inject_cache_control([
             {"role": "system", "content": system_prompt},
@@ -672,9 +753,11 @@ class LiteLLMClient(BaseLLM):
             temperature=0,
         )
         _stream_usage = None
+        _total_chars = 0
         for chunk in response:
             content: str | None = chunk.choices[0].delta.content
             if content is not None:
+                _total_chars += len(content)
                 yield content
             if hasattr(chunk, "usage") and chunk.usage:
                 _stream_usage = chunk.usage
@@ -686,6 +769,13 @@ class LiteLLMClient(BaseLLM):
         else:
             self._last_call_usage = CallUsage()
 
+        if generation:
+            generation.end(
+                output={"answer_length": _total_chars},
+                usage=_build_langfuse_usage(_stream_usage),
+                metadata=_build_cache_metadata(_stream_usage),
+            )
+
 
     def chat(
         self,
@@ -695,6 +785,7 @@ class LiteLLMClient(BaseLLM):
         model_tier: str = "heavy",
         system_only_cache: bool = False,
         max_tokens: int | None = None,
+        langfuse_parent: Any = None,
     ) -> ChatResult:
         """
         Send a multi-turn conversation with optional tool definitions.
@@ -712,11 +803,9 @@ class LiteLLMClient(BaseLLM):
             tool_choice:       "auto" (Claude decides) or "none" (force text answer).
             model_tier:        "heavy" (default) or "light".
             system_only_cache: When True, only the system-prompt cache breakpoint is
-                               placed. Pass True for synthesis calls — their tool-result
-                               context is query-specific and will never be re-read, so
-                               paying the 2× write rate for those tokens is pure overhead.
-            max_tokens:        Optional upper bound on output tokens. Useful for short
-                               utility calls (title generation, summaries) to cap cost.
+                               placed. Pass True for synthesis calls.
+            max_tokens:        Optional upper bound on output tokens.
+            langfuse_parent:   Optional Langfuse trace/span for tracing.
 
         Returns:
             ChatResult with content and/or tool_calls parsed from the response.
@@ -735,12 +824,26 @@ class LiteLLMClient(BaseLLM):
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice
-            # Prevent Claude from calling multiple tools in a single response.
-            # parallel_tool_calls=False is the OpenAI-format parameter; LiteLLM
-            # maps it to Anthropic's disable_parallel_tool_use as a top-level kwarg
-            # (distinct from embedding it inside the tool_choice dict, which LiteLLM
-            # does not forward correctly).
             kwargs["parallel_tool_calls"] = False
+
+        # Langfuse generation span for this chat call.
+        generation = None
+        if langfuse_parent:
+            call_type = (
+                CALL_TYPE_AGENT_SYNTHESIS if model_tier == "heavy"
+                else CALL_TYPE_AGENT_TURN
+            )
+            generation = langfuse_parent.generation(
+                name=f"llm_chat_{call_type}",
+                model=model,
+                input={"message_count": len(messages), "tool_choice": str(tool_choice)},
+                metadata={
+                    "model_tier": model_tier,
+                    "call_type": call_type,
+                    "system_only_cache": system_only_cache,
+                    "tools": [t["function"]["name"] for t in (tools or [])],
+                },
+            )
 
         # Retry on rate-limit errors with exponential backoff.
         # The agent loop makes several consecutive calls that together can exceed
@@ -792,6 +895,17 @@ class LiteLLMClient(BaseLLM):
             len(parsed_tool_calls),
             len(content or ""),
         )
+
+        if generation:
+            generation.end(
+                output={
+                    "content": content[:500] if content else None,
+                    "tool_calls": [{"name": tc.name, "arguments": tc.arguments} for tc in parsed_tool_calls],
+                },
+                usage=_build_langfuse_usage(response.usage),
+                metadata=_build_cache_metadata(response.usage),
+            )
+
         return ChatResult(content=content, tool_calls=parsed_tool_calls, usage=call_usage)
 
     def stream_chat(
@@ -800,6 +914,7 @@ class LiteLLMClient(BaseLLM):
         model_tier: str = "heavy",
         tools: list[dict] | None = None,
         tool_choice: str = "none",
+        langfuse_parent: Any = None,
     ) -> Iterator[str]:
         """
         Stream a multi-turn conversation, yielding text fragments as they arrive.
@@ -808,24 +923,33 @@ class LiteLLMClient(BaseLLM):
         final synthesis. Always called with tool_choice="none" to prevent the
         model from calling tools during synthesis.
 
-        When the message history contains assistant turns with tool_calls (the
-        normal case after a tool-calling loop), Anthropic's API requires the
-        tool definitions to be present. Pass tools=TOOL_DEFINITIONS so the
-        request is accepted, and tool_choice="none" so the model writes a text
-        response rather than calling a tool.
-
         Args:
-            messages:    Full conversation history (system + all tool turns).
-            model_tier:  "heavy" (default) or "light".
-            tools:       Tool definitions required by Anthropic when history has
-                         tool_calls. Pass TOOL_DEFINITIONS for synthesis calls.
-            tool_choice: "none" prevents any tool calls (default for synthesis).
+            messages:        Full conversation history (system + all tool turns).
+            model_tier:      "heavy" (default) or "light".
+            tools:           Tool definitions required by Anthropic when history has
+                             tool_calls.
+            tool_choice:     "none" prevents any tool calls (default for synthesis).
+            langfuse_parent: Optional Langfuse trace/span for tracing.
 
         Yields:
             Text fragments, in order. None delta.content values are skipped.
         """
         model = self.get_model_name(model_tier)
         logger.info("LiteLLMClient.stream_chat: model=%s tier=%s", model, model_tier)
+
+        # Langfuse generation span for synthesis streaming.
+        generation = None
+        if langfuse_parent:
+            generation = langfuse_parent.generation(
+                name="llm_stream_synthesis",
+                model=model,
+                input={"message_count": len(messages)},
+                metadata={
+                    "model_tier": model_tier,
+                    "call_type": CALL_TYPE_AGENT_SYNTHESIS,
+                    "streaming": True,
+                },
+            )
 
         # Retry on rate-limit errors — same policy as chat().
         # If the synthesis call hits a rate limit we must retry the entire stream
@@ -860,10 +984,12 @@ class LiteLLMClient(BaseLLM):
                     raise
 
         _stream_usage = None
+        _answer_parts: list[str] = []
         try:
             for chunk in response:
                 content: str | None = chunk.choices[0].delta.content
                 if content is not None:
+                    _answer_parts.append(content)
                     yield content
                 if hasattr(chunk, "usage") and chunk.usage:
                     _stream_usage = chunk.usage
@@ -877,6 +1003,13 @@ class LiteLLMClient(BaseLLM):
             self._last_call_usage = CallUsage.from_record(rec)
         else:
             self._last_call_usage = CallUsage()
+
+        if generation:
+            generation.end(
+                output={"answer_length": sum(len(p) for p in _answer_parts)},
+                usage=_build_langfuse_usage(_stream_usage),
+                metadata=_build_cache_metadata(_stream_usage),
+            )
 
 
 # ── Factory ────────────────────────────────────────────────────────────────────

@@ -50,6 +50,7 @@ import os
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from shared.config import settings
 from shared.db.vector_store import PGVectorStore
@@ -118,6 +119,7 @@ class IngestionService:
         bundle_role: BundleRole | None = None,
         role: str | None = None,
         description: str | None = None,
+        celery_task_id: str | None = None,
     ) -> DocumentUploadResponse:
         """
         Ingest a PDF document through the full pipeline and store it for retrieval.
@@ -179,9 +181,28 @@ class IngestionService:
 
         logger.info("Starting ingestion: %s (id=%s)", filename, document_id)
 
+        # Langfuse trace for this ingestion job
+        trace: Any = None
+        from shared.observability import get_langfuse
+        langfuse = get_langfuse()
+        if langfuse:
+            trace = langfuse.trace(
+                name="document_ingestion",
+                input={"filename": filename, "document_id": document_id, "file_type": "excel" if is_excel else "pdf"},
+                metadata={
+                    "environment": settings.environment,
+                    "program": program,
+                    "bundle_id": str(bundle_id) if bundle_id else None,
+                    "celery_task_id": celery_task_id,
+                    "entity_extraction": self._entity_extractor is not None,
+                },
+                tags=["ingestion", settings.environment],
+            )
+
         _total_steps = 7 if self._entity_extractor is not None else 6
 
         # ── Step 1: Parse ──────────────────────────────────────────────────────
+        parse_span = trace.span(name="parse", metadata={"file_type": "excel" if is_excel else "pdf"}) if trace else None
         if is_excel:
             logger.info("[1/%d] Parsing Excel: %s", _total_steps, filename)
             report("parsing", "Reading spreadsheet…")
@@ -204,12 +225,17 @@ class IngestionService:
             "[1/%d] Parsed %d blocks from %d pages",
             _total_steps, len(parsed_doc.blocks), parsed_doc.page_count,
         )
+        if parse_span:
+            parse_span.end(output={"blocks": len(parsed_doc.blocks), "pages": parsed_doc.page_count})
 
         # ── Step 2: Chunk ──────────────────────────────────────────────────────
+        chunk_span = trace.span(name="chunk") if trace else None
         logger.info("[2/%d] Chunking document", _total_steps)
         report("chunking", f"Chunking {len(parsed_doc.blocks):,} blocks…")
         chunks = self._chunker.chunk(parsed_doc)
         logger.info("[2/%d] Created %d chunks", _total_steps, len(chunks))
+        if chunk_span:
+            chunk_span.end(output={"chunk_count": len(chunks)})
 
         # Tag Excel chunks so the frontend renders the spreadsheet viewer.
         if is_excel:
@@ -244,6 +270,7 @@ class IngestionService:
             image_page_count = len({
                 b.page_number for b in parsed_doc.blocks if b.block_type == "image"
             })
+            figure_span = trace.span(name="extract_figures", metadata={"image_pages": image_page_count}) if trace else None
             logger.info("[3/%d] Extracting figures from %d image pages", _total_steps, image_page_count)
             report("extracting_figures", f"Extracting figures from {image_page_count} pages…")
             figure_chunks, figure_error_count = self._figure_extractor.extract_figures(
@@ -255,6 +282,8 @@ class IngestionService:
                 program=program,
             )
             logger.info("[3/%d] Extracted %d figure chunks (%d errors)", _total_steps, len(figure_chunks), figure_error_count)
+            if figure_span:
+                figure_span.end(output={"figure_chunks": len(figure_chunks), "errors": figure_error_count})
 
             # Tables with merged/spanned cells were excluded from the Chunker (their
             # is_complex_table flag is True). Re-process those pages through Claude
@@ -264,6 +293,7 @@ class IngestionService:
                 b.page_number for b in parsed_doc.blocks
                 if b.block_type == "table" and b.is_complex_table
             })
+            table_span = trace.span(name="extract_tables", metadata={"complex_table_pages": complex_table_page_count}) if trace else None
             logger.info("[4/%d] Extracting complex tables from %d pages", _total_steps, complex_table_page_count)
             report("extracting_tables", f"Extracting {complex_table_page_count} complex table pages…")
             table_description_chunks, table_error_count = self._figure_extractor.extract_complex_tables(
@@ -275,6 +305,8 @@ class IngestionService:
                 program=program,
             )
             logger.info("[4/%d] Extracted %d table description chunks (%d errors)", _total_steps, len(table_description_chunks), table_error_count)
+            if table_span:
+                table_span.end(output={"table_chunks": len(table_description_chunks), "errors": table_error_count})
 
             vision_chunk_count = len(figure_chunks) + len(table_description_chunks)
             figure_extraction_error_count = figure_error_count + table_error_count
@@ -286,6 +318,7 @@ class IngestionService:
         # (ENTITY_EXTRACTION_ENABLED=false in settings). Per-chunk failures are
         # logged and skipped — ingestion is never blocked by entity extraction.
         entity_index = None
+        entity_span = trace.span(name="extract_entities", metadata={"chunk_count": len(all_chunks)}) if trace and self._entity_extractor else None
         if self._entity_extractor is not None:
             # Use a program-specific extractor if the document belongs to a bundle
             # with a known program. EntityExtractor(program) is cheap after the first
@@ -308,17 +341,23 @@ class IngestionService:
                 "[5/%d] Extracted entity index: %d unique entities",
                 _total_steps, len(entity_index.entities),
             )
+            if entity_span:
+                entity_span.end(output={"entity_count": len(entity_index.entities)})
 
         _embed_step = 6 if self._entity_extractor is not None else 5
         _store_step = 7 if self._entity_extractor is not None else 6
 
         # ── Step 6 (or 5): Embed ───────────────────────────────────────────────
+        embed_span = trace.span(name="embed", metadata={"chunk_count": len(all_chunks)}) if trace else None
         logger.info("[%d/%d] Embedding %d chunks", _embed_step, _total_steps, len(all_chunks))
         report("embedding", f"Embedding {len(all_chunks):,} chunks…")
         embedded_chunks = self._embedder.embed_chunks(
             all_chunks,
             on_batch_progress=lambda b, t: report("embedding", f"Embedding batch {b} / {t}", b, t),
         )
+
+        if embed_span:
+            embed_span.end(output={"embedded_count": len(embedded_chunks)})
 
         # ── Quality signal computation ─────────────────────────────────────────
         # Computed after all_chunks is finalized (post-entity extraction) so the
@@ -333,6 +372,7 @@ class IngestionService:
         entity_count = len(entity_index.entities) if entity_index is not None else None
 
         # ── Step 7 (or 6): Store ───────────────────────────────────────────────
+        store_span = trace.span(name="store", metadata={"chunk_count": len(embedded_chunks)}) if trace else None
         # Purge any stale chunks from a previous (possibly partial) ingestion run
         # before writing new ones. This ensures a clean slate if the chunk_id
         # generation logic changed between deployments or if a previous run was
@@ -395,6 +435,9 @@ class IngestionService:
         if entity_index is not None:
             self._vector_store.store_entity_index(entity_index)
 
+        if store_span:
+            store_span.end(output={"stored_count": n})
+
         entity_entry_count = len(entity_index.entities) if entity_index is not None else 0
         logger.info(
             "Ingestion complete: %s — %d pages, %d chunks stored "
@@ -402,6 +445,15 @@ class IngestionService:
             filename, parsed_doc.page_count, len(all_chunks),
             vision_chunk_count, entity_entry_count,
         )
+
+        # Finalize Langfuse trace
+        if trace:
+            trace.update(output={
+                "pages": parsed_doc.page_count,
+                "chunks": len(all_chunks),
+                "vision_chunks": vision_chunk_count,
+                "entities": entity_entry_count,
+            })
 
         return DocumentUploadResponse(
             document_id=document_id,

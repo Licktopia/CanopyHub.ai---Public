@@ -126,11 +126,13 @@ accounts/                    # Accounts service (FastAPI, port 8002)
 shared/                      # Shared code used by both services
 ├── config.py                # Pydantic Settings singleton (all env vars)
 ├── auth.py                  # Cognito JWT validation, auto-provisioning, require_auth/require_document_manager
+├── observability.py         # Langfuse client singleton (lazy init, graceful degradation)
 ├── logging_config.py        # Structured logging setup
 ├── models/
 │   └── schemas.py           # All Pydantic models (480+ lines)
 ├── db/
 │   ├── vector_store.py      # PGVectorStore (PostgreSQL + pgvector + FTS)
+│   ├── analytics.py         # AnalyticsStore (retrieval_events + query_traces recording & queries)
 │   └── schema.sql           # PostgreSQL DDL
 ├── embedder/
 │   └── embedder.py          # Swappable embedder (Voyage / Local BGE-m3)
@@ -152,6 +154,7 @@ query/                       # Query service (FastAPI, port 8000)
 ├── api/
 │   ├── queries_api.py       # POST /api/query (+ ?stream=true SSE)
 │   ├── agent_api.py         # POST /api/agent (+ ?stream=true SSE)
+│   ├── analytics_api.py     # GET /api/analytics/* (dashboard API, require_document_manager)
 │   ├── voice_api.py         # POST /api/voice/transcribe (Deepgram Nova-3)
 │   └── auth_api.py          # POST /api/token
 ├── tools/
@@ -225,6 +228,12 @@ alembic/                     # PostgreSQL schema migrations
 ├── env.py
 └── versions/
     └── 20260308_*.py        # Initial schema (chunks, documents, bundles)
+
+dashboard/                   # Analytics dashboard React app (Vite + Recharts, port 5176)
+
+docker/
+└── postgres-init/
+    └── 01-create-langfuse-db.sql  # Creates langfuse DB on first container init
 
 plans/                       # Feature planning documents (excel-ingestion.md, etc.)
 
@@ -357,6 +366,38 @@ Four user-selectable tiers control how thorough (and expensive) each query is. A
 - `SHOW_COST_IN_UI=true` displays cost in the frontend after each response
 - Retrieval rank log (`data/logs/retrieval_rank.jsonl`) records `quality_tier` per excerpt for per-tier tuning
 
+### Observability (Langfuse)
+- **Self-hosted Langfuse** for LLM tracing, prompt inspection, cost dashboards
+- Runs as a Docker Compose service on port 3000, uses its own PostgreSQL database (`langfuse`) on the same instance
+- Controlled by `LANGFUSE_ENABLED` env var (default: false — zero overhead when disabled)
+- `shared/observability.py`: lazy-init singleton with graceful degradation (logs warning on init failure, never crashes)
+- `ENVIRONMENT` env var (`development`/`production`) tags every trace for filtering; use separate Langfuse projects (API keys) for true data isolation
+
+**What's traced (query service):**
+- **Agent queries**: one trace per query with metadata (tier, program, user_id, account_id, bundle/document scope)
+- **Agent turns**: span per turn with LLM generation spans (input/output/usage/cache metadata)
+- **Tool calls**: span per tool call with arguments and results
+- **Retrieval pipeline**: spans for vector_search, fts_search, rrf_fusion, rerank with per-stage counts
+- **Events**: nudge_injected, forced_synthesis, history_condensing, synthesis_condensing
+- **Scores**: citations_retrieved, citations_cited, citation_rate, turns_used, total_cost_usd
+- **Cache metadata**: cache_hit, cache_hit_rate, cache_read_tokens, cache_write_tokens per LLM call
+
+**What's traced (ingestion service):**
+- **Document ingestion**: one trace per document with parsing, chunking, embedding, entity extraction spans
+
+**Analytics tables (PostgreSQL):**
+- `retrieval_events`: per-chunk retrieval pipeline positions (vector_rank, fts_rank, rrf_rank, rerank_position, retrieval_source, cited_in_answer)
+- `query_traces`: per-query summary (cost, turns, citations, cache stats, tier, user, forced_synthesis, nudge_injected)
+
+**Dashboard API** (`query/api/analytics_api.py`), gated behind `require_document_manager`:
+- `GET /api/analytics/overview` — aggregate query/cost stats by tier
+- `GET /api/analytics/retrieval` — citation analytics (source breakdown, reranker effectiveness)
+- `GET /api/analytics/cost-trend` — cost and volume over time (day/hour granularity)
+- `GET /api/analytics/cache` — cache hit rates and estimated savings
+- `GET /api/analytics/trace/{trace_id}` — single-trace detail with retrieval events + Langfuse deep-link
+
+**Dashboard frontend** (`dashboard/`): standalone Vite + React + Recharts app on port 5176. Requires document_manager role. 4 pages: Overview, Retrieval, Cache, Query Inspector.
+
 ### Authentication
 - AWS Cognito User Pool for all authentication (signup, login, MFA, password reset)
 - RS256 JWT validation against Cognito JWKS endpoint (keys cached in `shared/auth.py`)
@@ -379,18 +420,21 @@ cp .env.example .env
 # Fill in: ANTHROPIC_API_KEY, VOYAGE_API_KEY, DATABASE_URL, REDIS_URL,
 #          COGNITO_USER_POOL_ID, COGNITO_REGION, COGNITO_APP_CLIENT_IDS
 
-# Start all services (PostgreSQL, Redis, query, ingestion, worker, accounts)
+# Start all services (PostgreSQL, Redis, query, ingestion, worker, accounts, Langfuse)
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
 # Landing page frontend: http://localhost:5175
 # Query frontend: http://localhost:5173
 # Ingestion frontend: http://localhost:5174
+# Dashboard frontend: http://localhost:5176
 # Query API: http://localhost:8000
 # Ingestion API: http://localhost:8001
 # Accounts API: http://localhost:8002
+# Langfuse UI: http://localhost:3000
 
 # Frontend env vars go in .env.local files in each frontend directory:
-# - query/frontend/.env.local: VITE_COGNITO_USER_POOL_ID, VITE_COGNITO_APP_CLIENT_ID, VITE_LANDING_URL
+# - query/frontend/.env.local: VITE_COGNITO_USER_POOL_ID, VITE_COGNITO_APP_CLIENT_ID, VITE_LANDING_URL, VITE_DASHBOARD_URL
+# - dashboard/.env.local: VITE_COGNITO_USER_POOL_ID, VITE_COGNITO_APP_CLIENT_ID, VITE_LANDING_URL, VITE_QUERY_URL
 # - ingestion/frontend/.env.local: VITE_COGNITO_USER_POOL_ID, VITE_COGNITO_APP_CLIENT_ID, VITE_LANDING_URL
 # - accounts/frontend/.env.local: VITE_COGNITO_USER_POOL_ID, VITE_COGNITO_APP_CLIENT_ID, VITE_SIPSQUIRREL_URL
 ```
@@ -447,6 +491,9 @@ When starting work on this project:
 15. `shared/db/vector_store.py` — PGVectorStore (PostgreSQL + pgvector)
 16. `accounts/api/user_api.py` — User profile endpoints (GET/PATCH /api/me)
 17. `accounts/user_service.py` — User lookup and profile update logic
+18. `shared/observability.py` — Langfuse client singleton (lazy init, graceful degradation)
+19. `shared/db/analytics.py` — AnalyticsStore (retrieval_events + query_traces)
+20. `query/api/analytics_api.py` — Dashboard API endpoints (require_document_manager)
 
 ## Testing
 

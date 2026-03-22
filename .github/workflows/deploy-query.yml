@@ -62,6 +62,7 @@ jobs:
             backend:
               - 'query/**'
               - '!query/frontend/**'
+              - '!dashboard/**'
               - 'shared/**'
               - 'Dockerfile.query'
               - 'pyproject.toml'

@@ -28,6 +28,7 @@ import litellm
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
+from shared.auth import CurrentUser, require_auth
 from shared.models.schemas import AgentRequest, AgentResponse, ErrorResponse
 from query.agent_service import AgentService
 
@@ -77,6 +78,7 @@ async def agent_query(
     body: AgentRequest,
     stream: bool = False,
     service: AgentService = Depends(_get_agent_service),
+    current_user: CurrentUser = Depends(require_auth),
 ) -> AgentResponse | StreamingResponse:
     """
     Run the agentic pipeline and return a cited answer.
@@ -89,11 +91,12 @@ async def agent_query(
         Returns a text/event-stream response. Tool-call events are emitted
         as they happen; the final answer follows as a token event.
     """
+    _uid = str(current_user.user_id)
+    _aid = str(current_user.account_id)
+
     if stream:
-        # Starlette's StreamingResponse wraps sync generators via run_in_threadpool,
-        # so blocking LLM calls inside stream_query() don't block the event loop.
         return StreamingResponse(
-            service.stream_query(body),
+            service.stream_query(body, user_id=_uid, account_id=_aid),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -102,7 +105,7 @@ async def agent_query(
         )
 
     try:
-        result = await asyncio.to_thread(service.query, body)
+        result = await asyncio.to_thread(service.query, body, _uid, _aid)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
