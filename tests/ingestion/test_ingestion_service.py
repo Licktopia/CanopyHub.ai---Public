@@ -271,7 +271,7 @@ class TestIngestionServiceEntityExtraction:
         from datetime import datetime, timezone
         extractor = MagicMock()
 
-        def fake_extract(chunks, on_progress=None):
+        def fake_extract(chunks, on_progress=None, langfuse_parent=None):
             index = DocumentEntityIndex(
                 document_id=chunks[0].metadata.document_id if chunks else "",
                 entities=[],

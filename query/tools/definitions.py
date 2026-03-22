@@ -40,8 +40,7 @@ TOOL_DEFINITIONS: list[dict] = [
                     },
                     "n_results": {
                         "type": "integer",
-                        "description": "Number of excerpts to return (default: 5, max: 15). Use the default for targeted queries. Increase only when you need broader coverage of a topic.",
-                        "default": 5,
+                        "description": "Number of excerpts to return (max: 15). Omit to use the system default for your quality tier. Increase only when you need broader coverage of a topic.",
                     },
                     "document_id": {
                         "type": "string",
@@ -154,8 +153,7 @@ TOOL_DEFINITIONS: list[dict] = [
                     },
                     "n_results": {
                         "type": "integer",
-                        "description": "Number of excerpts to return (default: 8, max: 15).",
-                        "default": 8,
+                        "description": "Number of excerpts to return (max: 15). Omit to use the system default for your quality tier.",
                     },
                 },
                 "required": ["query", "document_id", "start_page", "end_page"],

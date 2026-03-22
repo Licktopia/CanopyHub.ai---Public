@@ -358,54 +358,11 @@ class ChatResult:
 
 
 # ── Langfuse helpers ───────────────────────────────────────────────────────
+# Delegated to shared.observability so ingestion can reuse them.
 
-
-def _build_langfuse_usage(usage: Any) -> dict | None:
-    """
-    Convert a LiteLLM usage object to Langfuse v2's usage dict format.
-
-    Returns None if usage is falsy.
-    """
-    if not usage:
-        return None
-    result: dict[str, int] = {}
-    if hasattr(usage, "prompt_tokens") and usage.prompt_tokens:
-        result["input"] = usage.prompt_tokens
-    if hasattr(usage, "completion_tokens") and usage.completion_tokens:
-        result["output"] = usage.completion_tokens
-    if hasattr(usage, "total_tokens") and usage.total_tokens:
-        result["total"] = usage.total_tokens
-    cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
-    cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
-    if cache_read:
-        result["cache_read_input_tokens"] = cache_read
-    if cache_write:
-        result["cache_creation_input_tokens"] = cache_write
-    return result or None
-
-
-def _build_cache_metadata(usage: Any) -> dict:
-    """
-    Extract cache hit/miss metadata from a LiteLLM usage object.
-
-    Returns a dict suitable for merging into a Langfuse generation's metadata,
-    providing at-a-glance cache effectiveness for each LLM call.
-    """
-    if not usage:
-        return {}
-    cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
-    cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
-    prompt_tokens = getattr(usage, "prompt_tokens", 0) or 0
-
-    cache_total = cache_read + cache_write
-    cache_hit_rate = cache_read / prompt_tokens if prompt_tokens > 0 else 0.0
-
-    return {
-        "cache_read_tokens": cache_read,
-        "cache_write_tokens": cache_write,
-        "cache_hit_rate": round(cache_hit_rate, 3),
-        "cache_hit": cache_read > 0,
-    }
+from shared.observability import build_langfuse_usage as _build_langfuse_usage  # noqa: E402
+from shared.observability import build_cache_metadata as _build_cache_metadata  # noqa: E402
+from shared.observability import langfuse_model_name as _langfuse_model_name  # noqa: E402
 
 
 # ── Abstract base ──────────────────────────────────────────────────────────────
@@ -681,7 +638,7 @@ class LiteLLMClient(BaseLLM):
         if langfuse_parent:
             generation = langfuse_parent.start_observation(as_type="generation",
                 name="llm_query",
-                model=model,
+                model=_langfuse_model_name(model),
                 input={"system_prompt_length": len(system_prompt), "user_message_length": len(user_message)},
                 metadata={"model_tier": model_tier, "call_type": "query"},
             )
@@ -733,7 +690,7 @@ class LiteLLMClient(BaseLLM):
         if langfuse_parent:
             generation = langfuse_parent.start_observation(as_type="generation",
                 name="llm_stream_query",
-                model=model,
+                model=_langfuse_model_name(model),
                 input={"system_prompt_length": len(system_prompt), "user_message_length": len(user_message)},
                 metadata={"model_tier": model_tier, "call_type": "stream_query"},
             )
@@ -832,7 +789,7 @@ class LiteLLMClient(BaseLLM):
             )
             generation = langfuse_parent.start_observation(as_type="generation",
                 name=f"llm_chat_{call_type}",
-                model=model,
+                model=_langfuse_model_name(model),
                 input={"message_count": len(messages), "tool_choice": str(tool_choice)},
                 metadata={
                     "model_tier": model_tier,
@@ -939,7 +896,7 @@ class LiteLLMClient(BaseLLM):
         if langfuse_parent:
             generation = langfuse_parent.start_observation(as_type="generation",
                 name="llm_stream_synthesis",
-                model=model,
+                model=_langfuse_model_name(model),
                 input={"message_count": len(messages)},
                 metadata={
                     "model_tier": model_tier,

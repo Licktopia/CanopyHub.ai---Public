@@ -2,7 +2,7 @@
 Analytics API endpoints for the observability dashboard.
 
 Provides aggregate metrics for cost, retrieval effectiveness, cache performance,
-and per-trace detail. All endpoints require document_manager role.
+per-trace detail, and ingestion analytics. All endpoints require document_manager role.
 
 Endpoints:
   GET /api/analytics/overview       — aggregate query/cost stats by tier
@@ -10,6 +10,9 @@ Endpoints:
   GET /api/analytics/cost-trend     — cost and volume over time
   GET /api/analytics/cache          — cache hit rates and savings
   GET /api/analytics/trace/{id}     — single-trace detail with retrieval events
+  GET /api/analytics/ingestion/overview    — aggregate ingestion cost/doc stats
+  GET /api/analytics/ingestion/cost-trend  — ingestion cost over time
+  GET /api/analytics/ingestion/traces/recent — recent ingestion traces
 """
 
 import logging
@@ -145,3 +148,56 @@ async def get_trace_detail(
     # Add Langfuse deep-link
     result["langfuse_url"] = f"{settings.langfuse_base_url}/trace/{trace_id}"
     return result
+
+
+# ── Ingestion analytics ───────────────────────────────────────────────────────
+
+@router.get("/ingestion/overview", summary="Aggregate ingestion cost metrics")
+async def get_ingestion_overview(
+    days: int = 7,
+    store=Depends(_get_analytics_store),
+    _user=Depends(require_document_manager),
+):
+    """
+    Returns total documents ingested, cost, avg cost per document,
+    avg cost per page, breakdown by pipeline stage.
+    """
+    return store.get_ingestion_overview(
+        days=days, environment=settings.environment,
+    )
+
+
+@router.get("/ingestion/cost-trend", summary="Ingestion cost over time")
+async def get_ingestion_cost_trend(
+    days: int = 30,
+    granularity: str = "day",
+    store=Depends(_get_analytics_store),
+    _user=Depends(require_document_manager),
+):
+    """Returns time-series of ingestion cost and document volume."""
+    if granularity not in ("day", "hour"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="granularity must be 'day' or 'hour'",
+        )
+    return store.get_ingestion_cost_trend(
+        days=days, granularity=granularity,
+        environment=settings.environment,
+    )
+
+
+@router.get("/ingestion/traces/recent", summary="Recent ingestion traces")
+async def get_recent_ingestion_traces(
+    limit: int = 20,
+    store=Depends(_get_analytics_store),
+    _user=Depends(require_document_manager),
+):
+    """Returns the most recent ingestion traces for the inspector."""
+    traces = store.get_recent_ingestion_traces(
+        limit=limit, environment=settings.environment,
+    )
+    # Add Langfuse deep-links
+    base = settings.langfuse_base_url
+    for t in traces:
+        t["langfuse_url"] = f"{base}/trace/{t['trace_id']}"
+    return traces

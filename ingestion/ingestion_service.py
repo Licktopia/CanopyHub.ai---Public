@@ -47,12 +47,16 @@ Architecture note:
 
 import logging
 import os
+import time
 import uuid
+from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from shared.config import settings
+from shared.cost import cost_tracker as _cost_tracker_singleton
+from shared.db.analytics import AnalyticsStore, IngestionTraceSummary
 from shared.db.vector_store import PGVectorStore
 from ingestion.chunker import Chunker
 from shared.embedder.embedder import BaseEmbedder
@@ -180,6 +184,33 @@ class IngestionService:
                 on_progress(status, label, progress, total)
 
         logger.info("Starting ingestion: %s (id=%s)", filename, document_id)
+        t_start = time.monotonic()
+
+        # ── Cost accumulator ─────────────────────────────────────────────────
+        # Track per-call-type costs during this ingestion job. The cost_tracker
+        # is a global singleton; we install a temporary hook to capture each
+        # record() call's cost_usd and call_type. Thread-safe because Celery
+        # workers run one task at a time in the solo pool.
+        _stage_costs: dict[str, float] = defaultdict(float)
+        _stage_calls: dict[str, int] = defaultdict(int)
+        _total_tokens: dict[str, int] = defaultdict(int)  # prompt, completion, cache_read, cache_write
+
+        _original_record = _cost_tracker_singleton.record
+
+        def _tracking_record(usage, model, call_type, **kwargs):
+            rec = _original_record(usage, model, call_type, **kwargs)
+            _stage_costs[call_type] += rec.cost_usd
+            _stage_calls[call_type] += 1
+            _total_tokens["prompt"] += rec.prompt_tokens
+            _total_tokens["completion"] += rec.completion_tokens
+            _total_tokens["cache_read"] += rec.cache_read_tokens
+            _total_tokens["cache_write"] += rec.cache_write_5m_tokens + rec.cache_write_1h_tokens
+            return rec
+
+        _cost_tracker_singleton.record = _tracking_record
+
+        # Stage timings
+        _stage_times: dict[str, int] = {}  # stage -> ms
 
         # Langfuse trace for this ingestion job
         trace: Any = None
@@ -202,6 +233,7 @@ class IngestionService:
         _total_steps = 7 if self._entity_extractor is not None else 6
 
         # ── Step 1: Parse ──────────────────────────────────────────────────────
+        t_step = time.monotonic()
         parse_span = trace.start_observation(as_type="span",name="parse", metadata={"file_type": "excel" if is_excel else "pdf"}) if trace else None
         if is_excel:
             logger.info("[1/%d] Parsing Excel: %s", _total_steps, filename)
@@ -211,6 +243,7 @@ class IngestionService:
                 file_path=file_path,
                 document_id=document_id,
                 document_name=document_name,
+                langfuse_parent=parse_span,
             )
         else:
             logger.info("[1/%d] Parsing PDF: %s", _total_steps, filename)
@@ -220,6 +253,7 @@ class IngestionService:
                 document_id=document_id,
                 document_name=document_name,
                 on_page_progress=lambda p, t: report("parsing", f"Parsing page {p:,} / {t:,}", p, t),
+                langfuse_parent=parse_span,
             )
         logger.info(
             "[1/%d] Parsed %d blocks from %d pages",
@@ -227,8 +261,10 @@ class IngestionService:
         )
         if parse_span:
             parse_span.update(output={"blocks": len(parsed_doc.blocks), "pages": parsed_doc.page_count}).end()
+        _stage_times["parse"] = int((time.monotonic() - t_step) * 1000)
 
         # ── Step 2: Chunk ──────────────────────────────────────────────────────
+        t_step = time.monotonic()
         chunk_span = trace.start_observation(as_type="span",name="chunk") if trace else None
         logger.info("[2/%d] Chunking document", _total_steps)
         report("chunking", f"Chunking {len(parsed_doc.blocks):,} blocks…")
@@ -236,6 +272,7 @@ class IngestionService:
         logger.info("[2/%d] Created %d chunks", _total_steps, len(chunks))
         if chunk_span:
             chunk_span.update(output={"chunk_count": len(chunks)}).end()
+        _stage_times["chunk"] = int((time.monotonic() - t_step) * 1000)
 
         # Tag Excel chunks so the frontend renders the spreadsheet viewer.
         if is_excel:
@@ -245,11 +282,12 @@ class IngestionService:
         # Auto-generate a summary from the first text chunks when not overridden.
         if description is None and settings.summary_generation_enabled:
             report("summarising", "Generating document summary…")
-            description = self._generate_summary(chunks, document_name, program=program)
+            description = self._generate_summary(chunks, document_name, program=program, langfuse_parent=trace)
 
         # ── Steps 3 & 4: Extract figures and complex tables (PDF only) ────────
         # Excel documents have no images or complex PDF tables — skip the vision
         # pipeline entirely and proceed directly with the chunker output.
+        t_step = time.monotonic()
         if is_excel:
             all_chunks = chunks
             vision_chunk_count = 0
@@ -280,11 +318,14 @@ class IngestionService:
                     "extracting_figures", f"Extracting figures: page {p} / {t}", p, t
                 ),
                 program=program,
+                langfuse_parent=figure_span,
             )
             logger.info("[3/%d] Extracted %d figure chunks (%d errors)", _total_steps, len(figure_chunks), figure_error_count)
             if figure_span:
                 figure_span.update(output={"figure_chunks": len(figure_chunks), "errors": figure_error_count}).end()
+            _stage_times["figure"] = int((time.monotonic() - t_step) * 1000)
 
+            t_step = time.monotonic()
             # Tables with merged/spanned cells were excluded from the Chunker (their
             # is_complex_table flag is True). Re-process those pages through Claude
             # Vision to get accurate structured descriptions that preserve column
@@ -303,10 +344,12 @@ class IngestionService:
                     "extracting_tables", f"Extracting tables: page {p} / {t}", p, t
                 ),
                 program=program,
+                langfuse_parent=table_span,
             )
             logger.info("[4/%d] Extracted %d table description chunks (%d errors)", _total_steps, len(table_description_chunks), table_error_count)
             if table_span:
                 table_span.update(output={"table_chunks": len(table_description_chunks), "errors": table_error_count}).end()
+            _stage_times["table"] = int((time.monotonic() - t_step) * 1000)
 
             vision_chunk_count = len(figure_chunks) + len(table_description_chunks)
             figure_extraction_error_count = figure_error_count + table_error_count
@@ -317,6 +360,7 @@ class IngestionService:
         # document-level entity index. Skipped when entity_extractor is None
         # (ENTITY_EXTRACTION_ENABLED=false in settings). Per-chunk failures are
         # logged and skipped — ingestion is never blocked by entity extraction.
+        t_step = time.monotonic()
         entity_index = None
         entity_span = trace.start_observation(as_type="span",name="extract_entities", metadata={"chunk_count": len(all_chunks)}) if trace and self._entity_extractor else None
         if self._entity_extractor is not None:
@@ -336,6 +380,7 @@ class IngestionService:
                     done,
                     total,
                 ),
+                langfuse_parent=entity_span,
             )
             logger.info(
                 "[5/%d] Extracted entity index: %d unique entities",
@@ -343,11 +388,13 @@ class IngestionService:
             )
             if entity_span:
                 entity_span.update(output={"entity_count": len(entity_index.entities)}).end()
+        _stage_times["entity"] = int((time.monotonic() - t_step) * 1000)
 
         _embed_step = 6 if self._entity_extractor is not None else 5
         _store_step = 7 if self._entity_extractor is not None else 6
 
         # ── Step 6 (or 5): Embed ───────────────────────────────────────────────
+        t_step = time.monotonic()
         embed_span = trace.start_observation(as_type="span",name="embed", metadata={"chunk_count": len(all_chunks)}) if trace else None
         logger.info("[%d/%d] Embedding %d chunks", _embed_step, _total_steps, len(all_chunks))
         report("embedding", f"Embedding {len(all_chunks):,} chunks…")
@@ -358,6 +405,7 @@ class IngestionService:
 
         if embed_span:
             embed_span.update(output={"embedded_count": len(embedded_chunks)}).end()
+        _stage_times["embed"] = int((time.monotonic() - t_step) * 1000)
 
         # ── Quality signal computation ─────────────────────────────────────────
         # Computed after all_chunks is finalized (post-entity extraction) so the
@@ -372,6 +420,7 @@ class IngestionService:
         entity_count = len(entity_index.entities) if entity_index is not None else None
 
         # ── Step 7 (or 6): Store ───────────────────────────────────────────────
+        t_step = time.monotonic()
         store_span = trace.start_observation(as_type="span",name="store", metadata={"chunk_count": len(embedded_chunks)}) if trace else None
         # Purge any stale chunks from a previous (possibly partial) ingestion run
         # before writing new ones. This ensures a clean slate if the chunk_id
@@ -437,6 +486,7 @@ class IngestionService:
 
         if store_span:
             store_span.update(output={"stored_count": n}).end()
+        _stage_times["store"] = int((time.monotonic() - t_step) * 1000)
 
         entity_entry_count = len(entity_index.entities) if entity_index is not None else 0
         logger.info(
@@ -454,6 +504,63 @@ class IngestionService:
                 "vision_chunks": vision_chunk_count,
                 "entities": entity_entry_count,
             }).end()
+
+        # Restore original cost_tracker.record and record ingestion trace
+        _cost_tracker_singleton.record = _original_record
+        total_duration_ms = int((time.monotonic() - t_start) * 1000)
+
+        trace_id = trace.id if trace else str(uuid.uuid4())
+        try:
+            from shared.cost.tracker import (
+                CALL_TYPE_TOC_EXTRACTION, CALL_TYPE_ABBREVIATION_EXTRACTION,
+                CALL_TYPE_FIGURE_EXTRACTION, CALL_TYPE_TABLE_EXTRACTION,
+                CALL_TYPE_ENTITY_EXTRACTION,
+            )
+            analytics_store = AnalyticsStore()
+            analytics_store.record_ingestion_trace(IngestionTraceSummary(
+                trace_id=trace_id,
+                document_id=document_id,
+                filename=filename,
+                file_type="excel" if is_excel else "pdf",
+                page_count=parsed_doc.page_count,
+                chunk_count=len(all_chunks),
+                program=program,
+                bundle_id=bundle_id,
+                environment=settings.environment,
+                entity_extraction_enabled=self._entity_extractor is not None,
+                total_cost_usd=sum(_stage_costs.values()),
+                total_prompt_tokens=_total_tokens["prompt"],
+                total_completion_tokens=_total_tokens["completion"],
+                total_cache_read_tokens=_total_tokens["cache_read"],
+                total_cache_write_tokens=_total_tokens["cache_write"],
+                toc_extraction_calls=_stage_calls.get(CALL_TYPE_TOC_EXTRACTION, 0),
+                abbreviation_extraction_calls=_stage_calls.get(CALL_TYPE_ABBREVIATION_EXTRACTION, 0),
+                figure_extraction_calls=_stage_calls.get(CALL_TYPE_FIGURE_EXTRACTION, 0),
+                table_extraction_calls=_stage_calls.get(CALL_TYPE_TABLE_EXTRACTION, 0),
+                entity_extraction_calls=_stage_calls.get(CALL_TYPE_ENTITY_EXTRACTION, 0),
+                summary_generation_calls=_stage_calls.get("document_summary", 0),
+                excel_layout_calls=_stage_calls.get("excel_layout_detection", 0),
+                toc_extraction_cost=_stage_costs.get(CALL_TYPE_TOC_EXTRACTION, 0),
+                abbreviation_extraction_cost=_stage_costs.get(CALL_TYPE_ABBREVIATION_EXTRACTION, 0),
+                figure_extraction_cost=_stage_costs.get(CALL_TYPE_FIGURE_EXTRACTION, 0),
+                table_extraction_cost=_stage_costs.get(CALL_TYPE_TABLE_EXTRACTION, 0),
+                entity_extraction_cost=_stage_costs.get(CALL_TYPE_ENTITY_EXTRACTION, 0),
+                summary_generation_cost=_stage_costs.get("document_summary", 0),
+                excel_layout_cost=_stage_costs.get("excel_layout_detection", 0),
+                figure_chunk_count=len(figure_chunks) if not is_excel else 0,
+                table_chunk_count=len(table_description_chunks) if not is_excel else 0,
+                entity_count=entity_entry_count if entity_entry_count > 0 else None,
+                total_duration_ms=total_duration_ms,
+                parse_duration_ms=_stage_times.get("parse"),
+                chunk_duration_ms=_stage_times.get("chunk"),
+                figure_duration_ms=_stage_times.get("figure"),
+                table_duration_ms=_stage_times.get("table"),
+                entity_duration_ms=_stage_times.get("entity"),
+                embed_duration_ms=_stage_times.get("embed"),
+                store_duration_ms=_stage_times.get("store"),
+            ))
+        except Exception:
+            logger.warning("Failed to record ingestion trace", exc_info=True)
 
         return DocumentUploadResponse(
             document_id=document_id,
@@ -534,6 +641,7 @@ class IngestionService:
         chunks: list[DocumentChunk],
         document_name: str,
         program: str | None = None,
+        langfuse_parent: Any = None,
     ) -> str | None:
         """
         Generate a 1-2 sentence summary of the document using the first text chunks.
@@ -543,10 +651,11 @@ class IngestionService:
         scope context. Failures are caught and logged — ingestion is never blocked.
 
         Args:
-            chunks:        All chunks produced by the Chunker.
-            document_name: Human-readable name used in the prompt for context.
-            program:       Regulatory program slug. Controls which document_summary.txt
-                           prompt is used. Falls back to the shared prompt when None.
+            chunks:          All chunks produced by the Chunker.
+            document_name:   Human-readable name used in the prompt for context.
+            program:         Regulatory program slug. Controls which document_summary.txt
+                             prompt is used. Falls back to the shared prompt when None.
+            langfuse_parent: Optional Langfuse span to nest a generation under.
 
         Returns:
             A 1-2 sentence summary string, or None if generation fails.
@@ -566,6 +675,7 @@ class IngestionService:
             return None
 
         import litellm  # noqa: PLC0415 — imported here to keep top-level ingestion_service free of optional LLM deps
+        from shared.observability import build_langfuse_usage, build_cache_metadata
 
         sample_text = "\n\n".join(c.text for c in text_chunks)[:3000]
         _programs_dir = Path(__file__).parent / "domain" / "programs"
@@ -577,12 +687,40 @@ class IngestionService:
         )
         prompt_template = summary_prompt_path.read_text(encoding="utf-8")
         prompt = prompt_template.format(document_name=document_name, sample_text=sample_text)
+
+        generation = None
+        if langfuse_parent:
+            try:
+                from shared.observability import langfuse_model_name
+                generation = langfuse_parent.start_observation(
+                    as_type="generation",
+                    name="document_summary",
+                    model=langfuse_model_name(settings.model_light),
+                    metadata={"call_type": "document_summary"},
+                )
+            except Exception:
+                logger.debug("Langfuse generation span creation failed", exc_info=True)
+
         try:
             response = litellm.completion(
                 model=settings.model_light,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=150,
             )
+
+            if response.usage:
+                from shared.cost import cost_tracker
+                cost_tracker.record(response.usage, model=settings.model_light, call_type="document_summary")
+
+            if generation:
+                try:
+                    generation.update(
+                        usage_details=build_langfuse_usage(response.usage),
+                        metadata=build_cache_metadata(response.usage),
+                    ).end()
+                except Exception:
+                    logger.debug("Langfuse generation span update failed", exc_info=True)
+
             summary = (response.choices[0].message.content or "").strip()
             # Strip any markdown preamble the model might add (e.g. "# Description\n")
             summary = "\n".join(

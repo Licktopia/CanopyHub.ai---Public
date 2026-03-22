@@ -37,9 +37,12 @@ import litellm
 import yaml
 
 
+from typing import Any
+
 from shared.config import settings
 from shared.cost import cost_tracker
 from shared.cost.tracker import CALL_TYPE_ENTITY_EXTRACTION
+from shared.observability import build_langfuse_usage, build_cache_metadata, langfuse_model_name
 from shared.models.schemas import (
     ChunkEntityMentions,
     DocumentChunk,
@@ -251,6 +254,7 @@ class EntityExtractor:
         self,
         chunks: list[DocumentChunk],
         on_progress: Callable[[int, int], None] | None = None,
+        langfuse_parent: Any = None,
     ) -> tuple[list[DocumentChunk], DocumentEntityIndex]:
         """
         Extract entities from all chunks and return annotated chunks + document index.
@@ -286,7 +290,7 @@ class EntityExtractor:
 
         for i, chunk in enumerate(chunks):
             try:
-                raw = self._extract_chunk(chunk)
+                raw = self._extract_chunk(chunk, langfuse_parent=langfuse_parent)
                 mentions = self._raw_to_mentions(raw)
                 # Populate chunk metadata — stored in ChromaDB for future query routing
                 chunk.metadata.entity_mentions = {
@@ -332,7 +336,9 @@ class EntityExtractor:
 
     # ── Private helpers ────────────────────────────────────────────────────────
 
-    def _extract_chunk(self, chunk: DocumentChunk) -> dict[str, list[str]]:
+    def _extract_chunk(
+        self, chunk: DocumentChunk, langfuse_parent: Any = None,
+    ) -> dict[str, list[str]]:
         """
         Run a single Light model call and return the raw extraction dict.
 
@@ -341,7 +347,8 @@ class EntityExtractor:
         token usage are recorded via cost_tracker under "entity_extraction".
 
         Args:
-            chunk: The chunk whose text will be analysed.
+            chunk:           The chunk whose text will be analysed.
+            langfuse_parent: Optional Langfuse span to nest a generation under.
 
         Returns:
             Dict mapping entity_type_id -> list of extracted name strings.
@@ -367,6 +374,20 @@ class EntityExtractor:
                 ),
             },
         ]
+
+        generation = None
+        if langfuse_parent:
+            try:
+                generation = langfuse_parent.start_observation(
+                    as_type="generation",
+                    name="entity_extraction",
+                    model=langfuse_model_name(self._model),
+                    input={"chunk_id": chunk.metadata.chunk_id, "text_length": len(chunk.text)},
+                    metadata={"call_type": "entity_extraction"},
+                )
+            except Exception:
+                logger.debug("Langfuse generation span creation failed", exc_info=True)
+
         for attempt in range(_MAX_RETRIES):
             try:
                 response = litellm.completion(model=self._model, messages=messages)
@@ -387,7 +408,20 @@ class EntityExtractor:
                 call_type=CALL_TYPE_ENTITY_EXTRACTION,
             )
         content: str = response.choices[0].message.content or ""
-        return self._parse_response(content, chunk.metadata.chunk_id)
+        result = self._parse_response(content, chunk.metadata.chunk_id)
+
+        if generation:
+            try:
+                entity_count = sum(len(v) for v in result.values())
+                generation.update(
+                    output={"entity_count": entity_count},
+                    usage_details=build_langfuse_usage(response.usage),
+                    metadata=build_cache_metadata(response.usage),
+                ).end()
+            except Exception:
+                logger.debug("Langfuse generation span update failed", exc_info=True)
+
+        return result
 
     def _parse_response(
         self, response: str, chunk_id: str

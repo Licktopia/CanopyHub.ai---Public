@@ -149,11 +149,12 @@ def test_query_documents_requires_query():
     assert "query" in tool["function"]["parameters"]["required"]
 
 
-def test_query_documents_has_n_results_with_default():
+def test_query_documents_has_n_results_without_hardcoded_default():
+    """n_results must NOT have a hardcoded default — the server-side tier config controls it."""
     tool = _get_tool("query_documents")
     n_results = tool["function"]["parameters"]["properties"]["n_results"]
     assert n_results["type"] == "integer"
-    assert n_results.get("default") == 5
+    assert "default" not in n_results, "n_results must not hardcode a default; tier config provides it"
 
 
 def test_query_documents_has_optional_document_id():

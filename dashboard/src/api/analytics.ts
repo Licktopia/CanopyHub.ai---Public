@@ -149,3 +149,81 @@ export async function fetchTraceDetail(traceId: string): Promise<TraceDetail> {
   const res = await client.get<TraceDetail>(`/analytics/trace/${traceId}`)
   return res.data
 }
+
+// ── Ingestion analytics ──────────────────────────────────────────────────────
+
+export interface IngestionOverviewData {
+  total_documents: number
+  total_cost: number
+  avg_cost_per_document: number
+  avg_cost_per_page: number
+  total_pages: number
+  total_chunks: number
+  avg_duration_ms: number
+  // Per-stage costs
+  toc_cost: number
+  abbreviation_cost: number
+  figure_cost: number
+  table_cost: number
+  entity_cost: number
+  summary_cost: number
+  excel_layout_cost: number
+  // Per-stage call counts
+  toc_calls: number
+  abbreviation_calls: number
+  figure_calls: number
+  table_calls: number
+  entity_calls: number
+  summary_calls: number
+  excel_calls: number
+  // File type breakdown
+  pdf_count: number
+  excel_count: number
+}
+
+export interface IngestionCostTrendPoint {
+  period: string
+  document_count: number
+  total_cost: number
+  avg_cost: number
+}
+
+export interface RecentIngestionTrace {
+  trace_id: string
+  created_at: string
+  document_id: string
+  filename: string
+  file_type: string
+  page_count: number | null
+  chunk_count: number | null
+  total_cost_usd: number
+  total_duration_ms: number | null
+  entity_extraction_enabled: boolean
+  status: string
+  figure_extraction_cost: number
+  table_extraction_cost: number
+  entity_extraction_cost: number
+  toc_extraction_cost: number
+  abbreviation_extraction_cost: number
+  summary_generation_cost: number
+  excel_layout_cost: number
+  langfuse_url: string
+}
+
+export async function fetchIngestionOverview(days = 7): Promise<IngestionOverviewData> {
+  const params = new URLSearchParams({ days: String(days) })
+  const res = await client.get<IngestionOverviewData>(`/analytics/ingestion/overview?${params}`)
+  return res.data
+}
+
+export async function fetchIngestionCostTrend(days = 30, granularity = 'day'): Promise<IngestionCostTrendPoint[]> {
+  const params = new URLSearchParams({ days: String(days), granularity })
+  const res = await client.get<IngestionCostTrendPoint[]>(`/analytics/ingestion/cost-trend?${params}`)
+  return res.data
+}
+
+export async function fetchRecentIngestionTraces(limit = 20): Promise<RecentIngestionTrace[]> {
+  const params = new URLSearchParams({ limit: String(limit) })
+  const res = await client.get<RecentIngestionTrace[]>(`/analytics/ingestion/traces/recent?${params}`)
+  return res.data
+}

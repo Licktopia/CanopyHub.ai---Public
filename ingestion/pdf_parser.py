@@ -36,6 +36,8 @@ import fitz  # PyMuPDF
 import litellm
 import pdfplumber
 
+from typing import Any
+
 from shared.config import settings
 from shared.cost import cost_tracker
 from shared.cost.tracker import (
@@ -43,6 +45,7 @@ from shared.cost.tracker import (
     CALL_TYPE_TOC_EXTRACTION,
 )
 from shared.models.schemas import ParsedBlock, ParsedDocument
+from shared.observability import build_langfuse_usage, build_cache_metadata, langfuse_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +158,7 @@ class PDFParser:
         document_id: str,
         document_name: str,
         on_page_progress: Callable[[int, int], None] | None = None,
+        langfuse_parent: Any = None,
     ) -> ParsedDocument:
         """
         Parse a PDF file into a ParsedDocument.
@@ -197,7 +201,7 @@ class PDFParser:
                 structured_toc = []
 
             if not use_toc:
-                llm_section_map, llm_structured_toc = self._extract_toc_with_llm(fitz_doc)
+                llm_section_map, llm_structured_toc = self._extract_toc_with_llm(fitz_doc, langfuse_parent=langfuse_parent)
                 if llm_section_map:
                     section_map = llm_section_map
                     structured_toc = llm_structured_toc
@@ -276,7 +280,7 @@ class PDFParser:
             f"{sum(1 for b in all_blocks if b.block_type == 'image')} images)"
         )
 
-        abbreviations = self._extract_abbreviations(all_blocks)
+        abbreviations = self._extract_abbreviations(all_blocks, langfuse_parent=langfuse_parent)
         logger.info("Extracted %d abbreviations", len(abbreviations))
 
         table_count = sum(1 for b in all_blocks if b.block_type == "table")
@@ -306,7 +310,9 @@ class PDFParser:
         re.IGNORECASE,
     )
 
-    def _extract_abbreviations(self, blocks: list[ParsedBlock]) -> dict[str, str]:
+    def _extract_abbreviations(
+        self, blocks: list[ParsedBlock], langfuse_parent: Any = None,
+    ) -> dict[str, str]:
         """
         Extract document-specific abbreviations from front-matter sections.
 
@@ -322,7 +328,7 @@ class PDFParser:
 
         # Primary path: LLM extraction
         candidate_text = self._prepare_abbreviation_text(candidate_blocks)
-        llm_result = self._extract_abbreviations_with_llm(candidate_text)
+        llm_result = self._extract_abbreviations_with_llm(candidate_text, langfuse_parent=langfuse_parent)
         if llm_result:
             logger.info("LLM abbreviation extraction: %d entries", len(llm_result))
             return llm_result
@@ -365,7 +371,9 @@ class PDFParser:
             parts.append(f"[Page {block.page_number}]\n{block.text}")
         return "\n\n".join(parts)
 
-    def _extract_abbreviations_with_llm(self, text: str) -> dict[str, str]:
+    def _extract_abbreviations_with_llm(
+        self, text: str, langfuse_parent: Any = None,
+    ) -> dict[str, str]:
         """
         Send abbreviation section text to Haiku for structured extraction.
 
@@ -390,7 +398,10 @@ class PDFParser:
         ]
 
         try:
-            response = self._call_llm_with_retry(messages, max_tokens=4000)
+            response = self._call_llm_with_retry(
+                messages, max_tokens=4000,
+                langfuse_parent=langfuse_parent, langfuse_span_name="abbreviation_extraction",
+            )
         except Exception as exc:
             logger.warning("LLM abbreviation extraction failed: %s: %s", type(exc).__name__, exc)
             return {}
@@ -706,7 +717,7 @@ class PDFParser:
     # ── LLM-based TOC extraction ─────────────────────────────────────────────
 
     def _extract_toc_with_llm(
-        self, fitz_doc: fitz.Document
+        self, fitz_doc: fitz.Document, langfuse_parent: Any = None,
     ) -> tuple[dict[int, str], list[dict]]:
         """
         Extract a table of contents using Haiku when the embedded TOC is missing
@@ -750,7 +761,10 @@ class PDFParser:
         ]
 
         try:
-            response = self._call_llm_with_retry(messages, max_tokens=4000)
+            response = self._call_llm_with_retry(
+                messages, max_tokens=4000,
+                langfuse_parent=langfuse_parent, langfuse_span_name="toc_extraction",
+            )
         except Exception as exc:
             logger.warning("LLM TOC extraction failed: %s: %s", type(exc).__name__, exc)
             return {}, []
@@ -861,13 +875,32 @@ class PDFParser:
 
     # ── Shared LLM helpers ───────────────────────────────────────────────────
 
-    def _call_llm_with_retry(self, messages: list[dict], max_tokens: int = 2000):
+    def _call_llm_with_retry(
+        self, messages: list[dict], max_tokens: int = 2000,
+        langfuse_parent: Any = None, langfuse_span_name: str = "llm_call",
+    ):
         """
         Call the Light model with retry on rate limit errors.
 
         Same retry pattern as EntityExtractor and FigureExtractor: exponential
         backoff with jitter. Returns the litellm completion response.
+
+        Args:
+            langfuse_parent:    Optional Langfuse span to nest a generation under.
+            langfuse_span_name: Name for the Langfuse generation span.
         """
+        generation = None
+        if langfuse_parent:
+            try:
+                generation = langfuse_parent.start_observation(
+                    as_type="generation",
+                    name=langfuse_span_name,
+                    model=langfuse_model_name(self._model),
+                    metadata={"call_type": langfuse_span_name},
+                )
+            except Exception:
+                logger.debug("Langfuse generation span creation failed", exc_info=True)
+
         response = None
         for attempt in range(_MAX_RETRIES):
             try:
@@ -884,6 +917,16 @@ class PDFParser:
                     attempt + 1, _MAX_RETRIES, delay,
                 )
                 time.sleep(delay)
+
+        if generation and response:
+            try:
+                generation.update(
+                    usage_details=build_langfuse_usage(response.usage),
+                    metadata=build_cache_metadata(response.usage),
+                ).end()
+            except Exception:
+                logger.debug("Langfuse generation span update failed", exc_info=True)
+
         return response
 
     @staticmethod

@@ -79,6 +79,7 @@ jobs:
           - query/frontend
           - ingestion/frontend
           - accounts/frontend
+          - dashboard
 
     steps:
       - name: Checkout repository

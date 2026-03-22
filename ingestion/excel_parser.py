@@ -40,6 +40,7 @@ import openpyxl
 from openpyxl.worksheet.worksheet import Worksheet
 
 from shared.models.schemas import ChunkMetadata, DocumentChunk, ParsedBlock, ParsedDocument
+from shared.observability import AnthropicUsageAdapter, build_langfuse_usage, build_cache_metadata, langfuse_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -267,7 +268,9 @@ def _compact_sheet_snapshot(ws: Worksheet, max_rows: int = 200) -> str:
     return "\n".join(lines)
 
 
-def _call_claude_for_layout(snapshot: str, sheet_name: str) -> dict | None:
+def _call_claude_for_layout(
+    snapshot: str, sheet_name: str, langfuse_parent: Any = None,
+) -> dict | None:
     """
     Call Claude Haiku with the sheet snapshot to get a JSON layout map.
 
@@ -278,6 +281,7 @@ def _call_claude_for_layout(snapshot: str, sheet_name: str) -> dict | None:
         import anthropic
         from shared.config import settings
 
+        model = "claude-haiku-4-5-20251001"
         client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
         prompt = f"""You are analyzing an Excel worksheet named "{sheet_name}" from an EPA SIP regulatory docket.
 
@@ -310,11 +314,44 @@ Rules:
 - note_cols lists columns that contain analyst notes rather than data values
 - Include all logical table sections found in the sheet"""
 
+        generation = None
+        if langfuse_parent:
+            try:
+                generation = langfuse_parent.start_observation(
+                    as_type="generation",
+                    name="excel_layout_detection",
+                    model=langfuse_model_name(f"anthropic/{model}"),
+                    input={"sheet_name": sheet_name},
+                    metadata={"call_type": "excel_layout_detection"},
+                )
+            except Exception:
+                logger.debug("Langfuse generation span creation failed", exc_info=True)
+
         response = client.messages.create(
-            model="claude-haiku-4-5-20251001",
+            model=model,
             max_tokens=2048,
             messages=[{"role": "user", "content": prompt}],
         )
+
+        sdk_usage = response.usage
+        adapter = AnthropicUsageAdapter(
+            prompt_tokens=sdk_usage.input_tokens,
+            completion_tokens=sdk_usage.output_tokens,
+            cache_read_input_tokens=getattr(sdk_usage, "cache_read_input_tokens", 0) or 0,
+            cache_creation_input_tokens=getattr(sdk_usage, "cache_creation_input_tokens", 0) or 0,
+        )
+        from shared.cost import cost_tracker
+        cost_tracker.record(adapter, model=f"anthropic/{model}", call_type="excel_layout_detection")
+
+        if generation:
+            try:
+                generation.update(
+                    usage_details=build_langfuse_usage(adapter),
+                    metadata=build_cache_metadata(adapter),
+                ).end()
+            except Exception:
+                logger.debug("Langfuse generation span update failed", exc_info=True)
+
         raw = response.content[0].text.strip()
         # Strip markdown code fences if present.
         raw = re.sub(r"^```(?:json)?\s*", "", raw)
@@ -477,6 +514,7 @@ class ExcelParser:
         file_path: Path,
         document_id: str,
         document_name: str,
+        langfuse_parent: Any = None,
     ) -> ParsedDocument:
         """
         Parse an Excel workbook into a ParsedDocument.
@@ -532,7 +570,7 @@ class ExcelParser:
             if _sheet_exceeds_complexity(ws):
                 logger.info("Sheet %r exceeds complexity thresholds — escalating to Tier 2", name)
                 snapshot = _compact_sheet_snapshot(ws)
-                layout = _call_claude_for_layout(snapshot, name)
+                layout = _call_claude_for_layout(snapshot, name, langfuse_parent=langfuse_parent)
                 if layout:
                     blocks = _parse_sheet_tier2(ws, layout, name, sheet_idx)
                     logger.info(

@@ -1,12 +1,13 @@
 """
-Analytics repository — query trace summaries and retrieval event recording.
+Analytics repository — query and ingestion trace summaries, retrieval events.
 
-Two tables:
+Three tables:
   - query_traces: one row per agent query with cost, citations, cache stats
   - retrieval_events: one row per retrieved chunk with pipeline position data
+  - ingestion_traces: one row per document ingestion with per-stage cost/duration
 
 The dashboard API queries these tables for aggregate views. Per-trace detail
-is available via Langfuse deep-links (trace_id stored in both tables).
+is available via Langfuse deep-links (trace_id stored in all tables).
 """
 
 import logging
@@ -51,6 +52,58 @@ class QueryTraceSummary:
     synthesis_model: str | None
     synthesis_condensed: bool
     answer_length: int
+
+
+@dataclass
+class IngestionTraceSummary:
+    """Data needed to record an ingestion_traces row after each document ingestion."""
+    trace_id: str
+    document_id: str
+    filename: str
+    file_type: str
+    page_count: int | None
+    chunk_count: int | None
+    program: str | None
+    bundle_id: str | None
+    environment: str
+    entity_extraction_enabled: bool
+    # Aggregate cost and tokens
+    total_cost_usd: float
+    total_prompt_tokens: int
+    total_completion_tokens: int
+    total_cache_read_tokens: int
+    total_cache_write_tokens: int
+    # Per-stage call counts
+    toc_extraction_calls: int
+    abbreviation_extraction_calls: int
+    figure_extraction_calls: int
+    table_extraction_calls: int
+    entity_extraction_calls: int
+    summary_generation_calls: int
+    excel_layout_calls: int
+    # Per-stage cost
+    toc_extraction_cost: float
+    abbreviation_extraction_cost: float
+    figure_extraction_cost: float
+    table_extraction_cost: float
+    entity_extraction_cost: float
+    summary_generation_cost: float
+    excel_layout_cost: float
+    # Pipeline results
+    figure_chunk_count: int
+    table_chunk_count: int
+    entity_count: int | None
+    # Timing (milliseconds)
+    total_duration_ms: int | None
+    parse_duration_ms: int | None
+    chunk_duration_ms: int | None
+    figure_duration_ms: int | None
+    table_duration_ms: int | None
+    entity_duration_ms: int | None
+    embed_duration_ms: int | None
+    store_duration_ms: int | None
+    # Status
+    status: str = "completed"
 
 
 class AnalyticsStore:
@@ -514,4 +567,205 @@ class AnalyticsStore:
                 conn.close()
         except Exception as exc:
             logger.warning("Failed to get recent traces: %s", exc)
+            return []
+
+    # ── Ingestion trace recording ──────────────────────────────────────────
+
+    def record_ingestion_trace(self, summary: IngestionTraceSummary) -> None:
+        """Insert a summary row for one document ingestion job."""
+        try:
+            conn = self._get_conn()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO ingestion_traces (
+                            trace_id, document_id, filename, file_type,
+                            page_count, chunk_count, program, bundle_id,
+                            environment, entity_extraction_enabled,
+                            total_cost_usd, total_prompt_tokens, total_completion_tokens,
+                            total_cache_read_tokens, total_cache_write_tokens,
+                            toc_extraction_calls, abbreviation_extraction_calls,
+                            figure_extraction_calls, table_extraction_calls,
+                            entity_extraction_calls, summary_generation_calls,
+                            excel_layout_calls,
+                            toc_extraction_cost, abbreviation_extraction_cost,
+                            figure_extraction_cost, table_extraction_cost,
+                            entity_extraction_cost, summary_generation_cost,
+                            excel_layout_cost,
+                            figure_chunk_count, table_chunk_count, entity_count,
+                            total_duration_ms, parse_duration_ms, chunk_duration_ms,
+                            figure_duration_ms, table_duration_ms, entity_duration_ms,
+                            embed_duration_ms, store_duration_ms, status
+                        ) VALUES (
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        )
+                        ON CONFLICT (trace_id) DO NOTHING
+                        """,
+                        (
+                            summary.trace_id, summary.document_id, summary.filename,
+                            summary.file_type, summary.page_count, summary.chunk_count,
+                            summary.program, summary.bundle_id, summary.environment,
+                            summary.entity_extraction_enabled,
+                            summary.total_cost_usd, summary.total_prompt_tokens,
+                            summary.total_completion_tokens, summary.total_cache_read_tokens,
+                            summary.total_cache_write_tokens,
+                            summary.toc_extraction_calls, summary.abbreviation_extraction_calls,
+                            summary.figure_extraction_calls, summary.table_extraction_calls,
+                            summary.entity_extraction_calls, summary.summary_generation_calls,
+                            summary.excel_layout_calls,
+                            summary.toc_extraction_cost, summary.abbreviation_extraction_cost,
+                            summary.figure_extraction_cost, summary.table_extraction_cost,
+                            summary.entity_extraction_cost, summary.summary_generation_cost,
+                            summary.excel_layout_cost,
+                            summary.figure_chunk_count, summary.table_chunk_count,
+                            summary.entity_count,
+                            summary.total_duration_ms, summary.parse_duration_ms,
+                            summary.chunk_duration_ms, summary.figure_duration_ms,
+                            summary.table_duration_ms, summary.entity_duration_ms,
+                            summary.embed_duration_ms, summary.store_duration_ms,
+                            summary.status,
+                        ),
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as exc:
+            logger.warning("Failed to record ingestion trace: %s", exc)
+
+    # ── Ingestion dashboard queries ────────────────────────────────────────
+
+    def get_ingestion_overview(self, days: int = 7, environment: str | None = None) -> dict:
+        """Aggregate ingestion metrics: document counts, cost, avg cost/doc, avg cost/page."""
+        try:
+            conn = self._get_conn()
+            try:
+                with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                    where = "WHERE created_at > NOW() - INTERVAL '%s days'"
+                    params: list = [days]
+                    if environment:
+                        where += " AND environment = %s"
+                        params.append(environment)
+
+                    cur.execute(f"""
+                        SELECT
+                            COUNT(*) as total_documents,
+                            COALESCE(SUM(total_cost_usd), 0) as total_cost,
+                            COALESCE(AVG(total_cost_usd), 0) as avg_cost_per_document,
+                            COALESCE(SUM(page_count), 0) as total_pages,
+                            COALESCE(SUM(chunk_count), 0) as total_chunks,
+                            COALESCE(AVG(total_duration_ms), 0) as avg_duration_ms,
+                            -- Per-stage aggregate cost
+                            COALESCE(SUM(toc_extraction_cost), 0) as toc_cost,
+                            COALESCE(SUM(abbreviation_extraction_cost), 0) as abbreviation_cost,
+                            COALESCE(SUM(figure_extraction_cost), 0) as figure_cost,
+                            COALESCE(SUM(table_extraction_cost), 0) as table_cost,
+                            COALESCE(SUM(entity_extraction_cost), 0) as entity_cost,
+                            COALESCE(SUM(summary_generation_cost), 0) as summary_cost,
+                            COALESCE(SUM(excel_layout_cost), 0) as excel_layout_cost,
+                            -- Per-stage aggregate call counts
+                            COALESCE(SUM(toc_extraction_calls), 0) as toc_calls,
+                            COALESCE(SUM(abbreviation_extraction_calls), 0) as abbreviation_calls,
+                            COALESCE(SUM(figure_extraction_calls), 0) as figure_calls,
+                            COALESCE(SUM(table_extraction_calls), 0) as table_calls,
+                            COALESCE(SUM(entity_extraction_calls), 0) as entity_calls,
+                            COALESCE(SUM(summary_generation_calls), 0) as summary_calls,
+                            COALESCE(SUM(excel_layout_calls), 0) as excel_calls,
+                            -- File type breakdown
+                            SUM(CASE WHEN file_type = 'pdf' THEN 1 ELSE 0 END) as pdf_count,
+                            SUM(CASE WHEN file_type = 'excel' THEN 1 ELSE 0 END) as excel_count
+                        FROM ingestion_traces
+                        {where}
+                    """, params)
+                    row = dict(cur.fetchone())
+
+                total_pages = row.get("total_pages", 0) or 0
+                total_cost = float(row.get("total_cost", 0) or 0)
+                row["avg_cost_per_page"] = round(total_cost / total_pages, 6) if total_pages > 0 else 0
+
+                return row
+            finally:
+                conn.close()
+        except Exception as exc:
+            logger.warning("Failed to get ingestion overview: %s", exc)
+            return {"total_documents": 0, "total_cost": 0}
+
+    def get_ingestion_cost_trend(
+        self, days: int = 30, granularity: str = "day", environment: str | None = None,
+    ) -> list[dict]:
+        """Ingestion cost and document volume over time."""
+        trunc = "day" if granularity == "day" else "hour"
+        try:
+            conn = self._get_conn()
+            try:
+                with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                    where = "WHERE created_at > NOW() - INTERVAL '%s days'"
+                    params: list = [days]
+                    if environment:
+                        where += " AND environment = %s"
+                        params.append(environment)
+
+                    cur.execute(f"""
+                        SELECT
+                            DATE_TRUNC('{trunc}', created_at) as period,
+                            COUNT(*) as document_count,
+                            SUM(total_cost_usd) as total_cost,
+                            AVG(total_cost_usd) as avg_cost
+                        FROM ingestion_traces
+                        {where}
+                        GROUP BY period
+                        ORDER BY period
+                    """, params)
+                    return [
+                        {**dict(r), "period": r["period"].isoformat() if r["period"] else None}
+                        for r in cur.fetchall()
+                    ]
+            finally:
+                conn.close()
+        except Exception as exc:
+            logger.warning("Failed to get ingestion cost trend: %s", exc)
+            return []
+
+    def get_recent_ingestion_traces(
+        self, limit: int = 20, environment: str | None = None,
+    ) -> list[dict]:
+        """Return the most recent ingestion traces for the inspector."""
+        try:
+            conn = self._get_conn()
+            try:
+                with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                    where = "WHERE 1=1"
+                    params: list = []
+                    if environment:
+                        where += " AND environment = %s"
+                        params.append(environment)
+                    params.append(limit)
+
+                    cur.execute(f"""
+                        SELECT trace_id, created_at, document_id, filename,
+                               file_type, page_count, chunk_count,
+                               total_cost_usd, total_duration_ms,
+                               entity_extraction_enabled, status,
+                               figure_extraction_cost, table_extraction_cost,
+                               entity_extraction_cost, toc_extraction_cost,
+                               abbreviation_extraction_cost, summary_generation_cost,
+                               excel_layout_cost
+                        FROM ingestion_traces
+                        {where}
+                        ORDER BY created_at DESC
+                        LIMIT %s
+                    """, params)
+                    return [
+                        {**dict(r), "created_at": r["created_at"].isoformat() if r["created_at"] else None}
+                        for r in cur.fetchall()
+                    ]
+            finally:
+                conn.close()
+        except Exception as exc:
+            logger.warning("Failed to get recent ingestion traces: %s", exc)
             return []

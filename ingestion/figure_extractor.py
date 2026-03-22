@@ -27,16 +27,18 @@ import random
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
 from pathlib import Path
 
 import anthropic
 import fitz  # PyMuPDF
 import litellm
 
+from typing import Any
+
 from shared.config import settings
 from shared.cost import cost_tracker
 from shared.cost.tracker import CALL_TYPE_FIGURE_EXTRACTION, CALL_TYPE_TABLE_EXTRACTION
+from shared.observability import AnthropicUsageAdapter, build_langfuse_usage, build_cache_metadata, langfuse_model_name
 from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
@@ -61,19 +63,6 @@ logger = logging.getLogger(__name__)
 _CACHE_CONTROL_5M: dict = {"type": "ephemeral"}
 
 
-@dataclass
-class _AnthropicUsageAdapter:
-    """Adapts Anthropic SDK usage fields to the names expected by cost_tracker.record().
-
-    The Anthropic SDK returns input_tokens/output_tokens; cost_tracker expects
-    prompt_tokens/completion_tokens (LiteLLM naming). Cache fields use the same
-    names in both SDKs so they pass through unchanged.
-    """
-    prompt_tokens: int
-    completion_tokens: int
-    cache_read_input_tokens: int
-    cache_creation_input_tokens: int
-
 
 def _call_anthropic_vision_direct(
     img_b64: str,
@@ -81,7 +70,9 @@ def _call_anthropic_vision_direct(
     model: str,
     max_tokens: int,
     page_num: int,
-) -> tuple[str, _AnthropicUsageAdapter]:
+    langfuse_parent: Any = None,
+    langfuse_call_type: str = "figure_extraction",
+) -> tuple[str, AnthropicUsageAdapter]:
     """Call the Anthropic Messages API directly for vision extraction.
 
     Bypasses LiteLLM's translation layer, which strips cache_control from
@@ -112,6 +103,19 @@ def _call_anthropic_vision_direct(
     # level so LiteLLM sets the explicit breakpoint on the system content block.
     sdk_model = model.removeprefix("anthropic/")
     client = anthropic.Anthropic()
+
+    generation = None
+    if langfuse_parent:
+        try:
+            generation = langfuse_parent.start_observation(
+                as_type="generation",
+                name=langfuse_call_type,
+                model=langfuse_model_name(model),
+                input={"page_num": page_num},
+                metadata={"call_type": langfuse_call_type},
+            )
+        except Exception:
+            logger.debug("Langfuse generation span creation failed", exc_info=True)
 
     for attempt in range(MAX_RETRIES):
         try:
@@ -165,13 +169,24 @@ def _call_anthropic_vision_direct(
             time.sleep(delay)
 
     sdk_usage = response.usage
-    adapter = _AnthropicUsageAdapter(
+    adapter = AnthropicUsageAdapter(
         prompt_tokens=sdk_usage.input_tokens,
         completion_tokens=sdk_usage.output_tokens,
         cache_read_input_tokens=getattr(sdk_usage, "cache_read_input_tokens", 0) or 0,
         cache_creation_input_tokens=getattr(sdk_usage, "cache_creation_input_tokens", 0) or 0,
     )
     text = response.content[0].text if response.content else ""
+
+    if generation:
+        try:
+            generation.update(
+                output={"text_length": len(text)},
+                usage_details=build_langfuse_usage(adapter),
+                metadata=build_cache_metadata(adapter),
+            ).end()
+        except Exception:
+            logger.debug("Langfuse generation span update failed", exc_info=True)
+
     return text, adapter
 
 
@@ -346,6 +361,7 @@ class FigureExtractor:
         parsed_doc: ParsedDocument,
         on_progress: "Callable[[int, int], None] | None" = None,
         program: str | None = None,
+        langfuse_parent: Any = None,
     ) -> tuple[list[DocumentChunk], int]:
         """
         Extract descriptions of all data-bearing figures in the PDF.
@@ -400,7 +416,10 @@ class FigureExtractor:
 
         def _call_vision(page_num: int, img_bytes: bytes) -> tuple[int, list[dict], bool]:
             try:
-                return page_num, self._extract_page_figures(img_bytes, page_num, figure_prompt), False
+                return page_num, self._extract_page_figures(
+                    img_bytes, page_num, figure_prompt,
+                    langfuse_parent=langfuse_parent,
+                ), False
             except Exception as exc:
                 logger.warning("Figure extraction failed on page %d: %s", page_num, exc)
                 return page_num, [], True
@@ -465,7 +484,8 @@ class FigureExtractor:
     # ── Internal helpers ───────────────────────────────────────────────────────
 
     def _extract_page_figures(
-        self, img_bytes: bytes, page_num: int, prompt: str | None = None
+        self, img_bytes: bytes, page_num: int, prompt: str | None = None,
+        langfuse_parent: Any = None,
     ) -> list[dict]:
         """
         Send a pre-rendered page PNG to Claude Vision for figure extraction.
@@ -480,10 +500,10 @@ class FigureExtractor:
         falls back to LiteLLM.
 
         Args:
-            img_bytes: Pre-rendered page PNG bytes.
-            page_num:  1-based PDF page number (for logging only).
-            prompt:    Full extraction prompt. Defaults to the base figure prompt
-                       from figure_extraction.txt when not provided.
+            img_bytes:       Pre-rendered page PNG bytes.
+            page_num:        1-based PDF page number (for logging only).
+            prompt:          Full extraction prompt. Defaults to the base figure prompt.
+            langfuse_parent: Optional Langfuse span to nest generation under.
 
         Returns a list of figure dicts with keys: figure_label, figure_type,
         caption, description. Returns an empty list if Vision finds no
@@ -495,7 +515,8 @@ class FigureExtractor:
 
         if _is_anthropic_model(model):
             raw, usage = _call_anthropic_vision_direct(
-                img_b64, effective_prompt, model, max_tokens=2000, page_num=page_num
+                img_b64, effective_prompt, model, max_tokens=2000, page_num=page_num,
+                langfuse_parent=langfuse_parent, langfuse_call_type="figure_extraction",
             )
             cost_tracker.record(usage, model=model, call_type=CALL_TYPE_FIGURE_EXTRACTION)
             logger.info("Page %d Vision response:\n%s", page_num, raw)
@@ -503,6 +524,19 @@ class FigureExtractor:
 
         # Non-Anthropic models: LiteLLM path
         messages = _build_vision_call_args(img_b64, effective_prompt, model)
+
+        generation = None
+        if langfuse_parent:
+            try:
+                generation = langfuse_parent.start_observation(
+                    as_type="generation",
+                    name="figure_extraction",
+                    model=langfuse_model_name(model),
+                    input={"page_num": page_num},
+                    metadata={"call_type": "figure_extraction"},
+                )
+            except Exception:
+                logger.debug("Langfuse generation span creation failed", exc_info=True)
 
         for attempt in range(MAX_RETRIES):
             try:
@@ -522,6 +556,17 @@ class FigureExtractor:
             cost_tracker.record(response.usage, model=model, call_type=CALL_TYPE_FIGURE_EXTRACTION)
 
         raw = response.choices[0].message.content or ""
+
+        if generation:
+            try:
+                generation.update(
+                    output={"text_length": len(raw)},
+                    usage_details=build_langfuse_usage(response.usage),
+                    metadata=build_cache_metadata(response.usage),
+                ).end()
+            except Exception:
+                logger.debug("Langfuse generation span update failed", exc_info=True)
+
         logger.info("Page %d Vision response:\n%s", page_num, raw)
         return self._parse_figure_json(raw, page_num)
 
@@ -634,6 +679,7 @@ class FigureExtractor:
         parsed_doc: ParsedDocument,
         on_progress: "Callable[[int, int], None] | None" = None,
         program: str | None = None,
+        langfuse_parent: Any = None,
     ) -> tuple[list[DocumentChunk], int]:
         """
         Extract structured descriptions of complex tables using Claude Vision.
@@ -689,7 +735,10 @@ class FigureExtractor:
 
         def _call_vision(page_num: int, img_bytes: bytes) -> tuple[int, list[dict], bool]:
             try:
-                return page_num, self._extract_page_tables(img_bytes, page_num, table_prompt), False
+                return page_num, self._extract_page_tables(
+                    img_bytes, page_num, table_prompt,
+                    langfuse_parent=langfuse_parent,
+                ), False
             except Exception as exc:
                 logger.warning("Table vision extraction failed on page %d: %s", page_num, exc)
                 return page_num, [], True
@@ -750,7 +799,8 @@ class FigureExtractor:
         return all_table_chunks, error_count
 
     def _extract_page_tables(
-        self, img_bytes: bytes, page_num: int, prompt: str | None = None
+        self, img_bytes: bytes, page_num: int, prompt: str | None = None,
+        langfuse_parent: Any = None,
     ) -> list[dict]:
         """
         Send a pre-rendered page PNG to Claude Vision for table extraction.
@@ -767,10 +817,10 @@ class FigureExtractor:
         For non-Anthropic models, falls back to LiteLLM.
 
         Args:
-            img_bytes: Pre-rendered page PNG bytes.
-            page_num:  1-based PDF page number (for logging only).
-            prompt:    Full extraction prompt. Defaults to the base table prompt
-                       from table_extraction.txt when not provided.
+            img_bytes:       Pre-rendered page PNG bytes.
+            page_num:        1-based PDF page number (for logging only).
+            prompt:          Full extraction prompt. Defaults to the base table prompt.
+            langfuse_parent: Optional Langfuse span to nest generation under.
 
         Returns a list of table dicts with keys: table_label, caption, data.
         Returns an empty list if Vision finds no tables or JSON parsing fails.
@@ -782,7 +832,8 @@ class FigureExtractor:
         if _is_anthropic_model(model):
             # tables can be verbose — allow more tokens than figures
             raw, usage = _call_anthropic_vision_direct(
-                img_b64, effective_prompt, model, max_tokens=4000, page_num=page_num
+                img_b64, effective_prompt, model, max_tokens=4000, page_num=page_num,
+                langfuse_parent=langfuse_parent, langfuse_call_type="table_extraction",
             )
             cost_tracker.record(usage, model=model, call_type=CALL_TYPE_TABLE_EXTRACTION)
             logger.info("Page %d table Vision response:\n%s", page_num, raw)
@@ -790,6 +841,19 @@ class FigureExtractor:
 
         # Non-Anthropic models: LiteLLM path
         messages = _build_vision_call_args(img_b64, effective_prompt, model)
+
+        generation = None
+        if langfuse_parent:
+            try:
+                generation = langfuse_parent.start_observation(
+                    as_type="generation",
+                    name="table_extraction",
+                    model=langfuse_model_name(model),
+                    input={"page_num": page_num},
+                    metadata={"call_type": "table_extraction"},
+                )
+            except Exception:
+                logger.debug("Langfuse generation span creation failed", exc_info=True)
 
         for attempt in range(MAX_RETRIES):
             try:
@@ -813,6 +877,17 @@ class FigureExtractor:
             cost_tracker.record(response.usage, model=model, call_type=CALL_TYPE_TABLE_EXTRACTION)
 
         raw = response.choices[0].message.content or ""
+
+        if generation:
+            try:
+                generation.update(
+                    output={"text_length": len(raw)},
+                    usage_details=build_langfuse_usage(response.usage),
+                    metadata=build_cache_metadata(response.usage),
+                ).end()
+            except Exception:
+                logger.debug("Langfuse generation span update failed", exc_info=True)
+
         logger.info("Page %d table Vision response:\n%s", page_num, raw)
         return self._parse_table_json(raw, page_num)
 

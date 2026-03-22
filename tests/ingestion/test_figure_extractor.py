@@ -19,10 +19,10 @@ import pytest
 
 from ingestion.figure_extractor import (
     FigureExtractor,
-    _AnthropicUsageAdapter,
     _build_vision_call_args,
     _is_anthropic_model,
 )
+from shared.observability import AnthropicUsageAdapter as _AnthropicUsageAdapter
 from shared.models.schemas import (
     ChunkType,
     ParsedBlock,

@@ -4,14 +4,16 @@ import { OverviewPage } from '@/pages/OverviewPage'
 import { RetrievalPage } from '@/pages/RetrievalPage'
 import { TracesPage } from '@/pages/TracesPage'
 import { CachePage } from '@/pages/CachePage'
+import { IngestionPage } from '@/pages/IngestionPage'
 
-type Tab = 'overview' | 'retrieval' | 'cache' | 'traces'
+type Tab = 'overview' | 'retrieval' | 'cache' | 'traces' | 'ingestion'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'retrieval', label: 'Retrieval' },
   { id: 'cache', label: 'Cache' },
   { id: 'traces', label: 'Query Inspector' },
+  { id: 'ingestion', label: 'Ingestion' },
 ]
 
 export default function App() {
@@ -50,17 +52,19 @@ export default function App() {
               <option value={30}>Last 30 days</option>
               <option value={90}>Last 90 days</option>
             </select>
-            <select
-              value={tier}
-              onChange={(e) => setTier(e.target.value)}
-              className="text-sm border border-gray-300 rounded-md px-3 py-1.5 bg-white"
-            >
-              <option value="">All tiers</option>
-              <option value="deep">Deep</option>
-              <option value="analytical">Analytical</option>
-              <option value="focused">Focused</option>
-              <option value="quick">Quick</option>
-            </select>
+            {activeTab !== 'ingestion' && (
+              <select
+                value={tier}
+                onChange={(e) => setTier(e.target.value)}
+                className="text-sm border border-gray-300 rounded-md px-3 py-1.5 bg-white"
+              >
+                <option value="">All tiers</option>
+                <option value="deep">Deep</option>
+                <option value="analytical">Analytical</option>
+                <option value="focused">Focused</option>
+                <option value="quick">Quick</option>
+              </select>
+            )}
             <span className="text-sm text-gray-400">{user?.email}</span>
           </div>
         </div>
@@ -93,6 +97,7 @@ export default function App() {
         {activeTab === 'retrieval' && <RetrievalPage days={days} tier={tier || undefined} />}
         {activeTab === 'cache' && <CachePage days={days} tier={tier || undefined} />}
         {activeTab === 'traces' && <TracesPage days={days} tier={tier || undefined} />}
+        {activeTab === 'ingestion' && <IngestionPage days={days} />}
       </main>
     </div>
   )
