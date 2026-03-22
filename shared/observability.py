@@ -56,12 +56,6 @@ def get_langfuse() -> "Langfuse | None":
             secret_key=settings.langfuse_secret_key,
             public_key=settings.langfuse_public_key,
             host=settings.langfuse_base_url,
-            # Flush events asynchronously — don't block the request path.
-            # Events are batched and sent in background threads.
-            enabled=True,
-            # Environment label — use separate Langfuse projects (API keys) for
-            # true data isolation between dev and prod. This release tag provides
-            # an additional filter dimension within the Langfuse UI.
             release=settings.environment,
         )
         logger.info(

@@ -34,6 +34,10 @@ from dotenv import load_dotenv
 # the production database.
 load_dotenv(override=True)
 
+# Disable Langfuse after loading .env — tests should never send traces to
+# the real Langfuse instance. Must be set before Settings() is constructed.
+os.environ["LANGFUSE_ENABLED"] = "false"
+
 from shared.config import settings
 from shared.db.vector_store import PGVectorStore
 from shared.models.schemas import (

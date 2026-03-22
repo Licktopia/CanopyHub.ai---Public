@@ -362,28 +362,25 @@ class ChatResult:
 
 def _build_langfuse_usage(usage: Any) -> dict | None:
     """
-    Convert a LiteLLM usage object to Langfuse's usage dict format.
+    Convert a LiteLLM usage object to Langfuse v2's usage dict format.
 
-    Returns None if usage is falsy so callers can pass it directly to
-    generation.end(usage=...) without a guard.
+    Returns None if usage is falsy.
     """
     if not usage:
         return None
-    result: dict = {}
+    result: dict[str, int] = {}
     if hasattr(usage, "prompt_tokens") and usage.prompt_tokens:
         result["input"] = usage.prompt_tokens
     if hasattr(usage, "completion_tokens") and usage.completion_tokens:
         result["output"] = usage.completion_tokens
     if hasattr(usage, "total_tokens") and usage.total_tokens:
         result["total"] = usage.total_tokens
-    # Anthropic cache fields — stored as metadata for Langfuse dashboards.
     cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
     cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
-    if cache_read or cache_write:
-        result["input_cost_details"] = {
-            "cache_read_tokens": cache_read,
-            "cache_creation_tokens": cache_write,
-        }
+    if cache_read:
+        result["cache_read_input_tokens"] = cache_read
+    if cache_write:
+        result["cache_creation_input_tokens"] = cache_write
     return result or None
 
 
@@ -682,7 +679,7 @@ class LiteLLMClient(BaseLLM):
         # Langfuse generation span — captures input/output/usage for this LLM call.
         generation = None
         if langfuse_parent:
-            generation = langfuse_parent.generation(
+            generation = langfuse_parent.start_observation(as_type="generation",
                 name="llm_query",
                 model=model,
                 input={"system_prompt_length": len(system_prompt), "user_message_length": len(user_message)},
@@ -702,11 +699,11 @@ class LiteLLMClient(BaseLLM):
         logger.debug("LiteLLM response: %d chars", len(content or ""))
 
         if generation:
-            generation.end(
+            generation.update(
                 output=content or "",
-                usage=_build_langfuse_usage(response.usage),
+                usage_details=_build_langfuse_usage(response.usage),
                 metadata=_build_cache_metadata(response.usage),
-            )
+            ).end()
 
         return content or ""
 
@@ -734,7 +731,7 @@ class LiteLLMClient(BaseLLM):
 
         generation = None
         if langfuse_parent:
-            generation = langfuse_parent.generation(
+            generation = langfuse_parent.start_observation(as_type="generation",
                 name="llm_stream_query",
                 model=model,
                 input={"system_prompt_length": len(system_prompt), "user_message_length": len(user_message)},
@@ -770,11 +767,11 @@ class LiteLLMClient(BaseLLM):
             self._last_call_usage = CallUsage()
 
         if generation:
-            generation.end(
+            generation.update(
                 output={"answer_length": _total_chars},
-                usage=_build_langfuse_usage(_stream_usage),
+                usage_details=_build_langfuse_usage(_stream_usage),
                 metadata=_build_cache_metadata(_stream_usage),
-            )
+            ).end()
 
 
     def chat(
@@ -833,7 +830,7 @@ class LiteLLMClient(BaseLLM):
                 CALL_TYPE_AGENT_SYNTHESIS if model_tier == "heavy"
                 else CALL_TYPE_AGENT_TURN
             )
-            generation = langfuse_parent.generation(
+            generation = langfuse_parent.start_observation(as_type="generation",
                 name=f"llm_chat_{call_type}",
                 model=model,
                 input={"message_count": len(messages), "tool_choice": str(tool_choice)},
@@ -897,14 +894,14 @@ class LiteLLMClient(BaseLLM):
         )
 
         if generation:
-            generation.end(
+            generation.update(
                 output={
                     "content": content[:500] if content else None,
                     "tool_calls": [{"name": tc.name, "arguments": tc.arguments} for tc in parsed_tool_calls],
                 },
-                usage=_build_langfuse_usage(response.usage),
+                usage_details=_build_langfuse_usage(response.usage),
                 metadata=_build_cache_metadata(response.usage),
-            )
+            ).end()
 
         return ChatResult(content=content, tool_calls=parsed_tool_calls, usage=call_usage)
 
@@ -940,7 +937,7 @@ class LiteLLMClient(BaseLLM):
         # Langfuse generation span for synthesis streaming.
         generation = None
         if langfuse_parent:
-            generation = langfuse_parent.generation(
+            generation = langfuse_parent.start_observation(as_type="generation",
                 name="llm_stream_synthesis",
                 model=model,
                 input={"message_count": len(messages)},
@@ -1005,11 +1002,11 @@ class LiteLLMClient(BaseLLM):
             self._last_call_usage = CallUsage()
 
         if generation:
-            generation.end(
+            generation.update(
                 output={"answer_length": sum(len(p) for p in _answer_parts)},
-                usage=_build_langfuse_usage(_stream_usage),
+                usage_details=_build_langfuse_usage(_stream_usage),
                 metadata=_build_cache_metadata(_stream_usage),
-            )
+            ).end()
 
 
 # ── Factory ────────────────────────────────────────────────────────────────────

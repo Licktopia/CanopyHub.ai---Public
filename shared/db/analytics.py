@@ -180,7 +180,7 @@ class AnalyticsStore:
                         """
                         UPDATE retrieval_events
                         SET cited_in_answer = true
-                        WHERE trace_id = %s AND chunk_id = ANY(%s)
+                        WHERE trace_id = %s AND chunk_id = ANY(%s::text[])
                         """,
                         (trace_id, list(cited_chunk_ids)),
                     )
@@ -476,3 +476,42 @@ class AnalyticsStore:
         except Exception as exc:
             logger.warning("Failed to get cache analytics: %s", exc)
             return {}
+
+    def get_recent_traces(
+        self, limit: int = 20, tier: str | None = None, environment: str | None = None,
+    ) -> list[dict]:
+        """
+        Return the most recent query traces for the Query Inspector list.
+        """
+        try:
+            conn = self._get_conn()
+            try:
+                with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                    where = "WHERE 1=1"
+                    params: list = []
+                    if tier:
+                        where += " AND quality_tier = %s"
+                        params.append(tier)
+                    if environment:
+                        where += " AND environment = %s"
+                        params.append(environment)
+                    params.append(limit)
+
+                    cur.execute(f"""
+                        SELECT trace_id, created_at, quality_tier, query_preview,
+                               turns_used, total_cost_usd, chunks_retrieved,
+                               chunks_cited, citation_rate, forced_synthesis
+                        FROM query_traces
+                        {where}
+                        ORDER BY created_at DESC
+                        LIMIT %s
+                    """, params)
+                    return [
+                        {**dict(r), "created_at": r["created_at"].isoformat() if r["created_at"] else None}
+                        for r in cur.fetchall()
+                    ]
+            finally:
+                conn.close()
+        except Exception as exc:
+            logger.warning("Failed to get recent traces: %s", exc)
+            return []

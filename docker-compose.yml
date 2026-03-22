@@ -10,8 +10,6 @@ services:
     volumes:
       # Persist data across container restarts.
       - postgres_data:/var/lib/postgresql/data
-      # Init script creates the langfuse database alongside sip_analyzer.
-      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
     ports:
       # Exposed for direct debugging (e.g. psql -h localhost -U jlichtman sip_analyzer).
       # The app and celery_worker services connect via the internal Docker network.
@@ -149,25 +147,6 @@ services:
         condition: service_started
     restart: unless-stopped
 
-
-  # ── Langfuse (LLM tracing + observability) ──────────────────────────────────
-  # Self-hosted Langfuse for query tracing, prompt/response inspection, and cost
-  # dashboards.  Uses a separate database on the same PostgreSQL instance.
-  # UI: http://localhost:3000 — create an account on first visit to get API keys.
-  langfuse:
-    image: langfuse/langfuse:latest
-    ports:
-      - "3000:3000"
-    environment:
-      DATABASE_URL: postgresql://jlichtman@postgres:5432/langfuse
-      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-changeme-generate-a-secret}
-      NEXTAUTH_URL: http://localhost:3000
-      SALT: ${LANGFUSE_SALT:-changeme-generate-a-salt}
-      TELEMETRY_ENABLED: "false"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
 
 
 volumes:

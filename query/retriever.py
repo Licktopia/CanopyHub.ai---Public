@@ -185,13 +185,13 @@ class HybridRetriever:
         fts_fetch_n = fetch_n // 2
 
         # Langfuse parent span for the entire retrieval pipeline
-        retrieve_span = langfuse_parent.span(
+        retrieve_span = langfuse_parent.start_observation(as_type="span",
             name="hybrid_retrieve",
             input={"query": query[:120], "n_results": n_results},
         ) if langfuse_parent else None
 
         # ── 1. Vector search ──────────────────────────────────────────────────
-        vector_span = retrieve_span.span(name="vector_search") if retrieve_span else None
+        vector_span = retrieve_span.start_observation(as_type="span",name="vector_search") if retrieve_span else None
         query_embedding = self._embedder.embed_query(query)
         vector_chunks = self._vector_store.query(
             query_embedding=query_embedding,
@@ -200,7 +200,7 @@ class HybridRetriever:
             document_ids=doc_ids,
         )
         if vector_span:
-            vector_span.end(output={"count": len(vector_chunks)})
+            vector_span.update(output={"count": len(vector_chunks)}).end()
         logger.debug("Vector search returned %d chunks", len(vector_chunks))
 
         # Build per-chunk rank lookup for vector results
@@ -211,7 +211,7 @@ class HybridRetriever:
                 vector_ranks[cid] = rank
 
         # ── 2. Full-text search ───────────────────────────────────────────────
-        fts_span = retrieve_span.span(name="fts_search") if retrieve_span else None
+        fts_span = retrieve_span.start_observation(as_type="span",name="fts_search") if retrieve_span else None
         fts_chunks = self._vector_store.fts_search(
             query=query,
             n_results=fts_fetch_n,
@@ -219,7 +219,7 @@ class HybridRetriever:
             document_ids=doc_ids,
         )
         if fts_span:
-            fts_span.end(output={"count": len(fts_chunks)})
+            fts_span.update(output={"count": len(fts_chunks)}).end()
         logger.debug("FTS search returned %d chunks", len(fts_chunks))
 
         # Build per-chunk rank lookup for FTS results
@@ -230,7 +230,7 @@ class HybridRetriever:
                 fts_ranks[cid] = rank
 
         # ── 3. Reciprocal Rank Fusion ──────────────────────────────────────────
-        rrf_span = retrieve_span.span(name="rrf_fusion") if retrieve_span else None
+        rrf_span = retrieve_span.start_observation(as_type="span",name="rrf_fusion") if retrieve_span else None
         rrf_scores: dict[str, float] = {}
 
         for rank, chunk in enumerate(vector_chunks, start=1):
@@ -300,14 +300,14 @@ class HybridRetriever:
         vector_only = sum(1 for d in details if d.retrieval_source == "vector")
         fts_only = sum(1 for d in details if d.retrieval_source == "fts")
         if rrf_span:
-            rrf_span.end(output={
+            rrf_span.update(output={
                 "candidates": len(rrf_sources),
                 "source_breakdown": {"vector": vector_only, "fts": fts_only, "both": both_count},
-            })
+            }).end()
 
         # ── 6. Optional reranking ──────────────────────────────────────────────
         if self._reranker:
-            rerank_span = retrieve_span.span(name="rerank") if retrieve_span else None
+            rerank_span = retrieve_span.start_observation(as_type="span",name="rerank") if retrieve_span else None
             effective_top_k_rerank = top_k_rerank if top_k_rerank is not None else settings.top_k_rerank
             rerank_top_k = min(n_results, effective_top_k_rerank)
             sources = self._reranker.rerank(
@@ -330,11 +330,11 @@ class HybridRetriever:
 
             if rerank_span:
                 top_rerank = sources[0].chunk_id if sources else None
-                rerank_span.end(output={
+                rerank_span.update(output={
                     "input_count": len(rrf_sources),
                     "output_count": len(sources),
                     "top_result": top_rerank,
-                })
+                }).end()
         else:
             sources = rrf_sources
 
@@ -342,7 +342,7 @@ class HybridRetriever:
         self._last_retrieval_details = details
 
         if retrieve_span:
-            retrieve_span.end(output={"final_count": len(sources)})
+            retrieve_span.update(output={"final_count": len(sources)}).end()
 
         scope_desc = (
             f"doc_id={doc_id}" if doc_id

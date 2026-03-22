@@ -1,102 +1,132 @@
 import { useEffect, useState } from 'react'
-import { fetchCostTrend, fetchTraceDetail } from '@/api/analytics'
-import type { CostTrendPoint, TraceDetail, RetrievalEvent } from '@/api/analytics'
+import { fetchRecentTraces, fetchTraceDetail } from '@/api/analytics'
+import type { RecentTrace, TraceDetail, RetrievalEvent } from '@/api/analytics'
 
 interface Props {
   days: number
   tier?: string
 }
 
-export function TracesPage({ days, tier }: Props) {
-  const [traces, setTraces] = useState<CostTrendPoint[]>([])
+const TIER_COLORS: Record<string, string> = {
+  deep: 'bg-purple-100 text-purple-700',
+  analytical: 'bg-blue-100 text-blue-700',
+  focused: 'bg-green-100 text-green-700',
+  quick: 'bg-yellow-100 text-yellow-700',
+}
+
+export function TracesPage({ days: _days, tier }: Props) {
+  const [traces, setTraces] = useState<RecentTrace[]>([])
   const [selectedTrace, setSelectedTrace] = useState<TraceDetail | null>(null)
-  const [traceId, setTraceId] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [detailLoading, setDetailLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Load recent activity summary
   useEffect(() => {
-    fetchCostTrend(days, 'day', tier)
-      .then(setTraces)
-      .catch(() => {})
-  }, [days, tier])
-
-  async function loadTrace() {
-    if (!traceId.trim()) return
     setLoading(true)
+    fetchRecentTraces(50, tier)
+      .then(setTraces)
+      .catch((e) => setError(e.message ?? 'Failed to load'))
+      .finally(() => setLoading(false))
+  }, [tier])
+
+  async function selectTrace(traceId: string) {
+    setDetailLoading(true)
     setError(null)
     try {
-      const detail = await fetchTraceDetail(traceId.trim())
+      const detail = await fetchTraceDetail(traceId)
       setSelectedTrace(detail)
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Trace not found'
-      setError(msg)
+      setError(e instanceof Error ? e.message : 'Trace not found')
       setSelectedTrace(null)
     } finally {
-      setLoading(false)
+      setDetailLoading(false)
     }
   }
 
+  if (loading) return <div className="text-gray-500 py-8 text-center">Loading recent queries...</div>
+
   return (
     <div className="space-y-6">
-      {/* Search bar */}
-      <div className="bg-white rounded-lg border border-gray-200 p-5">
-        <h3 className="text-sm font-medium text-gray-700 mb-3">Query Inspector</h3>
-        <div className="flex gap-3">
-          <input
-            type="text"
-            value={traceId}
-            onChange={(e) => setTraceId(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && loadTrace()}
-            placeholder="Paste a trace_id from the usage event..."
-            className="flex-1 text-sm border border-gray-300 rounded-md px-3 py-2"
-          />
+      {error && <div className="text-red-600 text-sm">{error}</div>}
+
+      {selectedTrace && (
+        <div>
           <button
-            onClick={loadTrace}
-            disabled={loading}
-            className="px-4 py-2 text-sm font-medium text-white bg-[#6B7A2A] rounded-md hover:bg-[#5a6823] disabled:opacity-50"
+            onClick={() => setSelectedTrace(null)}
+            className="text-sm text-[#6B7A2A] hover:underline mb-3"
           >
-            {loading ? 'Loading...' : 'Inspect'}
+            &larr; Back to list
           </button>
-        </div>
-        {error && <p className="text-red-600 text-sm mt-2">{error}</p>}
-        <p className="text-xs text-gray-400 mt-2">
-          The trace_id is included in the SSE usage event at the end of every agent query.
-          Copy it from the browser dev tools (Network tab, SSE events) or from the query response.
-        </p>
-      </div>
-
-      {/* Trace detail */}
-      {selectedTrace && <TraceDetailView trace={selectedTrace} />}
-
-      {/* Recent activity summary */}
-      {!selectedTrace && traces.length > 0 && (
-        <div className="bg-white rounded-lg border border-gray-200 p-5">
-          <h3 className="text-sm font-medium text-gray-700 mb-3">Recent Activity</h3>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-gray-500 border-b">
-                  <th className="pb-2 font-medium">Date</th>
-                  <th className="pb-2 font-medium">Queries</th>
-                  <th className="pb-2 font-medium">Total Cost</th>
-                  <th className="pb-2 font-medium">Avg Cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                {traces.map((t, i) => (
-                  <tr key={i} className="border-b border-gray-50">
-                    <td className="py-2">{new Date(t.period).toLocaleDateString()}</td>
-                    <td className="py-2">{t.query_count}</td>
-                    <td className="py-2">${t.total_cost.toFixed(3)}</td>
-                    <td className="py-2">${t.avg_cost.toFixed(4)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <TraceDetailView trace={selectedTrace} />
         </div>
       )}
+
+      {!selectedTrace && (
+        <div className="bg-white rounded-lg border border-gray-200 p-5">
+          <h3 className="text-sm font-medium text-gray-700 mb-3">
+            Recent Queries ({traces.length})
+          </h3>
+          {traces.length === 0 ? (
+            <p className="text-gray-400 text-sm">No queries recorded yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-gray-500 border-b">
+                    <th className="pb-2 font-medium">Time</th>
+                    <th className="pb-2 font-medium">Query</th>
+                    <th className="pb-2 font-medium">Tier</th>
+                    <th className="pb-2 font-medium">Turns</th>
+                    <th className="pb-2 font-medium">Citations</th>
+                    <th className="pb-2 font-medium">Cost</th>
+                    <th className="pb-2 font-medium"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {traces.map((t) => (
+                    <tr
+                      key={t.trace_id}
+                      className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer"
+                      onClick={() => selectTrace(t.trace_id)}
+                    >
+                      <td className="py-2 text-xs text-gray-400 whitespace-nowrap">
+                        {new Date(t.created_at).toLocaleString(undefined, {
+                          month: 'short', day: 'numeric',
+                          hour: '2-digit', minute: '2-digit',
+                        })}
+                      </td>
+                      <td className="py-2 max-w-[300px] truncate" title={t.query_preview}>
+                        {t.query_preview || '—'}
+                      </td>
+                      <td className="py-2">
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${TIER_COLORS[t.quality_tier] ?? 'bg-gray-100 text-gray-600'}`}>
+                          {t.quality_tier}
+                        </span>
+                      </td>
+                      <td className="py-2">
+                        {t.turns_used}
+                        {t.forced_synthesis && <span className="ml-1 text-[10px] text-yellow-600">forced</span>}
+                      </td>
+                      <td className="py-2">
+                        {t.chunks_cited}/{t.chunks_retrieved}
+                        <span className="ml-1 text-xs text-gray-400">
+                          ({(t.citation_rate * 100).toFixed(0)}%)
+                        </span>
+                      </td>
+                      <td className="py-2 text-xs">${t.total_cost_usd.toFixed(3)}</td>
+                      <td className="py-2">
+                        <span className="text-xs text-[#6B7A2A]">inspect</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {detailLoading && <div className="text-gray-500 text-center">Loading trace...</div>}
     </div>
   )
 }
@@ -105,13 +135,15 @@ export function TracesPage({ days, tier }: Props) {
 function TraceDetailView({ trace }: { trace: TraceDetail }) {
   return (
     <div className="space-y-4">
-      {/* Header */}
       <div className="bg-white rounded-lg border border-gray-200 p-5">
         <div className="flex items-start justify-between">
           <div>
-            <h3 className="text-sm font-medium text-gray-700">Trace: {trace.trace_id}</h3>
+            <h3 className="text-sm font-medium text-gray-700">Trace: <span className="font-mono text-xs">{trace.trace_id}</span></h3>
             <p className="text-xs text-gray-400 mt-1">
-              {new Date(trace.created_at).toLocaleString()} | {trace.quality_tier} tier
+              {new Date(trace.created_at).toLocaleString()} |{' '}
+              <span className={`px-1.5 py-0.5 rounded ${TIER_COLORS[trace.quality_tier] ?? ''}`}>
+                {trace.quality_tier}
+              </span>
               {trace.program && ` | ${trace.program}`}
             </p>
           </div>
@@ -156,7 +188,6 @@ function TraceDetailView({ trace }: { trace: TraceDetail }) {
         </div>
       </div>
 
-      {/* Retrieval events */}
       {trace.retrieval_events.length > 0 && (
         <div className="bg-white rounded-lg border border-gray-200 p-5">
           <h3 className="text-sm font-medium text-gray-700 mb-3">

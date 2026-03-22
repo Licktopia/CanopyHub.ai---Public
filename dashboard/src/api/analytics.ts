@@ -125,6 +125,26 @@ export async function fetchCache(days = 7, tier?: string): Promise<CacheData> {
   return res.data
 }
 
+export interface RecentTrace {
+  trace_id: string
+  created_at: string
+  quality_tier: string
+  query_preview: string
+  turns_used: number
+  total_cost_usd: number
+  chunks_retrieved: number
+  chunks_cited: number
+  citation_rate: number
+  forced_synthesis: boolean
+}
+
+export async function fetchRecentTraces(limit = 20, tier?: string): Promise<RecentTrace[]> {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (tier) params.set('tier', tier)
+  const res = await client.get<RecentTrace[]>(`/analytics/traces/recent?${params}`)
+  return res.data
+}
+
 export async function fetchTraceDetail(traceId: string): Promise<TraceDetail> {
   const res = await client.get<TraceDetail>(`/analytics/trace/${traceId}`)
   return res.data

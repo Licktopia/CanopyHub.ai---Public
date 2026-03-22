@@ -110,6 +110,21 @@ async def get_cache_analytics(
     )
 
 
+@router.get("/traces/recent", summary="Recent query traces")
+async def get_recent_traces(
+    limit: int = 20,
+    tier: str | None = None,
+    store=Depends(_get_analytics_store),
+    _user=Depends(require_document_manager),
+):
+    """
+    Returns the most recent query traces for the Query Inspector list.
+    """
+    return store.get_recent_traces(
+        limit=limit, tier=tier, environment=settings.environment,
+    )
+
+
 @router.get("/trace/{trace_id}", summary="Single-trace detail")
 async def get_trace_detail(
     trace_id: str,

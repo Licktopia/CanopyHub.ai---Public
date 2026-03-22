@@ -589,6 +589,8 @@ Multi-tenant user accounts are now implemented. The `users`, `accounts`, and `ac
 
 **Never push directly to `main`.** main has branch protection enabled — all changes must go through a pull request. Always create a branch, commit there, and open a PR.
 
+**Never merge a PR without explicit user confirmation.** Always ask "Want me to merge?" and wait for a clear "yes" before running `gh pr merge`. The user reviews and approves all merges.
+
 ### Branch Naming
 
 Format: `type/short-description` (lowercase, hyphen-separated)

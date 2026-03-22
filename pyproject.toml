@@ -1,7 +1,7 @@
 [project]
 name = "sip-document-analyzer"
 
-version = "0.26.0"
+version = "0.26.1"
 description = "RAG-powered document analysis tool for environmental lawyers working with SIP documents"
 requires-python = ">=3.11"
 dependencies = [
@@ -41,7 +41,7 @@ dependencies = [
     "jinja2>=3.1.0",       # HTML templates for PDF export
     "markdown>=3.7",       # Markdown → HTML for PDF answer rendering
     # Observability — LLM tracing, prompt inspection, cost dashboards
-    "langfuse>=2.0.0",
+    "langfuse>=4.0.0",
 ]
 
 [tool.hatch.build.targets.wheel]

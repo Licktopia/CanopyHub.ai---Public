@@ -187,8 +187,8 @@ class TestLangfuseUsageHelper:
         assert result["input"] == 100
         assert result["output"] == 50
         assert result["total"] == 150
-        assert result["input_cost_details"]["cache_read_tokens"] == 20
-        assert result["input_cost_details"]["cache_creation_tokens"] == 10
+        assert result["cache_read_input_tokens"] == 20
+        assert result["cache_creation_input_tokens"] == 10
 
     def test_omits_cache_when_zero(self):
         from query.llm import _build_langfuse_usage
