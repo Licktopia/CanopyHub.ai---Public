@@ -105,7 +105,13 @@ def ingest_document_task(
     embedder = get_embedder()
     entity_extractor = EntityExtractor() if settings.entity_extraction_enabled else None
     analytics_store = AnalyticsStore()
-    service = IngestionService(vector_store, embedder, entity_extractor, analytics_store=analytics_store)
+    from ingestion.citation_extractor import CitationExtractor
+    citation_extractor = CitationExtractor()
+    service = IngestionService(
+        vector_store, embedder, entity_extractor,
+        analytics_store=analytics_store,
+        citation_extractor=citation_extractor,
+    )
 
     def on_progress(status_val: str, label: str, progress: int = 0, total: int = 0) -> None:
         """Forward pipeline stage updates to Celery PROGRESS state."""

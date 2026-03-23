@@ -350,6 +350,14 @@ class HybridRetriever:
         if retrieve_span:
             retrieve_span.update(output={"final_count": len(sources)}).end()
 
+        # ── 7. Attach citation_metadata to source chunks ─────────────────────
+        # Batch-fetch citation_metadata for all unique document IDs to avoid N+1.
+        unique_doc_ids = list({s.document_id for s in sources})
+        if unique_doc_ids:
+            cite_map = self._vector_store.get_citation_metadata_batch(unique_doc_ids)
+            for s in sources:
+                s.citation_metadata = cite_map.get(s.document_id)
+
         scope_desc = (
             f"doc_id={doc_id}" if doc_id
             else f"bundle_id={bundle_id}" if bundle_id

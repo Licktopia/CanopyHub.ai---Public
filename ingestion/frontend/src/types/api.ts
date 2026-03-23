@@ -52,6 +52,50 @@ export interface AssignDocumentRequest {
   description?: string | null
 }
 
+/** Document type for Bluebook legal citation formatting. */
+export type CitationType = 'federal_register' | 'cfr' | 'state_sip' | 'report' | 'unknown'
+
+export interface FederalRegisterCitation {
+  volume: number
+  start_page: number
+  end_page: number | null
+  date: string
+  title: string
+  fr_page_offset: number | null
+}
+
+export interface CFRCitation {
+  title_number: number
+  part: string
+  section: string | null
+  year: number
+}
+
+export interface StateSIPCitation {
+  state: string
+  agency: string
+  title: string
+  date: string
+  fr_approval_cite: string | null
+}
+
+export interface ReportCitation {
+  author: string
+  title: string
+  date: string
+  url: string | null
+}
+
+export interface CitationMetadata {
+  citation_type: CitationType
+  federal_register: FederalRegisterCitation | null
+  cfr: CFRCitation | null
+  state_sip: StateSIPCitation | null
+  report: ReportCitation | null
+  verified: boolean
+  page_offset: number | null
+}
+
 export interface QualitySignalDismissal {
   dismissed: boolean
   note: string
@@ -79,6 +123,7 @@ export interface DocumentRecord {
   figure_extraction_error_count?: number | null
   entity_count?: number | null
   quality_notes?: Record<string, QualitySignalDismissal>
+  citation_metadata?: CitationMetadata | null
 }
 
 export interface DocumentSection {

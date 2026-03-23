@@ -40,6 +40,7 @@ from shared.models.schemas import (
     BundleRole,
     ChunkMetadata,
     ChunkType,
+    CitationMetadata,
     DocumentChunk,
     DocumentEntityIndex,
     DocumentRecord,
@@ -302,6 +303,7 @@ class PGVectorStore:
         figure_extraction_error_count: int | None = None,
         entity_count: int | None = None,
         toc: list[dict] | None = None,
+        citation_metadata: CitationMetadata | None = None,
     ) -> None:
         """
         Record document-level metadata in the documents table.
@@ -325,10 +327,11 @@ class PGVectorStore:
                     page_count, chunk_count, abbreviations, description,
                     has_toc, table_count, avg_chars_per_chunk,
                     section_title_coverage, vision_chunk_count,
-                    figure_extraction_error_count, entity_count, toc
+                    figure_extraction_error_count, entity_count, toc,
+                    citation_metadata
                 ) VALUES (
                     %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (document_id) DO UPDATE SET
                     filename                      = EXCLUDED.filename,
@@ -344,7 +347,8 @@ class PGVectorStore:
                     vision_chunk_count            = EXCLUDED.vision_chunk_count,
                     figure_extraction_error_count = EXCLUDED.figure_extraction_error_count,
                     entity_count                  = EXCLUDED.entity_count,
-                    toc                           = EXCLUDED.toc
+                    toc                           = EXCLUDED.toc,
+                    citation_metadata             = EXCLUDED.citation_metadata
                 """,
                 (
                     document_id, filename, document_name,
@@ -355,6 +359,7 @@ class PGVectorStore:
                     section_title_coverage, vision_chunk_count,
                     figure_extraction_error_count, entity_count,
                     psycopg2.extras.Json(toc) if toc else None,
+                    psycopg2.extras.Json(citation_metadata.model_dump(mode="json")) if citation_metadata else None,
                 ),
             )
         self._db.commit()
@@ -391,6 +396,76 @@ class PGVectorStore:
                 raise ValueError(f"Document not found: {document_id}")
         self._db.commit()
         logger.info("Updated quality_notes for document %s: %s", document_id, list(signals))
+
+    def update_citation_metadata(
+        self,
+        document_id: str,
+        citation_metadata: CitationMetadata,
+    ) -> None:
+        """
+        Replace the citation_metadata JSONB on a document row.
+
+        Called from the ingestion UI when a lawyer reviews/corrects the
+        auto-extracted citation fields, and from the backfill script.
+
+        Args:
+            document_id:       Target document.
+            citation_metadata: Validated CitationMetadata to store.
+
+        Raises:
+            ValueError: If the document_id does not exist.
+        """
+        with self._cur() as cur:
+            cur.execute(
+                """
+                UPDATE documents
+                SET citation_metadata = %s
+                WHERE document_id = %s
+                """,
+                (
+                    psycopg2.extras.Json(citation_metadata.model_dump(mode="json")),
+                    document_id,
+                ),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"Document not found: {document_id}")
+        self._db.commit()
+        logger.info(
+            "Updated citation_metadata for document %s: type=%s, verified=%s",
+            document_id, citation_metadata.citation_type, citation_metadata.verified,
+        )
+
+    def get_citation_metadata_batch(
+        self,
+        document_ids: list[str],
+    ) -> dict[str, CitationMetadata]:
+        """
+        Fetch citation_metadata for multiple documents in one query.
+
+        Returns a dict mapping document_id → CitationMetadata for documents
+        that have non-NULL citation_metadata. Documents without metadata are
+        omitted from the result.
+
+        Used by the retriever to populate SourceChunk.citation_metadata
+        without N+1 queries.
+        """
+        if not document_ids:
+            return {}
+        with self._cur() as cur:
+            cur.execute(
+                """
+                SELECT document_id, citation_metadata
+                FROM documents
+                WHERE document_id = ANY(%s)
+                  AND citation_metadata IS NOT NULL
+                """,
+                (list(document_ids),),
+            )
+            rows = cur.fetchall()
+        return {
+            row["document_id"]: CitationMetadata(**row["citation_metadata"])
+            for row in rows
+        }
 
     def update_document_toc(self, document_id: str, toc: list[dict]) -> None:
         """
@@ -959,7 +1034,7 @@ class PGVectorStore:
                        has_toc, table_count, avg_chars_per_chunk,
                        section_title_coverage, vision_chunk_count,
                        figure_extraction_error_count, entity_count,
-                       quality_notes
+                       quality_notes, citation_metadata
                 FROM documents
                 ORDER BY document_id
                 """
@@ -981,6 +1056,7 @@ class PGVectorStore:
                 figure_extraction_error_count=row["figure_extraction_error_count"],
                 entity_count=row["entity_count"],
                 quality_notes=row["quality_notes"] or {},
+                citation_metadata=CitationMetadata(**row["citation_metadata"]) if row.get("citation_metadata") else None,
             )
             for row in rows
         ]

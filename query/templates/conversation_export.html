@@ -55,8 +55,12 @@ hr { border: none; border-top: 1px solid #ddd; margin: 1.5em 0; }
   <strong>Sources</strong>
   {% for num, src in msg.inline_sources.items() %}
   <div class="source-item">
+    {% if src.bluebook_citation %}
+    <strong>({{ num }}) {{ src.bluebook_citation }}</strong>
+    {% else %}
     <strong>({{ num }}) {{ src.document_name }}</strong>
     {% if src.doc_page_numbers %}— p. {{ src.doc_page_numbers | join(', ') }}{% elif src.page_numbers %}— p. {{ src.page_numbers | join(', ') }}{% endif %}
+    {% endif %}
     {% if src.text %}<div class="excerpt">&ldquo;{{ src.text[:300] }}&rdquo;</div>{% endif %}
   </div>
   {% endfor %}

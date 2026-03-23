@@ -19,6 +19,7 @@ import type {
   AssignDocumentRequest,
   BundleRecord,
   BundleRole,
+  CitationMetadata,
   DocumentRecord,
   IngestionJob,
   ProgramType,
@@ -41,6 +42,7 @@ import {
   assignDocumentToBundle,
   removeDocumentFromBundle,
   updateDocumentQualityNotes,
+  updateCitationMetadata as apiUpdateCitationMetadata,
 } from '@/api/documents'
 
 const POLL_INTERVAL_MS = 2000
@@ -108,6 +110,7 @@ export interface UseDocuments {
   assignToBundle: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   removeFromBundle: (documentId: string) => Promise<void>
   updateQualityNotes: (documentId: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
+  updateCitationMetadata: (documentId: string, metadata: CitationMetadata) => Promise<void>
 }
 
 // ── Hook implementation ────────────────────────────────────────────────────────
@@ -483,6 +486,14 @@ export function useDocuments(): UseDocuments {
     [],
   )
 
+  const updateCitationMetadata = useCallback(
+    async (documentId: string, metadata: CitationMetadata) => {
+      const updatedDoc = await apiUpdateCitationMetadata(documentId, metadata)
+      setDocuments(prev => prev.map(d => d.document_id === documentId ? updatedDoc : d))
+    },
+    [],
+  )
+
   return {
     documents,
     bundles,
@@ -506,5 +517,6 @@ export function useDocuments(): UseDocuments {
     assignToBundle,
     removeFromBundle,
     updateQualityNotes,
+    updateCitationMetadata,
   }
 }

@@ -42,6 +42,7 @@ from ingestion.tasks import ingest_document_task
 from shared.models.schemas import (
     AssignDocumentRequest,
     BundleRole,
+    CitationMetadata,
     DocumentRecord,
     ErrorResponse,
     IngestionJobResponse,
@@ -725,6 +726,38 @@ async def update_quality_notes(
     signals_dict = {k: v.model_dump() for k, v in body.signals.items()}
     service.update_quality_notes(document_id, signals_dict)
     # Re-fetch so the response reflects the merged state.
+    updated = next(
+        doc for doc in service.list_documents() if doc.document_id == document_id
+    )
+    return updated
+
+
+@router.patch(
+    "/{document_id}/citation-metadata",
+    response_model=DocumentRecord,
+    summary="Update citation metadata for a document",
+    description=(
+        "Replace the Bluebook citation metadata on a document. Used by the "
+        "ingestion UI after a lawyer reviews and corrects auto-extracted fields."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Document not found"},
+    },
+)
+async def update_citation_metadata(
+    document_id: str,
+    body: CitationMetadata,
+    service: IngestionService = Depends(_get_service),
+    _dm=Depends(require_document_manager),
+) -> DocumentRecord:
+    """Store validated Bluebook citation metadata on a document."""
+    documents = service.list_documents()
+    if not any(doc.document_id == document_id for doc in documents):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    service.update_citation_metadata(document_id, body)
     updated = next(
         doc for doc in service.list_documents() if doc.document_id == document_id
     )

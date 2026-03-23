@@ -59,6 +59,7 @@ from shared.cost import cost_tracker as _cost_tracker_singleton
 from shared.db.analytics import AnalyticsStore, IngestionTraceSummary
 from shared.db.vector_store import PGVectorStore
 from ingestion.chunker import Chunker
+from ingestion.citation_extractor import CitationExtractor
 from shared.embedder.embedder import BaseEmbedder
 from ingestion.entity_extractor import EntityExtractor
 from ingestion.figure_extractor import FigureExtractor
@@ -68,6 +69,7 @@ from shared.models.schemas import (
     BundleRecord,
     BundleRole,
     ChunkType,
+    CitationMetadata,
     DocumentChunk,
     DocumentRecord,
     DocumentUploadResponse,
@@ -95,24 +97,29 @@ class IngestionService:
         embedder: BaseEmbedder,
         entity_extractor: EntityExtractor | None = None,
         analytics_store: AnalyticsStore | None = None,
+        citation_extractor: CitationExtractor | None = None,
     ) -> None:
         """
         Args:
-            vector_store:     PostgreSQL repository for vector similarity and full-text search.
-            embedder:         Embedding model (local GPU or Voyage API).
-            entity_extractor: Optional entity extractor. When provided, entity
-                              extraction runs for every ingested document and
-                              entity_mentions are stored in chunk metadata.
-                              Pass None (or omit) to skip extraction — useful
-                              when iterating on chunking/embeddings without
-                              spending API credits on entity extraction.
-            analytics_store:  Optional analytics store for recording ingestion traces.
-                              Pass None to skip recording (e.g. in tests).
+            vector_store:      PostgreSQL repository for vector similarity and full-text search.
+            embedder:          Embedding model (local GPU or Voyage API).
+            entity_extractor:  Optional entity extractor. When provided, entity
+                               extraction runs for every ingested document and
+                               entity_mentions are stored in chunk metadata.
+                               Pass None (or omit) to skip extraction — useful
+                               when iterating on chunking/embeddings without
+                               spending API credits on entity extraction.
+            analytics_store:   Optional analytics store for recording ingestion traces.
+                               Pass None to skip recording (e.g. in tests).
+            citation_extractor: Optional citation metadata extractor. When provided,
+                               Bluebook citation fields are extracted from the first
+                               pages and stored on the document row.
         """
         self._vector_store = vector_store
         self._embedder = embedder
         self._entity_extractor = entity_extractor
         self._analytics_store = analytics_store
+        self._citation_extractor = citation_extractor
         self._parser = PDFParser()
         self._chunker = Chunker()
         self._figure_extractor = FigureExtractor()
@@ -267,6 +274,56 @@ class IngestionService:
         if parse_span:
             parse_span.update(output={"blocks": len(parsed_doc.blocks), "pages": parsed_doc.page_count}).end()
         _stage_times["parse"] = int((time.monotonic() - t_step) * 1000)
+
+        # ── Citation extraction (PDF only, non-blocking) ─────────────────────
+        # Extract Bluebook citation metadata from the first 3 pages. Runs after
+        # parsing so we have block text available. Skipped for Excel (no Bluebook
+        # citation for spreadsheets). Failure is non-fatal — citation_metadata
+        # will be NULL and can be populated later via backfill or the UI.
+        citation_metadata: CitationMetadata | None = None
+        if not is_excel and self._citation_extractor is not None:
+            cite_span = trace.start_observation(as_type="span", name="citation_extraction") if trace else None
+            try:
+                # Gather text from first 3 pages
+                first_pages_text = "\n".join(
+                    block.text for block in parsed_doc.blocks
+                    if block.page_number <= 3
+                )
+                citation_metadata = self._citation_extractor.extract(
+                    first_pages_text=first_pages_text,
+                    document_name=document_name,
+                    langfuse_parent=cite_span,
+                )
+                if citation_metadata:
+                    # Compute generic page_offset from the first block with a
+                    # numeric doc_page_number: offset = pdf_page - printed_page.
+                    # The frontend uses: printed = pdf_page - page_offset.
+                    # Sanity check: offset should be small and non-negative (front
+                    # matter pages before page 1). Reject values > 100 or negative
+                    # — they indicate the "page number" is actually a year or other
+                    # non-page numeric string.
+                    for block in parsed_doc.blocks:
+                        if block.doc_page_number is not None:
+                            try:
+                                printed = int(block.doc_page_number)
+                                candidate = block.page_number - printed
+                                if 0 <= candidate <= 100:
+                                    citation_metadata.page_offset = candidate
+                                break
+                            except ValueError:
+                                continue  # Non-numeric like "A-1" — skip
+                    logger.info(
+                        "Citation extraction: type=%s, page_offset=%s for %s",
+                        citation_metadata.citation_type,
+                        citation_metadata.page_offset,
+                        document_name,
+                    )
+            except Exception:
+                logger.exception("Citation extraction failed for %s — continuing without", document_name)
+            if cite_span:
+                cite_span.update(output={
+                    "citation_type": citation_metadata.citation_type.value if citation_metadata else None,
+                }).end()
 
         # ── Step 2: Chunk ──────────────────────────────────────────────────────
         t_step = time.monotonic()
@@ -453,6 +510,7 @@ class IngestionService:
             figure_extraction_error_count=figure_extraction_error_count,
             entity_count=entity_count,
             toc=parsed_doc.toc or None,
+            citation_metadata=citation_metadata,
         )
         # If a bundle was specified at upload time, assign the document to it now.
         if bundle_id is not None:
@@ -893,6 +951,20 @@ class IngestionService:
             signals:     Dict mapping signal key → {"dismissed": bool, "note": str}.
         """
         self._vector_store.update_quality_notes(document_id, signals)
+
+    def update_citation_metadata(
+        self,
+        document_id: str,
+        citation_metadata: CitationMetadata,
+    ) -> None:
+        """
+        Replace the Bluebook citation metadata on a document.
+
+        Args:
+            document_id:       Target document.
+            citation_metadata: Validated CitationMetadata to store.
+        """
+        self._vector_store.update_citation_metadata(document_id, citation_metadata)
 
     def supersede_bundle(self, old_bundle_id: str, new_bundle_id: str) -> BundleRecord:
         """

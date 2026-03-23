@@ -190,7 +190,7 @@ Named entities extracted during ingestion surface in two ways:
 
 For the Puna BART query the agent goes straight to `query_documents` (the facility name is already known), but the returned excerpts will still carry entity metadata confirming `BART_SOURCE: Puna Power Plant`.
 
-### Agent loop trace (Focused, max 3 turns)
+### Agent loop trace (Focused, max 4 turns)
 
 ```
 Turn 1 — tool call:

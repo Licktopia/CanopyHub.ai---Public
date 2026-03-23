@@ -9,7 +9,7 @@ The project uses **Langfuse** for LLM tracing, prompt inspection, and cost dashb
 | `LANGFUSE_ENABLED` | `false` | Master toggle — zero overhead when disabled |
 | `LANGFUSE_SECRET_KEY` | — | Langfuse API secret key |
 | `LANGFUSE_PUBLIC_KEY` | — | Langfuse API public key |
-| `LANGFUSE_BASE_URL` | `http://localhost:3000` | Langfuse instance URL (self-hosted or cloud) |
+| `LANGFUSE_BASE_URL` | `http://localhost:3000` | Langfuse Cloud URL (production uses `https://cloud.langfuse.com`) |
 | `ENVIRONMENT` | `development` | Tags every trace (`development` / `production`) for filtering |
 
 **Singleton:** `shared/observability.py` — lazy-init via `get_langfuse()`, returns `None` if disabled or init fails (graceful degradation). Shutdown via `shutdown_langfuse()` in FastAPI lifespan hooks.
@@ -191,7 +191,7 @@ One row per chunk per `query_documents` call. Populated after each tool call, th
 | `trace_id` | TEXT | Links to `query_traces` |
 | `quality_tier` | TEXT | Tier at query time |
 | `chunk_id` | UUID | The retrieved chunk |
-| `retrieval_source` | TEXT | `vector` / `fts` / `both` |
+| `retrieval_source` | TEXT | `vector` / `fts` |
 | `vector_rank` / `fts_rank` | SMALLINT | Position in each search (null if not from that source) |
 | `rrf_rank` / `rrf_score` | SMALLINT / FLOAT | Post-fusion position |
 | `rerank_position` / `rerank_score` | SMALLINT / FLOAT | Post-reranker position (null if no reranker) |
@@ -208,9 +208,16 @@ All endpoints in `query/api/analytics_api.py`, gated by `require_document_manage
 | `GET /api/analytics/retrieval` | Citation rate, source breakdown, reranker effectiveness |
 | `GET /api/analytics/cost-trend` | Time-series: period, query_count, total_cost, avg_cost |
 | `GET /api/analytics/cache` | Cache hit rate, estimated token savings |
+| `GET /api/analytics/traces/recent` | Paginated trace list (filterable by tier, date range, user) |
 | `GET /api/analytics/trace/{trace_id}` | Single-trace detail + retrieval events + Langfuse deep-link |
+| `GET /api/analytics/trace/{trace_id}/observations` | Langfuse observation tree (nested spans, generations) |
+| `GET /api/analytics/observation/{id}` | Full input/output for one Langfuse observation |
+| `GET /api/analytics/chunk/{chunk_id}` | Chunk text, page numbers, section title |
+| `GET /api/analytics/ingestion/overview` | Aggregate ingestion stats + per-stage costs |
+| `GET /api/analytics/ingestion/cost-trend` | Ingestion cost/volume time-series |
+| `GET /api/analytics/ingestion/traces/recent` | Recent ingestion traces |
 
-**Dashboard frontend:** `dashboard/` — Vite + React + Recharts app on port 5176. 4 pages: Overview, Retrieval, Cache, Query Inspector.
+**Dashboard frontend:** `dashboard/` — Vite + React + Recharts app on port 5176. 5 pages: Overview, Retrieval, Cache, Query Inspector, Ingestion. See [analytics-dashboard.md](analytics-dashboard.md) for full details.
 
 ## Cache Metadata
 
@@ -236,7 +243,7 @@ When `LANGFUSE_ENABLED=false`:
 | File | Role |
 |------|------|
 | `shared/observability.py` | Langfuse singleton (lazy init, graceful degradation) |
-| `shared/db/analytics.py` | AnalyticsStore — `query_traces` + `retrieval_events` read/write |
+| `shared/db/analytics.py` | AnalyticsStore — `query_traces` + `retrieval_events` + `ingestion_traces` read/write |
 | `query/agent_service.py` | Trace creation, turn/tool spans, finalization, scores |
 | `query/llm.py` | LLM generation spans, cache metadata extraction |
 | `query/retriever.py` | Retrieval pipeline spans (vector, FTS, RRF, rerank) |

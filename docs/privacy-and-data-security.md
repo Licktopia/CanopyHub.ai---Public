@@ -130,8 +130,8 @@ Every place a log is written, and what user-related data it contains:
 | **ECS application logs** | CloudWatch (`/ecs/sip-{query,ingestion,accounts,worker}`) | Model, tier, turn counts, source counts, errors | First 120 chars of **blocked queries only** (guardrail path) — no query text on the normal path |
 | **Uvicorn access logs** | CloudWatch (same log group, separate stream) | HTTP method, URL path, status code, latency | Document/bundle IDs appear as path params; POST body (query text) is **not** logged |
 | **ALB access logs** | S3 (if enabled in ALB settings) | Client IP, request URL, ELB response codes, latency | Client IP addresses; POST body not logged |
-| **`data/logs/usage.jsonl`** | ECS ephemeral disk (lost on task restart); optionally mirrored to CloudWatch via `CLOUDWATCH_COST_LOG_GROUP` | Per-LLM-call: timestamp, model, call_type, tokens, cost, document_id, **query_preview (first 80 chars)** | Partial query text, document_id |
-| **`data/logs/retrieval_rank.jsonl`** | ECS ephemeral disk (lost on task restart); optionally stdout → CloudWatch via `RETRIEVAL_RANK_LOG_SINK=stdout` | Per-retrieved-excerpt: **query_preview (80 chars)**, **tool_query (120 chars)**, document_id, bundle_id, document_name, chunk_id, retrieval rank, cited | Partial query text, internal search strings, document names |
+| **`data/logs/usage.jsonl`** | ECS ephemeral disk (lost on task restart); optionally mirrored to CloudWatch via `CLOUDWATCH_COST_LOG_GROUP` | Per-LLM-call: timestamp, model, call_type, tokens, cost, document_id, **query_preview (first 200 chars)** | Partial query text, document_id |
+| **`data/logs/retrieval_rank.jsonl`** | ECS ephemeral disk (lost on task restart); optionally stdout → CloudWatch via `RETRIEVAL_RANK_LOG_SINK=stdout` | Per-retrieved-excerpt: **query_preview (200 chars)**, **tool_query (500 chars)**, document_id, bundle_id, document_name, chunk_id, retrieval rank, cited | Partial query text, internal search strings, document names |
 | **RDS PostgreSQL logs** | CloudWatch (via RDS log exports) | DDL, slow queries, errors | SQL parameters if `log_min_duration_statement` is set — could include document chunk content |
 
 **What is never logged anywhere:** full query text, LLM response/answer content, user email/name, auth tokens, document content.
@@ -159,7 +159,7 @@ Currently:
 Logs are the hardest part of a "right to erasure" request. For each sink:
 
 - **CloudWatch app logs** — no user identity present; no action needed
-- **CloudWatch cost/retrieval rank logs** — contain query previews (80 chars) and document_id, but no user identity. Cannot be individually targeted without user_id in the record. No action currently possible without user_id in the record.
+- **CloudWatch cost/retrieval rank logs** — contain query previews (200 chars) and document_id, but no user identity. Cannot be individually targeted without user_id in the record. No action currently possible without user_id in the record.
 - **ALB access logs (S3)** — contain client IP. Could be used to correlate, but no user identity. Standard practice: no action unless legally required.
 - **RDS logs** — short-lived; rotate naturally within days.
 

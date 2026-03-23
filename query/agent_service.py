@@ -1606,7 +1606,7 @@ class AgentService:
         synth_span = trace.start_observation(as_type="span",name="synthesis_stream", metadata={"model_tier": synthesis_model_tier}) if trace else None
 
         # All accumulated sources first — UI can render the source panel immediately
-        sources_data = [s.model_dump() for s in self._all_sources]
+        sources_data = [s.model_dump(mode="json") for s in self._all_sources]
         yield f"data: {json.dumps({'type': 'sources', 'sources': sources_data})}\n\n"
 
         answer_parts: list[str] = []
@@ -1670,7 +1670,7 @@ class AgentService:
         # turns_used is not available here — use total_sources as a proxy signal
         self._finalize_trace(used_sources, len(self._query_tool_ranges), answer)
 
-        used_data = [s.model_dump() for s in used_sources]
+        used_data = [s.model_dump(mode="json") for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 
         if suggestions:
@@ -1704,7 +1704,7 @@ class AgentService:
             SSE-formatted event strings.
         """
         # All accumulated sources first — UI can render the source panel
-        sources_data = [s.model_dump() for s in self._all_sources]
+        sources_data = [s.model_dump(mode="json") for s in self._all_sources]
         yield f"data: {json.dumps({'type': 'sources', 'sources': sources_data})}\n\n"
 
         # Emit the full answer as a single token event
@@ -1734,7 +1734,7 @@ class AgentService:
         # Finalize Langfuse trace
         self._finalize_trace(used_sources, len(self._query_tool_ranges), answer)
 
-        used_data = [s.model_dump() for s in used_sources]
+        used_data = [s.model_dump(mode="json") for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
 
         if suggestions:

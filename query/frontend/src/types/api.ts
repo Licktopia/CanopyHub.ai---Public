@@ -15,6 +15,52 @@ export const PROGRAM_LABELS: Record<ProgramType, string> = {
 
 export type ChunkType = 'text' | 'table' | 'table_description' | 'figure_description'
 
+/** Document type for Bluebook legal citation formatting. */
+export type CitationType = 'federal_register' | 'cfr' | 'state_sip' | 'report' | 'unknown'
+
+// ── Citation Models ─────────────────────────────────────────────────────────
+
+export interface FederalRegisterCitation {
+  volume: number
+  start_page: number
+  end_page: number | null
+  date: string  // ISO date
+  title: string
+  fr_page_offset: number | null
+}
+
+export interface CFRCitation {
+  title_number: number
+  part: string
+  section: string | null
+  year: number
+}
+
+export interface StateSIPCitation {
+  state: string
+  agency: string
+  title: string
+  date: string  // ISO date
+  fr_approval_cite: string | null
+}
+
+export interface ReportCitation {
+  author: string
+  title: string
+  date: string  // ISO date
+  url: string | null
+}
+
+export interface CitationMetadata {
+  citation_type: CitationType
+  federal_register: FederalRegisterCitation | null
+  cfr: CFRCitation | null
+  state_sip: StateSIPCitation | null
+  report: ReportCitation | null
+  verified: boolean
+  page_offset: number | null
+}
+
 /** User-selected quality/cost tier for agent queries. */
 export type QualityTier = 'deep' | 'analytical' | 'focused' | 'quick'
 
@@ -147,6 +193,8 @@ export interface SourceChunk {
   file_format?: 'pdf' | 'excel'
   /** Verbatim quote from the LLM — the 1–3 sentences that support the cited claim. */
   quoted_text?: string | null
+  /** Bluebook citation metadata for the parent document (null = not yet extracted). */
+  citation_metadata?: CitationMetadata | null
 }
 
 export interface QueryRequest {

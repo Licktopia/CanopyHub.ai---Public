@@ -417,7 +417,7 @@ function ChunkIdCell({ chunkId }: { chunkId: string }) {
 }
 
 function RetrievalCallGroup({ callIndex, query, events }: { callIndex: number; query: string; events: RetrievalEvent[] }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   const [sortColumn, setSortColumn] = useState<SortableColumn>('rerank_position')
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc')
   const cited = events.filter(e => e.cited_in_answer).length

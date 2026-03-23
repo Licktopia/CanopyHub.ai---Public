@@ -22,10 +22,10 @@ flowchart TD
     I -->|text — unexpected mid-loop| K["Log warning, continue"]
 
     J -->|query_documents| L["HybridRetriever.retrieve\nAppend to _all_sources\nGlobal excerpt numbering"]
-    J -->|list_entities| M["vector_store.get_entity_index\nGroup by entity_type"]
-    J -->|get_document_sections| N["vector_store.get_document_sections"]
-    J -->|get_document_abbreviations| O["vector_store.get_document_abbreviations"]
-    J -->|list_documents| P["vector_store.list_documents"]
+    J -->|get_document_sections| M["vector_store.get_document_sections"]
+    J -->|list_entities| N["vector_store.get_entity_index\nGroup by entity_type"]
+    J -->|query_section| O["Retrieve chunks for a\nspecific section by title"]
+    J -->|calculate| P["Evaluate arithmetic\nexpressions"]
     J -->|get_page| Q["vector_store.get_page\nAppend to _all_sources"]
     J -->|get_surrounding_context| R["vector_store.get_surrounding_context\nAppend to _all_sources"]
     J -->|finish_research| S["Research done — exit loop"]
@@ -33,7 +33,7 @@ flowchart TD
     L & M & N & O & P & Q & R --> T["Append tool_result to messages\ncurrent_turn += 1"]
 
     T --> U{"current_turn\n== nudge_turn?"}
-    U -->|Yes — Analytical turn 4\nFocused turn 2| V["Inject nudge message\nprompts/nudge.txt"]
+    U -->|Yes — Analytical turn 5\nFocused turn 3| V["Inject nudge message\nruntime_prompts/nudge.txt"]
     U -->|No| W{"history_condensing\nAND turn > condense_after_turn?\nAnalytical only, after turn 3"}
     V --> W
     W -->|Yes| X["Replace older tool results\nwith compact summaries"]
@@ -81,7 +81,7 @@ Instead of replaying the full multi-turn conversation at synthesis, rebuilds a c
 | `query/tools/definitions.py` | 8 tool schemas for Claude |
 | `query/tools/implementations.py` | Tool handler functions |
 | `query/prompts.py` | System prompt builder, nudge/forced-synthesis loaders |
-| `query/prompts/agent_system_prompt_{deep,analytical,focused,quick}.txt` | Per-tier system prompts |
-| `query/prompts/nudge.txt` | Finish-research nudge message |
-| `query/prompts/forced_synthesis.txt` | Injected when max_turns hit |
+| `query/domain/programs/global/agent_system_prompt_{deep,analytical,focused,quick}.txt` | Per-tier system prompts (+ per-program overrides) |
+| `query/runtime_prompts/nudge.txt` | Finish-research nudge message |
+| `query/runtime_prompts/forced_synthesis.txt` | Injected when max_turns hit |
 | `query/api/agent_api.py` | SSE streaming endpoint |

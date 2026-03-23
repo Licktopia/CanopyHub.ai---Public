@@ -8,7 +8,7 @@
  */
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { cn } from '@/lib/utils'
-import type { AssignDocumentRequest, BundleRecord, BundleRole, DocumentRecord, DocumentSection, QualitySignalDismissal } from '@/types/api'
+import type { AssignDocumentRequest, BundleRecord, BundleRole, CitationMetadata, CitationType, DocumentRecord, DocumentSection, QualitySignalDismissal } from '@/types/api'
 import { getDocumentSections } from '@/api/documents'
 
 // ── Quality signal definitions ─────────────────────────────────────────────────
@@ -116,6 +116,260 @@ const PROGRAM_COLORS: Record<string, string> = {
   naaqs:         'bg-emerald-100 text-emerald-700',
 }
 
+// ── Citation metadata editor ──────────────────────────────────────────────────
+
+const CITATION_TYPE_LABELS: Record<CitationType, string> = {
+  federal_register: 'Federal Register',
+  cfr: 'Code of Federal Regulations',
+  state_sip: 'State SIP',
+  report: 'Report / Guidance',
+  unknown: 'Unknown',
+}
+
+interface CitationEditorProps {
+  metadata: CitationMetadata | null
+  saving: boolean
+  saved?: boolean
+  onSave: (metadata: CitationMetadata) => Promise<void>
+}
+
+function CitationEditor({ metadata, saving, saved, onSave }: CitationEditorProps) {
+  const [citationType, setCitationType] = useState<CitationType>(metadata?.citation_type ?? 'unknown')
+  const [verified, setVerified] = useState(metadata?.verified ?? false)
+  const [pageOffset, setPageOffset] = useState(metadata?.page_offset?.toString() ?? '')
+
+  // FR fields
+  const fr = metadata?.federal_register
+  const [frVolume, setFrVolume] = useState(fr?.volume?.toString() ?? '')
+  const [frStartPage, setFrStartPage] = useState(fr?.start_page?.toString() ?? '')
+  const [frEndPage, setFrEndPage] = useState(fr?.end_page?.toString() ?? '')
+  const [frDate, setFrDate] = useState(fr?.date ?? '')
+  const [frTitle, setFrTitle] = useState(fr?.title ?? '')
+  const [frPageOffset, setFrPageOffset] = useState(fr?.fr_page_offset?.toString() ?? '')
+
+  // CFR fields
+  const cfr = metadata?.cfr
+  const [cfrTitleNum, setCfrTitleNum] = useState(cfr?.title_number?.toString() ?? '')
+  const [cfrPart, setCfrPart] = useState(cfr?.part ?? '')
+  const [cfrSection, setCfrSection] = useState(cfr?.section ?? '')
+  const [cfrYear, setCfrYear] = useState(cfr?.year?.toString() ?? '')
+
+  // State SIP fields
+  const sip = metadata?.state_sip
+  const [sipState, setSipState] = useState(sip?.state ?? '')
+  const [sipAgency, setSipAgency] = useState(sip?.agency ?? '')
+  const [sipTitle, setSipTitle] = useState(sip?.title ?? '')
+  const [sipDate, setSipDate] = useState(sip?.date ?? '')
+  const [sipFrApproval, setSipFrApproval] = useState(sip?.fr_approval_cite ?? '')
+
+  // Report fields
+  const rpt = metadata?.report
+  const [rptAuthor, setRptAuthor] = useState(rpt?.author ?? '')
+  const [rptTitle, setRptTitle] = useState(rpt?.title ?? '')
+  const [rptDate, setRptDate] = useState(rpt?.date ?? '')
+  const [rptUrl, setRptUrl] = useState(rpt?.url ?? '')
+
+  function buildMetadata(): CitationMetadata {
+    const base: CitationMetadata = {
+      citation_type: citationType,
+      federal_register: null,
+      cfr: null,
+      state_sip: null,
+      report: null,
+      verified,
+      page_offset: pageOffset ? parseInt(pageOffset) : null,
+    }
+    switch (citationType) {
+      case 'federal_register':
+        base.federal_register = {
+          volume: parseInt(frVolume) || 0,
+          start_page: parseInt(frStartPage) || 0,
+          end_page: frEndPage ? parseInt(frEndPage) : null,
+          date: frDate,
+          title: frTitle,
+          fr_page_offset: frPageOffset ? parseInt(frPageOffset) : null,
+        }
+        break
+      case 'cfr':
+        base.cfr = {
+          title_number: parseInt(cfrTitleNum) || 0,
+          part: cfrPart,
+          section: cfrSection || null,
+          year: parseInt(cfrYear) || new Date().getFullYear(),
+        }
+        break
+      case 'state_sip':
+        base.state_sip = {
+          state: sipState,
+          agency: sipAgency,
+          title: sipTitle,
+          date: sipDate,
+          fr_approval_cite: sipFrApproval || null,
+        }
+        break
+      case 'report':
+        base.report = {
+          author: rptAuthor,
+          title: rptTitle,
+          date: rptDate,
+          url: rptUrl || null,
+        }
+        break
+    }
+    return base
+  }
+
+  const inputCls = 'w-full rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-400'
+  const labelCls = 'text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-0.5'
+
+  return (
+    <div className="border-t border-blue-200 bg-blue-50/40 px-3 py-2.5 space-y-2">
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-blue-700">
+        Citation Metadata
+      </p>
+
+      {/* Type selector */}
+      <div>
+        <label className={labelCls}>Document Type</label>
+        <select
+          value={citationType}
+          onChange={(e) => setCitationType(e.target.value as CitationType)}
+          className={inputCls}
+        >
+          {Object.entries(CITATION_TYPE_LABELS).map(([k, v]) => (
+            <option key={k} value={k}>{v}</option>
+          ))}
+        </select>
+      </div>
+
+      {/* Type-specific fields */}
+      {citationType === 'federal_register' && (
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className={labelCls}>Volume</label>
+            <input value={frVolume} onChange={(e) => setFrVolume(e.target.value)} className={inputCls} placeholder="88" />
+          </div>
+          <div>
+            <label className={labelCls}>Start Page</label>
+            <input value={frStartPage} onChange={(e) => setFrStartPage(e.target.value)} className={inputCls} placeholder="36654" />
+          </div>
+          <div>
+            <label className={labelCls}>End Page</label>
+            <input value={frEndPage} onChange={(e) => setFrEndPage(e.target.value)} className={inputCls} placeholder="Optional" />
+          </div>
+          <div>
+            <label className={labelCls}>Date</label>
+            <input type="date" value={frDate} onChange={(e) => setFrDate(e.target.value)} className={inputCls} />
+          </div>
+          <div className="col-span-2">
+            <label className={labelCls}>Title</label>
+            <input value={frTitle} onChange={(e) => setFrTitle(e.target.value)} className={inputCls} placeholder="Rule title" />
+          </div>
+          <div>
+            <label className={labelCls}>FR Page Offset</label>
+            <input value={frPageOffset} onChange={(e) => setFrPageOffset(e.target.value)} className={inputCls} placeholder="Auto-detected" />
+          </div>
+        </div>
+      )}
+
+      {citationType === 'cfr' && (
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className={labelCls}>Title Number</label>
+            <input value={cfrTitleNum} onChange={(e) => setCfrTitleNum(e.target.value)} className={inputCls} placeholder="40" />
+          </div>
+          <div>
+            <label className={labelCls}>Part</label>
+            <input value={cfrPart} onChange={(e) => setCfrPart(e.target.value)} className={inputCls} placeholder="51" />
+          </div>
+          <div>
+            <label className={labelCls}>Section</label>
+            <input value={cfrSection} onChange={(e) => setCfrSection(e.target.value)} className={inputCls} placeholder="308(d)(2)" />
+          </div>
+          <div>
+            <label className={labelCls}>Year</label>
+            <input value={cfrYear} onChange={(e) => setCfrYear(e.target.value)} className={inputCls} placeholder="2023" />
+          </div>
+        </div>
+      )}
+
+      {citationType === 'state_sip' && (
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className={labelCls}>State</label>
+            <input value={sipState} onChange={(e) => setSipState(e.target.value)} className={inputCls} placeholder="Hawaii" />
+          </div>
+          <div>
+            <label className={labelCls}>Agency</label>
+            <input value={sipAgency} onChange={(e) => setSipAgency(e.target.value)} className={inputCls} placeholder="Department of Health" />
+          </div>
+          <div className="col-span-2">
+            <label className={labelCls}>Title</label>
+            <input value={sipTitle} onChange={(e) => setSipTitle(e.target.value)} className={inputCls} placeholder="Document title" />
+          </div>
+          <div>
+            <label className={labelCls}>Date</label>
+            <input type="date" value={sipDate} onChange={(e) => setSipDate(e.target.value)} className={inputCls} />
+          </div>
+          <div>
+            <label className={labelCls}>FR Approval Cite</label>
+            <input value={sipFrApproval} onChange={(e) => setSipFrApproval(e.target.value)} className={inputCls} placeholder="Optional" />
+          </div>
+        </div>
+      )}
+
+      {citationType === 'report' && (
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className={labelCls}>Author / Agency</label>
+            <input value={rptAuthor} onChange={(e) => setRptAuthor(e.target.value)} className={inputCls} placeholder="U.S. EPA" />
+          </div>
+          <div>
+            <label className={labelCls}>Date</label>
+            <input type="date" value={rptDate} onChange={(e) => setRptDate(e.target.value)} className={inputCls} />
+          </div>
+          <div className="col-span-2">
+            <label className={labelCls}>Title</label>
+            <input value={rptTitle} onChange={(e) => setRptTitle(e.target.value)} className={inputCls} placeholder="Document title" />
+          </div>
+          <div className="col-span-2">
+            <label className={labelCls}>URL</label>
+            <input value={rptUrl} onChange={(e) => setRptUrl(e.target.value)} className={inputCls} placeholder="Optional" />
+          </div>
+        </div>
+      )}
+
+      {/* Generic page offset */}
+      {citationType !== 'unknown' && (
+        <div className="max-w-[200px]">
+          <label className={labelCls}>Page Offset (PDF page - printed page)</label>
+          <input value={pageOffset} onChange={(e) => setPageOffset(e.target.value)} className={inputCls} placeholder="Auto-detected" />
+        </div>
+      )}
+
+      {/* Verified + Save */}
+      <div className="flex items-center justify-between pt-1">
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={verified}
+            onChange={(e) => setVerified(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+          />
+          <span className="text-xs text-slate-600">Verified by lawyer</span>
+        </label>
+        <button
+          onClick={() => void onSave(buildMetadata())}
+          disabled={saving || saved}
+          className={`rounded px-3 py-1 text-xs font-medium text-white transition-colors ${saved ? 'bg-green-600' : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-50'}`}
+        >
+          {saving ? 'Saving…' : saved ? 'Saved' : 'Save'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // ── Single document row ────────────────────────────────────────────────────────
 
 interface DocumentRowProps {
@@ -124,6 +378,7 @@ interface DocumentRowProps {
   onUpdate?: (id: string, fields: { document_name?: string; description?: string }) => Promise<void>
   onRemoveFromBundle?: (id: string) => void
   onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
+  onUpdateCitationMetadata?: (id: string, metadata: CitationMetadata) => Promise<void>
   showBundleActions?: boolean
   /** Role label from the bundle membership entry, for display in bundle context. */
   bundleRoleLabel?: string | null
@@ -136,7 +391,7 @@ interface DocumentRowProps {
   onRoleLabelCancel?: () => void
 }
 
-export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpdateQualityNotes, showBundleActions, draggable: isDraggable, bundleRoleLabel, onEditRoleLabel, editingRoleLabel, roleLabelDraft, onRoleLabelDraftChange, onRoleLabelSave, onRoleLabelCancel }: DocumentRowProps & { draggable?: boolean }) {
+export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpdateQualityNotes, onUpdateCitationMetadata, showBundleActions, draggable: isDraggable, bundleRoleLabel, onEditRoleLabel, editingRoleLabel, roleLabelDraft, onRoleLabelDraftChange, onRoleLabelSave, onRoleLabelCancel }: DocumentRowProps & { draggable?: boolean }) {
   const [confirming, setConfirming] = useState(false)
   const [editingName, setEditingName] = useState(false)
   const [nameValue, setNameValue] = useState(doc.document_name || doc.filename)
@@ -145,6 +400,9 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
   const [saving, setSaving] = useState(false)
   const [showSignals, setShowSignals] = useState(false)
   const [dismissingAll, setDismissingAll] = useState(false)
+  const [showCitation, setShowCitation] = useState(false)
+  const [citationSaving, setCitationSaving] = useState(false)
+  const [citationSaved, setCitationSaved] = useState(false)
   const [showToc, setShowToc] = useState(false)
   const [tocSections, setTocSections] = useState<DocumentSection[] | null>(null)
   const [tocLoading, setTocLoading] = useState(false)
@@ -338,6 +596,28 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
             </svg>
             TOC
           </button>
+          {/* Citation metadata button */}
+          {onUpdateCitationMetadata && (
+            <button
+              onClick={() => setShowCitation(v => !v)}
+              className={cn(
+                'flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors',
+                showCitation
+                  ? 'bg-slate-100 text-slate-600'
+                  : doc.citation_metadata
+                    ? doc.citation_metadata.verified
+                      ? 'text-green-600 hover:bg-green-50'
+                      : 'text-blue-500 hover:bg-blue-50'
+                    : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600',
+              )}
+              title={doc.citation_metadata ? `Citation: ${doc.citation_metadata.citation_type}${doc.citation_metadata.verified ? ' (verified)' : ''}` : 'Add citation metadata'}
+            >
+              <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+              Cite
+            </button>
+          )}
           {!confirming ? (
             <>
               {showBundleActions && onRemoveFromBundle && (
@@ -475,6 +755,25 @@ export function DocumentRow({ doc, onDelete, onUpdate, onRemoveFromBundle, onUpd
           ))}
         </div>
       )}
+
+      {/* Citation metadata editor panel */}
+      {showCitation && onUpdateCitationMetadata && (
+        <CitationEditor
+          metadata={doc.citation_metadata ?? null}
+          saving={citationSaving}
+          onSave={async (metadata) => {
+            setCitationSaving(true)
+            try {
+              await onUpdateCitationMetadata(doc.document_id, metadata)
+              setCitationSaved(true)
+              setTimeout(() => setCitationSaved(false), 2000)
+            } finally {
+              setCitationSaving(false)
+            }
+          }}
+          saved={citationSaved}
+        />
+      )}
     </div>
   )
 }
@@ -491,6 +790,7 @@ interface BundleSectionProps {
   onRemoveFromBundle: (id: string) => void
   onAssignToBundle?: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
+  onUpdateCitationMetadata?: (id: string, metadata: CitationMetadata) => Promise<void>
   onNewVersion?: (bundle: BundleRecord) => void
   onPromoteBundle?: (bundleId: string) => Promise<BundleRecord>
 }
@@ -505,7 +805,7 @@ interface PendingAssign {
   description: string
 }
 
-function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, onUpdateBundleTitle, onRemoveFromBundle, onAssignToBundle, onUpdateQualityNotes, onNewVersion, onPromoteBundle }: BundleSectionProps) {
+function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, onUpdateBundleTitle, onRemoveFromBundle, onAssignToBundle, onUpdateQualityNotes, onUpdateCitationMetadata, onNewVersion, onPromoteBundle }: BundleSectionProps) {
   const [expanded, setExpanded] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [deleteMode, setDeleteMode] = useState<DeleteMode>('keep')
@@ -737,6 +1037,7 @@ function BundleSection({ bundle, documents, onDeleteBundle, onDelete, onUpdate, 
                     onUpdate={onUpdate}
                     onRemoveFromBundle={onRemoveFromBundle}
                     onUpdateQualityNotes={onUpdateQualityNotes}
+                    onUpdateCitationMetadata={onUpdateCitationMetadata}
                     showBundleActions
                     bundleRoleLabel={entry?.role ?? null}
                     onEditRoleLabel={entry ? () => {
@@ -899,6 +1200,7 @@ interface DocumentListProps {
   onAssignToBundle?: (documentId: string, req: AssignDocumentRequest) => Promise<void>
   onRemoveFromBundle: (id: string) => void
   onUpdateQualityNotes?: (id: string, signals: Record<string, QualitySignalDismissal>) => Promise<void>
+  onUpdateCitationMetadata?: (id: string, metadata: CitationMetadata) => Promise<void>
   onNewVersion?: (bundle: BundleRecord) => void
   onPromoteBundle?: (bundleId: string) => Promise<BundleRecord>
 }
@@ -916,6 +1218,7 @@ export function DocumentList({
   onAssignToBundle,
   onRemoveFromBundle,
   onUpdateQualityNotes,
+  onUpdateCitationMetadata,
   onNewVersion,
   onPromoteBundle,
 }: DocumentListProps) {
@@ -970,6 +1273,7 @@ export function DocumentList({
             onRemoveFromBundle={onRemoveFromBundle}
             onAssignToBundle={onAssignToBundle}
             onUpdateQualityNotes={onUpdateQualityNotes}
+            onUpdateCitationMetadata={onUpdateCitationMetadata}
             onNewVersion={onNewVersion}
             onPromoteBundle={onPromoteBundle}
           />

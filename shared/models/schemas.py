@@ -15,8 +15,9 @@ Data flow:
     → VectorStore (stored, not returned as a schema)
 """
 
+from datetime import date
 from enum import Enum
-from typing import Literal
+from typing import Literal, Union
 
 from pydantic import BaseModel, Field
 
@@ -71,6 +72,101 @@ class IngestionJobStatus(str, Enum):
     STORING             = "storing"
     COMPLETE            = "complete"
     ERROR               = "error"
+
+
+class CitationType(str, Enum):
+    """
+    Document type for Bluebook legal citation formatting.
+
+    Determines which citation template is used when the lawyer copies a citation
+    from a source card. Only SIP-related document types are supported.
+    """
+    FEDERAL_REGISTER = "federal_register"
+    CFR = "cfr"
+    STATE_SIP = "state_sip"
+    REPORT = "report"
+    UNKNOWN = "unknown"
+
+
+# ── Citation Models ──────────────────────────────────────────────────────────
+
+class FederalRegisterCitation(BaseModel):
+    """
+    Citation fields for a Federal Register notice.
+
+    Bluebook format: {volume} Fed. Reg. {start_page}, {pinpoint} ({date})
+    Example: 88 Fed. Reg. 36,654, 36,658 (June 5, 2023)
+    """
+    volume: int
+    start_page: int
+    end_page: int | None = None
+    date: date
+    title: str
+    # Offset to convert PDF page → FR page: fr_page = start_page + (pdf_page - anchor_page).
+    # anchor_page is the PDF page that corresponds to start_page (detected by Haiku).
+    fr_page_offset: int | None = None
+
+
+class CFRCitation(BaseModel):
+    """
+    Citation fields for a Code of Federal Regulations section.
+
+    Bluebook format: {title_number} C.F.R. § {part}.{section} ({year})
+    Example: 40 C.F.R. § 51.308(d)(2) (2023)
+    """
+    title_number: int
+    part: str
+    section: str | None = None
+    year: int
+
+
+class StateSIPCitation(BaseModel):
+    """
+    Citation fields for a State Implementation Plan.
+
+    Bluebook format: {agency}, {title} ({date})
+    Example: Haw. Dep't of Health, Hawaii Regional Haze SIP (Jan. 2023)
+    """
+    state: str
+    agency: str
+    title: str
+    date: date
+    fr_approval_cite: str | None = None
+
+
+class ReportCitation(BaseModel):
+    """
+    Citation fields for a technical report or agency guidance document.
+
+    Bluebook format: {author}, {title} ({date})
+    Example: U.S. EPA, Technical Support Document for Regional Haze (2022)
+    """
+    author: str
+    title: str
+    date: date
+    url: str | None = None
+
+
+class CitationMetadata(BaseModel):
+    """
+    Extracted citation metadata for a document, stored as JSONB on the documents table.
+
+    Populated at ingestion time by CitationExtractor (Haiku-based classification),
+    then optionally reviewed and corrected by a lawyer via the ingestion UI.
+    Used by the query frontend to format on-demand Bluebook citations.
+    """
+    citation_type: CitationType
+    federal_register: FederalRegisterCitation | None = None
+    cfr: CFRCitation | None = None
+    state_sip: StateSIPCitation | None = None
+    report: ReportCitation | None = None
+    verified: bool = False
+    """True after a lawyer has reviewed and confirmed the extracted metadata."""
+    page_offset: int | None = None
+    """Generic offset to derive printed page from PDF page: printed = pdf_page - page_offset.
+    Computed from the first parsed block that has a numeric doc_page_number.
+    None when no printed page numbers were detected anywhere in the document.
+    For FR docs, fr_page_offset on FederalRegisterCitation is more precise."""
 
 
 class ChunkType(str, Enum):
@@ -265,6 +361,8 @@ class DocumentRecord(BaseModel):
     entity_count: int | None = None
     # Per-signal dismissals — empty dict means no warnings dismissed yet.
     quality_notes: dict[str, QualitySignalDismissal] = {}
+    # Bluebook citation metadata extracted at ingestion (None = not yet extracted).
+    citation_metadata: CitationMetadata | None = None
 
 
 class ErrorResponse(BaseModel):
@@ -329,6 +427,10 @@ class SourceChunk(BaseModel):
     # Verbatim quote extracted from the LLM's <citations> block — the 1–3
     # sentences from this chunk that directly support the cited claim.
     quoted_text: str | None = None
+    # Bluebook citation metadata for the parent document (None = not yet extracted).
+    # Included so the frontend can format on-demand Bluebook citations without
+    # a separate API call. Populated from the documents table at query time.
+    citation_metadata: CitationMetadata | None = None
 
 
 class QueryRequest(BaseModel):

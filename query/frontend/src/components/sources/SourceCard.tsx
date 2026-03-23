@@ -6,9 +6,10 @@
  *
  * Table chunks render as a proper <table> instead of raw markdown pipe syntax.
  */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { SourceChunk } from '@/types/api'
 import { usePdfViewer } from '@/context/PdfViewerContext'
+import { formatBluebookCitation } from '@/lib/bluebookFormat'
 import client from '@/api/client'
 
 /** Download an Excel file — the OS opens it in the user's default spreadsheet app. */
@@ -170,6 +171,49 @@ function TableDisplay({ text }: { text: string }) {
   )
 }
 
+// ── Copy citation button ─────────────────────────────────────────────────────
+
+function CopyCiteButton({ source }: { source: SourceChunk }) {
+  const [copied, setCopied] = useState(false)
+  const citation = formatBluebookCitation(source)
+
+  const handleCopy = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(citation)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // Fallback for older browsers / insecure contexts
+      const ta = document.createElement('textarea')
+      ta.value = citation
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    }
+  }, [citation])
+
+  return (
+    <div className="relative">
+      <button
+        onClick={handleCopy}
+        title={citation}
+        className="rounded px-1.5 py-0.5 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+      >
+        {copied ? (
+          <span className="text-green-600">Copied</span>
+        ) : (
+          'Cite'
+        )}
+      </button>
+    </div>
+  )
+}
+
 interface SourceCardProps {
   source: SourceChunk
   index: number
@@ -239,6 +283,7 @@ export function SourceCard({ source, index }: SourceCardProps) {
               <FigureIcon />FIGURE
             </span>
           )}
+          {!isExcel && <CopyCiteButton source={source} />}
           <button
             data-tutorial-id="citation-view-btn"
             onClick={() => isExcel

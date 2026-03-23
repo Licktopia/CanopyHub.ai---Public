@@ -18,7 +18,8 @@ flowchart TD
         TOC -->|Yes — use embedded TOC| TOCOK["Map pages to section titles\nvia TOC entries"]
         TOC -->|No — too sparse / missing| LLMTOC["LLM TOC extraction\nHaiku reads TOC page text\nreturns structured JSON\nFallback: font-size header detection"]
         TOCOK & LLMTOC --> ABBREV["LLM abbreviation extraction\nHaiku scans full doc\nfor 'X means Y' patterns\nFallback: regex heuristic"]
-        ABBREV --> PDF_OUT["ParsedDocument\n— list of ParsedBlocks\n— page_count, toc, abbreviations"]
+        ABBREV --> CITATION["Citation metadata extraction\n(PDF only, non-blocking)\nHaiku classifies doc type\n+ extracts Bluebook fields"]
+        CITATION --> PDF_OUT["ParsedDocument\n— list of ParsedBlocks\n— page_count, toc, abbreviations\n— citation_metadata"]
 
         XL_PARSE["ExcelParser.parse\nexcel_parser.py\nopenpyxl"]
         XL_PARSE --> XL_TIER{"Sheet complexity?\n>80 rows OR >3 header patterns\nOR >15 columns"}
@@ -79,9 +80,9 @@ flowchart TD
 ## Step count
 
 Steps vary depending on configuration:
-- **With entity extraction**: 7 steps (parse, chunk, figures, tables, entities, embed, store)
-- **Without entity extraction**: 6 steps (parse, chunk, figures, tables, embed, store)
-- **Excel**: skips steps 3 & 4 entirely (no images in spreadsheets)
+- **With entity extraction (PDF)**: 8 steps (parse + citation extraction, chunk, figures, tables, entities, embed, store)
+- **Without entity extraction (PDF)**: 7 steps (parse + citation extraction, chunk, figures, tables, embed, store)
+- **Excel**: skips citation extraction and steps 3 & 4 (no images or Bluebook citations in spreadsheets)
 
 The `on_progress` callback fires at each step, updating the Celery PROGRESS state
 so the frontend progress bar stays responsive.
@@ -95,6 +96,7 @@ so the frontend progress bar stays responsive.
 | `ingestion/excel_parser.py` | Excel parsing (openpyxl, two-tier heuristic + Claude) |
 | `ingestion/chunker.py` | Section-aware chunking |
 | `ingestion/figure_extractor.py` | Vision pipeline (figures + complex tables); loads per-program prompts |
+| `ingestion/citation_extractor.py` | Bluebook citation metadata extraction (doc type classification + field extraction) |
 | `ingestion/entity_extractor.py` | Named entity extraction (12 types); loads per-program taxonomy |
 | `shared/embedder/embedder.py` | VoyageEmbedder |
 | `shared/db/vector_store.py` | PostgreSQL storage (chunks + document registry) |

@@ -17,8 +17,8 @@ flowchart TD
 
     subgraph "Research Loop"
         DEEP --> D1["max_turns: 15\nnudge_turn: none\nn_results: 10\ntop_k_rerank: 15\nhistory: yes\nhistory_condensing: no"]
-        ANAL --> A1["max_turns: 8\nnudge_turn: 4\nn_results: 5\ntop_k_rerank: 12\nhistory: yes\nhistory_condensing: yes after turn 3"]
-        FOC --> F1["max_turns: 3\nnudge_turn: 2\nn_results: 8\ntop_k_rerank: 10\nhistory: yes\nhistory_condensing: no"]
+        ANAL --> A1["max_turns: 8\nnudge_turn: 5\nn_results: 5\ntop_k_rerank: 12\nhistory: yes\nhistory_condensing: yes after turn 3"]
+        FOC --> F1["max_turns: 4\nnudge_turn: 3\nn_results: 8\ntop_k_rerank: 10\nhistory: yes\nhistory_condensing: no"]
         QUICK --> Q1["max_turns: 1\nnudge_turn: none\nn_results: 10\ntop_k_rerank: 10\nhistory: no\nhistory_condensing: no"]
     end
 
@@ -48,8 +48,8 @@ flowchart TD
 
 | | **Deep** | **Analytical** | **Focused** | **Quick** |
 |---|---|---|---|---|
-| Max turns | 15 | 8 | 3 | 1 |
-| Nudge at turn | — | 4 | 2 | — |
+| Max turns | 15 | 8 | 4 | 1 |
+| Nudge at turn | — | 5 | 3 | — |
 | Default excerpts | 10 | 5 | 8 | 10 |
 | top_k_rerank | 15 | 12 | 10 | 10 |
 | History condensing | No | After turn 3 | No | N/A |
@@ -72,5 +72,5 @@ This reduces synthesis input tokens by ~35% without losing any retrieved evidenc
 |------|------|
 | `query/tier_config.py` | `TierConfig` dataclass + `_TIER_CONFIGS` dict + `resolve_tier()` |
 | `query/agent_service.py` | Reads `TierConfig` to shape the loop |
-| `query/prompts/agent_system_prompt_{deep,analytical,focused,quick}.txt` | Per-tier system prompts |
+| `query/domain/programs/global/agent_system_prompt_{deep,analytical,focused,quick}.txt` | Per-tier system prompts (+ per-program overrides) |
 | `query/frontend/src/components/query/TierSelector.tsx` | Frontend tier picker |

@@ -9,9 +9,6 @@
  *   - Main pool: always active, seeded by date for daily consistency
  *   - Daily theme: one theme active per day, one item guaranteed per rotation cycle
  *
- * Turbulence meter: active during tool_calls_processing only.
- * Each tier has a fixed stylistic register and a small pool of options —
- * one is picked randomly when the threshold is crossed, then locked in.
  */
 
 export type Quote = { text: string; author: string }
@@ -20,46 +17,6 @@ export type EngagementPhrase = string | Quote
 export function isQuote(phrase: EngagementPhrase): phrase is Quote {
   return typeof phrase === 'object'
 }
-
-// ---------------------------------------------------------------------------
-// Turbulence meter
-// ---------------------------------------------------------------------------
-
-export interface TurbulenceTier {
-  minMs: number
-  maxMs: number
-  options: string[]
-}
-
-export const TURBULENCE_TIERS: TurbulenceTier[] = [
-  {
-    minMs: 20000,
-    maxMs: 29999,
-    options: ['ROUTING FOR INTERNAL REVIEW', 'AWAITING SIGNATURE'],
-  },
-  {
-    minMs: 40000,
-    maxMs: 54999,
-    options: ['ADMINISTRATIVE BACKLOG', 'PENDING INTERAGENCY REVIEW'],
-  },
-  {
-    minMs: 65000,
-    maxMs: 84999,
-    options: [
-      'DEEP IN THE ADMINISTRATIVE RECORD',
-      'COMPLETENESS DETERMINATION PENDING',
-      'AWAITING REGIONAL OFFICE CONCURRENCE',
-    ],
-  },
-  {
-    minMs: 95000,
-    maxMs: Infinity,
-    options: [
-      'AWAITING COMMENT ON THE COMMENTS',
-      'ADDITIONAL INFORMATION REQUESTED ON THE ADDITIONAL INFORMATION',
-    ],
-  },
-]
 
 // ---------------------------------------------------------------------------
 // Synthesizing pool — shown immediately when synthesis begins, then interleaved
@@ -576,18 +533,3 @@ export function buildMobileSynthesisSequence(): string[] {
   return [...MOBILE_SYNTHESIZING_PHRASES].sort(() => Math.random() - 0.5)
 }
 
-/**
- * Returns the turbulence tier for a given elapsed time in ms, or null if
- * the elapsed time is still in the free-rotation window (< 4s).
- */
-export function getTurbulenceTier(elapsedMs: number): TurbulenceTier | null {
-  return TURBULENCE_TIERS.find(t => elapsedMs >= t.minMs && elapsedMs <= t.maxMs) ?? null
-}
-
-/**
- * Map from TurbulenceTier object → its index in TURBULENCE_TIERS.
- * Used by ThinkingSection to detect when the tier has changed.
- */
-export const TURBULENCE_TIERS_INDICES: Map<TurbulenceTier, number> = new Map(
-  TURBULENCE_TIERS.map((tier, i) => [tier, i])
-)

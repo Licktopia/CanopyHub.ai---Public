@@ -22,6 +22,7 @@ import { useConfig } from '@/context/ConfigContext'
 import { SourcePanel } from '@/components/sources/SourcePanel'
 import { preprocessAnswer } from '@/lib/citationPreprocess'
 import { submitFeedback } from '@/api/feedback'
+import { formatBluebookCitation } from '@/lib/bluebookFormat'
 
 /** Truncate a string to maxLen, appending … if cut. */
 function truncate(s: string, maxLen: number): string {
@@ -147,7 +148,7 @@ function ToolIcon({ toolName }: { toolName: string }) {
  * The wrapper takes all available flex space (flex-1 min-w-0) and hides overflow.
  * useLayoutEffect measures whether the inner text overflows the wrapper and, if so,
  * scales the font size down proportionally (minimum 9px) before the browser paints.
- * This keeps the turbulence meter and steps counter from being pushed off screen.
+ * This keeps the phrase and steps counter from being pushed off screen.
  */
 function PhraseDisplay({ phrase, className }: { phrase: EngagementPhrase; className?: string }) {
   const wrapperRef = useRef<HTMLSpanElement>(null)
@@ -310,7 +311,7 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
   useEffect(() => { isSynthesizingRef.current = synthesisActive }, [synthesisActive])
   useEffect(() => { isMobileRef.current = isMobile }, [isMobile])
 
-  // When synthesis begins: clear turbulence, pre-build the synthesis sequence, and
+  // When synthesis begins: pre-build the synthesis sequence, and
   // immediately switch to a synthesizing phrase without waiting for the 8s tick.
   useEffect(() => {
     if (!synthesisActive) return
@@ -368,7 +369,7 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
     setPhraseType('status')
     setFading(false)
 
-    const INTERVAL_MS = 8000
+    const INTERVAL_MS = 6000
     const FADE_MS = 500
 
     const id = setInterval(() => {
@@ -736,20 +737,49 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         const colorCls = isExcel
           ? EXCEL_BADGE_STYLE
           : (CHUNK_TYPE_STYLE[source.chunk_type] ?? CHUNK_TYPE_STYLE.text)
+        const citation = !isExcel ? formatBluebookCitation(source) : null
         return (
-          <button
-            type="button"
-            disabled={badgesDisabled}
-            onClick={() => isExcel
-              ? void openExcelFile(source.document_id, source.document_name)
-              : openViewer(source)
-            }
-            className={`inline-flex items-center px-1.5 py-0.5 text-xs font-medium border rounded whitespace-nowrap align-middle mx-0.5 transition-colors ${colorCls} ${badgesDisabled ? 'opacity-50 cursor-wait' : 'cursor-pointer'}`}
-            title={badgesDisabled ? 'Loading citations…' : isExcel ? `Open spreadsheet — ${source.document_name}` : `Open in PDF viewer — ${source.document_name}`}
-          >
-            <ChunkTypeIcon type={source.chunk_type} isExcel={isExcel} />
-            {children}
-          </button>
+          <span className="inline-flex items-center align-middle mx-0.5">
+            <button
+              type="button"
+              disabled={badgesDisabled}
+              onClick={() => isExcel
+                ? void openExcelFile(source.document_id, source.document_name)
+                : openViewer(source)
+              }
+              className={`inline-flex items-center px-1.5 py-0.5 text-xs font-medium border rounded-l whitespace-nowrap transition-colors ${colorCls} ${badgesDisabled ? 'opacity-50 cursor-wait' : 'cursor-pointer'}`}
+              title={badgesDisabled ? 'Loading citations…' : isExcel ? `Open spreadsheet — ${source.document_name}` : `Open in PDF viewer — ${source.document_name}`}
+            >
+              <ChunkTypeIcon type={source.chunk_type} isExcel={isExcel} />
+              {children}
+            </button>
+            {citation && (
+              <button
+                type="button"
+                onClick={async (e) => {
+                  e.stopPropagation()
+                  try {
+                    await navigator.clipboard.writeText(citation)
+                  } catch {
+                    const ta = document.createElement('textarea')
+                    ta.value = citation
+                    ta.style.position = 'fixed'
+                    ta.style.opacity = '0'
+                    document.body.appendChild(ta)
+                    ta.select()
+                    document.execCommand('copy')
+                    document.body.removeChild(ta)
+                  }
+                }}
+                title={citation}
+                className={`inline-flex items-center px-1 py-0.5 text-xs border border-l-0 rounded-r transition-colors ${colorCls} opacity-60 hover:opacity-100`}
+              >
+                <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                </svg>
+              </button>
+            )}
+          </span>
         )
       },
     }),

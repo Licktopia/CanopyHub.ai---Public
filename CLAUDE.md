@@ -6,7 +6,7 @@ RAG-powered document analysis tool for environmental lawyers working with State 
 
 **The tool extracts information; the lawyer does the legal reasoning.**
 
-**See `PROJECT_PLAN.md` for the full architecture and phased implementation guide.**
+**See `PROJECT_PLAN.md` for the domain reference and future work.**
 **See `BUGS.md` for the bug log.**
 
 ## Tech Stack
@@ -22,7 +22,7 @@ RAG-powered document analysis tool for environmental lawyers working with State 
 - **Task Queue**: Celery + Redis (background ingestion)
 - **Auth**: AWS Cognito (RS256 JWT, auto-provisioned accounts in PostgreSQL)
 - **Migrations**: Alembic
-- **Observability**: Langfuse (optional, self-hosted) + PostgreSQL analytics tables — see `docs/observability.md`
+- **Observability**: Langfuse Cloud (optional) + PostgreSQL analytics tables — see `docs/observability.md`
 - **Deployment**: Docker (4 containers) on AWS ECS
 
 ## Bug Tracking
@@ -67,6 +67,8 @@ The query frontend (`query/frontend`) supports desktop and mobile. **Any change 
 
 **Migration file naming:** `YYYYMMDDHHmmss_<rev>_<slug>.py` (configured in `alembic.ini`). Never rename existing files.
 
+**Keep `shared/db/schema.sql` in sync.** After writing any migration, update `schema.sql` to reflect the final cumulative schema. This file is loaded at runtime by `PGVectorStore._ensure_schema()` and must match the result of running all migrations.
+
 **Multiple heads:** CI check in `test.yml` fails if two migrations claim to be head. Resolve: `uv run alembic merge heads -m "merge <description>"`.
 
 ## Critical Design Decisions
@@ -103,11 +105,11 @@ A **bundle** groups related documents into a single logical filing. Key concepts
 - **Program** (`regional_haze` | `naaqs`) set at creation, routes domain vocabulary
 - **Role** — free-text label (e.g., "main", "Appendix A")
 - **Query scoping:** by `document_id`, `bundle_id`, or `document_ids=[...]`
-- `bundle_id` on every chunk row — filtered at DB level
+- Bundle membership via `bundle_documents` join table — no `bundle_id` on chunks
 
 ### Agentic Query Loop
 - `AgentService` with multi-turn tool-calling loop
-- 8 tools: `query_documents`, `list_entities`, `get_document_sections`, `get_document_abbreviations`, `list_documents`, `get_page`, `get_surrounding_context`, `finish_research`
+- 8 tools: `query_documents`, `get_document_sections`, `list_entities`, `query_section`, `calculate`, `get_page`, `get_surrounding_context`, `finish_research`
 - `finish_research` must be last in `definitions.py` (cache_control positioning)
 - Conversation history trimmed to 15K token budget
 - Global excerpt dedup by chunk_id; continuous numbering across tool calls
@@ -139,12 +141,12 @@ See `docs/observability.md` for the full tracing architecture, data flow diagram
 Key points:
 - `LANGFUSE_ENABLED` env var (default: false — zero overhead when disabled)
 - `shared/observability.py`: lazy-init singleton with graceful degradation
-- PostgreSQL analytics tables (`query_traces`, `retrieval_events`) work even without Langfuse
+- PostgreSQL analytics tables (`query_traces`, `retrieval_events`, `ingestion_traces`) work even without Langfuse
 - Dashboard at port 5176 (`dashboard/`), gated behind `require_document_manager`
 
 ## Service Layer Architecture
 
-Three services sharing `shared/`. Strict layering:
+Four services (query, ingestion, worker, accounts) sharing `shared/`. Strict layering:
 - **Interface** (`*/api/`): thin route handlers only — no business logic
 - **Service** (`query/*.py`, `ingestion/*.py`, `accounts/*.py`): orchestration, no raw DB calls
 - **Repository** (`shared/db/`): all PostgreSQL/pgvector/FTS access encapsulated here
@@ -158,10 +160,10 @@ cp .env.example .env
 # Fill in: ANTHROPIC_API_KEY, VOYAGE_API_KEY, DATABASE_URL, REDIS_URL,
 #          COGNITO_USER_POOL_ID, COGNITO_REGION, COGNITO_APP_CLIENT_IDS
 
-# Start all services (PostgreSQL, Redis, query, ingestion, worker, accounts, Langfuse)
+# Start all services (PostgreSQL, Redis, query, ingestion, worker, accounts)
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
-# Ports: Query API 8000, Ingestion API 8001, Accounts API 8002, Langfuse 3000
+# Ports: Query API 8000, Ingestion API 8001, Accounts API 8002
 # Frontends: Query 5173, Ingestion 5174, Landing 5175, Dashboard 5176
 
 # Frontend env vars go in .env.local files in each frontend directory

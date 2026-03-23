@@ -7,7 +7,11 @@
 -- Requires the pgvector extension: https://github.com/pgvector/pgvector
 -- On RDS: enable via "rds.force_ssl" parameter or CREATE EXTENSION directly.
 --
--- Table creation order matters: bundles → documents → chunks (FK dependencies).
+-- Table creation order matters for FK dependencies:
+--   bundles → documents → chunks (core data)
+--   accounts → users → account_users (auth)
+--   conversations → conversation_messages (chat history)
+--   retrieval_events, query_traces, ingestion_traces (analytics)
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -24,6 +28,12 @@ CREATE TABLE IF NOT EXISTS bundles (
     -- vocabulary (glossary, entity taxonomy, agent system prompts) for all
     -- queries and ingestion against this bundle.
     program       TEXT NOT NULL,
+    -- Draft state: is_draft = true means the bundle is only visible in the
+    -- ingestion app. The query app hides drafts. Cleared when promoted.
+    is_draft      BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The bundle this draft will supersede when promoted. On promotion,
+    -- superseded_at/superseded_by are set on the predecessor.
+    predecessor_bundle_id TEXT REFERENCES bundles(bundle_id) ON DELETE SET NULL,
     -- Bundle versioning — see plans/bundle-versioning.md for design.
     version       INTEGER NOT NULL DEFAULT 1,
     superseded_at TIMESTAMPTZ DEFAULT NULL,
@@ -70,6 +80,8 @@ CREATE TABLE IF NOT EXISTS documents (
     abbreviations  JSONB   NOT NULL DEFAULT '{}',
     -- Bundle membership is tracked in bundle_documents (join table).
     -- A document can belong to multiple bundles simultaneously.
+    -- Auto-generated summary from Claude at ingestion time.
+    description    TEXT,
     -- Entity index built at ingestion time. Stored here (not in a separate
     -- table) so it can be rebuilt without re-embedding.
     entity_index   JSONB,
@@ -89,7 +101,12 @@ CREATE TABLE IF NOT EXISTS documents (
     -- Each entry: {"level": int, "title": str, "page": int}
     -- NULL = no TOC stored (document ingested before this feature, or TOC
     -- extraction produced no results). Falls back to chunk metadata.
-    toc                           JSONB
+    toc                           JSONB,
+    -- Bluebook legal citation metadata extracted at ingestion time.
+    -- Contains citation_type + type-specific fields (FR volume/page, CFR part/section, etc.)
+    -- NULL = not yet extracted (document ingested before this feature, or extraction failed).
+    -- Updated via PATCH /api/documents/{id}/citation-metadata after lawyer review.
+    citation_metadata             JSONB
 );
 
 -- ── Chunks ────────────────────────────────────────────────────────────────────
@@ -313,3 +330,174 @@ CREATE TABLE IF NOT EXISTS conversation_messages (
 -- Primary access pattern: load all turns for a conversation in order.
 CREATE INDEX IF NOT EXISTS idx_conversation_messages_conversation_id
     ON conversation_messages (conversation_id, turn_index);
+
+-- ── Retrieval Events (observability) ────────────────────────────────────────
+-- One row per chunk per query_documents tool call. Records each chunk's
+-- journey through vector/FTS search → RRF fusion → reranking, and whether
+-- it was ultimately cited in the final answer.
+
+CREATE TABLE IF NOT EXISTS retrieval_events (
+    id                BIGSERIAL    PRIMARY KEY,
+    trace_id          TEXT         NOT NULL,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
+
+    -- Query context
+    quality_tier      TEXT         NOT NULL,
+    program           TEXT,
+    bundle_id         TEXT,
+    document_id       TEXT,
+    tool_query        TEXT         NOT NULL,
+    call_index        SMALLINT     NOT NULL,
+
+    -- Chunk identity
+    chunk_id          TEXT         NOT NULL,
+    document_name     TEXT         NOT NULL,
+
+    -- Retrieval pipeline positions
+    retrieval_source  TEXT         NOT NULL,   -- 'vector' | 'fts'
+    vector_rank       SMALLINT,               -- NULL if not from vector search
+    fts_rank          SMALLINT,               -- NULL if not from FTS
+    rrf_rank          SMALLINT     NOT NULL,   -- position after RRF fusion (k=60)
+    rrf_score         FLOAT        NOT NULL,
+    rerank_position   SMALLINT,               -- NULL if reranker disabled
+    rerank_score      FLOAT,
+
+    -- Outcome
+    returned_to_agent BOOLEAN      NOT NULL,
+    cited_in_answer   BOOLEAN      NOT NULL DEFAULT FALSE,
+    global_excerpt_num SMALLINT               -- 1-based excerpt number in answer
+);
+
+CREATE INDEX IF NOT EXISTS idx_retrieval_events_trace
+    ON retrieval_events (trace_id);
+CREATE INDEX IF NOT EXISTS idx_retrieval_events_tier
+    ON retrieval_events (quality_tier, created_at);
+CREATE INDEX IF NOT EXISTS idx_retrieval_events_cited
+    ON retrieval_events (cited_in_answer, created_at);
+CREATE INDEX IF NOT EXISTS idx_retrieval_events_source
+    ON retrieval_events (retrieval_source, created_at);
+
+-- ── Query Traces (analytics) ────────────────────────────────────────────────
+-- One summary row per agent query for fast dashboard aggregation.
+-- Populated at the end of each agent run. Avoids hitting the Langfuse API
+-- for aggregate views (cost, volume, citation rate, cache performance).
+
+CREATE TABLE IF NOT EXISTS query_traces (
+    id                 BIGSERIAL    PRIMARY KEY,
+    trace_id           TEXT         NOT NULL UNIQUE,
+    created_at         TIMESTAMPTZ  NOT NULL DEFAULT now(),
+
+    -- Context
+    quality_tier       TEXT         NOT NULL,
+    program            TEXT,
+    environment        TEXT         NOT NULL,
+    user_id            TEXT,
+    account_id         TEXT,
+    bundle_id          TEXT,
+    document_id        TEXT,
+    query_preview      TEXT         NOT NULL,
+    answer_preview     TEXT,
+
+    -- Execution metrics
+    turns_used         SMALLINT     NOT NULL,
+    max_turns          SMALLINT     NOT NULL,
+    forced_synthesis   BOOLEAN      NOT NULL DEFAULT FALSE,
+    nudge_injected     BOOLEAN      NOT NULL DEFAULT FALSE,
+
+    -- Cost
+    total_cost_usd     FLOAT        NOT NULL,
+    prompt_tokens      INTEGER      NOT NULL,
+    completion_tokens  INTEGER      NOT NULL,
+    cache_read_tokens  INTEGER      NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER      NOT NULL DEFAULT 0,
+
+    -- Citation metrics
+    chunks_retrieved   SMALLINT     NOT NULL,
+    chunks_cited       SMALLINT     NOT NULL,
+    citation_rate      FLOAT        NOT NULL,
+
+    -- Synthesis
+    synthesis_model    TEXT,
+    synthesis_condensed BOOLEAN     NOT NULL DEFAULT FALSE,
+    answer_length      INTEGER      NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_query_traces_created
+    ON query_traces (created_at);
+CREATE INDEX IF NOT EXISTS idx_query_traces_tier
+    ON query_traces (quality_tier, created_at);
+CREATE INDEX IF NOT EXISTS idx_query_traces_env
+    ON query_traces (environment, created_at);
+CREATE INDEX IF NOT EXISTS idx_query_traces_user
+    ON query_traces (user_id, created_at);
+
+-- ── Ingestion Traces (analytics) ────────────────────────────────────────────
+-- One row per document ingestion job with per-stage cost, token, and duration
+-- breakdowns. Dashboard queries this for aggregate ingestion analytics.
+
+CREATE TABLE IF NOT EXISTS ingestion_traces (
+    id                            BIGSERIAL      PRIMARY KEY,
+    trace_id                      TEXT           NOT NULL UNIQUE,
+    created_at                    TIMESTAMPTZ    NOT NULL DEFAULT now(),
+
+    -- Document metadata
+    document_id                   TEXT           NOT NULL,
+    filename                      TEXT           NOT NULL,
+    file_type                     TEXT           NOT NULL,
+    page_count                    INTEGER,
+    chunk_count                   INTEGER,
+
+    -- Pipeline metadata
+    program                       TEXT,
+    bundle_id                     TEXT,
+    environment                   TEXT           NOT NULL,
+    entity_extraction_enabled     BOOLEAN        NOT NULL DEFAULT FALSE,
+
+    -- Aggregate cost and tokens
+    total_cost_usd                NUMERIC(10,6)  NOT NULL DEFAULT 0,
+    total_prompt_tokens           INTEGER        NOT NULL DEFAULT 0,
+    total_completion_tokens       INTEGER        NOT NULL DEFAULT 0,
+    total_cache_read_tokens       INTEGER        NOT NULL DEFAULT 0,
+    total_cache_write_tokens      INTEGER        NOT NULL DEFAULT 0,
+
+    -- Per-stage LLM call counts
+    toc_extraction_calls          INTEGER        NOT NULL DEFAULT 0,
+    abbreviation_extraction_calls INTEGER        NOT NULL DEFAULT 0,
+    figure_extraction_calls       INTEGER        NOT NULL DEFAULT 0,
+    table_extraction_calls        INTEGER        NOT NULL DEFAULT 0,
+    entity_extraction_calls       INTEGER        NOT NULL DEFAULT 0,
+    summary_generation_calls      INTEGER        NOT NULL DEFAULT 0,
+    excel_layout_calls            INTEGER        NOT NULL DEFAULT 0,
+
+    -- Per-stage cost (USD)
+    toc_extraction_cost           NUMERIC(10,6)  NOT NULL DEFAULT 0,
+    abbreviation_extraction_cost  NUMERIC(10,6)  NOT NULL DEFAULT 0,
+    figure_extraction_cost        NUMERIC(10,6)  NOT NULL DEFAULT 0,
+    table_extraction_cost         NUMERIC(10,6)  NOT NULL DEFAULT 0,
+    entity_extraction_cost        NUMERIC(10,6)  NOT NULL DEFAULT 0,
+    summary_generation_cost       NUMERIC(10,6)  NOT NULL DEFAULT 0,
+    excel_layout_cost             NUMERIC(10,6)  NOT NULL DEFAULT 0,
+
+    -- Pipeline results
+    figure_chunk_count            INTEGER        NOT NULL DEFAULT 0,
+    table_chunk_count             INTEGER        NOT NULL DEFAULT 0,
+    entity_count                  INTEGER,
+
+    -- Timing (milliseconds)
+    total_duration_ms             INTEGER,
+    parse_duration_ms             INTEGER,
+    chunk_duration_ms             INTEGER,
+    figure_duration_ms            INTEGER,
+    table_duration_ms             INTEGER,
+    entity_duration_ms            INTEGER,
+    embed_duration_ms             INTEGER,
+    store_duration_ms             INTEGER,
+
+    -- Status
+    status                        TEXT           NOT NULL DEFAULT 'completed'
+);
+
+CREATE INDEX IF NOT EXISTS idx_ingestion_traces_created
+    ON ingestion_traces (created_at);
+CREATE INDEX IF NOT EXISTS idx_ingestion_traces_env
+    ON ingestion_traces (environment, created_at);

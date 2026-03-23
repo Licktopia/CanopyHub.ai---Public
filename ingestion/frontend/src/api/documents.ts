@@ -5,6 +5,7 @@
 import type {
   AssignDocumentRequest,
   BundleRecord,
+  CitationMetadata,
   CreateBundleRequest,
   DocumentRecord,
   DocumentSection,
@@ -88,6 +89,14 @@ export async function updateDocumentQualityNotes(
   signals: Record<string, QualitySignalDismissal>,
 ): Promise<DocumentRecord> {
   const res = await client.patch<DocumentRecord>(`/documents/${documentId}/quality`, { signals })
+  return res.data
+}
+
+export async function updateCitationMetadata(
+  documentId: string,
+  metadata: CitationMetadata,
+): Promise<DocumentRecord> {
+  const res = await client.patch<DocumentRecord>(`/documents/${documentId}/citation-metadata`, metadata)
   return res.data
 }
 

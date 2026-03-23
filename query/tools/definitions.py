@@ -16,7 +16,7 @@ should be re-added to this list for that path only.
 
 Cache note: the cache_control breakpoint must always remain on the LAST tool in the
 list (finish_research). This caches all tool definitions together for 1 hour, saving
-~1350 input tokens per turn after the first call in a session (6 tools, measured
+~1350 input tokens per turn after the first call in a session (8 tools, measured
 via tiktoken cl100k_base on the serialised definitions JSON).
 """
 

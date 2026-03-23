@@ -69,10 +69,14 @@ async def lifespan(app: FastAPI):
     if entity_extractor is None:
         logger.info("Entity extraction disabled")
 
+    from ingestion.citation_extractor import CitationExtractor
+    citation_extractor = CitationExtractor()
+
     app.state.ingestion_service = IngestionService(
         vector_store=vector_store,
         embedder=embedder,
         entity_extractor=entity_extractor,
+        citation_extractor=citation_extractor,
     )
 
     logger.info("Ingestion service ready")

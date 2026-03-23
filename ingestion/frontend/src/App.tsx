@@ -175,6 +175,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
     assignToBundle,
     removeFromBundle,
     updateQualityNotes,
+    updateCitationMetadata,
   } = useDocuments()
 
   const [showArchived, setShowArchived] = useState(false)
@@ -380,6 +381,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
               onAssignToBundle={assignToBundle}
               onRemoveFromBundle={removeFromBundle}
               onUpdateQualityNotes={updateQualityNotes}
+              onUpdateCitationMetadata={updateCitationMetadata}
               onPromoteBundle={promoteBundle}
               onNewVersion={(bundle) => {
                 setSupersedingBundle(bundle)
@@ -405,6 +407,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
                   onAssignToBundle={assignToBundle}
                   onRemoveFromBundle={removeFromBundle}
                   onUpdateQualityNotes={updateQualityNotes}
+                  onUpdateCitationMetadata={updateCitationMetadata}
                 />
               </div>
             )}
@@ -429,6 +432,7 @@ function DocumentManagerApp({ logout }: { logout: () => void; userEmail?: string
                     onDelete={remove}
                     onUpdate={updateDocumentName}
                     onUpdateQualityNotes={updateQualityNotes}
+                    onUpdateCitationMetadata={updateCitationMetadata}
                     draggable={bundles.length > 0}
                   />
                 ))}

@@ -801,10 +801,14 @@ class ConversationService:
                     doc.add_paragraph("Sources:", style="Intense Quote")
                     for num, src in inline_sources.items():
                         p = doc.add_paragraph(style="List Bullet")
-                        p.add_run(f"({num}) {src.get('document_name', '')}").bold = True
-                        pages = src.get("doc_page_numbers") or src.get("page_numbers") or []
-                        if pages:
-                            p.add_run(f", p. {', '.join(str(p) for p in pages)}")
+                        bluebook = src.get("bluebook_citation")
+                        if bluebook:
+                            p.add_run(f"({num}) {bluebook}").bold = True
+                        else:
+                            p.add_run(f"({num}) {src.get('document_name', '')}").bold = True
+                            pages = src.get("doc_page_numbers") or src.get("page_numbers") or []
+                            if pages:
+                                p.add_run(f", p. {', '.join(str(p) for p in pages)}")
                         excerpt = src.get("text", "")
                         if excerpt:
                             p.add_run(f'\n"{excerpt[:300]}"').italic = True
@@ -853,6 +857,9 @@ def _resolve_excerpt_tags(answer: str, sources: list[dict]) -> tuple[str, dict[i
     """
     Replace [Excerpt N] tags in the answer text with inline (N) citations.
 
+    When a source has citation_metadata, a pre-formatted Bluebook citation
+    string is added under the key 'bluebook_citation' for the export template.
+
     Returns:
         answer_text:    The answer with [Excerpt N] replaced by (N).
         inline_sources: Dict mapping citation number → source dict for the
@@ -860,13 +867,30 @@ def _resolve_excerpt_tags(answer: str, sources: list[dict]) -> tuple[str, dict[i
     """
     import re
 
+    from query.bluebook_format import format_bluebook_citation
+    from shared.models.schemas import CitationMetadata
+
     inline_sources: dict[int, dict] = {}
     source_map = {i + 1: src for i, src in enumerate(sources)}
 
     def replacer(m: re.Match) -> str:
         n = int(m.group(1))
         if n in source_map:
-            inline_sources[n] = source_map[n]
+            src = source_map[n]
+            # Add Bluebook citation if citation_metadata is present
+            cite_raw = src.get("citation_metadata")
+            if cite_raw and isinstance(cite_raw, dict):
+                try:
+                    cite_meta = CitationMetadata(**cite_raw)
+                    src["bluebook_citation"] = format_bluebook_citation(
+                        document_name=src.get("document_name", ""),
+                        page_numbers=src.get("page_numbers", []),
+                        doc_page_numbers=src.get("doc_page_numbers"),
+                        citation_metadata=cite_meta,
+                    )
+                except Exception:
+                    pass  # Fall back to default rendering
+            inline_sources[n] = src
         return f"({n})"
 
     answer_text = re.sub(r"\[Excerpt (\d+)\]", replacer, answer)

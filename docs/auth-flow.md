@@ -59,7 +59,7 @@ flowchart TD
     A4 -->|Yes — tokens present| A5["Extract access token JWT\nfrom session"]
     A4 -->|No — no session / expired refresh| A6["Redirect to\ncanopyhub.ai/login?redirect=currentUrl"]
 
-    A5 --> A7["GET /api/me\nfetch user profile\n(account_id, is_employee,\ntutorial_completed)"]
+    A5 --> A7["GET /api/me\nfetch user profile\n(account_id, is_document_manager,\ntutorial_completed)"]
     A7 --> A8["Store in auth context:\nuser profile + active account_id\n+ access token"]
     A8 --> A9["Render authenticated app"]
 
@@ -89,12 +89,12 @@ flowchart TD
         R7 --> R8["validate_cognito_token()\nDecode JWT header → find kid\nin cached JWKS → verify RS256\nsignature → validate claims:\niss, exp, aud/client_id,\ntoken_use=access"]
         R8 --> R9{Valid?}
         R9 -->|No| R10["401 Unauthorized\n(expired / bad signature /\nwrong issuer / unknown kid)"]
-        R9 -->|Yes| R11["Extract sub + email\nfrom JWT claims"]
+        R9 -->|Yes| R11["Extract sub + email\n+ cognito_name from JWT claims"]
         R11 --> R12["_get_or_create_user()\nSELECT by cognito_sub\nIf not found → INSERT user\n+ INSERT account\n+ INSERT account_users\n(auto-provision on first login)"]
         R12 --> R13["Resolve account context:\nread X-Account-Id header\nvalidate user ∈ account\n(check account_users)\nfallback: user's first account"]
         R13 --> R14{Account valid?}
         R14 -->|No — not a member| R15["403 Forbidden"]
-        R14 -->|Yes| R16["Update last_login\nReturn CurrentUser:\nuser_id, account_id,\ncognito_sub, email, name,\nis_employee, tutorial_completed"]
+        R14 -->|Yes| R16["Update last_login\nReturn CurrentUser:\nuser_id, account_id,\ncognito_sub, email, username,\nis_document_manager, tutorial_completed"]
     end
 
     R16 --> R17["Endpoint handler executes\nwith CurrentUser injected"]
@@ -149,10 +149,10 @@ flowchart TD
     subgraph "ingester.canopyhub.ai"
         C7["App loads\nfetchAuthSession()"]
         C7 --> C8{Cognito session?}
-        C8 -->|Yes| C9["Tokens returned\n+ require_employee check"]
+        C8 -->|Yes| C9["Tokens returned\n+ require_document_manager check"]
         C8 -->|No| C10["Redirect to\ncanopyhub.ai/login\n?redirect=ingester"]
 
-        C9 --> C11{is_employee?}
+        C9 --> C11{is_document_manager?}
         C11 -->|Yes| C12["Render ingestion app"]
         C11 -->|No — 403 from backend| C13["Show access-denied message\n'Contact an administrator'"]
     end
@@ -178,7 +178,7 @@ The backend caches Cognito's public keys to avoid fetching them on every request
 
 | File | Role |
 |------|------|
-| `shared/auth.py` | `validate_cognito_token()`, `require_auth`, `require_employee`, `_get_or_create_user()`, `CurrentUser` |
+| `shared/auth.py` | `validate_cognito_token()`, `require_auth`, `require_document_manager`, `_get_or_create_user()`, `CurrentUser` |
 | `shared/config.py` | `cognito_user_pool_id`, `cognito_region`, `cognito_app_client_ids` |
 | `accounts/frontend/` | Landing page: signup, login, verify, forgot-password pages |
 | `query/frontend/src/hooks/useAuth.ts` | Amplify session check, redirect logic, logout |

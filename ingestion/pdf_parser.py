@@ -1204,17 +1204,29 @@ class PDFParser:
                 line_text = " ".join(
                     span["text"] for span in line.get("spans", [])
                 ).strip()
-                # Printed page number in one of three common footer formats:
-                #   "45"       — standalone integer (Hawaii SIP style)
-                #   "Page 45"  — "Page N" prefix (Oklahoma SIP style)
-                #   "- 45 -"   — dash-delimited (some EPA actions)
+                # Printed page number in one of five common footer formats:
+                #   "45"              — standalone integer (Hawaii SIP style)
+                #   "Page 45"         — "Page N" prefix (Oklahoma SIP style)
+                #   "Page 3 of 89"    — "Page N of M" (Hawaii appendices)
+                #   "- 45 -"          — dash-delimited (some EPA actions)
+                #   "III.K.13.A-7"    — section-based (Alaska SIP style)
                 page_match = re.match(
-                    r"^(?:Page\s+)?(\d+)$|^-\s*(\d+)\s*-$",
+                    r"^(?:Page\s+)?(\d+)(?:\s+of\s+\d+)?$|^-\s*(\d+)\s*-$",
                     line_text,
                     re.IGNORECASE,
                 )
                 if page_match:
                     return page_match.group(1) or page_match.group(2)
+
+                # Section-style page identifiers: "III.K.13.A-7", "IV.B.2-1"
+                # Pattern: starts with a Roman numeral or letter, contains dots
+                # and/or hyphens, ends with a hyphenated number.
+                section_match = re.match(
+                    r"^([IVXivx]+(?:\.[A-Za-z0-9]+)*-\d+)$",
+                    line_text,
+                )
+                if section_match:
+                    return section_match.group(1)
 
         return None
 
