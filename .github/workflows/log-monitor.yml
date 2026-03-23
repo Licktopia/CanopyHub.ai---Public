@@ -91,7 +91,7 @@ jobs:
         id: dedup
         run: |
           python3 << 'PYEOF'
-          import hashlib, json, re, sys
+          import hashlib, json, os, re, sys
           from datetime import datetime, timezone
 
           KNOWN_FILE = ".github/known-errors.json"
@@ -158,7 +158,7 @@ jobs:
           else:
               print("All errors already known - skipping")
 
-          with open(sys.environ["GITHUB_OUTPUT"], "a") as f:
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"has_new_errors={'true' if new_errors else 'false'}\n")
               f.write(f"new_error_count={len(new_errors)}\n")
           PYEOF
