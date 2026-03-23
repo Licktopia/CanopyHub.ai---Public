@@ -342,10 +342,97 @@ function RetrievalPipelineSection({ events }: { events: RetrievalEvent[] }) {
   )
 }
 
+type SortableColumn = 'vector_rank' | 'fts_rank' | 'rrf_rank' | 'rerank_position'
+
+function sortEvents(events: RetrievalEvent[], column: SortableColumn, direction: 'asc' | 'desc'): RetrievalEvent[] {
+  return [...events].sort((a, b) => {
+    const aVal = a[column]
+    const bVal = b[column]
+    if (aVal == null && bVal == null) return 0
+    if (aVal == null) return 1
+    if (bVal == null) return -1
+    return direction === 'asc' ? aVal - bVal : bVal - aVal
+  })
+}
+
+function SortableHeader({ label, column, activeColumn, direction, onSort }: {
+  label: string
+  column: SortableColumn
+  activeColumn: SortableColumn
+  direction: 'asc' | 'desc'
+  onSort: (col: SortableColumn) => void
+}) {
+  const active = column === activeColumn
+  return (
+    <th
+      className="pb-2 font-medium cursor-pointer select-none hover:text-gray-800"
+      onClick={() => onSort(column)}
+    >
+      {label}
+      {active ? (direction === 'asc' ? ' \u25B2' : ' \u25BC') : ''}
+    </th>
+  )
+}
+
+function ChunkIdCell({ chunkId }: { chunkId: string }) {
+  const [detail, setDetail] = useState<{ text: string; section_title: string | null; page_numbers: number[] } | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [open, setOpen] = useState(false)
+
+  async function loadDetail() {
+    if (detail) { setOpen(!open); return }
+    setLoading(true)
+    try {
+      const { fetchChunkDetail } = await import('@/api/analytics')
+      const d = await fetchChunkDetail(chunkId)
+      setDetail({ text: d.text, section_title: d.section_title, page_numbers: d.page_numbers })
+      setOpen(true)
+    } catch {
+      setDetail({ text: '(Failed to load chunk)', section_title: null, page_numbers: [] })
+      setOpen(true)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <td className="py-1.5 max-w-[120px]">
+      <button
+        onClick={loadDetail}
+        className="font-mono text-blue-600 hover:underline text-xs truncate block max-w-[120px]"
+        title={chunkId}
+      >
+        {loading ? '...' : chunkId}
+      </button>
+      {open && detail && (
+        <div className="mt-1 p-2 bg-gray-50 rounded border border-gray-200 text-xs max-w-[400px]">
+          {detail.section_title && (
+            <div className="text-gray-500 mb-1">{detail.section_title} · p.{detail.page_numbers.join(',')}</div>
+          )}
+          <div className="text-gray-700 whitespace-pre-wrap max-h-[200px] overflow-y-auto">{detail.text}</div>
+        </div>
+      )}
+    </td>
+  )
+}
+
 function RetrievalCallGroup({ callIndex, query, events }: { callIndex: number; query: string; events: RetrievalEvent[] }) {
   const [open, setOpen] = useState(true)
+  const [sortColumn, setSortColumn] = useState<SortableColumn>('rerank_position')
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc')
   const cited = events.filter(e => e.cited_in_answer).length
   const returned = events.filter(e => e.returned_to_agent).length
+
+  const handleSort = (col: SortableColumn) => {
+    if (col === sortColumn) {
+      setSortDirection(d => d === 'asc' ? 'desc' : 'asc')
+    } else {
+      setSortColumn(col)
+      setSortDirection('asc')
+    }
+  }
+
+  const sorted = sortEvents(events, sortColumn, sortDirection)
 
   return (
     <div>
@@ -375,19 +462,19 @@ function RetrievalCallGroup({ callIndex, query, events }: { callIndex: number; q
                 <th className="pb-2 font-medium">Chunk ID</th>
                 <th className="pb-2 font-medium">Document</th>
                 <th className="pb-2 font-medium">Source</th>
-                <th className="pb-2 font-medium">Vec Rank</th>
-                <th className="pb-2 font-medium">FTS Rank</th>
-                <th className="pb-2 font-medium">RRF Rank</th>
-                <th className="pb-2 font-medium">Rerank Pos</th>
+                <SortableHeader label="Vec Rank" column="vector_rank" activeColumn={sortColumn} direction={sortDirection} onSort={handleSort} />
+                <SortableHeader label="FTS Rank" column="fts_rank" activeColumn={sortColumn} direction={sortDirection} onSort={handleSort} />
+                <SortableHeader label="RRF Rank" column="rrf_rank" activeColumn={sortColumn} direction={sortDirection} onSort={handleSort} />
+                <SortableHeader label="Rerank Pos" column="rerank_position" activeColumn={sortColumn} direction={sortDirection} onSort={handleSort} />
                 <th className="pb-2 font-medium">Returned</th>
                 <th className="pb-2 font-medium">Cited</th>
               </tr>
             </thead>
             <tbody>
-              {events.map((ev, i) => (
+              {sorted.map((ev, i) => (
                 <tr key={i} className={`border-b border-gray-50 ${ev.cited_in_answer ? 'bg-green-50' : ''}`}>
                   <td className="py-1.5">{ev.global_excerpt_num ?? '-'}</td>
-                  <td className="py-1.5 max-w-[120px] truncate font-mono text-gray-400 select-all" title={ev.chunk_id}>{ev.chunk_id}</td>
+                  <ChunkIdCell chunkId={ev.chunk_id} />
                   <td className="py-1.5 max-w-[200px] truncate">{ev.document_name}</td>
                   <td className="py-1.5">
                     <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
