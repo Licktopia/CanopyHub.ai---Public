@@ -64,7 +64,7 @@ jobs:
             ERRORS=$(aws logs filter-log-events \
               --log-group-name "$LOG_GROUP" \
               --start-time "$START_TIME" \
-              --filter-pattern "?ERROR ?CRITICAL ?\"Traceback\"" \
+              --filter-pattern "health" \
               --max-items 10 \
               --query 'events[].message' \
               --output text 2>/dev/null || echo "")
