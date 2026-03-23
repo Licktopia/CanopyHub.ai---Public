@@ -218,16 +218,19 @@ class TestBuildPageMeta:
         meta = FigureExtractor._build_page_meta(doc)
         assert meta[1]["doc_page_number"] is None
 
-    def test_collects_image_bboxes(self):
-        """Image block bboxes are collected in page_meta."""
+    def test_collects_image_entries(self):
+        """Image block bboxes and captions are collected in page_meta."""
         blocks = [
             ParsedBlock(text="[Figure, page 1]", page_number=1,
                         block_type="image", section_title="S1",
-                        doc_page_number="1", bbox=(50, 100, 400, 500)),
+                        doc_page_number="1", bbox=(50, 100, 400, 500),
+                        figure_caption="Figure 1 — Emissions"),
         ]
         doc = _make_parsed_doc(blocks=blocks)
         meta = FigureExtractor._build_page_meta(doc)
-        assert meta[1]["image_bboxes"] == [(50, 100, 400, 500)]
+        assert len(meta[1]["image_entries"]) == 1
+        assert meta[1]["image_entries"][0][0] == (50, 100, 400, 500)
+        assert "Figure 1" in meta[1]["image_entries"][0][1]
         assert meta[1]["table_entries"] == []
 
     def test_collects_complex_table_entries(self):
@@ -242,7 +245,7 @@ class TestBuildPageMeta:
         meta = FigureExtractor._build_page_meta(doc)
         assert len(meta[3]["table_entries"]) == 1
         assert meta[3]["table_entries"][0] == ((10, 200, 550, 700), "Table data")
-        assert meta[3]["image_bboxes"] == []
+        assert meta[3]["image_entries"] == []
 
     def test_ignores_simple_table_bboxes(self):
         """Non-complex tables do not contribute to table_entries."""
@@ -265,7 +268,22 @@ class TestBuildPageMeta:
         ]
         doc = _make_parsed_doc(blocks=blocks)
         meta = FigureExtractor._build_page_meta(doc)
-        assert meta[1]["image_bboxes"] == []
+        assert meta[1]["image_entries"] == []
+
+    def test_enriches_image_entries_with_nearby_text(self):
+        """Text blocks near images are appended to image_entries text."""
+        blocks = [
+            ParsedBlock(text="[Figure, page 1]", page_number=1,
+                        block_type="image", section_title="S1",
+                        doc_page_number="1", bbox=(50, 100, 400, 500),
+                        figure_caption="Figure 1"),
+            ParsedBlock(text="Figure 1 shows NOX emissions over time.", page_number=1,
+                        block_type="text", section_title="S1",
+                        doc_page_number="1", bbox=(50, 505, 400, 530)),
+        ]
+        doc = _make_parsed_doc(blocks=blocks)
+        meta = FigureExtractor._build_page_meta(doc)
+        assert "NOX emissions" in meta[1]["image_entries"][0][1]
 
 
 # ── Chunk Construction Tests ───────────────────────────────────────────────────

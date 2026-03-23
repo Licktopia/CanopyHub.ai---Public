@@ -51,18 +51,19 @@ def find_pdf(filename: str) -> Path | None:
 def extract_image_bboxes(
     pdf_path: Path,
     target_pages: set[int] | None = None,
-) -> dict[int, list[tuple[float, float, float, float]]]:
+) -> dict[int, list[tuple[tuple[float, float, float, float], str]]]:
     """
-    Extract image bounding boxes from specific pages using PyMuPDF.
+    Extract image bounding boxes and nearby text from specific pages using PyMuPDF.
 
     Args:
         pdf_path: Path to the PDF file.
         target_pages: Set of 1-indexed page numbers to scan. None = all pages.
 
-    Returns page_number (1-indexed) → list of (x0, y0, x1, y1) in pre-rotation
-    PDF points. The frontend handles rotation when rendering the overlay.
+    Returns page_number (1-indexed) → list of (bbox, nearby_text) tuples where
+    bbox is (x0, y0, x1, y1) in pre-rotation PDF points and nearby_text is text
+    extracted from around the image (captions, labels) for content-based matching.
     """
-    page_bboxes: dict[int, list[tuple[float, float, float, float]]] = {}
+    page_images: dict[int, list[tuple[tuple[float, float, float, float], str]]] = {}
     doc = fitz.open(str(pdf_path))
     try:
         for page_idx in range(len(doc)):
@@ -73,10 +74,18 @@ def extract_image_bboxes(
             # Note: do NOT pass TEXT_PRESERVE_WHITESPACE — it suppresses image blocks.
             for block in page.get_text("dict")["blocks"]:
                 if block.get("type") == 1:  # image block
-                    page_bboxes.setdefault(page_num, []).append(tuple(block["bbox"]))
+                    bbox = tuple(block["bbox"])
+                    # Extract text near the image — captions, labels, axis text.
+                    # Expand bbox slightly to catch captions above/below.
+                    clip = fitz.Rect(
+                        bbox[0] - 20, bbox[1] - 40,
+                        bbox[2] + 20, bbox[3] + 20,
+                    )
+                    nearby_text = page.get_text("text", clip=clip).strip()
+                    page_images.setdefault(page_num, []).append((bbox, nearby_text))
     finally:
         doc.close()
-    return page_bboxes
+    return page_images
 
 
 def extract_table_bboxes(
@@ -132,7 +141,7 @@ def _word_set(text: str) -> set[str]:
     return set(re.findall(r'\w+', text.lower()))
 
 
-def match_table_bbox(
+def match_bbox_by_content(
     chunk_text: str,
     table_entries: list[tuple[tuple[float, float, float, float], str]],
 ) -> tuple[float, float, float, float]:
@@ -263,28 +272,21 @@ def backfill(dry_run: bool = False, document_id: str | None = None, force: bool 
                 continue
 
             if chunk_type == "figure_description":
-                bboxes = image_bboxes.get(page_num, [])
-                if not bboxes:
-                    logger.debug("No image bbox on page %d for %s", page_num, chunk_id)
-                    skipped += 1
-                    continue
-                # Images: use individual when one, union when multiple
-                # (no content to match against for figures)
-                if len(bboxes) == 1:
-                    matched_bbox = bboxes[0]
-                else:
-                    matched_bbox = union_bbox(bboxes)
+                entries = image_bboxes.get(page_num, [])
             else:  # table_description
-                table_entries = table_bboxes.get(page_num, [])
-                if not table_entries:
-                    logger.debug("No table bbox on page %d for %s", page_num, chunk_id)
-                    skipped += 1
-                    continue
-                # Tables: use content matching to find the right bbox
-                if len(table_entries) == 1:
-                    matched_bbox = table_entries[0][0]
-                else:
-                    matched_bbox = match_table_bbox(chunk_text, table_entries)
+                entries = table_bboxes.get(page_num, [])
+
+            if not entries:
+                logger.debug("No %s bbox on page %d for %s", chunk_type, page_num, chunk_id)
+                skipped += 1
+                continue
+
+            # Content-based matching: compare chunk text against extracted
+            # text near each bbox (table cell content or figure captions).
+            if len(entries) == 1:
+                matched_bbox = entries[0][0]
+            else:
+                matched_bbox = match_bbox_by_content(chunk_text, entries)
 
             page_bbox_value = {str(page_num): list(matched_bbox)}
 

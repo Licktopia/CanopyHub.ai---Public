@@ -464,22 +464,13 @@ class FigureExtractor:
 
         for page_num in sorted(results.keys()):
             meta = page_meta.get(page_num, {})
-            # Compute union bbox — we can't reliably match individual bboxes to
-            # individual vision chunks because the vision pipeline's output order
-            # may not match the spatial order of images on the page.
-            image_bboxes = meta.get("image_bboxes", [])
-            if len(image_bboxes) == 1:
-                page_bboxes = {str(page_num): image_bboxes[0]}
-            elif image_bboxes:
-                page_bboxes = {str(page_num): (
-                    min(b[0] for b in image_bboxes),
-                    min(b[1] for b in image_bboxes),
-                    max(b[2] for b in image_bboxes),
-                    max(b[3] for b in image_bboxes),
-                )}
-            else:
-                page_bboxes = None
+            image_entries = meta.get("image_entries", [])
             for figure in results[page_num]:
+                # Match this vision chunk to the best-fitting image bbox
+                # using word overlap between chunk text and nearby captions.
+                page_bboxes = self._match_figure_bbox(
+                    figure, image_entries, page_num,
+                )
                 chunk = self._make_figure_chunk(
                     figure=figure,
                     page_num=page_num,
@@ -637,16 +628,103 @@ class FigureExtractor:
                 page_meta[block.page_number] = {
                     "section_title": block.section_title,
                     "doc_page_number": block.doc_page_number,
-                    "image_bboxes": [],
+                    "image_entries": [],  # (bbox, nearby_text) for content-based matching
                     "table_entries": [],  # (bbox, text) for content-based matching
                 }
             meta = page_meta[block.page_number]
             if block.bbox:
                 if block.block_type == "image":
-                    meta["image_bboxes"].append(block.bbox)
+                    # Store caption text if available; nearby text blocks will
+                    # be added in a second pass below.
+                    meta["image_entries"].append((
+                        block.bbox,
+                        block.figure_caption or "",
+                    ))
                 elif block.block_type == "table" and block.is_complex_table:
                     meta["table_entries"].append((block.bbox, block.text))
+
+        # Second pass: enrich image entries with nearby text block content.
+        # Text blocks adjacent to an image (within 50pt vertically) often
+        # contain figure labels and captions that distinguish figures.
+        for block in parsed_doc.blocks:
+            if block.block_type != "text" or not block.bbox:
+                continue
+            meta = page_meta.get(block.page_number)
+            if not meta:
+                continue
+            for i, (img_bbox, existing_text) in enumerate(meta["image_entries"]):
+                # Check if this text block is near the image (within 50pt vertically)
+                if (block.bbox[1] < img_bbox[3] + 50 and
+                        block.bbox[3] > img_bbox[1] - 50):
+                    enriched = (existing_text + " " + block.text).strip()
+                    meta["image_entries"][i] = (img_bbox, enriched)
         return page_meta
+
+    @staticmethod
+    def _match_bbox_by_content(
+        chunk_text: str,
+        entries: list[tuple[tuple, str]],
+        page_num: int,
+    ) -> dict[str, tuple[float, float, float, float]] | None:
+        """
+        Match a vision chunk to its bbox using word overlap with nearby text.
+
+        Shared logic for both figures and tables. When multiple items share a
+        page, compares the chunk's text against each entry's extracted text.
+        Returns the best-matching bbox, or union if no clear winner.
+        """
+        if not entries:
+            return None
+        if len(entries) == 1:
+            return {str(page_num): entries[0][0]}
+
+        chunk_words = set(re.findall(r'\w+', chunk_text.lower()))
+        if not chunk_words:
+            bboxes = [bbox for bbox, _ in entries]
+            return {str(page_num): (
+                min(b[0] for b in bboxes), min(b[1] for b in bboxes),
+                max(b[2] for b in bboxes), max(b[3] for b in bboxes),
+            )}
+
+        scores: list[tuple[float, int]] = []
+        for i, (_, entry_text) in enumerate(entries):
+            entry_words = set(re.findall(r'\w+', entry_text.lower()))
+            if not entry_words:
+                scores.append((0.0, i))
+                continue
+            overlap = len(chunk_words & entry_words)
+            score = overlap / min(len(chunk_words), len(entry_words))
+            scores.append((score, i))
+
+        scores.sort(reverse=True)
+        best_score, best_idx = scores[0]
+
+        if best_score >= 0.1 and (
+            len(scores) == 1
+            or scores[1][0] == 0
+            or best_score / scores[1][0] >= 1.3
+        ):
+            return {str(page_num): entries[best_idx][0]}
+
+        # Too close — fall back to union
+        bboxes = [bbox for bbox, _ in entries]
+        return {str(page_num): (
+            min(b[0] for b in bboxes), min(b[1] for b in bboxes),
+            max(b[2] for b in bboxes), max(b[3] for b in bboxes),
+        )}
+
+    @staticmethod
+    def _match_figure_bbox(
+        figure: dict,
+        image_entries: list[tuple[tuple, str]],
+        page_num: int,
+    ) -> dict[str, tuple[float, float, float, float]] | None:
+        """Match a vision-extracted figure to its image bbox."""
+        chunk_text = " ".join(
+            figure.get(k, "") for k in ("figure_label", "caption", "description")
+            if figure.get(k)
+        )
+        return FigureExtractor._match_bbox_by_content(chunk_text, image_entries, page_num)
 
     @staticmethod
     def _make_figure_chunk(
@@ -966,57 +1044,12 @@ class FigureExtractor:
         table_entries: list[tuple[tuple, str]],
         page_num: int,
     ) -> dict[str, tuple[float, float, float, float]] | None:
-        """
-        Match a vision-extracted table to its pdfplumber bbox using word overlap.
-
-        When multiple tables share a page, compares the vision chunk's text content
-        against each pdfplumber table's extracted text. Returns the best-matching
-        bbox, or union bbox if no clear match.
-        """
-        if not table_entries:
-            return None
-        if len(table_entries) == 1:
-            return {str(page_num): table_entries[0][0]}
-
-        # Build the chunk text from the vision output
+        """Match a vision-extracted table to its pdfplumber bbox."""
         chunk_text = " ".join(
-            table.get(k, "") for k in ("table_label", "caption", "data") if table.get(k)
+            table.get(k, "") for k in ("table_label", "caption", "data")
+            if table.get(k)
         )
-        chunk_words = set(re.findall(r'\w+', chunk_text.lower()))
-        if not chunk_words:
-            bboxes = [bbox for bbox, _ in table_entries]
-            return {str(page_num): (
-                min(b[0] for b in bboxes), min(b[1] for b in bboxes),
-                max(b[2] for b in bboxes), max(b[3] for b in bboxes),
-            )}
-
-        scores: list[tuple[float, int]] = []
-        for i, (_, pdfplumber_text) in enumerate(table_entries):
-            table_words = set(re.findall(r'\w+', pdfplumber_text.lower()))
-            if not table_words:
-                scores.append((0.0, i))
-                continue
-            overlap = len(chunk_words & table_words)
-            score = overlap / min(len(chunk_words), len(table_words))
-            scores.append((score, i))
-
-        scores.sort(reverse=True)
-        best_score, best_idx = scores[0]
-
-        # Require meaningful match and clear separation from runner-up
-        if best_score >= 0.1 and (
-            len(scores) == 1
-            or scores[1][0] == 0
-            or best_score / scores[1][0] >= 1.3
-        ):
-            return {str(page_num): table_entries[best_idx][0]}
-
-        # Too close — fall back to union
-        bboxes = [bbox for bbox, _ in table_entries]
-        return {str(page_num): (
-            min(b[0] for b in bboxes), min(b[1] for b in bboxes),
-            max(b[2] for b in bboxes), max(b[3] for b in bboxes),
-        )}
+        return FigureExtractor._match_bbox_by_content(chunk_text, table_entries, page_num)
 
     @staticmethod
     def _make_table_chunk(
