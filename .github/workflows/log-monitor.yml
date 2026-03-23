@@ -232,9 +232,14 @@ jobs:
           ERROR_COUNT=${{ steps.dedup.outputs.new_error_count }}
           ERRORS=$(head -c 1500 /tmp/new_errors.txt)
 
-          # Get Claude's diagnosis (truncate to fit Slack limits)
-          DIAGNOSIS="${{ steps.claude.outputs.conclusion || 'Claude did not run or produced no output.' }}"
-          DIAGNOSIS=$(echo "$DIAGNOSIS" | head -c 1500)
+          # Get Claude's diagnosis from execution log file
+          EXEC_FILE="${{ steps.claude.outputs.execution_file }}"
+          if [ -n "$EXEC_FILE" ] && [ -f "$EXEC_FILE" ]; then
+            # Extract the last result text from the execution JSON
+            DIAGNOSIS=$(jq -r '[.[] | select(.type == "result") | .result // .text // empty] | last // "No diagnosis produced."' "$EXEC_FILE" 2>/dev/null | head -c 1500)
+          else
+            DIAGNOSIS="Claude did not run or produced no output."
+          fi
 
           # Check if Slack webhook is configured
           if [ -z "$SLACK_WEBHOOK_URL" ]; then
