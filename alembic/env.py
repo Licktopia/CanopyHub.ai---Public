@@ -11,7 +11,7 @@ import logging
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine, pool
+from sqlalchemy import create_engine, pool, text
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,27 @@ def run_migrations_online() -> None:
     engine = create_engine(_get_database_url(), poolclass=pool.NullPool)
 
     with engine.connect() as connection:
+        # DDL statements (ADD COLUMN, etc.) require ACCESS EXCLUSIVE, which is
+        # blocked by any open transaction — even idle ones from connection pools
+        # in running ECS tasks. Terminate idle-in-transaction connections before
+        # migrating so DDL can proceed. Active queries finish naturally, and the
+        # services reconnect automatically via their connection pools.
+        terminated = connection.execute(text(
+            "SELECT pg_terminate_backend(pid) "
+            "FROM pg_stat_activity "
+            "WHERE state = 'idle in transaction' "
+            "AND pid != pg_backend_pid()"
+        )).rowcount
+        if terminated:
+            logger.info("Terminated %d idle-in-transaction connection(s)", terminated)
+        connection.commit()
+
+        # Safety net: if an active query is still holding a lock, fail fast
+        # instead of hanging indefinitely. 10s is enough for any in-flight
+        # query to complete.
+        connection.execute(text("SET lock_timeout = '10s'"))
+        connection.commit()
+
         context.configure(
             connection=connection,
             target_metadata=None,  # Not using SQLAlchemy ORM models
