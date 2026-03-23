@@ -18,6 +18,11 @@ on:
         description: 'How far back to look (minutes)'
         required: false
         default: '60'
+      test_mode:
+        description: 'Test mode - match health check logs instead of errors'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   check-logs:
@@ -62,6 +67,13 @@ jobs:
           LOOKBACK=${{ inputs.lookback_minutes || '60' }}
           START_TIME=$(date -d "${LOOKBACK} minutes ago" +%s)000
 
+          # Test mode uses health check filter; normal mode uses error filter
+          if [ "${{ inputs.test_mode }}" = "true" ]; then
+            FILTER="health"
+          else
+            FILTER='?ERROR ?CRITICAL ?"Traceback"'
+          fi
+
           ALL_ERRORS=""
           for LOG_GROUP in \
             "${{ matrix.log_group_query }}" \
@@ -73,7 +85,7 @@ jobs:
             ERRORS=$(aws logs filter-log-events \
               --log-group-name "$LOG_GROUP" \
               --start-time "$START_TIME" \
-              --filter-pattern "?ERROR ?CRITICAL ?\"Traceback\"" \
+              --filter-pattern "$FILTER" \
               --max-items 10 \
               --query 'events[].message' \
               --output text 2>/dev/null || echo "")
