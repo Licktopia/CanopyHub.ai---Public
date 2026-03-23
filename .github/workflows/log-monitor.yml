@@ -129,7 +129,7 @@ jobs:
               raw_errors = f.read()
 
           # Split by service headers and individual lines
-          errors = [line for line in raw_errors.strip().split("\n") if line.strip() and not line.startswith("===")]
+          errors = [line for line in raw_errors.strip().split("\n") if line.strip() and not line.startswith("===") and line.strip() != "None"]
           new_errors = []
           seen_sigs = set()
 
