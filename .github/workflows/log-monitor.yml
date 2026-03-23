@@ -196,7 +196,19 @@ jobs:
           path: .github/known-errors.json
           retention-days: 30
 
-      # ── 4. Claude Code diagnoses and fixes ──
+      # ── 4. Load error text into step output ──
+      - name: Load error text
+        id: error_text
+        if: steps.dedup.outputs.has_new_errors == 'true'
+        run: |
+          {
+            echo "errors<<ERRORS_EOF"
+            head -c 3000 /tmp/new_errors.txt
+            echo ""
+            echo "ERRORS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # ── 5. Claude Code diagnoses and fixes ──
       - name: Claude Code diagnose and fix
         id: claude
         if: steps.dedup.outputs.has_new_errors == 'true'
@@ -206,7 +218,7 @@ jobs:
           prompt: |
             These NEW errors appeared in the ${{ matrix.env }} environment in the last hour:
 
-            $(cat /tmp/new_errors.txt)
+            ${{ steps.error_text.outputs.errors }}
 
             Instructions:
             1. Read the relevant source files to diagnose the root cause
@@ -223,7 +235,7 @@ jobs:
             5. Do not make unrelated changes
             6. Follow the project conventions in CLAUDE.md
 
-      # ── 5. Slack notification (runs even if Claude step fails) ──
+      # ── 6. Slack notification (runs even if Claude step fails) ──
       - name: Notify Slack
         if: always() && steps.dedup.outputs.has_new_errors == 'true'
         env:

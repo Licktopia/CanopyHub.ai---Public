@@ -1,7 +1,7 @@
 [project]
 name = "sip-document-analyzer"
 
-version = "0.28.9"
+version = "0.29.0"
 description = "RAG-powered document analysis tool for environmental lawyers working with SIP documents"
 requires-python = ">=3.11"
 dependencies = [
