@@ -1,0 +1,244 @@
+name: Log Monitor
+
+on:
+  schedule:
+    - cron: '0 13-23 * * 1-5' # hourly, 8am-6pm EST (UTC-5), Mon-Fri
+    # ~242 runs/month, ~120 min/month at ~30s per run (no errors)
+    # GitHub Pro overage: $0.008/min
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to check'
+        required: false
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+      lookback_minutes:
+        description: 'How far back to look (minutes)'
+        required: false
+        default: '60'
+
+jobs:
+  check-logs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    strategy:
+      matrix:
+        include:
+          - env: staging
+            log_group_query: /ecs/sip-query
+            log_group_ingestion: /ecs/sip-ingestion
+            log_group_worker: /ecs/sip-worker
+            log_group_accounts: /ecs/sip-accounts
+        # When prod exists, add:
+        #   - env: prod
+        #     log_group_query: /ecs/sip-query-prod
+        #     log_group_ingestion: /ecs/sip-ingestion-prod
+        #     log_group_worker: /ecs/sip-worker-prod
+        #     log_group_accounts: /ecs/sip-accounts-prod
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── 1. Query CloudWatch for errors across all services ──
+      - name: Query CloudWatch for recent errors
+        id: logs
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: us-east-1
+        run: |
+          LOOKBACK=${{ inputs.lookback_minutes || '60' }}
+          START_TIME=$(date -d "${LOOKBACK} minutes ago" +%s)000
+
+          ALL_ERRORS=""
+          for LOG_GROUP in \
+            "${{ matrix.log_group_query }}" \
+            "${{ matrix.log_group_ingestion }}" \
+            "${{ matrix.log_group_worker }}" \
+            "${{ matrix.log_group_accounts }}"; do
+
+            SERVICE=$(echo "$LOG_GROUP" | sed 's|.*/sip-||')
+            ERRORS=$(aws logs filter-log-events \
+              --log-group-name "$LOG_GROUP" \
+              --start-time "$START_TIME" \
+              --filter-pattern "?ERROR ?CRITICAL ?\"Traceback\"" \
+              --max-items 10 \
+              --query 'events[].message' \
+              --output text 2>/dev/null || echo "")
+
+            if [ -n "$ERRORS" ]; then
+              ALL_ERRORS="${ALL_ERRORS}
+          === [$SERVICE] ===
+          ${ERRORS}"
+            fi
+          done
+
+          if [ -z "$ALL_ERRORS" ]; then
+            echo "has_errors=false" >> "$GITHUB_OUTPUT"
+            echo "No errors found in ${{ matrix.env }}"
+          else
+            echo "$ALL_ERRORS" > /tmp/errors.txt
+            echo "has_errors=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Errors found in ${{ matrix.env }}"
+          fi
+
+      # ── 2. Dedup against known errors ──
+      - name: Dedup errors
+        if: steps.logs.outputs.has_errors == 'true'
+        id: dedup
+        run: |
+          python3 << 'PYEOF'
+          import hashlib, json, re, sys
+          from datetime import datetime, timezone
+
+          KNOWN_FILE = ".github/known-errors.json"
+          try:
+              with open(KNOWN_FILE) as f:
+                  known = json.load(f)
+          except (FileNotFoundError, json.JSONDecodeError):
+              known = {}
+
+          with open("/tmp/errors.txt") as f:
+              raw_errors = f.read()
+
+          # Split by service headers and individual lines
+          errors = [line for line in raw_errors.strip().split("\n") if line.strip() and not line.startswith("===")]
+          new_errors = []
+          seen_sigs = set()
+
+          for error in errors:
+              # Strip timestamps, UUIDs, request IDs for stable signatures
+              cleaned = re.sub(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '<UUID>', error)
+              cleaned = re.sub(r'\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}', '<TS>', cleaned)
+              cleaned = re.sub(r'request_id=\S+', 'request_id=<ID>', cleaned)
+              sig = hashlib.sha256(cleaned.encode()).hexdigest()[:16]
+
+              if sig in known and sig not in seen_sigs:
+                  last_seen = known[sig].get("last_seen", "")
+                  if last_seen:
+                      last_dt = datetime.fromisoformat(last_seen)
+                      hours_ago = (datetime.now(timezone.utc) - last_dt).total_seconds() / 3600
+                      if hours_ago < 24:
+                          # Update last_seen but don't re-report
+                          known[sig]["last_seen"] = datetime.now(timezone.utc).isoformat()
+                          known[sig]["occurrence_count"] = known[sig].get("occurrence_count", 1) + 1
+                          seen_sigs.add(sig)
+                          continue
+                  # Regression — re-report
+                  known[sig]["regression_count"] = known[sig].get("regression_count", 0) + 1
+
+              new_errors.append(error)
+              seen_sigs.add(sig)
+              known[sig] = {
+                  "first_seen": known.get(sig, {}).get("first_seen", datetime.now(timezone.utc).isoformat()),
+                  "last_seen": datetime.now(timezone.utc).isoformat(),
+                  "snippet": error[:200],
+                  "pr_opened": known.get(sig, {}).get("pr_opened", False),
+                  "occurrence_count": known.get(sig, {}).get("occurrence_count", 0) + 1,
+                  "regression_count": known.get(sig, {}).get("regression_count", 0)
+              }
+
+          # Prune entries older than 30 days
+          cutoff = datetime.now(timezone.utc).timestamp() - (30 * 86400)
+          known = {
+              sig: data for sig, data in known.items()
+              if datetime.fromisoformat(data["last_seen"]).timestamp() > cutoff
+          }
+
+          with open(KNOWN_FILE, "w") as f:
+              json.dump(known, f, indent=2)
+
+          if new_errors:
+              with open("/tmp/new_errors.txt", "w") as f:
+                  f.write("\n".join(new_errors))
+              print(f"Found {len(new_errors)} new error(s)")
+          else:
+              print("All errors already known - skipping")
+
+          with open(sys.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"has_new_errors={'true' if new_errors else 'false'}\n")
+              f.write(f"new_error_count={len(new_errors)}\n")
+          PYEOF
+
+      # ── 3. Commit updated known-errors.json ──
+      - name: Update known errors cache
+        if: steps.logs.outputs.has_errors == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .github/known-errors.json
+          git diff --staged --quiet || (git commit -m "chore: update known-errors cache" && git push)
+
+      # ── 4. Claude Code diagnoses and fixes ──
+      - name: Claude Code diagnose and fix
+        if: steps.dedup.outputs.has_new_errors == 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            These NEW errors appeared in the ${{ matrix.env }} environment in the last hour:
+
+            $(cat /tmp/new_errors.txt)
+
+            Instructions:
+            1. Read the relevant source files to diagnose the root cause
+            2. If you can identify a clear, confident fix:
+               - Create a branch named fix/auto-<short-description>
+               - Commit the fix following Conventional Commits (fix(scope): description)
+               - Open a PR with the diagnosis in the description
+               - Bump the patch version in pyproject.toml
+            3. If the error is transient/external (network timeout, rate limit,
+               upstream outage) or you are not confident in a fix:
+               - Do NOT open a PR
+               - Just output your diagnosis
+            4. Do not fix things you are not confident about
+            5. Do not make unrelated changes
+            6. Follow the project conventions in CLAUDE.md
+
+      # ── 5. Slack notification ──
+      - name: Notify Slack
+        if: steps.dedup.outputs.has_new_errors == 'true'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          ERROR_COUNT=${{ steps.dedup.outputs.new_error_count }}
+          ERRORS=$(head -c 2000 /tmp/new_errors.txt)
+
+          # Check if Slack webhook is configured
+          if [ -z "$SLACK_WEBHOOK_URL" ]; then
+            echo "SLACK_WEBHOOK_URL not set - skipping Slack notification"
+            exit 0
+          fi
+
+          curl -s -X POST "$SLACK_WEBHOOK_URL" \
+            -H 'Content-type: application/json' \
+            -d "$(jq -n \
+              --arg env "${{ matrix.env }}" \
+              --arg count "$ERROR_COUNT" \
+              --arg errors "$ERRORS" \
+              --arg run_url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+              '{
+                blocks: [
+                  {
+                    type: "header",
+                    text: { type: "plain_text", text: ("\u26a0\ufe0f " + $count + " new error(s) in " + $env) }
+                  },
+                  {
+                    type: "section",
+                    text: { type: "mrkdwn", text: ("```" + $errors + "```") }
+                  },
+                  {
+                    type: "actions",
+                    elements: [
+                      {
+                        type: "button",
+                        text: { type: "plain_text", text: "View Run" },
+                        url: $run_url
+                      }
+                    ]
+                  }
+                ]
+              }')"
