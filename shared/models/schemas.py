@@ -424,6 +424,10 @@ class SourceChunk(BaseModel):
     # 'pdf' for PDF documents, 'excel' for spreadsheets.
     # Tells the frontend which viewer to open when the citation is clicked.
     file_format: str = "pdf"
+    # Per-page bounding boxes for UI overlay support on tables/figures.
+    # Keys are page numbers as strings; values are (x0, y0, x1, y1) in PDF points.
+    # None when bbox data is unavailable (e.g. legacy ingestion).
+    page_bboxes: dict[str, tuple[float, float, float, float]] | None = None
     # Verbatim quote extracted from the LLM's <citations> block — the 1–3
     # sentences from this chunk that directly support the cited claim.
     quoted_text: str | None = None

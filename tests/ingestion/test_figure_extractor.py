@@ -218,6 +218,55 @@ class TestBuildPageMeta:
         meta = FigureExtractor._build_page_meta(doc)
         assert meta[1]["doc_page_number"] is None
 
+    def test_collects_image_bboxes(self):
+        """Image block bboxes are collected in page_meta."""
+        blocks = [
+            ParsedBlock(text="[Figure, page 1]", page_number=1,
+                        block_type="image", section_title="S1",
+                        doc_page_number="1", bbox=(50, 100, 400, 500)),
+        ]
+        doc = _make_parsed_doc(blocks=blocks)
+        meta = FigureExtractor._build_page_meta(doc)
+        assert meta[1]["image_bboxes"] == [(50, 100, 400, 500)]
+        assert meta[1]["table_entries"] == []
+
+    def test_collects_complex_table_entries(self):
+        """Complex table block bboxes and text are collected in page_meta."""
+        blocks = [
+            ParsedBlock(text="Table data", page_number=3,
+                        block_type="table", section_title="S2",
+                        doc_page_number="3", bbox=(10, 200, 550, 700),
+                        is_complex_table=True),
+        ]
+        doc = _make_parsed_doc(blocks=blocks)
+        meta = FigureExtractor._build_page_meta(doc)
+        assert len(meta[3]["table_entries"]) == 1
+        assert meta[3]["table_entries"][0] == ((10, 200, 550, 700), "Table data")
+        assert meta[3]["image_bboxes"] == []
+
+    def test_ignores_simple_table_bboxes(self):
+        """Non-complex tables do not contribute to table_entries."""
+        blocks = [
+            ParsedBlock(text="Simple table", page_number=1,
+                        block_type="table", section_title="S1",
+                        doc_page_number="1", bbox=(10, 200, 550, 700),
+                        is_complex_table=False),
+        ]
+        doc = _make_parsed_doc(blocks=blocks)
+        meta = FigureExtractor._build_page_meta(doc)
+        assert meta[1]["table_entries"] == []
+
+    def test_ignores_blocks_without_bbox(self):
+        """Blocks with bbox=None are not collected."""
+        blocks = [
+            ParsedBlock(text="[Figure, page 1]", page_number=1,
+                        block_type="image", section_title="S1",
+                        doc_page_number="1", bbox=None),
+        ]
+        doc = _make_parsed_doc(blocks=blocks)
+        meta = FigureExtractor._build_page_meta(doc)
+        assert meta[1]["image_bboxes"] == []
+
 
 # ── Chunk Construction Tests ───────────────────────────────────────────────────
 
@@ -297,6 +346,26 @@ class TestMakeFigureChunk:
         )
         assert chunk.metadata.has_figure is True
         assert chunk.metadata.figure_caption == "Some caption"
+
+    def test_page_bboxes_passed_through(self):
+        doc = _make_parsed_doc()
+        figure = {"description": "A chart."}
+        bboxes = {"5": (50.0, 100.0, 400.0, 500.0)}
+        chunk = FigureExtractor._make_figure_chunk(
+            figure=figure, page_num=5, doc_page_number="5",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+            page_bboxes=bboxes,
+        )
+        assert chunk.metadata.page_bboxes == bboxes
+
+    def test_page_bboxes_defaults_to_none(self):
+        doc = _make_parsed_doc()
+        figure = {"description": "A chart."}
+        chunk = FigureExtractor._make_figure_chunk(
+            figure=figure, page_num=5, doc_page_number="5",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.metadata.page_bboxes is None
 
 
 # ── extract_figures() with mocked Anthropic SDK ────────────────────────────────
@@ -607,6 +676,26 @@ class TestMakeTableChunk:
             section_title=None, parsed_doc=doc, chunk_index=0,
         )
         assert chunk.metadata.has_figure is False
+
+    def test_page_bboxes_passed_through(self):
+        doc = _make_parsed_doc()
+        table = {"data": "some data"}
+        bboxes = {"112": (10.0, 200.0, 550.0, 700.0)}
+        chunk = FigureExtractor._make_table_chunk(
+            table=table, page_num=112, doc_page_number="97",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+            page_bboxes=bboxes,
+        )
+        assert chunk.metadata.page_bboxes == bboxes
+
+    def test_page_bboxes_defaults_to_none(self):
+        doc = _make_parsed_doc()
+        table = {"data": "some data"}
+        chunk = FigureExtractor._make_table_chunk(
+            table=table, page_num=1, doc_page_number="1",
+            section_title=None, parsed_doc=doc, chunk_index=0,
+        )
+        assert chunk.metadata.page_bboxes is None
 
 
 # ── extract_complex_tables() with mocked LiteLLM ──────────────────────────────

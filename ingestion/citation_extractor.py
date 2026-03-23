@@ -233,14 +233,22 @@ class CitationExtractor:
     ) -> CitationMetadata:
         """Build CitationMetadata for a Federal Register document."""
         try:
+            volume_raw = fields.get("volume")
+            start_page_raw = fields.get("start_page")
+            if volume_raw is None or start_page_raw is None:
+                logger.warning(
+                    "CitationExtractor: FR doc %s missing volume or start_page", document_name
+                )
+                return CitationMetadata(citation_type=CitationType.UNKNOWN)
+
             anchor_pdf_page = fields.get("anchor_pdf_page")
-            start_page = int(fields["start_page"])
+            start_page = int(start_page_raw)
             fr_page_offset: int | None = None
             if anchor_pdf_page is not None:
                 fr_page_offset = start_page - int(anchor_pdf_page)
 
             citation = FederalRegisterCitation(
-                volume=int(fields["volume"]),
+                volume=int(volume_raw),
                 start_page=start_page,
                 end_page=int(fields["end_page"]) if fields.get("end_page") else None,
                 date=_parse_date(fields["date"]),

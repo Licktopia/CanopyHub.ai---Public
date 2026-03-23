@@ -31,11 +31,15 @@ interface ViewerState {
    * or the full chunk text (fallback). Used by the textHighlighter in PdfViewer.
    */
   highlightText: string | null
+  /** Chunk type — used to choose overlay style (table vs figure). */
+  chunkType: string | null
+  /** Per-page bounding boxes for table/figure overlay: { "page_num": [x0, y0, x1, y1] }. */
+  pageBboxes: Record<string, [number, number, number, number]> | null
 }
 
 interface PdfViewerContextValue {
   viewerState: ViewerState
-  openViewer: (source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type' | 'quoted_text'>) => void
+  openViewer: (source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type' | 'quoted_text' | 'page_bboxes'>) => void
   closeViewer: () => void
 }
 
@@ -50,16 +54,15 @@ export function PdfViewerProvider({ children }: { children: ReactNode }) {
     pageNumbers: [],
     instanceKey: 0,
     highlightText: null,
+    chunkType: null,
+    pageBboxes: null,
   })
   const { notifyCitationClicked } = useTutorial()
 
   function openViewer(
-    source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type' | 'quoted_text'>,
+    source: Pick<SourceChunk, 'document_id' | 'document_name' | 'page_numbers' | 'text' | 'chunk_type' | 'quoted_text' | 'page_bboxes'>,
   ) {
     notifyCitationClicked()
-    // Only highlight for plain text chunks. Table text is markdown pipe syntax
-    // and figure text is AI-generated — neither will match the PDF text layer.
-    //
     // Only highlight for plain text chunks. Table text is markdown pipe syntax
     // and figure text is AI-generated — neither will match the PDF text layer.
     // Prefer quoted_text (focused 1–3 sentence quote) over the full chunk text.
@@ -78,6 +81,8 @@ export function PdfViewerProvider({ children }: { children: ReactNode }) {
       pageNumbers: source.page_numbers ?? [],
       instanceKey: prev.instanceKey + 1,
       highlightText,
+      chunkType: source.chunk_type,
+      pageBboxes: source.page_bboxes ?? null,
     }))
   }
 

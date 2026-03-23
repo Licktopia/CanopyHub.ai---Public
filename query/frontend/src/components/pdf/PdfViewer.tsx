@@ -30,7 +30,7 @@ const PAGE_GAP = 12
 
 export function PdfViewer() {
   const { viewerState, closeViewer } = usePdfViewer()
-  const { documentId, documentName, pageNumber, pageNumbers, instanceKey, highlightText } = viewerState
+  const { documentId, documentName, pageNumber, pageNumbers, instanceKey, highlightText, chunkType, pageBboxes } = viewerState
 
   const [numPages, setNumPages] = useState(0)
   const [pageInput, setPageInput] = useState(String(pageNumber))
@@ -94,6 +94,7 @@ export function PdfViewer() {
     setNumPages(0)
     setFirstPageEl(null)
     setRenderRange([1, RENDER_BUFFER * 2 + 1])
+    setPdfPageDimsMap(new Map())
   }, [documentId])
 
   // Jump to the cited page once the document is loaded (numPages known) or
@@ -395,6 +396,15 @@ export function PdfViewer() {
   // Blob URL for the current document — fetched once per document and cached
   // in pdfCache. Passing a blob URL (rather than an HTTP URL) means react-pdf
   // reads from memory on cache hits, with no network round trip.
+  // ── Bbox overlay for tables/figures ────────────────────────────────────────
+  // PDF native page dimensions (in points) per page — needed for coordinate
+  // conversion since landscape pages have different dimensions than portrait.
+  const [pdfPageDimsMap, setPdfPageDimsMap] = useState<Map<number, { w: number; h: number; rotate: number }>>(new Map())
+
+  // Track whether the bbox pulse animation has played (auto-clears after animation).
+  const [bboxAnimating, setBboxAnimating] = useState(false)
+  useEffect(() => { setBboxAnimating(true) }, [instanceKey])
+
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null)
   useEffect(() => {
     if (!documentId) return
@@ -405,6 +415,19 @@ export function PdfViewer() {
       .catch(() => { if (!cancelled) setPdfBlobUrl('error') })
     return () => { cancelled = true }
   }, [documentId])
+
+  // Capture PDF native page dimensions for each page that loads.
+  // Stored per-page because landscape pages have different dimensions.
+  const handlePageLoadSuccess = useCallback((page: { pageNumber: number; originalWidth: number; originalHeight: number; rotate: number }) => {
+    if (page.originalWidth > 0) {
+      setPdfPageDimsMap((prev) => {
+        if (prev.has(page.pageNumber)) return prev
+        const next = new Map(prev)
+        next.set(page.pageNumber, { w: page.originalWidth, h: page.originalHeight, rotate: page.rotate ?? 0 })
+        return next
+      })
+    }
+  }, [])
 
   const pageInputNum = parseInt(pageInput, 10) || 1
   const pageWidth = Math.max(0, containerWidth)
@@ -524,6 +547,18 @@ export function PdfViewer() {
                 const inRange = pageNum >= renderRange[0] && pageNum <= renderRange[1]
                 const top = CONTAINER_PAD + i * slotH
 
+                // Check if this page has a bbox overlay to show (table/figure).
+                const bbox = pageBboxes?.[String(pageNum)]
+                const pageDims = pdfPageDimsMap.get(pageNum)
+                // Skip precise bbox overlay on rotated pages — the coordinate
+                // transform is unreliable. Fall through to the page-level border.
+                const isRotated = pageDims?.rotate && pageDims.rotate !== 0
+                const showBboxOverlay = !highlightText && bbox && pageDims && !isRotated && inRange
+                // Fallback: no bbox, rotated page, or non-text chunk — show page border.
+                const showPageFallback = !highlightText && !showBboxOverlay && chunkType && chunkType !== 'text'
+                  && pageNumbers.includes(pageNum) && inRange
+                const isTable = chunkType === 'table' || chunkType === 'table_description'
+
                 return (
                   <div
                     key={pageNum}
@@ -546,6 +581,45 @@ export function PdfViewer() {
                         renderAnnotationLayer={false}
                         renderTextLayer
                         customTextRenderer={textRenderers?.get(pageNum)}
+                        onLoadSuccess={handlePageLoadSuccess}
+                      />
+                    )}
+                    {/* Bbox overlay — positioned exactly over the table/figure */}
+                    {showBboxOverlay && (() => {
+                      // Bbox is in pre-rotation coordinates (top-left origin).
+                      // Only rendered for non-rotated pages (rotated pages use fallback).
+                      const scale = pageWidth / pageDims!.w
+                      const left = bbox[0] * scale
+                      const top = bbox[1] * scale
+                      const width = (bbox[2] - bbox[0]) * scale
+                      const height = (bbox[3] - bbox[1]) * scale
+                      return (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            left, top, width, height,
+                            border: `3px solid ${isTable ? '#f59e0b' : '#a855f7'}`,
+                            borderRadius: 4,
+                            backgroundColor: isTable ? 'rgba(245, 158, 11, 0.08)' : 'rgba(168, 85, 247, 0.08)',
+                            pointerEvents: 'none',
+                            animation: bboxAnimating ? 'bbox-pulse 1.5s ease-out' : undefined,
+                          }}
+                          onAnimationEnd={() => setBboxAnimating(false)}
+                        />
+                      )
+                    })()}
+                    {/* Fallback page border when no bbox data is available */}
+                    {showPageFallback && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          border: `3px solid ${isTable ? '#f59e0b' : '#a855f7'}`,
+                          borderRadius: 4,
+                          pointerEvents: 'none',
+                          animation: bboxAnimating ? 'bbox-pulse 1.5s ease-out' : undefined,
+                        }}
+                        onAnimationEnd={() => setBboxAnimating(false)}
                       />
                     )}
                   </div>

@@ -33,6 +33,7 @@ def _doc_chunk_to_source(chunk: "DocumentChunk") -> SourceChunk:
         text=chunk.text,
         chunk_type=ChunkType(m.chunk_type),
         file_format=m.file_format,
+        page_bboxes=m.page_bboxes,
     )
 
 

@@ -11,6 +11,16 @@
   50%       { transform: scaleY(1); }
 }
 
+/* Pulse animation for table/figure bbox overlay in the PDF viewer */
+@keyframes bbox-pulse {
+  0%   { opacity: 0; transform: scale(1.03); }
+  20%  { opacity: 1; transform: scale(1); }
+  40%  { opacity: 0.3; }
+  60%  { opacity: 1; }
+  80%  { opacity: 0.4; }
+  100% { opacity: 1; }
+}
+
 /* Fade-up animation for new messages entering the conversation */
 @keyframes message-in {
   from { opacity: 0; transform: translateY(6px); }

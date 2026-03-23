@@ -298,6 +298,7 @@ class HybridRetriever:
                     text=chunk.text,
                     chunk_type=ChunkType(m.chunk_type),
                     file_format=m.file_format,
+                    page_bboxes=m.page_bboxes,
                 )
             )
 

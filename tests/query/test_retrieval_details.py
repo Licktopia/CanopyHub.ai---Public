@@ -24,6 +24,7 @@ def _make_doc_chunk(chunk_id: str, text: str = "text") -> MagicMock:
     chunk.metadata.section_title = "Section"
     chunk.metadata.chunk_type = "text"
     chunk.metadata.file_format = "pdf"
+    chunk.metadata.page_bboxes = None
     chunk.text = text
     return chunk
 

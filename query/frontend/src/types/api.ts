@@ -191,6 +191,8 @@ export interface SourceChunk {
   chunk_type: ChunkType
   /** 'pdf' for PDF documents, 'excel' for spreadsheet sources. Defaults to 'pdf'. */
   file_format?: 'pdf' | 'excel'
+  /** Per-page bounding boxes for overlay support: { "page_num": [x0, y0, x1, y1] } in PDF points. */
+  page_bboxes?: Record<string, [number, number, number, number]> | null
   /** Verbatim quote from the LLM — the 1–3 sentences that support the cited claim. */
   quoted_text?: string | null
   /** Bluebook citation metadata for the parent document (null = not yet extracted). */
