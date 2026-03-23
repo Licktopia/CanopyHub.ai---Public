@@ -1445,7 +1445,14 @@ class AgentService:
                     result_summary = build_result_summary(tc.name, tool_result_str, excerpt_count)
 
                     if tool_span:
-                        tool_span.update(output={"excerpt_count": excerpt_count, "result_summary": result_summary}).end()
+                        tool_output: dict = {"excerpt_count": excerpt_count, "result_summary": result_summary}
+                        # For non-retrieval tools, include the actual result text
+                        # so the dashboard can display it.  query_documents results
+                        # are large (full chunk text) and already shown in the
+                        # retrieval pipeline table, so we skip them here.
+                        if tc.name != "query_documents":
+                            tool_output["result"] = tool_result_str[:2000] if tool_result_str else None
+                        tool_span.update(output=tool_output).end()
 
                     # Emit tool_result event
                     yield (

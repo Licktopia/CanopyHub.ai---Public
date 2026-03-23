@@ -3043,7 +3043,7 @@ wheels = [
 
 [[package]]
 name = "sip-document-analyzer"
-version = "0.26.0"
+version = "0.27.2"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

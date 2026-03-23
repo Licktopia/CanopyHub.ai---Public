@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from shared.auth import require_document_manager
 from shared.config import settings
+from shared.db.vector_store import PGVectorStore
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,17 @@ def _get_analytics_store(request: Request):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Analytics not enabled. Set LANGFUSE_ENABLED=true.",
+        )
+    return store
+
+
+def _get_vector_store(request: Request) -> PGVectorStore:
+    """Retrieve the PGVectorStore from app state."""
+    store = getattr(request.app.state, "vector_store", None)
+    if store is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Vector store not available.",
         )
     return store
 
@@ -256,3 +268,27 @@ async def get_recent_ingestion_traces(
     for t in traces:
         t["langfuse_url"] = f"{base}/trace/{t['trace_id']}"
     return traces
+
+
+@router.get("/chunk/{chunk_id}", summary="Chunk detail by ID")
+async def get_chunk_detail(
+    chunk_id: str,
+    vector_store: PGVectorStore = Depends(_get_vector_store),
+    _user=Depends(require_document_manager),
+):
+    """Return full text and metadata for a single chunk."""
+    chunks = vector_store.get_chunks_by_ids([chunk_id])
+    if not chunks:
+        raise HTTPException(status_code=404, detail="Chunk not found")
+    chunk = chunks[0]
+    return {
+        "chunk_id": chunk.metadata.chunk_id,
+        "document_id": chunk.metadata.document_id,
+        "document_name": chunk.metadata.document_name,
+        "text": chunk.text,
+        "page_numbers": chunk.metadata.page_numbers,
+        "doc_page_numbers": chunk.metadata.doc_page_numbers,
+        "section_title": chunk.metadata.section_title,
+        "chunk_type": chunk.metadata.chunk_type.value if chunk.metadata.chunk_type else None,
+        "token_count": chunk.metadata.token_count,
+    }

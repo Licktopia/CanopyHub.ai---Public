@@ -298,3 +298,22 @@ export async function fetchRecentIngestionTraces(limit = 20): Promise<RecentInge
   const res = await client.get<RecentIngestionTrace[]>(`/analytics/ingestion/traces/recent?${params}`)
   return res.data
 }
+
+// ── Chunk detail ─────────────────────────────────────────────────────────────
+
+export interface ChunkDetail {
+  chunk_id: string
+  document_id: string
+  document_name: string
+  text: string
+  page_numbers: number[]
+  doc_page_numbers: string[] | null
+  section_title: string | null
+  chunk_type: string | null
+  token_count: number
+}
+
+export async function fetchChunkDetail(chunkId: string): Promise<ChunkDetail> {
+  const res = await client.get<ChunkDetail>(`/analytics/chunk/${chunkId}`)
+  return res.data
+}

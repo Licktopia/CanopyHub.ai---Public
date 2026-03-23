@@ -94,6 +94,7 @@ async def lifespan(app: FastAPI):
         analytics_store = AnalyticsStore()
         app.state.analytics_store = analytics_store
 
+    app.state.vector_store = vector_store
     app.state.agent_service = AgentService(
         retriever=retriever,
         llm_client=llm_client,
