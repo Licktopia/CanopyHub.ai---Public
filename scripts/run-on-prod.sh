@@ -3,11 +3,14 @@
 # run-on-prod.sh — Run a Python script inside a one-off prod Fargate task
 # =============================================================================
 # Usage:
-#   ./scripts/run-on-prod.sh [--service query|ingestion] <script_path> [script_args...]
+#   ./scripts/run-on-prod.sh [--service query|ingestion] [--cpu N] [--memory N] <script_path> [script_args...]
 #
 # --service  Which ECS service image to use (default: query).
 #            Use "ingestion" for scripts that import ingestion modules
 #            (e.g. ingestion/scripts/extract_toc.py, extract_entities.py).
+# --cpu      Fargate CPU units (default: 1024 = 1 vCPU).
+# --memory   Fargate memory in MiB (default: 4096 = 4 GB).
+#            Valid Fargate combos: 256/512-2048, 512/1024-4096, 1024/2048-8192.
 #
 # Examples:
 #   ./scripts/run-on-prod.sh scripts/generate_summaries.py [--dry-run] [--force]
@@ -38,17 +41,23 @@ POLL_INTERVAL=10
 # Args
 # ---------------------------------------------------------------------------
 SERVICE="query"   # default
+CPU="1024"        # 1 vCPU — double the service default for one-off scripts
+MEMORY="4096"     # 4 GB — enough for pdfplumber on large PDFs
 PYTHON=$(command -v python3 2>/dev/null || command -v python)
 
 if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 [--service query|ingestion] <script_path> [script_args...]" >&2
+  echo "Usage: $0 [--service query|ingestion] [--cpu N] [--memory N] <script_path> [script_args...]" >&2
   exit 1
 fi
 
-if [[ "${1:-}" == "--service" ]]; then
-  SERVICE="$2"
-  shift 2
-fi
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --service)  SERVICE="$2"; shift 2 ;;
+    --cpu)      CPU="$2";     shift 2 ;;
+    --memory)   MEMORY="$2";  shift 2 ;;
+    *) break ;;
+  esac
+done
 
 if [[ "$SERVICE" != "query" && "$SERVICE" != "ingestion" ]]; then
   echo "Error: --service must be 'query' or 'ingestion'" >&2
@@ -85,12 +94,16 @@ print(json.dumps(cmd))
 OVERRIDES=$("$PYTHON" -c "
 import json, sys
 cmd = json.loads(sys.argv[1])
-print(json.dumps({'containerOverrides': [{'name': '$CONTAINER', 'command': cmd}]}))
+overrides = {'containerOverrides': [{'name': '$CONTAINER', 'command': cmd}]}
+# Bump CPU/memory for one-off tasks: pdfplumber and large PDFs need headroom.
+overrides['cpu'] = '$CPU'
+overrides['memory'] = '$MEMORY'
+print(json.dumps(overrides))
 " "$CMD_JSON")
 
 echo "==> Launching one-off Fargate task"
 echo "    Script : $SCRIPT_PATH ${SCRIPT_ARGS[*]+"${SCRIPT_ARGS[*]}"}"
-echo "    Cluster: $CLUSTER  Task def: $TASK_DEF"
+echo "    Cluster: $CLUSTER  Task def: $TASK_DEF  CPU: $CPU  Memory: $MEMORY"
 echo ""
 
 TASK_ARN=$(aws ecs run-task \
