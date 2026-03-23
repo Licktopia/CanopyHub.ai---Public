@@ -28,6 +28,7 @@ jobs:
   check-logs:
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
       pull-requests: write
     strategy:
@@ -49,6 +50,7 @@ jobs:
 
       # Restore known-errors cache from previous run (if any)
       - name: Download known errors cache
+        continue-on-error: true
         uses: dawidd6/action-download-artifact@v6
         with:
           name: known-errors
