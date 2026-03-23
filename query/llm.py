@@ -361,6 +361,7 @@ class ChatResult:
 # Delegated to shared.observability so ingestion can reuse them.
 
 from shared.observability import build_langfuse_usage as _build_langfuse_usage  # noqa: E402
+from shared.observability import build_langfuse_cost as _build_langfuse_cost  # noqa: E402
 from shared.observability import build_cache_metadata as _build_cache_metadata  # noqa: E402
 from shared.observability import langfuse_model_name as _langfuse_model_name  # noqa: E402
 
@@ -659,6 +660,7 @@ class LiteLLMClient(BaseLLM):
             generation.update(
                 output=content or "",
                 usage_details=_build_langfuse_usage(response.usage),
+                cost_details=_build_langfuse_cost(response.usage, model),
                 metadata=_build_cache_metadata(response.usage),
             ).end()
 
@@ -727,6 +729,7 @@ class LiteLLMClient(BaseLLM):
             generation.update(
                 output={"answer_length": _total_chars},
                 usage_details=_build_langfuse_usage(_stream_usage),
+                cost_details=_build_langfuse_cost(_stream_usage, model),
                 metadata=_build_cache_metadata(_stream_usage),
             ).end()
 
@@ -857,6 +860,7 @@ class LiteLLMClient(BaseLLM):
                     "tool_calls": [{"name": tc.name, "arguments": tc.arguments} for tc in parsed_tool_calls],
                 },
                 usage_details=_build_langfuse_usage(response.usage),
+                cost_details=_build_langfuse_cost(response.usage, model, cache_write_1h=system_only_cache),
                 metadata=_build_cache_metadata(response.usage),
             ).end()
 
@@ -962,6 +966,7 @@ class LiteLLMClient(BaseLLM):
             generation.update(
                 output={"answer_length": sum(len(p) for p in _answer_parts)},
                 usage_details=_build_langfuse_usage(_stream_usage),
+                cost_details=_build_langfuse_cost(_stream_usage, model, cache_write_1h=True),
                 metadata=_build_cache_metadata(_stream_usage),
             ).end()
 

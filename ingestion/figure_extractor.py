@@ -38,7 +38,7 @@ from typing import Any
 from shared.config import settings
 from shared.cost import cost_tracker
 from shared.cost.tracker import CALL_TYPE_FIGURE_EXTRACTION, CALL_TYPE_TABLE_EXTRACTION
-from shared.observability import AnthropicUsageAdapter, build_langfuse_usage, build_cache_metadata, langfuse_model_name
+from shared.observability import AnthropicUsageAdapter, build_langfuse_usage, build_langfuse_cost, build_cache_metadata, langfuse_model_name
 from shared.models.schemas import (
     ChunkMetadata,
     ChunkType,
@@ -182,6 +182,7 @@ def _call_anthropic_vision_direct(
             generation.update(
                 output={"text_length": len(text)},
                 usage_details=build_langfuse_usage(adapter),
+                cost_details=build_langfuse_cost(adapter, model),
                 metadata=build_cache_metadata(adapter),
             ).end()
         except Exception:
@@ -562,6 +563,7 @@ class FigureExtractor:
                 generation.update(
                     output={"text_length": len(raw)},
                     usage_details=build_langfuse_usage(response.usage),
+                    cost_details=build_langfuse_cost(response.usage, model),
                     metadata=build_cache_metadata(response.usage),
                 ).end()
             except Exception:
@@ -883,6 +885,7 @@ class FigureExtractor:
                 generation.update(
                     output={"text_length": len(raw)},
                     usage_details=build_langfuse_usage(response.usage),
+                    cost_details=build_langfuse_cost(response.usage, model),
                     metadata=build_cache_metadata(response.usage),
                 ).end()
             except Exception:

@@ -52,6 +52,7 @@ class QueryTraceSummary:
     synthesis_model: str | None
     synthesis_condensed: bool
     answer_length: int
+    answer_preview: str | None
 
 
 @dataclass
@@ -132,7 +133,6 @@ class AnalyticsStore:
         call_index: int,
         details: "list[RetrievalDetail]",
         returned_chunk_ids: set[str],
-        chunk_id_to_doc_name: dict[str, str],
         chunk_id_to_excerpt_num: dict[str, int],
     ) -> None:
         """
@@ -153,7 +153,6 @@ class AnalyticsStore:
             details:                RetrievalDetail list from retriever.last_retrieval_details.
             returned_chunk_ids:     Set of chunk_ids that were returned to the agent
                                     (post-deduplication).
-            chunk_id_to_doc_name:   Mapping from chunk_id to document_name.
             chunk_id_to_excerpt_num: Mapping from chunk_id to global excerpt number.
         """
         if not details:
@@ -170,7 +169,7 @@ class AnalyticsStore:
                 tool_query[:500],  # truncate long queries
                 call_index,
                 detail.chunk_id,
-                chunk_id_to_doc_name.get(detail.chunk_id, "unknown"),
+                detail.document_name,
                 detail.retrieval_source,
                 detail.vector_rank,
                 detail.fts_rank,
@@ -265,12 +264,14 @@ class AnalyticsStore:
                             total_cost_usd, prompt_tokens, completion_tokens,
                             cache_read_tokens, cache_write_tokens,
                             chunks_retrieved, chunks_cited, citation_rate,
-                            synthesis_model, synthesis_condensed, answer_length
+                            synthesis_model, synthesis_condensed, answer_length,
+                            answer_preview
                         ) VALUES (
                             %s, %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, %s
+                            %s, %s, %s, %s, %s, %s,
+                            %s
                         )
                         ON CONFLICT (trace_id) DO NOTHING
                         """,
@@ -286,6 +287,7 @@ class AnalyticsStore:
                             summary.chunks_retrieved, summary.chunks_cited,
                             summary.citation_rate, summary.synthesis_model,
                             summary.synthesis_condensed, summary.answer_length,
+                            summary.answer_preview[:500] if summary.answer_preview else None,
                         ),
                     )
                 conn.commit()
@@ -465,7 +467,8 @@ class AnalyticsStore:
 
                     # Retrieval events for this trace
                     cur.execute("""
-                        SELECT chunk_id, document_name, retrieval_source,
+                        SELECT call_index, tool_query,
+                               chunk_id, document_name, retrieval_source,
                                vector_rank, fts_rank, rrf_rank, rrf_score,
                                rerank_position, rerank_score,
                                returned_to_agent, cited_in_answer, global_excerpt_num
@@ -531,10 +534,18 @@ class AnalyticsStore:
             return {}
 
     def get_recent_traces(
-        self, limit: int = 20, tier: str | None = None, environment: str | None = None,
+        self, limit: int = 20, offset: int = 0,
+        tier: str | None = None, environment: str | None = None,
+        start_date: str | None = None, end_date: str | None = None,
+        user_id: str | None = None,
     ) -> list[dict]:
         """
         Return the most recent query traces for the Query Inspector list.
+
+        Args:
+            start_date: ISO date string (inclusive). Filters created_at >= start_date.
+            end_date:   ISO date string (inclusive). Filters created_at < end_date + 1 day.
+            user_id:    Filter by user_id (exact match).
         """
         try:
             conn = self._get_conn()
@@ -548,16 +559,26 @@ class AnalyticsStore:
                     if environment:
                         where += " AND environment = %s"
                         params.append(environment)
-                    params.append(limit)
+                    if start_date:
+                        where += " AND created_at >= %s::timestamptz"
+                        params.append(start_date)
+                    if end_date:
+                        where += " AND created_at < (%s::date + interval '1 day')"
+                        params.append(end_date)
+                    if user_id:
+                        where += " AND user_id = %s"
+                        params.append(user_id)
+                    params.extend([limit, offset])
 
                     cur.execute(f"""
                         SELECT trace_id, created_at, quality_tier, query_preview,
                                turns_used, total_cost_usd, chunks_retrieved,
-                               chunks_cited, citation_rate, forced_synthesis
+                               chunks_cited, citation_rate, forced_synthesis,
+                               user_id
                         FROM query_traces
                         {where}
                         ORDER BY created_at DESC
-                        LIMIT %s
+                        LIMIT %s OFFSET %s
                     """, params)
                     return [
                         {**dict(r), "created_at": r["created_at"].isoformat() if r["created_at"] else None}

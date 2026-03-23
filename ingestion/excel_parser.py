@@ -40,7 +40,7 @@ import openpyxl
 from openpyxl.worksheet.worksheet import Worksheet
 
 from shared.models.schemas import ChunkMetadata, DocumentChunk, ParsedBlock, ParsedDocument
-from shared.observability import AnthropicUsageAdapter, build_langfuse_usage, build_cache_metadata, langfuse_model_name
+from shared.observability import AnthropicUsageAdapter, build_langfuse_usage, build_langfuse_cost, build_cache_metadata, langfuse_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -347,6 +347,7 @@ Rules:
             try:
                 generation.update(
                     usage_details=build_langfuse_usage(adapter),
+                    cost_details=build_langfuse_cost(adapter, f"anthropic/{model}"),
                     metadata=build_cache_metadata(adapter),
                 ).end()
             except Exception:

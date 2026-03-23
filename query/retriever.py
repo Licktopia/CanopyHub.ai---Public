@@ -59,6 +59,7 @@ class RetrievalDetail:
     reranker top_k, and per-tier retrieval parameters.
     """
     chunk_id: str
+    document_name: str              # human-readable document name for analytics
     retrieval_source: str           # 'vector', 'fts', 'both'
     vector_rank: int | None         # 1-based rank in vector results (None if not from vector)
     fts_rank: int | None            # 1-based rank in FTS results (None if not from FTS)
@@ -250,6 +251,10 @@ class HybridRetriever:
         sorted_ids = sorted(rrf_scores, key=lambda cid: rrf_scores[cid], reverse=True)
         rrf_limit = broad_n if self._reranker else n_results
         top_ids = sorted_ids[:rrf_limit]
+        logger.info(
+            "RRF: %d vector + %d fts → %d unique chunk_ids → %d after rrf_limit=%d",
+            len(vector_chunks), len(fts_chunks), len(sorted_ids), len(top_ids), rrf_limit,
+        )
 
         # Build RetrievalDetail for each RRF candidate
         details: list[RetrievalDetail] = []
@@ -272,6 +277,7 @@ class HybridRetriever:
 
             details.append(RetrievalDetail(
                 chunk_id=cid,
+                document_name=m.document_name,
                 retrieval_source=source,
                 vector_rank=vector_ranks.get(cid),
                 fts_rank=fts_ranks.get(cid),

@@ -218,7 +218,62 @@ class TestQueryTraceSummary:
             synthesis_model="anthropic/claude-haiku-4-5",
             synthesis_condensed=True,
             answer_length=2000,
+            answer_preview="BART stands for Best Available Retrofit Technology...",
         )
         assert summary.trace_id == "t-1"
         assert summary.citation_rate == 0.4
         assert summary.nudge_injected is True
+
+
+class TestTraceObservations:
+    """Tests for GET /api/analytics/trace/{id}/observations."""
+
+    def test_returns_empty_when_langfuse_disabled(self, client):
+        """Returns empty observations with langfuse_disabled flag."""
+        from unittest.mock import patch
+        with patch("query.api.analytics_api.settings") as mock_settings:
+            mock_settings.langfuse_enabled = False
+            response = client.get("/api/analytics/trace/t-123/observations")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["observations"] == []
+            assert data["langfuse_disabled"] is True
+
+    def test_returns_observations_on_success(self, client):
+        """Returns observation tree when Langfuse API succeeds."""
+        from unittest.mock import AsyncMock, patch
+
+        mock_tree = {
+            "observations": [
+                {
+                    "id": "span-1",
+                    "parent_id": None,
+                    "type": "SPAN",
+                    "name": "agent_query",
+                    "duration_ms": 5000,
+                    "children": [],
+                },
+            ],
+        }
+
+        with patch("query.api.analytics_api.settings") as mock_settings, \
+             patch("shared.observability.fetch_langfuse_trace", new_callable=AsyncMock, return_value=mock_tree):
+            mock_settings.langfuse_enabled = True
+            response = client.get("/api/analytics/trace/t-123/observations")
+            assert response.status_code == 200
+            data = response.json()
+            assert len(data["observations"]) == 1
+            assert data["observations"][0]["name"] == "agent_query"
+
+    def test_returns_error_when_langfuse_unavailable(self, client):
+        """Returns error message when Langfuse API returns None."""
+        from unittest.mock import AsyncMock, patch
+
+        with patch("query.api.analytics_api.settings") as mock_settings, \
+             patch("shared.observability.fetch_langfuse_trace", new_callable=AsyncMock, return_value=None):
+            mock_settings.langfuse_enabled = True
+            response = client.get("/api/analytics/trace/t-123/observations")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["observations"] == []
+            assert "error" in data

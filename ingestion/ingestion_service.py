@@ -94,6 +94,7 @@ class IngestionService:
         vector_store: PGVectorStore,
         embedder: BaseEmbedder,
         entity_extractor: EntityExtractor | None = None,
+        analytics_store: AnalyticsStore | None = None,
     ) -> None:
         """
         Args:
@@ -105,10 +106,13 @@ class IngestionService:
                               Pass None (or omit) to skip extraction — useful
                               when iterating on chunking/embeddings without
                               spending API credits on entity extraction.
+            analytics_store:  Optional analytics store for recording ingestion traces.
+                              Pass None to skip recording (e.g. in tests).
         """
         self._vector_store = vector_store
         self._embedder = embedder
         self._entity_extractor = entity_extractor
+        self._analytics_store = analytics_store
         self._parser = PDFParser()
         self._chunker = Chunker()
         self._figure_extractor = FigureExtractor()
@@ -212,10 +216,11 @@ class IngestionService:
         # Stage timings
         _stage_times: dict[str, int] = {}  # stage -> ms
 
-        # Langfuse trace for this ingestion job
+        # Langfuse trace for this ingestion job — skip when no analytics_store
+        # is injected (i.e. in tests) to avoid polluting Langfuse with test data.
         trace: Any = None
         from shared.observability import get_langfuse
-        langfuse = get_langfuse()
+        langfuse = get_langfuse() if self._analytics_store else None
         if langfuse:
             trace = langfuse.start_observation(
                 name="document_ingestion",
@@ -510,57 +515,57 @@ class IngestionService:
         total_duration_ms = int((time.monotonic() - t_start) * 1000)
 
         trace_id = trace.id if trace else str(uuid.uuid4())
-        try:
-            from shared.cost.tracker import (
-                CALL_TYPE_TOC_EXTRACTION, CALL_TYPE_ABBREVIATION_EXTRACTION,
-                CALL_TYPE_FIGURE_EXTRACTION, CALL_TYPE_TABLE_EXTRACTION,
-                CALL_TYPE_ENTITY_EXTRACTION,
-            )
-            analytics_store = AnalyticsStore()
-            analytics_store.record_ingestion_trace(IngestionTraceSummary(
-                trace_id=trace_id,
-                document_id=document_id,
-                filename=filename,
-                file_type="excel" if is_excel else "pdf",
-                page_count=parsed_doc.page_count,
-                chunk_count=len(all_chunks),
-                program=program,
-                bundle_id=bundle_id,
-                environment=settings.environment,
-                entity_extraction_enabled=self._entity_extractor is not None,
-                total_cost_usd=sum(_stage_costs.values()),
-                total_prompt_tokens=_total_tokens["prompt"],
-                total_completion_tokens=_total_tokens["completion"],
-                total_cache_read_tokens=_total_tokens["cache_read"],
-                total_cache_write_tokens=_total_tokens["cache_write"],
-                toc_extraction_calls=_stage_calls.get(CALL_TYPE_TOC_EXTRACTION, 0),
-                abbreviation_extraction_calls=_stage_calls.get(CALL_TYPE_ABBREVIATION_EXTRACTION, 0),
-                figure_extraction_calls=_stage_calls.get(CALL_TYPE_FIGURE_EXTRACTION, 0),
-                table_extraction_calls=_stage_calls.get(CALL_TYPE_TABLE_EXTRACTION, 0),
-                entity_extraction_calls=_stage_calls.get(CALL_TYPE_ENTITY_EXTRACTION, 0),
-                summary_generation_calls=_stage_calls.get("document_summary", 0),
-                excel_layout_calls=_stage_calls.get("excel_layout_detection", 0),
-                toc_extraction_cost=_stage_costs.get(CALL_TYPE_TOC_EXTRACTION, 0),
-                abbreviation_extraction_cost=_stage_costs.get(CALL_TYPE_ABBREVIATION_EXTRACTION, 0),
-                figure_extraction_cost=_stage_costs.get(CALL_TYPE_FIGURE_EXTRACTION, 0),
-                table_extraction_cost=_stage_costs.get(CALL_TYPE_TABLE_EXTRACTION, 0),
-                entity_extraction_cost=_stage_costs.get(CALL_TYPE_ENTITY_EXTRACTION, 0),
-                summary_generation_cost=_stage_costs.get("document_summary", 0),
-                excel_layout_cost=_stage_costs.get("excel_layout_detection", 0),
-                figure_chunk_count=len(figure_chunks) if not is_excel else 0,
-                table_chunk_count=len(table_description_chunks) if not is_excel else 0,
-                entity_count=entity_entry_count if entity_entry_count > 0 else None,
-                total_duration_ms=total_duration_ms,
-                parse_duration_ms=_stage_times.get("parse"),
-                chunk_duration_ms=_stage_times.get("chunk"),
-                figure_duration_ms=_stage_times.get("figure"),
-                table_duration_ms=_stage_times.get("table"),
-                entity_duration_ms=_stage_times.get("entity"),
-                embed_duration_ms=_stage_times.get("embed"),
-                store_duration_ms=_stage_times.get("store"),
-            ))
-        except Exception:
-            logger.warning("Failed to record ingestion trace", exc_info=True)
+        if self._analytics_store:
+            try:
+                from shared.cost.tracker import (
+                    CALL_TYPE_TOC_EXTRACTION, CALL_TYPE_ABBREVIATION_EXTRACTION,
+                    CALL_TYPE_FIGURE_EXTRACTION, CALL_TYPE_TABLE_EXTRACTION,
+                    CALL_TYPE_ENTITY_EXTRACTION,
+                )
+                self._analytics_store.record_ingestion_trace(IngestionTraceSummary(
+                    trace_id=trace_id,
+                    document_id=document_id,
+                    filename=filename,
+                    file_type="excel" if is_excel else "pdf",
+                    page_count=parsed_doc.page_count,
+                    chunk_count=len(all_chunks),
+                    program=program,
+                    bundle_id=bundle_id,
+                    environment=settings.environment,
+                    entity_extraction_enabled=self._entity_extractor is not None,
+                    total_cost_usd=sum(_stage_costs.values()),
+                    total_prompt_tokens=_total_tokens["prompt"],
+                    total_completion_tokens=_total_tokens["completion"],
+                    total_cache_read_tokens=_total_tokens["cache_read"],
+                    total_cache_write_tokens=_total_tokens["cache_write"],
+                    toc_extraction_calls=_stage_calls.get(CALL_TYPE_TOC_EXTRACTION, 0),
+                    abbreviation_extraction_calls=_stage_calls.get(CALL_TYPE_ABBREVIATION_EXTRACTION, 0),
+                    figure_extraction_calls=_stage_calls.get(CALL_TYPE_FIGURE_EXTRACTION, 0),
+                    table_extraction_calls=_stage_calls.get(CALL_TYPE_TABLE_EXTRACTION, 0),
+                    entity_extraction_calls=_stage_calls.get(CALL_TYPE_ENTITY_EXTRACTION, 0),
+                    summary_generation_calls=_stage_calls.get("document_summary", 0),
+                    excel_layout_calls=_stage_calls.get("excel_layout_detection", 0),
+                    toc_extraction_cost=_stage_costs.get(CALL_TYPE_TOC_EXTRACTION, 0),
+                    abbreviation_extraction_cost=_stage_costs.get(CALL_TYPE_ABBREVIATION_EXTRACTION, 0),
+                    figure_extraction_cost=_stage_costs.get(CALL_TYPE_FIGURE_EXTRACTION, 0),
+                    table_extraction_cost=_stage_costs.get(CALL_TYPE_TABLE_EXTRACTION, 0),
+                    entity_extraction_cost=_stage_costs.get(CALL_TYPE_ENTITY_EXTRACTION, 0),
+                    summary_generation_cost=_stage_costs.get("document_summary", 0),
+                    excel_layout_cost=_stage_costs.get("excel_layout_detection", 0),
+                    figure_chunk_count=len(figure_chunks) if not is_excel else 0,
+                    table_chunk_count=len(table_description_chunks) if not is_excel else 0,
+                    entity_count=entity_entry_count if entity_entry_count > 0 else None,
+                    total_duration_ms=total_duration_ms,
+                    parse_duration_ms=_stage_times.get("parse"),
+                    chunk_duration_ms=_stage_times.get("chunk"),
+                    figure_duration_ms=_stage_times.get("figure"),
+                    table_duration_ms=_stage_times.get("table"),
+                    entity_duration_ms=_stage_times.get("entity"),
+                    embed_duration_ms=_stage_times.get("embed"),
+                    store_duration_ms=_stage_times.get("store"),
+                ))
+            except Exception:
+                logger.warning("Failed to record ingestion trace", exc_info=True)
 
         return DocumentUploadResponse(
             document_id=document_id,
@@ -714,8 +719,10 @@ class IngestionService:
 
             if generation:
                 try:
+                    from shared.observability import build_langfuse_cost
                     generation.update(
                         usage_details=build_langfuse_usage(response.usage),
+                        cost_details=build_langfuse_cost(response.usage, settings.model_light),
                         metadata=build_cache_metadata(response.usage),
                     ).end()
                 except Exception:

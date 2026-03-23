@@ -54,6 +54,8 @@ export interface CacheData {
 }
 
 export interface RetrievalEvent {
+  call_index: number
+  tool_query: string
   chunk_id: string
   document_name: string
   retrieval_source: string
@@ -93,6 +95,7 @@ export interface TraceDetail {
   synthesis_model: string | null
   synthesis_condensed: boolean
   answer_length: number
+  answer_preview: string | null
   retrieval_events: RetrievalEvent[]
   langfuse_url: string
 }
@@ -136,17 +139,85 @@ export interface RecentTrace {
   chunks_cited: number
   citation_rate: number
   forced_synthesis: boolean
+  user_id: string | null
 }
 
-export async function fetchRecentTraces(limit = 20, tier?: string): Promise<RecentTrace[]> {
-  const params = new URLSearchParams({ limit: String(limit) })
+export interface TraceFilters {
+  tier?: string
+  startDate?: string
+  endDate?: string
+  userId?: string
+}
+
+export async function fetchRecentTraces(
+  limit = 20, tier?: string, offset = 0, filters?: TraceFilters,
+): Promise<RecentTrace[]> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
   if (tier) params.set('tier', tier)
+  if (filters?.startDate) params.set('start_date', filters.startDate)
+  if (filters?.endDate) params.set('end_date', filters.endDate)
+  if (filters?.userId) params.set('user_id', filters.userId)
   const res = await client.get<RecentTrace[]>(`/analytics/traces/recent?${params}`)
   return res.data
 }
 
 export async function fetchTraceDetail(traceId: string): Promise<TraceDetail> {
   const res = await client.get<TraceDetail>(`/analytics/trace/${traceId}`)
+  return res.data
+}
+
+// ── Langfuse observation tree ────────────────────────────────────────────────
+
+export interface ObservationUsage {
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  input_cost: number
+  output_cost: number
+  total_cost: number
+}
+
+export interface ObservationNode {
+  id: string
+  parent_id: string | null
+  type: 'SPAN' | 'GENERATION' | 'EVENT'
+  name: string
+  start_time: string | null
+  end_time: string | null
+  duration_ms: number | null
+  model: string | null
+  level: string
+  status_message: string | null
+  metadata: Record<string, unknown>
+  input_preview: string | null
+  output_preview: string | null
+  has_full_input: boolean
+  has_full_output: boolean
+  usage: ObservationUsage | null
+  children: ObservationNode[]
+}
+
+export interface TraceObservations {
+  observations: ObservationNode[]
+  langfuse_disabled?: boolean
+  error?: string
+}
+
+export interface ObservationDetail {
+  id: string
+  input: unknown
+  output: unknown
+}
+
+export async function fetchTraceObservations(traceId: string): Promise<TraceObservations> {
+  const res = await client.get<TraceObservations>(`/analytics/trace/${traceId}/observations`)
+  return res.data
+}
+
+export async function fetchObservationDetail(observationId: string): Promise<ObservationDetail> {
+  const res = await client.get<ObservationDetail>(`/analytics/observation/${observationId}`)
   return res.data
 }
 

@@ -22,6 +22,7 @@ Four tiers:
 
 from dataclasses import dataclass
 
+from shared.config import settings
 from shared.models.schemas import QualityTier
 
 
@@ -32,6 +33,10 @@ class TierConfig:
 
     All fields have concrete values — no Nones. The agent service reads these
     directly instead of consulting settings for per-request parameters.
+
+    Tunable fields (max_turns, default_n_results, top_k_rerank) are read from
+    settings at resolve time so they can be overridden via env vars:
+      TIER_DEEP_MAX_TURNS, TIER_DEEP_DEFAULT_N_RESULTS, TIER_DEEP_TOP_K_RERANK, etc.
     """
     # Agent loop
     max_turns: int
@@ -54,63 +59,65 @@ class TierConfig:
     suggested_followups: bool       # Append follow-up suggestion instructions to system prompt
 
 
-_TIER_CONFIGS: dict[QualityTier, TierConfig] = {
-    QualityTier.DEEP: TierConfig(
-        max_turns=15,
-        nudge_turn=None,
-        default_n_results=10,
-        top_k_rerank=15,
-        include_conversation_history=True,
-        synthesis_model_tier="heavy",
-        synthesis_condensing=False,
-        history_condensing=False,
-        condense_after_turn=None,
-        suggested_followups=False,
-    ),
-    QualityTier.ANALYTICAL: TierConfig(
-        max_turns=8,
-        nudge_turn=5,
-        default_n_results=5,
-        top_k_rerank=12,
-        include_conversation_history=True,
-        synthesis_model_tier="heavy",
-        synthesis_condensing=True,
-        history_condensing=True,
-        condense_after_turn=3,
-        suggested_followups=True,
-    ),
-    QualityTier.FOCUSED: TierConfig(
-        max_turns=4,
-        nudge_turn=3,
-        default_n_results=8,
-        top_k_rerank=10,
-        include_conversation_history=True,
-        synthesis_model_tier="light",
-        synthesis_condensing=True,
-        history_condensing=False,
-        condense_after_turn=None,
-        suggested_followups=True,
-    ),
-    QualityTier.QUICK: TierConfig(
-        max_turns=1,
-        nudge_turn=None,
-        default_n_results=10,
-        top_k_rerank=10,
-        include_conversation_history=False,
-        synthesis_model_tier="light",
-        synthesis_condensing=False,
-        history_condensing=False,
-        condense_after_turn=None,
-        suggested_followups=False,
-    ),
-}
-
-
 def resolve_tier(tier: QualityTier) -> TierConfig:
     """
     Return the TierConfig for a quality tier.
 
-    Raises KeyError if the tier is not recognised (should never happen with
-    the enum, but guards against future additions without config).
+    Tunable parameters (max_turns, default_n_results, top_k_rerank) are read
+    from settings so they can be overridden via env vars without code changes.
+    Structural parameters (condensing, model tier, nudge timing) remain fixed.
     """
-    return _TIER_CONFIGS[tier]
+    if tier == QualityTier.DEEP:
+        return TierConfig(
+            max_turns=settings.tier_deep_max_turns,
+            nudge_turn=None,
+            default_n_results=settings.tier_deep_default_n_results,
+            top_k_rerank=settings.tier_deep_top_k_rerank,
+            include_conversation_history=True,
+            synthesis_model_tier="heavy",
+            synthesis_condensing=False,
+            history_condensing=False,
+            condense_after_turn=None,
+            suggested_followups=False,
+        )
+    elif tier == QualityTier.ANALYTICAL:
+        return TierConfig(
+            max_turns=settings.tier_analytical_max_turns,
+            nudge_turn=settings.tier_analytical_max_turns - 3,
+            default_n_results=settings.tier_analytical_default_n_results,
+            top_k_rerank=settings.tier_analytical_top_k_rerank,
+            include_conversation_history=True,
+            synthesis_model_tier="heavy",
+            synthesis_condensing=True,
+            history_condensing=True,
+            condense_after_turn=3,
+            suggested_followups=True,
+        )
+    elif tier == QualityTier.FOCUSED:
+        return TierConfig(
+            max_turns=settings.tier_focused_max_turns,
+            nudge_turn=settings.tier_focused_max_turns - 1,
+            default_n_results=settings.tier_focused_default_n_results,
+            top_k_rerank=settings.tier_focused_top_k_rerank,
+            include_conversation_history=True,
+            synthesis_model_tier="light",
+            synthesis_condensing=True,
+            history_condensing=False,
+            condense_after_turn=None,
+            suggested_followups=True,
+        )
+    elif tier == QualityTier.QUICK:
+        return TierConfig(
+            max_turns=settings.tier_quick_max_turns,
+            nudge_turn=None,
+            default_n_results=settings.tier_quick_default_n_results,
+            top_k_rerank=settings.tier_quick_top_k_rerank,
+            include_conversation_history=False,
+            synthesis_model_tier="light",
+            synthesis_condensing=False,
+            history_condensing=False,
+            condense_after_turn=None,
+            suggested_followups=False,
+        )
+    else:
+        raise KeyError(f"Unknown quality tier: {tier}")

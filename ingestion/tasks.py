@@ -85,9 +85,27 @@ def ingest_document_task(
     )
 
     vector_store = PGVectorStore()
+
+    # ── Idempotency guard ────────────────────────────────────────────────
+    # With acks_late=True, Celery may redeliver the task if the worker
+    # crashes after completing but before ACKing.  Check whether this
+    # document was already ingested to avoid double-processing (and
+    # double cost).
+    existing = vector_store.get_document_chunks(document_id)
+    if existing:
+        logger.warning(
+            "ingest_document_task skipped (already ingested): document_id=%s "
+            "(%d chunks exist)",
+            document_id,
+            len(existing),
+        )
+        return {"status": "complete", "document_id": document_id, "skipped": True}
+
+    from shared.db.analytics import AnalyticsStore
     embedder = get_embedder()
     entity_extractor = EntityExtractor() if settings.entity_extraction_enabled else None
-    service = IngestionService(vector_store, embedder, entity_extractor)
+    analytics_store = AnalyticsStore()
+    service = IngestionService(vector_store, embedder, entity_extractor, analytics_store=analytics_store)
 
     def on_progress(status_val: str, label: str, progress: int = 0, total: int = 0) -> None:
         """Forward pipeline stage updates to Celery PROGRESS state."""

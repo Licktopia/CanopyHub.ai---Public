@@ -41,18 +41,20 @@ export default function App() {
           </div>
           <div className="flex items-center gap-4">
             {/* Filters */}
-            <select
-              value={days}
-              onChange={(e) => setDays(Number(e.target.value))}
-              className="text-sm border border-gray-300 rounded-md px-3 py-1.5 bg-white"
-            >
-              <option value={1}>Last 24h</option>
-              <option value={7}>Last 7 days</option>
-              <option value={14}>Last 14 days</option>
-              <option value={30}>Last 30 days</option>
-              <option value={90}>Last 90 days</option>
-            </select>
-            {activeTab !== 'ingestion' && (
+            {activeTab !== 'traces' && (
+              <select
+                value={days}
+                onChange={(e) => setDays(Number(e.target.value))}
+                className="text-sm border border-gray-300 rounded-md px-3 py-1.5 bg-white"
+              >
+                <option value={1}>Last 24h</option>
+                <option value={7}>Last 7 days</option>
+                <option value={14}>Last 14 days</option>
+                <option value={30}>Last 30 days</option>
+                <option value={90}>Last 90 days</option>
+              </select>
+            )}
+            {activeTab !== 'ingestion' && activeTab !== 'traces' && (
               <select
                 value={tier}
                 onChange={(e) => setTier(e.target.value)}

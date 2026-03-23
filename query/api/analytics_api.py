@@ -116,15 +116,21 @@ async def get_cache_analytics(
 @router.get("/traces/recent", summary="Recent query traces")
 async def get_recent_traces(
     limit: int = 20,
+    offset: int = 0,
     tier: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    user_id: str | None = None,
     store=Depends(_get_analytics_store),
     _user=Depends(require_document_manager),
 ):
     """
     Returns the most recent query traces for the Query Inspector list.
+    Supports filtering by date range (start_date, end_date as ISO dates) and user_id.
     """
     return store.get_recent_traces(
-        limit=limit, tier=tier, environment=settings.environment,
+        limit=limit, offset=offset, tier=tier, environment=settings.environment,
+        start_date=start_date, end_date=end_date, user_id=user_id,
     )
 
 
@@ -147,6 +153,55 @@ async def get_trace_detail(
         )
     # Add Langfuse deep-link
     result["langfuse_url"] = f"{settings.langfuse_base_url}/trace/{trace_id}"
+    return result
+
+
+# ── Langfuse observation tree ─────────────────────────────────────────────────
+
+@router.get("/trace/{trace_id}/observations", summary="Langfuse observations for a trace")
+async def get_trace_observations(
+    trace_id: str,
+    _user=Depends(require_document_manager),
+):
+    """
+    Fetch the full observation tree (spans, generations, events) from
+    the Langfuse Cloud API for a given trace.  Returns a nested tree
+    with truncated input/output previews.
+    """
+    from shared.observability import fetch_langfuse_trace
+
+    if not settings.langfuse_enabled:
+        return {"observations": [], "langfuse_disabled": True}
+
+    result = await fetch_langfuse_trace(trace_id)
+    if result is None:
+        return {"observations": [], "error": "Could not fetch observations from Langfuse"}
+    return result
+
+
+@router.get("/observation/{observation_id}", summary="Full observation input/output")
+async def get_observation_detail(
+    observation_id: str,
+    _user=Depends(require_document_manager),
+):
+    """
+    Fetch the full (non-truncated) input and output for a single
+    Langfuse observation.  Used for drill-down on long payloads.
+    """
+    from shared.observability import fetch_langfuse_observation
+
+    if not settings.langfuse_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Langfuse is not enabled",
+        )
+
+    result = await fetch_langfuse_observation(observation_id)
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Observation {observation_id} not found",
+        )
     return result
 
 

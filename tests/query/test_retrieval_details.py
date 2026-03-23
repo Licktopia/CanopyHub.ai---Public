@@ -208,7 +208,7 @@ class TestAnalyticsStore:
             trace_id="t1", quality_tier="focused", program=None,
             bundle_id=None, document_id=None, tool_query="test",
             call_index=0, details=[], returned_chunk_ids=set(),
-            chunk_id_to_doc_name={}, chunk_id_to_excerpt_num={},
+            chunk_id_to_excerpt_num={},
         )
 
     def test_mark_citations_handles_empty_set(self):
@@ -225,7 +225,8 @@ class TestAnalyticsStore:
 
         store = AnalyticsStore(dsn="postgresql://fake:5432/nonexistent")
         detail = RetrievalDetail(
-            chunk_id="c1", retrieval_source="vector",
+            chunk_id="c1", document_name="TestDoc",
+            retrieval_source="vector",
             vector_rank=1, fts_rank=None,
             rrf_rank=1, rrf_score=0.01,
             rerank_position=None, rerank_score=None,
@@ -235,7 +236,6 @@ class TestAnalyticsStore:
             trace_id="t1", quality_tier="focused", program=None,
             bundle_id=None, document_id=None, tool_query="test",
             call_index=0, details=[detail], returned_chunk_ids={"c1"},
-            chunk_id_to_doc_name={"c1": "TestDoc"},
             chunk_id_to_excerpt_num={"c1": 1},
         )
 

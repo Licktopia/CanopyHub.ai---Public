@@ -184,11 +184,22 @@ class AgentService:
 
         Called at every exit point after synthesis is complete.
         """
+        # Detect the "no citations found" fallback: _parse_cited_excerpts returns
+        # all sources when no citation markers are in the answer so the lawyer still
+        # sees the evidence. For analytics, treat this as 0 cited — otherwise it
+        # inflates citation rate to 100% on "information not found" answers.
+        is_fallback = (
+            len(used_sources) == len(self._all_sources)
+            and len(used_sources) > 0
+            and used_sources is self._all_sources
+        )
+        analytics_cited = [] if is_fallback else used_sources
+
         # Mark cited chunks in the retrieval_events table
-        self._mark_cited_chunks(used_sources)
+        self._mark_cited_chunks(analytics_cited)
 
         total_retrieved = len(self._all_sources)
-        total_cited = len(used_sources)
+        total_cited = len(analytics_cited)
         citation_rate = total_cited / total_retrieved if total_retrieved > 0 else 0.0
 
         # Record query trace summary for dashboard aggregation — works even
@@ -206,7 +217,7 @@ class AgentService:
                     account_id=self._account_id,
                     bundle_id=None,
                     document_id=None,
-                    query_preview=answer[:200] if answer else "",
+                    query_preview=self._user_query[:200],
                     turns_used=turns_used,
                     max_turns=tier.max_turns if tier else 0,
                     forced_synthesis=self._forced_synthesis,
@@ -224,6 +235,7 @@ class AgentService:
                     ),
                     synthesis_condensed=tier.synthesis_condensing if tier else False,
                     answer_length=len(answer),
+                    answer_preview=answer[:500] if answer else None,
                 )
                 self._analytics_store.record_query_trace(summary)
             except Exception as exc:
@@ -264,8 +276,6 @@ class AgentService:
         if not details:
             return
 
-        # Build chunk_id → document_name mapping from all_sources
-        chunk_id_to_doc_name = {s.chunk_id: s.document_name for s in self._all_sources}
         # Build chunk_id → global excerpt number mapping
         chunk_id_to_excerpt_num = {
             s.chunk_id: i + 1
@@ -283,7 +293,6 @@ class AgentService:
                 call_index=self._call_index,
                 details=details,
                 returned_chunk_ids=returned_chunk_ids,
-                chunk_id_to_doc_name=chunk_id_to_doc_name,
                 chunk_id_to_excerpt_num=chunk_id_to_excerpt_num,
             )
             self._call_index += 1
@@ -926,6 +935,7 @@ class AgentService:
         self._call_index = 0
         self._nudge_injected = False
         self._forced_synthesis = False
+        self._user_query = request.query
         self._user_id = user_id
         self._account_id = account_id
         tool_call_log: list[AgentToolCall] = []
@@ -1284,6 +1294,7 @@ class AgentService:
         self._call_index = 0
         self._nudge_injected = False
         self._forced_synthesis = False
+        self._user_query = request.query
         self._user_id = user_id
         self._account_id = account_id
         tool_call_log: list[AgentToolCall] = []

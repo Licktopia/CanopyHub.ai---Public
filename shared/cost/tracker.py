@@ -275,9 +275,9 @@ class CostTracker:
         no price entry is found — the record is still written, just with
         cost_usd=0.0 and a debug log note.
 
-        Prompt tokens from Anthropic represent non-cached standard input only.
-        Cache reads and writes are billed separately; writes are split by TTL
-        since 1h and 5m have different rates.
+        LiteLLM's prompt_tokens includes ALL input tokens (cached + non-cached).
+        Cache reads and writes are billed at their own rates, so we must subtract
+        them from prompt_tokens to get the non-cached input count.
         """
         prices = self._resolve_prices(model)
         if prices is None:
@@ -287,8 +287,12 @@ class CostTracker:
             )
             return 0.0
 
+        # prompt_tokens from LiteLLM includes cache_read + cache_write tokens.
+        # Subtract them to get the non-cached input tokens billed at full rate.
+        non_cached_input = max(0, prompt_tokens - cache_read_tokens - cache_write_5m_tokens - cache_write_1h_tokens)
+
         cost = (
-            (prompt_tokens / 1_000_000) * prices["input"]
+            (non_cached_input / 1_000_000) * prices["input"]
             + (completion_tokens / 1_000_000) * prices["output"]
             + (cache_read_tokens / 1_000_000) * prices["cache_read"]
             + (cache_write_1h_tokens / 1_000_000) * prices["cache_write_1h"]

@@ -45,7 +45,7 @@ from shared.cost.tracker import (
     CALL_TYPE_TOC_EXTRACTION,
 )
 from shared.models.schemas import ParsedBlock, ParsedDocument
-from shared.observability import build_langfuse_usage, build_cache_metadata, langfuse_model_name
+from shared.observability import build_langfuse_usage, build_langfuse_cost, build_cache_metadata, langfuse_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -922,6 +922,7 @@ class PDFParser:
             try:
                 generation.update(
                     usage_details=build_langfuse_usage(response.usage),
+                    cost_details=build_langfuse_cost(response.usage, self._model),
                     metadata=build_cache_metadata(response.usage),
                 ).end()
             except Exception:

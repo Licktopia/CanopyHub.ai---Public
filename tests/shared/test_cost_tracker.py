@@ -191,18 +191,20 @@ class TestCalculateCost:
         assert cost == 0.0
 
     def test_combined_all_categories(self, tracker: CostTracker):
-        # 1000 prompt + 200 output + 500 cache-read + 200 1h-write + 100 5m-write (Sonnet)
+        # prompt_tokens=1000 includes 500 cache-read + 200 1h-write + 100 5m-write
+        # so non-cached input = 1000 - 500 - 200 - 100 = 200
         cost = tracker._calculate_cost(
             model="anthropic/claude-sonnet-4-6",
             prompt_tokens=1000, completion_tokens=200,
             cache_read_tokens=500, cache_write_1h_tokens=200, cache_write_5m_tokens=100,
         )
+        non_cached_input = 1000 - 500 - 200 - 100  # = 200
         expected = (
-            (1000 / 1_000_000) * 3.00
-            + (200 / 1_000_000) * 15.00
-            + (500 / 1_000_000) * 0.30
-            + (200 / 1_000_000) * 6.00   # 1h write
-            + (100 / 1_000_000) * 3.75   # 5m write
+            (non_cached_input / 1_000_000) * 3.00   # non-cached input at full rate
+            + (200 / 1_000_000) * 15.00              # output
+            + (500 / 1_000_000) * 0.30               # cache read
+            + (200 / 1_000_000) * 6.00               # 1h write
+            + (100 / 1_000_000) * 3.75               # 5m write
         )
         assert cost == pytest.approx(expected, rel=1e-6)
 

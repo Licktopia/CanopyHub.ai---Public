@@ -42,7 +42,7 @@ from typing import Any
 from shared.config import settings
 from shared.cost import cost_tracker
 from shared.cost.tracker import CALL_TYPE_ENTITY_EXTRACTION
-from shared.observability import build_langfuse_usage, build_cache_metadata, langfuse_model_name
+from shared.observability import build_langfuse_usage, build_langfuse_cost, build_cache_metadata, langfuse_model_name
 from shared.models.schemas import (
     ChunkEntityMentions,
     DocumentChunk,
@@ -416,6 +416,7 @@ class EntityExtractor:
                 generation.update(
                     output={"entity_count": entity_count},
                     usage_details=build_langfuse_usage(response.usage),
+                    cost_details=build_langfuse_cost(response.usage, self._model),
                     metadata=build_cache_metadata(response.usage),
                 ).end()
             except Exception:

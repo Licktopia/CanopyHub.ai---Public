@@ -70,17 +70,35 @@ class Settings(BaseSettings):
     reranker_provider: str = "voyage"
 
     # ── Retrieval ─────────────────────────────────────────────────────────────
-    # Fallback chunk count when reranking is disabled.
-    top_k_results: int = 10
-    # Retrieve broadly first, then rerank down to a smaller set.
-    # top_k_retrieval: broad initial fetch (50 gives RRF plenty to work with).
-    # top_k_rerank:    final chunks passed to Claude after cross-encoder reranking.
-    top_k_retrieval: int = 50  # broad initial retrieval before reranking
-    top_k_rerank: int = 15     # after reranking
+    # Broad initial fetch before RRF fusion and reranking.
+    # Vector fetches top_k_retrieval*2, FTS fetches top_k_retrieval.
+    # RRF then keeps top_k_retrieval unique candidates for the reranker.
+    top_k_retrieval: int = 50
 
     # RRF damping constant — 60 is the standard from Cormack et al. (2009).
     # Lower values amplify rank differences between vector and FTS results.
     rrf_k: int = 60
+
+    # Fallback rerank cap — used by retriever when no tier override is provided.
+    top_k_rerank: int = 15
+
+    # ── Per-tier retrieval tuning ──────────────────────────────────────────
+    # These override the hardcoded defaults in tier_config.py.
+    # top_k_rerank: chunks kept after cross-encoder reranking.
+    # default_n_results: excerpts returned to the agent per query_documents call.
+    # max_turns: maximum agentic loop iterations.
+    tier_deep_top_k_rerank: int = 15
+    tier_deep_default_n_results: int = 10
+    tier_deep_max_turns: int = 15
+    tier_analytical_top_k_rerank: int = 12
+    tier_analytical_default_n_results: int = 5
+    tier_analytical_max_turns: int = 8
+    tier_focused_top_k_rerank: int = 10
+    tier_focused_default_n_results: int = 8
+    tier_focused_max_turns: int = 4
+    tier_quick_top_k_rerank: int = 10
+    tier_quick_default_n_results: int = 10
+    tier_quick_max_turns: int = 1
 
     # ── Agent ─────────────────────────────────────────────────────────────────
     # Maximum tool-call iterations before the agent is forced to produce a final
