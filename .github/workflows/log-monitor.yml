@@ -42,6 +42,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Restore known-errors cache from previous run (if any)
+      - name: Download known errors cache
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          name: known-errors
+          path: .github/
+          search_artifacts: true
+          if_no_artifact_found: ignore
+
       # ── 1. Query CloudWatch for errors across all services ──
       - name: Query CloudWatch for recent errors
         id: logs
@@ -64,7 +73,7 @@ jobs:
             ERRORS=$(aws logs filter-log-events \
               --log-group-name "$LOG_GROUP" \
               --start-time "$START_TIME" \
-              --filter-pattern "health" \
+              --filter-pattern "?ERROR ?CRITICAL ?\"Traceback\"" \
               --max-items 10 \
               --query 'events[].message' \
               --output text 2>/dev/null || echo "")
@@ -163,14 +172,14 @@ jobs:
               f.write(f"new_error_count={len(new_errors)}\n")
           PYEOF
 
-      # ── 3. Commit updated known-errors.json ──
-      - name: Update known errors cache
+      # ── 3. Cache known errors as artifact ──
+      - name: Upload known errors cache
         if: steps.logs.outputs.has_errors == 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add .github/known-errors.json
-          git diff --staged --quiet || (git commit -m "chore: update known-errors cache" && git push)
+        uses: actions/upload-artifact@v4
+        with:
+          name: known-errors
+          path: .github/known-errors.json
+          retention-days: 30
 
       # ── 4. Claude Code diagnoses and fixes ──
       - name: Claude Code diagnose and fix
