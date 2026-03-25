@@ -17,7 +17,7 @@ flowchart TD
 
     subgraph "Research Loop"
         DEEP --> D1["max_turns: 15\nnudge_turn: none\nn_results: 10\ntop_k_rerank: 15\nhistory: yes\nhistory_condensing: no\nallow_continuation: yes"]
-        ANAL --> A1["max_turns: 8\nnudge_turn: 5\nn_results: 5\ntop_k_rerank: 12\nhistory: yes\nhistory_condensing: yes after turn 3\nallow_continuation: yes"]
+        ANAL --> A1["max_turns: 8\nnudge_turn: 5\nn_results: 8\ntop_k_rerank: 12\nhistory: yes\nhistory_condensing: yes after turn 3\nallow_continuation: yes"]
         FOC --> F1["max_turns: 4\nnudge_turn: 3\nn_results: 8\ntop_k_rerank: 10\nhistory: yes\nhistory_condensing: no\nallow_continuation: no"]
         QUICK --> Q1["max_turns: 1\nnudge_turn: none\nn_results: 10\ntop_k_rerank: 10\nhistory: no\nhistory_condensing: no\nallow_continuation: no"]
     end
@@ -66,7 +66,7 @@ flowchart TD
 | Max turns | 15 | 8 | 4 | 1 |
 | Nudge at turn | — | 5 | 3 | — |
 | Nudge variant | Continuation (softer) | Continuation (softer) | Standard | N/A |
-| Default excerpts | 10 | 5 | 8 | 10 |
+| Default excerpts | 10 | 8 | 8 | 10 |
 | top_k_rerank | 15 | 12 | 10 | 10 |
 | History condensing | No | After turn 3 | No | N/A |
 | Synthesis condensing | No | Yes | Yes | No |

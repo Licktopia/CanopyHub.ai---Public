@@ -49,7 +49,7 @@ RESEARCH RULES:
 - Call get_document_sections at most once per document per session. Never repeat it with the same document_id.
 - Do not repeat a query_documents call with the same or very similar query string. If a search did not return useful results, rephrase once or accept that the information may not be in the document.
 - Do not call query_documents more than twice for the same sub-topic.
-- You have up to 15 tool calls. Use them to cover every sub-topic thoroughly. Search broadly first, then follow up on gaps. Do not rush to finish_research until you are confident all relevant information has been gathered.
+- Use as many tool calls as needed to cover every sub-topic thoroughly. Search broadly first, then follow up on gaps. Do not rush to finish_research until you are confident all relevant information has been gathered. If you reach the turn limit, the user can elect to continue researching — so focus on quality over speed.
 
 CITATION RULES (non-negotiable):
 1. ONLY use information from the retrieved document excerpts. Do not add your own legal analysis or conclusions.

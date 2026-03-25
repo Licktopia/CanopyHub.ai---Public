@@ -91,7 +91,7 @@ class Settings(BaseSettings):
     tier_deep_default_n_results: int = 10
     tier_deep_max_turns: int = 15
     tier_analytical_top_k_rerank: int = 12
-    tier_analytical_default_n_results: int = 5
+    tier_analytical_default_n_results: int = 8
     tier_analytical_max_turns: int = 8
     tier_focused_top_k_rerank: int = 10
     tier_focused_default_n_results: int = 8
