@@ -15,8 +15,10 @@ from query.prompts import (
     build_agent_system_prompt,
     build_user_message,
     format_chunks_for_prompt,
+    get_continuation_preamble,
     get_final_nudge_prompt,
     get_nudge_prompt,
+    parse_research_status,
     strip_suggestions_block,
     _agent_system_prompts,
 )
@@ -332,3 +334,71 @@ class TestNudgePrompts:
         final = get_final_nudge_prompt(turns_used=7, max_turns=8)
         assert "FINAL WARNING" in final
         assert "FINAL WARNING" not in regular
+
+
+# ── parse_research_status tests ────────────────────────────────────────────────
+
+class TestParseResearchStatus:
+    def test_with_bullet_gaps(self):
+        answer = (
+            "Here is the answer.\n\n"
+            "<research_status>\n"
+            "- Check Appendix B for Unit 3 emission limits\n"
+            "- Verify compliance deadline in the Federal Register\n"
+            "</research_status>"
+        )
+        clean, gaps = parse_research_status(answer)
+        assert clean == "Here is the answer."
+        assert len(gaps) == 2
+        assert "Appendix B" in gaps[0]
+        assert "Federal Register" in gaps[1]
+
+    def test_none_block(self):
+        answer = "Complete answer here.\n\n<research_status>none</research_status>"
+        clean, gaps = parse_research_status(answer)
+        assert clean == "Complete answer here."
+        assert gaps == []
+
+    def test_missing_block(self):
+        answer = "Just a normal answer with no research status."
+        clean, gaps = parse_research_status(answer)
+        assert clean == answer
+        assert gaps == []
+
+    def test_empty_block(self):
+        answer = "Answer text.\n<research_status>\n</research_status>"
+        clean, gaps = parse_research_status(answer)
+        assert clean == "Answer text."
+        assert gaps == []
+
+    def test_case_insensitive(self):
+        answer = "Answer.\n<Research_Status>\n- Gap one\n</Research_Status>"
+        clean, gaps = parse_research_status(answer)
+        assert clean == "Answer."
+        assert len(gaps) == 1
+
+
+# ── get_continuation_preamble tests ────────────────────────────────────────────
+
+class TestGetContinuationPreamble:
+    def test_formats_all_fields(self):
+        result = get_continuation_preamble(
+            turns_used_prior=8,
+            queries_run=["emission limits", "DOH-CAB correspondence"],
+            research_gaps=["Check page 95 for detailed response"],
+            n_prior_sources=15,
+        )
+        assert "8 research steps" in result
+        assert "Excerpts 1–15" in result
+        assert "emission limits" in result
+        assert "DOH-CAB correspondence" in result
+        assert "Check page 95" in result
+
+    def test_empty_queries(self):
+        result = get_continuation_preamble(
+            turns_used_prior=3,
+            queries_run=[],
+            research_gaps=["Some gap"],
+            n_prior_sources=5,
+        )
+        assert "(none)" in result

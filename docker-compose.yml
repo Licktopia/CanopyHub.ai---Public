@@ -14,6 +14,10 @@ services:
       # Exposed for direct debugging (e.g. psql -h localhost -U jlichtman sip_analyzer).
       # The app and celery_worker services connect via the internal Docker network.
       - "5432:5432"
+    command: >
+      postgres
+      -c log_statement=mod
+      -c log_line_prefix='%m [%p] %u@%d '
     environment:
       POSTGRES_USER: jlichtman
       POSTGRES_DB: sip_analyzer

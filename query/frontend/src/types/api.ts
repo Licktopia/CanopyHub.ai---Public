@@ -292,6 +292,15 @@ export interface SseSuggestionsEvent {
   items: string[]
 }
 
+/** Emitted after sources_filter when forced synthesis has remaining research gaps. */
+export interface SseContinuationContextEvent {
+  type: 'continuation_context'
+  research_gaps: string[]
+  prior_source_chunk_ids: string[]
+  queries_run: string[]
+  turns_used_prior: number
+}
+
 /** Emitted after sources_filter, before done — always present. */
 export interface SseUsageEvent {
   type: 'usage'
@@ -315,6 +324,7 @@ export type SseEvent =
   | SseWarningEvent
   | SseSynthesizingEvent
   | SseSuggestionsEvent
+  | SseContinuationContextEvent
   | SseUsageEvent
 
 // ── Agent ─────────────────────────────────────────────────────────────────────
@@ -324,6 +334,14 @@ export interface AgentToolCall {
   tool_name: string
   tool_input: Record<string, unknown>
   result_summary: string
+}
+
+/** Context for resuming an interrupted agent research loop. */
+export interface ContinuationContext {
+  research_gaps: string[]
+  prior_source_chunk_ids: string[]
+  queries_run: string[]
+  turns_used_prior: number
 }
 
 export interface AgentRequest {
@@ -338,6 +356,8 @@ export interface AgentRequest {
   conversation_history?: Array<{ role: 'user' | 'assistant'; content: string }>
   /** Quality/cost tier — controls thoroughness vs speed. Defaults to 'focused'. */
   quality_tier?: QualityTier
+  /** Resume from a prior forced synthesis — carries forward accumulated research state. */
+  continuation_context?: ContinuationContext
 }
 
 export interface AgentResponse {
