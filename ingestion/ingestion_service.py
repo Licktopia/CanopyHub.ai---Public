@@ -415,7 +415,43 @@ class IngestionService:
 
             vision_chunk_count = len(figure_chunks) + len(table_description_chunks)
             figure_extraction_error_count = figure_error_count + table_error_count
-            all_chunks = text_and_table_chunks + figure_chunks + table_description_chunks
+
+            # ── Step 4b: OCR fallback for scanned text pages ──────────────────
+            # Pages with image blocks but zero chunks from text parsing AND figure
+            # extraction are likely scanned letters/memos. Transcribe them via
+            # Claude Vision with an OCR prompt.
+            t_step = time.monotonic()
+            combined_so_far = text_and_table_chunks + figure_chunks + table_description_chunks
+            covered_pages: set[int] = set()
+            for c in combined_so_far:
+                covered_pages.update(c.metadata.page_numbers)
+
+            image_pages = {b.page_number for b in parsed_doc.blocks if b.block_type == "image"}
+            uncovered_image_pages = sorted(image_pages - covered_pages)
+
+            ocr_chunks: list[DocumentChunk] = []
+            ocr_error_count = 0
+            if uncovered_image_pages:
+                ocr_span = trace.start_observation(as_type="span", name="ocr_text_pages", metadata={"pages": len(uncovered_image_pages)}) if trace else None
+                logger.info("[4b/%d] OCR fallback for %d scanned text pages", _total_steps, len(uncovered_image_pages))
+                report("ocr_text_pages", f"Transcribing {len(uncovered_image_pages)} scanned pages…")
+                ocr_chunks, ocr_error_count = self._figure_extractor.ocr_text_pages(
+                    pdf_path=file_path,
+                    page_numbers=uncovered_image_pages,
+                    parsed_doc=parsed_doc,
+                    on_progress=lambda p, t: report(
+                        "ocr_text_pages", f"OCR: page {p} / {t}", p, t
+                    ),
+                    langfuse_parent=ocr_span,
+                )
+                logger.info("[4b/%d] OCR produced %d text chunks (%d errors)", _total_steps, len(ocr_chunks), ocr_error_count)
+                if ocr_span:
+                    ocr_span.update(output={"ocr_chunks": len(ocr_chunks), "errors": ocr_error_count}).end()
+                vision_chunk_count += len(ocr_chunks)
+                figure_extraction_error_count += ocr_error_count
+            _stage_times["ocr"] = int((time.monotonic() - t_step) * 1000)
+
+            all_chunks = text_and_table_chunks + figure_chunks + table_description_chunks + ocr_chunks
 
         # ── Step 5: Extract entities (optional) ───────────────────────────────
         # Annotates each chunk's metadata.entity_mentions and produces a

@@ -150,6 +150,7 @@ CALL_TYPE_ENTITY_EXTRACTION = "entity_extraction"
 CALL_TYPE_TOC_EXTRACTION = "toc_extraction"
 CALL_TYPE_ABBREVIATION_EXTRACTION = "abbreviation_extraction"
 CALL_TYPE_CITATION_EXTRACTION = "citation_extraction"
+CALL_TYPE_OCR_TRANSCRIPTION = "ocr_transcription"
 
 
 # ── CostTracker ────────────────────────────────────────────────────────────────

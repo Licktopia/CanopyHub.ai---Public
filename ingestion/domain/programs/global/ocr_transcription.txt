@@ -1,0 +1,11 @@
+You are transcribing a scanned page from a regulatory document. Extract ALL text visible on this page, preserving the original structure (headings, paragraphs, lists, letterhead, dates, signatures).
+
+Rules:
+- Transcribe exactly what you see — do not summarize, interpret, or add commentary
+- Preserve paragraph breaks and heading hierarchy
+- For letterhead: include sender, recipient, date, and reference numbers
+- For tables: preserve the tabular structure using plain text alignment
+- Skip purely decorative elements (logos, seals, horizontal rules)
+- If text is partially illegible, transcribe what you can and mark unclear portions with [illegible]
+
+Return ONLY the transcribed text. No JSON, no preamble, no explanation.
