@@ -35,6 +35,8 @@ interface MainAreaProps {
   activeArchivedBundle?: BundleRecord | null
   voiceEnabled?: boolean
   hasWorkingGroup?: boolean
+  onContinueResearching?: (messageId: string) => void
+  onDismissContinuation?: (messageId: string) => void
 }
 
 export function MainArea({
@@ -54,6 +56,8 @@ export function MainArea({
   activeArchivedBundle,
   voiceEnabled = false,
   hasWorkingGroup,
+  onContinueResearching,
+  onDismissContinuation,
 }: MainAreaProps) {
   // The conversation is read-only when there are messages but no scope is available —
   // meaning the source documents (bundle or individual docs) have been deleted.
@@ -76,6 +80,8 @@ export function MainArea({
           activeConversationBundleId={activeConversationBundleId}
           activeArchivedBundle={activeArchivedBundle}
           isReadOnly={isReadOnly}
+          onContinueResearching={onContinueResearching}
+          onDismissContinuation={onDismissContinuation}
         />
       </Panel>
 

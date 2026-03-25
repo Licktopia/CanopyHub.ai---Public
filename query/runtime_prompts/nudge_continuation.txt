@@ -1,0 +1,1 @@
+[System note: You have used {turns_used} of {max_turns} research steps. If you have gathered evidence for the core question, call finish_research. If you are still filling important gaps from your research plan, continue — but prioritize the most valuable remaining retrieval.]

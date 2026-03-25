@@ -23,6 +23,7 @@ import { SourcePanel } from '@/components/sources/SourcePanel'
 import { preprocessAnswer } from '@/lib/citationPreprocess'
 import { submitFeedback } from '@/api/feedback'
 import { formatBluebookCitation } from '@/lib/bluebookFormat'
+import ContinuationBanner from '@/components/conversation/ContinuationBanner'
 
 /** Truncate a string to maxLen, appending … if cut. */
 function truncate(s: string, maxLen: number): string {
@@ -50,6 +51,8 @@ import {
 
 interface MessageBubbleProps {
   message: Message
+  onContinueResearching?: (messageId: string) => void
+  onDismissContinuation?: (messageId: string) => void
 }
 
 /** Format a message timestamp: just time if today, date + time otherwise. */
@@ -686,7 +689,7 @@ function FeedbackBar({
   )
 }
 
-export function MessageBubble({ message }: MessageBubbleProps) {
+export function MessageBubble({ message, onContinueResearching, onDismissContinuation }: MessageBubbleProps) {
   const { openViewer } = usePdfViewer()
   const { feedbackEnabled, showCostInUi } = useConfig()
   const allSources = message.allSources ?? []
@@ -869,6 +872,16 @@ export function MessageBubble({ message }: MessageBubbleProps) {
               <> · {message.usage.cache_read_tokens.toLocaleString()}r/{(message.usage.cache_write_1h_tokens + message.usage.cache_write_5m_tokens).toLocaleString()}w cached</>
             )}
           </p>
+        )}
+
+        {/* Continuation banner — shown when forced synthesis produced research gaps */}
+        {!message.isStreaming && !message.isLoadingCitations && message.canContinue && message.continuationContext && (
+          <ContinuationBanner
+            researchGaps={message.continuationContext.research_gaps}
+            turnsUsed={message.continuationContext.turns_used_prior}
+            onContinue={() => onContinueResearching?.(message.id)}
+            onDismiss={() => onDismissContinuation?.(message.id)}
+          />
         )}
 
         {/* Suggested follow-up research questions — clickable chips that populate the query bar */}

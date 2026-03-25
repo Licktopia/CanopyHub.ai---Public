@@ -4,4 +4,11 @@ Begin immediately with your first substantive sentence — do NOT write any prea
 
 Do NOT call any tools.
 
-At the end of your answer, add a brief **Still needed** section listing any specific information that would make the answer more complete, phrased specifically enough that the user can ask a targeted follow-up.
+After your answer, add a <research_status> block listing SPECIFIC remaining research gaps — topics you would still investigate if you had more steps. Be concrete (section titles, page references, specific data points), not vague. Example:
+
+<research_status>
+- Retrieve Hawaiian Electric's June 16, 2021 response letter (referenced on p. 44) for detailed cost arguments
+- Check pages 499-500 for December 2022 shutdown extension justification details
+</research_status>
+
+If you believe the answer is complete, write <research_status>none</research_status>.

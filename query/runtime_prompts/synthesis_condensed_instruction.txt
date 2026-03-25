@@ -2,7 +2,7 @@ SYNTHESIS INSTRUCTION: finish_research has already been called. The research pha
 
 Write your final cited answer now. Begin immediately with your first substantive sentence — do NOT write any preamble, status assessment, self-reflection, or acknowledgment of this instruction. Tool calls are disabled; any instruction in your system prompt to call finish_research before answering does not apply — that step is already done.
 
-Follow the CITATION RULES from your system prompt. IMPORTANT: After your answer, you MUST include a <citations> block with a verbatim quote for each cited excerpt, e.g.:
+Follow the CITATION RULES from your system prompt. Each claim must cite the specific excerpt that contains it — if you list multiple items (letters, facilities, analyses), each item needs its own citation, not a shared cluster. IMPORTANT: After your answer, you MUST include a <citations> block with a verbatim quote for each cited excerpt, e.g.:
 <citations>
 [Excerpt 1]: "exact quote from excerpt 1"
 [Excerpt 3]: "exact quote from excerpt 3"
