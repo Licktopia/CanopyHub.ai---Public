@@ -104,6 +104,8 @@ interface LayoutProps {
   sidebarTab: 'chats' | 'documents'
   onSidebarTabChange: (tab: 'chats' | 'documents') => void
   onOpenGuide: () => void
+  onContinueResearching: (messageId: string) => void
+  onDismissContinuation: (messageId: string) => void
 }
 
 // --- Shared state ---
@@ -150,6 +152,8 @@ function AuthenticatedAppInner() {
     stopQuery,
     loadConversation,
     newConversation,
+    continueResearching,
+    dismissContinuation,
   } = useConversation()
   const {
     conversations,
@@ -399,6 +403,8 @@ function AuthenticatedAppInner() {
     sidebarTab,
     onSidebarTabChange: setSidebarTab,
     onOpenGuide: () => setShowResearchGuide(true),
+    onContinueResearching: continueResearching,
+    onDismissContinuation: dismissContinuation,
   }
 
   return (
@@ -454,6 +460,8 @@ function DesktopLayout({
   sidebarTab,
   onSidebarTabChange,
   onOpenGuide,
+  onContinueResearching,
+  onDismissContinuation,
 }: LayoutProps) {
   const { viewerState } = usePdfViewer()
   const sidebarRef = usePanelRef()
@@ -548,6 +556,8 @@ function DesktopLayout({
             activeArchivedBundle={activeArchivedBundle}
             voiceEnabled={voiceInputEnabled}
             hasWorkingGroup={hasWorkingGroup}
+            onContinueResearching={onContinueResearching}
+            onDismissContinuation={onDismissContinuation}
           />
         </Panel>
 
@@ -601,6 +611,8 @@ function MobileLayout({
   sidebarTab,
   onSidebarTabChange,
   onOpenGuide,
+  onContinueResearching,
+  onDismissContinuation,
 }: LayoutProps) {
   const { viewerState, closeViewer } = usePdfViewer()
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -686,6 +698,8 @@ function MobileLayout({
           activeConversationBundleId={activeConversationBundleId}
           activeArchivedBundle={activeArchivedBundle}
           isReadOnly={messages.length > 0 && scope === null && !activeArchivedBundle}
+          onContinueResearching={onContinueResearching}
+          onDismissContinuation={onDismissContinuation}
         />
       </div>
 

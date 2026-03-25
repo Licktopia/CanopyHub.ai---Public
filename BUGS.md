@@ -4,6 +4,21 @@ Tracks bugs found during development, their root causes, and the fixes applied.
 
 ---
 
+## BUG-041 — SSE streaming shows "session expired" instead of auto-refreshing token
+
+**Status:** Fixed
+**Discovered:** March 2026 — user had to refresh the page after ~1 hour idle before sending a follow-up query.
+
+**Symptom:** After an hour of inactivity the Cognito access token expires. The next query attempt showed "Your session has expired. Please refresh the page to continue." in the chat. The user had to manually refresh.
+
+**Root cause:** BUG-039 added a custom `onSseOpen` handler that correctly detected 401/403 responses, but threw a user-facing error instead of attempting a token refresh. The axios interceptor in `client.ts` already had one-shot retry logic (force-refresh + retry), but the SSE streaming path bypasses axios entirely and had no equivalent.
+
+**Fix:** `query/frontend/src/api/streaming.ts`:
+- `onSseOpen` now throws a sentinel `TokenExpiredError` (not a user-facing message) on 401/403.
+- New `streamWithRetry()` wraps both `streamQuery` and `streamAgentQuery`. On `TokenExpiredError`, it force-refreshes the Cognito session via `fetchAuthSession({ forceRefresh: true })` and retries once with the new token. Only redirects to login if the refresh token itself is expired (30-day default).
+
+---
+
 ## BUG-040 — Last Q&A turns missing from PDF/Word export (token expired during long stream)
 
 **Status:** Fixed

@@ -221,14 +221,25 @@ def _load_prompt(filename: str) -> str:
     return _prompt_cache[filename]
 
 
-def get_nudge_prompt(turns_used: int, max_turns: int) -> str:
-    """Return the finish-research nudge with turn counts filled in."""
-    return _load_prompt("nudge.txt").format(turns_used=turns_used, max_turns=max_turns)
+def get_nudge_prompt(turns_used: int, max_turns: int, *, allow_continuation: bool = False) -> str:
+    """Return the finish-research nudge with turn counts filled in.
+
+    When allow_continuation is True (Deep/Analytical), uses a softer variant
+    that doesn't forbid get_page — the agent may still be filling gaps from
+    its query assessment plan.
+    """
+    template = "nudge_continuation.txt" if allow_continuation else "nudge.txt"
+    return _load_prompt(template).format(turns_used=turns_used, max_turns=max_turns)
 
 
-def get_final_nudge_prompt(turns_used: int, max_turns: int) -> str:
-    """Return the stronger final-warning nudge for the penultimate turn."""
-    return _load_prompt("final_nudge.txt").format(turns_used=turns_used, max_turns=max_turns)
+def get_final_nudge_prompt(turns_used: int, max_turns: int, *, allow_continuation: bool = False) -> str:
+    """Return the stronger final-warning nudge for the penultimate turn.
+
+    When allow_continuation is True, softens the warning — the agent should
+    focus on a clean partial answer since the user can continue researching.
+    """
+    template = "final_nudge_continuation.txt" if allow_continuation else "final_nudge.txt"
+    return _load_prompt(template).format(turns_used=turns_used, max_turns=max_turns)
 
 
 def get_synthesis_condensed_instruction() -> str:
@@ -244,6 +255,64 @@ def get_forced_synthesis_instruction() -> str:
 def get_suggested_followups_instruction() -> str:
     """Return the follow-up suggestion instruction appended to system prompts."""
     return _load_prompt("suggested_followups.txt")
+
+
+def get_synthesis_condensed_forced_instruction() -> str:
+    """Return the condensed synthesis instruction variant for forced synthesis.
+
+    Includes the <research_status> block instruction so the model reports what
+    it would still investigate, enabling the "Continue Researching?" feature.
+    """
+    return _load_prompt("synthesis_condensed_forced.txt")
+
+
+# ── Research status parsing (for continuation feature) ─────────────────────────
+
+_RESEARCH_STATUS_BLOCK_RE = re.compile(
+    r'\s*<research_status>\s*(.*?)\s*</research_status>\s*',
+    re.DOTALL | re.IGNORECASE,
+)
+_RESEARCH_GAP_LINE_RE = re.compile(r'^\s*[-•]\s*(.+)', re.MULTILINE)
+
+
+def parse_research_status(answer: str) -> tuple[str, list[str]]:
+    """Strip the <research_status> block from the answer and extract gap items.
+
+    Returns (clean_answer, research_gaps) where research_gaps is a list of
+    bullet-point strings. Returns (answer, []) if the block says "none",
+    is empty, or is missing entirely.
+    """
+    m = _RESEARCH_STATUS_BLOCK_RE.search(answer)
+    if not m:
+        return answer, []
+    clean = answer[:m.start()] + answer[m.end():]
+    raw_block = m.group(1).strip()
+    if raw_block.lower() == "none":
+        return clean.rstrip(), []
+    gaps = [line_m.group(1).strip() for line_m in _RESEARCH_GAP_LINE_RE.finditer(raw_block)]
+    gaps = [g for g in gaps if g]  # drop empties
+    logger.info("parse_research_status: extracted %d research gaps", len(gaps))
+    return clean.rstrip(), gaps
+
+
+def get_continuation_preamble(
+    turns_used_prior: int,
+    queries_run: list[str],
+    research_gaps: list[str],
+    n_prior_sources: int,
+) -> str:
+    """Return the formatted continuation preamble injected into the user message.
+
+    Tells the agent what was already done and what gaps to focus on.
+    """
+    queries_list = "\n".join(f"- {q}" for q in queries_run) if queries_run else "- (none)"
+    gaps_list = "\n".join(f"- {g}" for g in research_gaps) if research_gaps else "- (none identified)"
+    return _load_prompt("continuation_preamble.txt").format(
+        turns_used_prior=turns_used_prior,
+        n_prior_sources=n_prior_sources,
+        queries_run_list=queries_list,
+        research_gaps=gaps_list,
+    )
 
 
 # ── Citation parsing ───────────────────────────────────────────────────────────

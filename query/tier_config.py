@@ -58,6 +58,9 @@ class TierConfig:
     # Post-answer
     suggested_followups: bool       # Append follow-up suggestion instructions to system prompt
 
+    # Continuation
+    allow_continuation: bool        # Offer "Continue Researching?" when forced synthesis fires
+
 
 def resolve_tier(tier: QualityTier) -> TierConfig:
     """
@@ -79,6 +82,7 @@ def resolve_tier(tier: QualityTier) -> TierConfig:
             history_condensing=False,
             condense_after_turn=None,
             suggested_followups=False,
+            allow_continuation=True,
         )
     elif tier == QualityTier.ANALYTICAL:
         return TierConfig(
@@ -92,6 +96,7 @@ def resolve_tier(tier: QualityTier) -> TierConfig:
             history_condensing=True,
             condense_after_turn=3,
             suggested_followups=True,
+            allow_continuation=True,
         )
     elif tier == QualityTier.FOCUSED:
         return TierConfig(
@@ -105,6 +110,7 @@ def resolve_tier(tier: QualityTier) -> TierConfig:
             history_condensing=False,
             condense_after_turn=None,
             suggested_followups=True,
+            allow_continuation=False,
         )
     elif tier == QualityTier.QUICK:
         return TierConfig(
@@ -118,6 +124,7 @@ def resolve_tier(tier: QualityTier) -> TierConfig:
             history_condensing=False,
             condense_after_turn=None,
             suggested_followups=False,
+            allow_continuation=False,
         )
     else:
         raise KeyError(f"Unknown quality tier: {tier}")

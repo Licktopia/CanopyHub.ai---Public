@@ -18,6 +18,7 @@ def test_resolve_tier_deep():
     assert cfg.synthesis_condensing is False
     assert cfg.history_condensing is False
     assert cfg.suggested_followups is False
+    assert cfg.allow_continuation is True
 
 
 def test_resolve_tier_analytical():
@@ -32,6 +33,7 @@ def test_resolve_tier_analytical():
     assert cfg.history_condensing is True
     assert cfg.condense_after_turn == 3
     assert cfg.suggested_followups is True
+    assert cfg.allow_continuation is True
 
 
 def test_resolve_tier_focused():
@@ -46,6 +48,7 @@ def test_resolve_tier_focused():
     assert cfg.history_condensing is False
     assert cfg.condense_after_turn is None
     assert cfg.suggested_followups is True
+    assert cfg.allow_continuation is False
 
 
 def test_resolve_tier_quick():
@@ -58,6 +61,7 @@ def test_resolve_tier_quick():
     assert cfg.include_conversation_history is False
     assert cfg.synthesis_condensing is False
     assert cfg.suggested_followups is False
+    assert cfg.allow_continuation is False
 
 
 def test_all_tiers_resolve():

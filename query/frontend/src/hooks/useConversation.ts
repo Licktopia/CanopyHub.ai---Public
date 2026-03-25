@@ -27,7 +27,7 @@
  * pendingRef and fired as soon as the current query settles.
  */
 import { useState, useCallback, useRef, useEffect } from 'react'
-import type { QualityTier, SourceChunk, UsageInfo, ConversationDetail } from '@/types/api'
+import type { ContinuationContext, QualityTier, SourceChunk, UsageInfo, ConversationDetail } from '@/types/api'
 import { streamAgentQuery, streamQuery } from '@/api/streaming'
 import {
   createConversation,
@@ -77,6 +77,10 @@ export interface Message {
   isLoadingCitations?: boolean
   /** Follow-up research suggestions from document content the agent encountered. */
   suggestedFollowups?: string[]
+  /** Context for resuming research — set when forced synthesis produced remaining gaps. */
+  continuationContext?: ContinuationContext
+  /** True when the user can click "Continue Researching" on this message. */
+  canContinue?: boolean
 }
 
 export interface UseConversation {
@@ -102,6 +106,10 @@ export interface UseConversation {
   loadConversation: (detail: ConversationDetail) => void
   /** Start a fresh conversation — clears local state without touching the DB. */
   newConversation: () => void
+  /** Resume research on a message that was cut short by max turns. */
+  continueResearching: (messageId: string) => void
+  /** Dismiss the continuation banner on a message (user is satisfied with partial answer). */
+  dismissContinuation: (messageId: string) => void
 }
 
 const SESSION_KEY = 'sip-conversation'
@@ -163,6 +171,10 @@ export function useConversation(): UseConversation {
 
   const conversationIdRef = useRef<string | null>(conversationId)
   useEffect(() => { conversationIdRef.current = conversationId }, [conversationId])
+
+  // Stores the continuation context from the most recent forced synthesis — used
+  // by continueResearching() to build the follow-up request.
+  const continuationContextRef = useRef<ContinuationContext | null>(null)
 
   // Persist messages and conversationId to sessionStorage.
   useEffect(() => {
@@ -431,6 +443,12 @@ export function useConversation(): UseConversation {
             prev.map((m) => (m.id === assistantId ? { ...m, suggestedFollowups: items } : m)),
           )
         },
+        onContinuationContext(context: ContinuationContext) {
+          continuationContextRef.current = context
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, continuationContext: context, canContinue: true } : m)),
+          )
+        },
       }
 
       if (agentMode) {
@@ -442,8 +460,7 @@ export function useConversation(): UseConversation {
           .filter((m) => m.content.length > 0)
           .slice(-40)
 
-        streamAgentQuery(
-          {
+        const agentRequest: import('@/types/api').AgentRequest = {
             query: queryText,
             document_id: documentId ?? null,
             bundle_id: bundleId ?? null,
@@ -451,7 +468,14 @@ export function useConversation(): UseConversation {
             mentioned_document_ids: mentionedDocumentIds ?? null,
             conversation_history: conversationHistory.length > 0 ? conversationHistory : undefined,
             quality_tier: qualityTier,
-          },
+        }
+        // Attach continuation context if this is a "Continue Researching" call
+        if (continuationContextRef.current) {
+          agentRequest.continuation_context = continuationContextRef.current
+          continuationContextRef.current = null  // consumed — reset for next call
+        }
+        streamAgentQuery(
+          agentRequest,
           sharedCallbacks,
           abort.signal,
         ).catch((err: unknown) => {
@@ -557,6 +581,39 @@ export function useConversation(): UseConversation {
 
   const dismissLimitReached = useCallback(() => setLimitReached(false), [])
 
+  /**
+   * Resume research on a message that was cut short by max turns.
+   * Loads the continuation context from the target message and re-sends the
+   * same query with the accumulated research state.
+   */
+  const continueResearching = useCallback((messageId: string) => {
+    const targetMsg = messagesRef.current.find((m) => m.id === messageId)
+    if (!targetMsg?.continuationContext) return
+
+    // Stash context — sendMessage will pick it up from the ref
+    continuationContextRef.current = targetMsg.continuationContext
+
+    // Mark the target message as no longer continuable
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, canContinue: false } : m)),
+    )
+
+    // Re-send the same query in agent mode with the continuation context
+    sendMessage(
+      targetMsg.query ?? '',
+      targetMsg.documentId,
+      targetMsg.bundleId,
+      true,  // agentMode
+    )
+  }, [sendMessage])
+
+  /** Dismiss the continuation banner — user is satisfied with the partial answer. */
+  const dismissContinuation = useCallback((messageId: string) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, canContinue: false } : m)),
+    )
+  }, [])
+
   return {
     messages,
     conversationId,
@@ -568,5 +625,7 @@ export function useConversation(): UseConversation {
     stopQuery,
     loadConversation,
     newConversation,
+    continueResearching,
+    dismissContinuation,
   }
 }

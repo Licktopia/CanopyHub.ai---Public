@@ -469,6 +469,20 @@ class QueryResponse(BaseModel):
 
 # ── Agent Schemas ─────────────────────────────────────────────────────────────
 
+class ContinuationContext(BaseModel):
+    """
+    Context for resuming an interrupted agent research loop.
+
+    Passed from the frontend when the user clicks "Continue Researching" after
+    a forced synthesis. Contains the prior run's accumulated state so the new
+    agent loop can pick up where it left off.
+    """
+    research_gaps: list[str]                # Parsed from <research_status> block
+    prior_source_chunk_ids: list[str]       # chunk_ids to re-fetch and pre-populate
+    queries_run: list[str]                  # Query strings already executed
+    turns_used_prior: int                   # Cumulative turns across continuations
+
+
 class AgentRequest(BaseModel):
     """Incoming request for the agentic query pipeline."""
     query: str
@@ -486,6 +500,7 @@ class AgentRequest(BaseModel):
     max_turns: int | None = None        # Overrides tier default when set
     conversation_history: list[dict] | None = None  # [{role, content}] from prior turns
     quality_tier: QualityTier = QualityTier.FOCUSED
+    continuation_context: ContinuationContext | None = None  # Resume from prior forced synthesis
 
 
 class AgentToolCall(BaseModel):
@@ -511,6 +526,8 @@ class AgentResponse(BaseModel):
     turns_used: int
     usage: UsageInfo | None = None
     suggested_followups: list[str] | None = None
+    continuation_context: ContinuationContext | None = None  # Set when forced synthesis has remaining gaps
+    can_continue: bool = False  # True when continuation is available
 
 
 # ── Bundle Schemas ────────────────────────────────────────────────────────────
