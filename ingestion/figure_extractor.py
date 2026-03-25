@@ -37,7 +37,7 @@ from typing import Any
 
 from shared.config import settings
 from shared.cost import cost_tracker
-from shared.cost.tracker import CALL_TYPE_FIGURE_EXTRACTION, CALL_TYPE_TABLE_EXTRACTION
+from shared.cost.tracker import CALL_TYPE_FIGURE_EXTRACTION, CALL_TYPE_OCR_TRANSCRIPTION, CALL_TYPE_TABLE_EXTRACTION
 from shared.observability import AnthropicUsageAdapter, build_langfuse_usage, build_langfuse_cost, build_cache_metadata, langfuse_model_name
 from shared.models.schemas import (
     ChunkMetadata,
@@ -267,10 +267,12 @@ RETRY_BASE_DELAY = 5.0  # seconds
 _PROGRAMS_DIR = Path(__file__).parent / "domain" / "programs"
 _FIGURE_PROMPT_PATH = _PROGRAMS_DIR / "global" / "figure_extraction.txt"
 _TABLE_PROMPT_PATH  = _PROGRAMS_DIR / "global" / "table_extraction.txt"
+_OCR_PROMPT_PATH    = _PROGRAMS_DIR / "global" / "ocr_transcription.txt"
 
 # Per-program prompt caches — keyed by program slug ("" = shared fallback).
 _figure_prompt_cache: dict[str, str] = {}
 _table_prompt_cache: dict[str, str] = {}
+_ocr_prompt_cache: str | None = None
 
 
 def _load_figure_prompt(program: str | None = None) -> str:
@@ -343,9 +345,26 @@ def _load_table_prompt(program: str | None = None) -> str:
     return prompt
 
 
+def _load_ocr_prompt() -> str:
+    """Load the OCR transcription prompt (global only — not program-specific)."""
+    global _ocr_prompt_cache
+    if _ocr_prompt_cache is not None:
+        return _ocr_prompt_cache
+    if not _OCR_PROMPT_PATH.exists():
+        raise RuntimeError(
+            f"OCR transcription prompt not found: {_OCR_PROMPT_PATH}\n"
+            "Expected at ingestion/domain/programs/global/ocr_transcription.txt"
+        )
+    _ocr_prompt_cache = _OCR_PROMPT_PATH.read_text(encoding="utf-8").strip()
+    logger.info("Loaded OCR transcription prompt from %s", _OCR_PROMPT_PATH)
+    return _ocr_prompt_cache
+
+
 class FigureExtractor:
     """
     Extracts figure descriptions from PDF pages using Claude Vision.
+
+    Also provides OCR fallback for scanned text pages via ocr_text_pages().
 
     Renders pages containing images as PNGs and sends them to Claude Haiku
     for classification and description. Returns DocumentChunk objects ready
@@ -354,6 +373,7 @@ class FigureExtractor:
     Usage:
         extractor = FigureExtractor()
         figure_chunks = extractor.extract_figures(pdf_path, parsed_doc)
+        ocr_chunks = extractor.ocr_text_pages(pdf_path, uncovered_pages, parsed_doc)
     """
 
     def extract_figures(
@@ -488,6 +508,150 @@ class FigureExtractor:
             len(all_figure_chunks), len(rendered), error_count,
         )
         return all_figure_chunks, error_count
+
+    # ── OCR fallback for scanned text pages ────────────────────────────────────
+
+    def ocr_text_pages(
+        self,
+        pdf_path: Path,
+        page_numbers: list[int],
+        parsed_doc: ParsedDocument,
+        on_progress: "Callable[[int, int], None] | None" = None,
+        langfuse_parent: Any = None,
+    ) -> tuple[list[DocumentChunk], int]:
+        """
+        Transcribe scanned text pages using Claude Vision as an OCR fallback.
+
+        Called for pages that have image blocks but produced zero chunks from
+        both text parsing and figure extraction — typically scanned letters,
+        memos, or regulatory text embedded as raster images.
+
+        Uses the same batch/concurrency pattern as extract_figures() but with
+        a text transcription prompt instead of a figure extraction prompt.
+
+        Args:
+            pdf_path:     Path to the PDF file on disk.
+            page_numbers: Sorted list of 1-based page numbers to OCR.
+            parsed_doc:   Already-parsed document for page metadata.
+            on_progress:  Optional callback(current, total) after each page.
+            langfuse_parent: Optional Langfuse span for tracing.
+
+        Returns:
+            Tuple of (chunks, error_count) where chunks is one DocumentChunk
+            per successfully transcribed page (chunk_type=TEXT).
+        """
+        if not page_numbers:
+            return [], 0
+
+        page_meta = self._build_page_meta(parsed_doc)
+        ocr_prompt = _load_ocr_prompt()
+
+        logger.info(
+            "OCR fallback: %d scanned text pages in '%s'",
+            len(page_numbers), pdf_path.name,
+        )
+
+        results: dict[int, str] = {}  # page_num → transcribed text
+        completed = 0
+        error_count = 0
+
+        def _call_ocr(page_num: int, img_bytes: bytes) -> tuple[int, str, bool]:
+            try:
+                text = self._ocr_page(
+                    img_bytes, page_num, ocr_prompt,
+                    langfuse_parent=langfuse_parent,
+                )
+                return page_num, text, False
+            except Exception as exc:
+                logger.warning("OCR transcription failed on page %d: %s", page_num, exc)
+                return page_num, "", True
+
+        # Same batch+concurrency pattern as extract_figures
+        for batch_start in range(0, len(page_numbers), RENDER_BATCH_SIZE):
+            batch = page_numbers[batch_start:batch_start + RENDER_BATCH_SIZE]
+
+            rendered: list[tuple[int, bytes]] = []
+            with fitz.open(str(pdf_path)) as fitz_doc:
+                for page_num in batch:
+                    page_idx = page_num - 1
+                    if page_idx >= fitz_doc.page_count:
+                        continue
+                    mat = fitz.Matrix(PAGE_RENDER_SCALE, PAGE_RENDER_SCALE)
+                    png_bytes = fitz_doc[page_idx].get_pixmap(matrix=mat).tobytes("png")
+                    rendered.append((page_num, png_bytes))
+
+            with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_VISION_CALLS) as pool:
+                futures = {
+                    pool.submit(_call_ocr, page_num, img_bytes): page_num
+                    for page_num, img_bytes in rendered
+                }
+                for future in as_completed(futures):
+                    page_num, text, had_error = future.result()
+                    if text.strip():
+                        results[page_num] = text
+                    if had_error:
+                        error_count += 1
+                    completed += 1
+                    if on_progress:
+                        on_progress(completed, len(page_numbers))
+
+        # Build chunks in page order
+        ocr_chunks: list[DocumentChunk] = []
+        for page_num in sorted(results.keys()):
+            meta = page_meta.get(page_num, {})
+            text = results[page_num]
+            chunk_id = f"{parsed_doc.document_id}_ocr_{page_num:04d}"
+            doc_page = meta.get("doc_page_number")
+
+            ocr_chunks.append(DocumentChunk(
+                text=text,
+                metadata=ChunkMetadata(
+                    document_id=parsed_doc.document_id,
+                    document_name=parsed_doc.document_name,
+                    chunk_id=chunk_id,
+                    page_numbers=[page_num],
+                    doc_page_numbers=[doc_page] if doc_page else None,
+                    section_title=meta.get("section_title"),
+                    chunk_type=ChunkType.TEXT,
+                    token_count=0,
+                ),
+            ))
+
+        logger.info(
+            "OCR fallback complete: %d text chunks from %d pages (%d errors)",
+            len(ocr_chunks), len(page_numbers), error_count,
+        )
+        return ocr_chunks, error_count
+
+    def _ocr_page(
+        self,
+        img_bytes: bytes,
+        page_num: int,
+        prompt: str,
+        langfuse_parent: Any = None,
+    ) -> str:
+        """
+        Send a pre-rendered page PNG to Claude Vision for text transcription.
+
+        Returns the raw transcribed text (not JSON). Uses Haiku for cost
+        efficiency — same model as figure extraction.
+        """
+        img_b64 = base64.standard_b64encode(img_bytes).decode()
+        model = settings.model_light
+
+        if _is_anthropic_model(model):
+            raw, usage = _call_anthropic_vision_direct(
+                img_b64, prompt, model, max_tokens=4000, page_num=page_num,
+                langfuse_parent=langfuse_parent, langfuse_call_type="ocr_transcription",
+            )
+            cost_tracker.record(usage, model=model, call_type=CALL_TYPE_OCR_TRANSCRIPTION)
+            logger.info("OCR page %d: %d chars transcribed", page_num, len(raw))
+            return raw
+
+        # Non-Anthropic fallback via LiteLLM
+        messages = _build_vision_call_args(img_b64, prompt, model)
+        response = litellm.completion(model=model, messages=messages, max_tokens=4000)
+        return response.choices[0].message.content or ""
 
     # ── Internal helpers ───────────────────────────────────────────────────────
 
