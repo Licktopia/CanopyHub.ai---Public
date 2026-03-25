@@ -106,6 +106,8 @@ interface LayoutProps {
   onOpenGuide: () => void
   onContinueResearching: (messageId: string) => void
   onDismissContinuation: (messageId: string) => void
+  onSynthesizeNow: (messageId: string) => void
+  onContinueFromChoice: (messageId: string) => void
 }
 
 // --- Shared state ---
@@ -154,6 +156,8 @@ function AuthenticatedAppInner() {
     newConversation,
     continueResearching,
     dismissContinuation,
+    synthesizeNow,
+    continueFromChoice,
   } = useConversation()
   const {
     conversations,
@@ -405,6 +409,8 @@ function AuthenticatedAppInner() {
     onOpenGuide: () => setShowResearchGuide(true),
     onContinueResearching: continueResearching,
     onDismissContinuation: dismissContinuation,
+    onSynthesizeNow: synthesizeNow,
+    onContinueFromChoice: continueFromChoice,
   }
 
   return (
@@ -462,6 +468,8 @@ function DesktopLayout({
   onOpenGuide,
   onContinueResearching,
   onDismissContinuation,
+  onSynthesizeNow,
+  onContinueFromChoice,
 }: LayoutProps) {
   const { viewerState } = usePdfViewer()
   const sidebarRef = usePanelRef()
@@ -558,6 +566,8 @@ function DesktopLayout({
             hasWorkingGroup={hasWorkingGroup}
             onContinueResearching={onContinueResearching}
             onDismissContinuation={onDismissContinuation}
+            onSynthesizeNow={onSynthesizeNow}
+            onContinueFromChoice={onContinueFromChoice}
           />
         </Panel>
 
@@ -613,6 +623,8 @@ function MobileLayout({
   onOpenGuide,
   onContinueResearching,
   onDismissContinuation,
+  onSynthesizeNow,
+  onContinueFromChoice,
 }: LayoutProps) {
   const { viewerState, closeViewer } = usePdfViewer()
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -700,6 +712,8 @@ function MobileLayout({
           isReadOnly={messages.length > 0 && scope === null && !activeArchivedBundle}
           onContinueResearching={onContinueResearching}
           onDismissContinuation={onDismissContinuation}
+          onSynthesizeNow={onSynthesizeNow}
+          onContinueFromChoice={onContinueFromChoice}
         />
       </div>
 

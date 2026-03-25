@@ -9,4 +9,4 @@ Queries already run (do NOT repeat these or close variants):
 REMAINING RESEARCH GAPS (prioritize these):
 {research_gaps}
 
-Focus on filling these gaps using get_page, get_surrounding_context, or targeted query_documents calls with different query strings. When you have addressed the gaps (or determined the information is unavailable), call finish_research.
+Focus on filling these gaps using get_pages, get_surrounding_context, or targeted query_documents calls with different query strings. When you have addressed the gaps (or determined the information is unavailable), call finish_research.

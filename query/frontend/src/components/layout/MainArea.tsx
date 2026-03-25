@@ -37,6 +37,8 @@ interface MainAreaProps {
   hasWorkingGroup?: boolean
   onContinueResearching?: (messageId: string) => void
   onDismissContinuation?: (messageId: string) => void
+  onSynthesizeNow?: (messageId: string) => void
+  onContinueFromChoice?: (messageId: string) => void
 }
 
 export function MainArea({
@@ -58,6 +60,8 @@ export function MainArea({
   hasWorkingGroup,
   onContinueResearching,
   onDismissContinuation,
+  onSynthesizeNow,
+  onContinueFromChoice,
 }: MainAreaProps) {
   // The conversation is read-only when there are messages but no scope is available —
   // meaning the source documents (bundle or individual docs) have been deleted.
@@ -82,6 +86,8 @@ export function MainArea({
           isReadOnly={isReadOnly}
           onContinueResearching={onContinueResearching}
           onDismissContinuation={onDismissContinuation}
+          onSynthesizeNow={onSynthesizeNow}
+          onContinueFromChoice={onContinueFromChoice}
         />
       </Panel>
 

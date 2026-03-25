@@ -128,7 +128,7 @@ class TestToolDefinitions:
         assert names == {
             "query_documents", "query_section", "calculate",
             "list_entities", "get_document_sections", "finish_research",
-            "get_page", "get_surrounding_context",
+            "get_pages", "get_surrounding_context",
         }
 
     def test_all_tools_have_name_description_parameters(self):
