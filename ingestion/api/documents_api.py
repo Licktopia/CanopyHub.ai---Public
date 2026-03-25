@@ -32,7 +32,7 @@ from pathlib import Path
 import redis as redis_module
 from celery.result import AsyncResult
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from shared.auth import require_document_manager
 from shared.config import settings
@@ -534,6 +534,61 @@ async def get_document_file(
     return FileResponse(
         path=str(file_path),
         media_type=media_type,
+        headers={"Cache-Control": "private, max-age=3600, immutable"},
+    )
+
+
+@router.get(
+    "/{document_id}/pages/{page_number}/image",
+    summary="Render a single PDF page as a PNG image",
+    description=(
+        "Server-side page rendering using PyMuPDF. Used as a fallback when PDF.js "
+        "cannot render certain pages (e.g. JPEG 2000 images with indexed colorspace)."
+    ),
+    responses={
+        404: {"model": ErrorResponse, "description": "Document, file, or page not found"},
+    },
+)
+async def get_page_image(
+    document_id: str,
+    page_number: int,
+    service: IngestionService = Depends(_get_service),
+) -> Response:
+    """Render PDF page *page_number* (1-indexed) as a PNG image."""
+    import fitz  # PyMuPDF — imported here to avoid top-level dep in the API module
+
+    docs = service.list_documents()
+    record = next((d for d in docs if d.document_id == document_id), None)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id!r} not found.",
+        )
+    file_path = Path(settings.upload_dir) / record.filename
+    if not file_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"File for document {document_id!r} not found on disk.",
+        )
+    if file_path.suffix.lower() != ".pdf":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Page image rendering is only supported for PDF documents.",
+        )
+    with fitz.open(str(file_path)) as pdf:
+        if page_number < 1 or page_number > len(pdf):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Page {page_number} out of range (1–{len(pdf)}).",
+            )
+        page = pdf[page_number - 1]
+        # 2× zoom produces sharp text at typical viewer widths (~600–800 px).
+        pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+        image_bytes = pix.tobytes(output="png")
+
+    return Response(
+        content=image_bytes,
+        media_type="image/png",
         headers={"Cache-Control": "private, max-age=3600, immutable"},
     )
 

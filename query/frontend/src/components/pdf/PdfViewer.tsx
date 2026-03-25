@@ -15,11 +15,25 @@ import { Document, Page, pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/TextLayer.css'
 import { usePdfViewer } from '@/context/PdfViewerContext'
 import { getPdfBlobUrl } from '@/utils/pdfCache'
+import { getAccessToken } from '@/auth/getAccessToken'
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
   import.meta.url,
 ).toString()
+
+/**
+ * PDF.js needs external CMap (character-map) files to decode certain font
+ * encodings, and standard font metrics for PDFs that reference the base-14
+ * fonts without embedding them.  Without these, pages using non-standard
+ * encodings render partially — typically only simple ASCII text (like footers)
+ * shows while the body content is blank.
+ */
+const PDF_JS_OPTIONS = {
+  cMapUrl: `https://unpkg.com/pdfjs-dist@${pdfjs.version}/cmaps/`,
+  cMapPacked: true,
+  standardFontDataUrl: `https://unpkg.com/pdfjs-dist@${pdfjs.version}/standard_fonts/`,
+}
 
 /** Pages above and below the visible area to keep rendered (avoids blank flash on fast scroll). */
 const RENDER_BUFFER = 4
@@ -55,6 +69,86 @@ export function PdfViewer() {
 
   /** Which pages currently get a real <Page> canvas (vs an empty placeholder). */
   const [renderRange, setRenderRange] = useState<[number, number]>([1, RENDER_BUFFER * 2 + 1])
+
+  // ── Blank-page fallback ──────────────────────────────────────────────────────
+  // PDF.js silently fails on certain pages (e.g. JPEG 2000 images with indexed
+  // colorspace). After each page renders, we sample the canvas — if it is almost
+  // entirely blank we swap in a server-rendered PNG from the backend.
+  const [fallbackPages, setFallbackPages] = useState<Set<number>>(new Set())
+  const [fallbackUrls, setFallbackUrls] = useState<Map<number, string>>(new Map())
+
+  // Reset fallback state when the document changes.
+  useEffect(() => {
+    setFallbackPages(new Set())
+    setFallbackUrls(new Map())
+  }, [documentId])
+
+  const handlePageRenderSuccess = useCallback((page: { pageNumber: number }) => {
+    const pageNum = page.pageNumber
+    // Find the canvas that react-pdf just rendered for this page.
+    const slot = containerRef.current?.querySelector<HTMLDivElement>(
+      `[data-page-number="${pageNum}"]`,
+    )
+    const canvas = slot?.querySelector('canvas')
+    if (!canvas) return
+
+    // Sample a grid of pixels across the canvas interior (skip outer 15%
+    // margins where headers/footers live). If every sampled pixel is white
+    // the body content didn't render — flag for fallback.
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return
+
+    const w = canvas.width
+    const h = canvas.height
+    if (w === 0 || h === 0) return
+
+    const margin = 0.15
+    const x0 = Math.round(w * margin)
+    const x1 = Math.round(w * (1 - margin))
+    const y0 = Math.round(h * margin)
+    const y1 = Math.round(h * (1 - margin))
+    const step = 40 // sample every 40 px
+    let nonWhite = 0
+
+    for (let y = y0; y < y1; y += step) {
+      for (let x = x0; x < x1; x += step) {
+        const px = ctx.getImageData(x, y, 1, 1).data
+        // Treat pixels with all channels > 250 as white.
+        if (px[0] <= 250 || px[1] <= 250 || px[2] <= 250) {
+          nonWhite++
+          if (nonWhite >= 3) return // page has real content — no fallback needed
+        }
+      }
+    }
+
+    // Page is blank — fetch server-rendered image.
+    setFallbackPages((prev) => {
+      if (prev.has(pageNum)) return prev
+      const next = new Set(prev)
+      next.add(pageNum)
+      return next
+    })
+
+    if (!documentId) return
+    const docId = documentId
+    getAccessToken().then((token) =>
+      fetch(`/api/documents/${docId}/pages/${pageNum}/image`, {
+        headers: { Authorization: `Bearer ${token ?? ''}` },
+      }),
+    ).then((resp) => {
+      if (!resp.ok) throw new Error(`Page image fetch failed: ${resp.status}`)
+      return resp.blob()
+    }).then((blob) => {
+      const url = URL.createObjectURL(blob)
+      setFallbackUrls((prev) => {
+        const next = new Map(prev)
+        next.set(pageNum, url)
+        return next
+      })
+    }).catch(() => {
+      // Fallback fetch failed — leave the blank PDF.js canvas in place
+    })
+  }, [documentId])
 
   // ── Container width ─────────────────────────────────────────────────────────
 
@@ -526,6 +620,7 @@ export function PdfViewer() {
           <Document
             key={documentId}
             file={pdfBlobUrl}
+            options={PDF_JS_OPTIONS}
             onLoadSuccess={({ numPages }) => setNumPages(numPages)}
             loading={
               <div className="flex justify-center pt-8 text-sm text-slate-500">
@@ -574,7 +669,7 @@ export function PdfViewer() {
                     }}
                     className="overflow-hidden bg-white shadow-lg"
                   >
-                    {inRange && (
+                    {inRange && !fallbackPages.has(pageNum) && (
                       <Page
                         pageNumber={pageNum}
                         width={pageWidth}
@@ -582,7 +677,19 @@ export function PdfViewer() {
                         renderTextLayer
                         customTextRenderer={textRenderers?.get(pageNum)}
                         onLoadSuccess={handlePageLoadSuccess}
+                        onRenderSuccess={() => handlePageRenderSuccess({ pageNumber: pageNum })}
                       />
+                    )}
+                    {inRange && fallbackPages.has(pageNum) && (
+                      fallbackUrls.has(pageNum)
+                        ? <img
+                            src={fallbackUrls.get(pageNum)}
+                            alt={`Page ${pageNum}`}
+                            style={{ width: pageWidth, height: 'auto', display: 'block' }}
+                          />
+                        : <div className="flex items-center justify-center h-full text-sm text-slate-400">
+                            Rendering page…
+                          </div>
                     )}
                     {/* Bbox overlay — positioned exactly over the table/figure */}
                     {showBboxOverlay && (() => {
