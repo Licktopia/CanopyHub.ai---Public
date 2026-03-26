@@ -755,6 +755,23 @@ class ConversationMessage(BaseModel):
     """ISO 8601 UTC timestamp."""
 
 
+class ConversationMessageUpdate(BaseModel):
+    """
+    Payload to update an existing Q&A turn (e.g. after a continuation round
+    appends new research to the same logical turn).
+
+    All fields are optional — only provided fields are overwritten.
+    """
+    answer: str | None = None
+    sources: list[dict] | None = None
+    all_sources: list[dict] | None = None
+    tool_steps: list[dict] | None = None
+    usage: dict | None = None
+    quality_tier: str | None = None
+    model: str | None = None
+    warning: str | None = None
+
+
 class ConversationCreate(BaseModel):
     """
     Payload to create a new conversation.

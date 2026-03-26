@@ -32,6 +32,7 @@ import { streamAgentQuery, streamQuery } from '@/api/streaming'
 import {
   createConversation,
   appendMessage,
+  updateMessage,
   generateConversationTitle,
   generateSummary,
 } from '@/api/conversations'
@@ -83,6 +84,8 @@ export interface Message {
   awaitingSynthesisChoice?: boolean
   /** Accumulated state from max_turns_reached — needed for both Synthesize Now and Continue. */
   maxTurnsContext?: { prior_source_chunk_ids: string[], queries_run: string[], turns_used: number, agent_messages?: Record<string, unknown>[], all_sources_json?: Record<string, unknown>[], trace_id?: string }
+  /** Server-assigned message_id — set after the first DB save so continuations can update in place. */
+  dbMessageId?: string
 }
 
 export interface UseConversation {
@@ -368,7 +371,7 @@ export function useConversation(): UseConversation {
             // (the continuation round will save the full message with the answer).
             if (finalAnswer || !isAwaitingChoice) {
               try {
-                await appendMessage(convId, {
+                const dbMsgId = await appendMessage(convId, {
                   query: queryText,
                   answer: finalAnswer ?? '',
                   sources: finalSources,
@@ -380,6 +383,10 @@ export function useConversation(): UseConversation {
                   usage: finalUsage,
                   warning: finalWarning,
                 })
+                // Store the DB message_id so continuations can update in place.
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === assistantId ? { ...m, dbMessageId: dbMsgId } : m)),
+                )
               } catch (err) {
                 // Non-fatal — conversation is still usable locally.
                 console.warn('Failed to save message to DB (non-fatal):', err)
@@ -573,6 +580,7 @@ export function useConversation(): UseConversation {
         isStreaming: false,
         isAgentMode: msg.is_agent_mode,
         bundleId: detail.bundle_id,
+        dbMessageId: msg.message_id,
         timestamp: new Date(msg.created_at),
       },
     ])
@@ -727,27 +735,45 @@ export function useConversation(): UseConversation {
         )
         setIsQuerying(false)
 
-        // Save the continuation answer to DB and generate summary.
+        // Save the continuation answer to DB.
+        // If this round paused at max_turns again (awaitingSynthesisChoice) with no
+        // answer, skip the save — the next continuation will persist the final state.
         const convId = conversationIdRef.current
         const finalMsg = messagesRef.current.find((m) => m.id === messageId)
-        if (convId && finalMsg?.answer) {
-          const toolStepsForDb = finalMsg.toolSteps?.map((s) => ({
+        const isAwaitingChoice = finalMsg?.awaitingSynthesisChoice ?? false
+        if (convId && (finalMsg?.answer || !isAwaitingChoice)) {
+          const toolStepsForDb = finalMsg?.toolSteps?.map((s) => ({
             tool_name: s.toolName,
             tool_input: s.toolInput,
             result_summary: s.resultSummary,
           })) ?? null
-          void appendMessage(convId, {
-            query: targetMsg.query ?? '',
-            answer: finalMsg.answer,
-            sources: finalMsg.sources ?? [],
-            all_sources: (finalMsg.allSources?.length ?? 0) > 0 ? finalMsg.allSources! : null,
+          const payload = {
+            answer: finalMsg?.answer ?? '',
+            sources: finalMsg?.sources ?? [],
+            all_sources: (finalMsg?.allSources?.length ?? 0) > 0 ? finalMsg!.allSources! : null,
             quality_tier: tier ?? null,
-            model: finalMsg.usage?.model ?? null,
-            is_agent_mode: true,
+            model: finalMsg?.usage?.model ?? null,
             tool_steps: toolStepsForDb,
-            usage: finalMsg.usage ?? null,
-            warning: finalMsg.warning ?? null,
-          }).then(() =>
+            usage: finalMsg?.usage ?? null,
+            warning: finalMsg?.warning ?? null,
+          }
+
+          // If a previous round already saved this message, update in place;
+          // otherwise append a new row and record the DB id for future rounds.
+          const existingDbId = finalMsg?.dbMessageId
+          const savePromise = existingDbId
+            ? updateMessage(convId, existingDbId, payload)
+            : appendMessage(convId, {
+                ...payload,
+                query: targetMsg.query ?? '',
+                is_agent_mode: true,
+              }).then((dbMsgId) => {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === messageId ? { ...m, dbMessageId: dbMsgId } : m)),
+                )
+              })
+
+          void savePromise.then(() =>
             generateSummary(convId)
               .then(() => setRefreshTrigger((t) => t + 1))
               .catch(() => {}),

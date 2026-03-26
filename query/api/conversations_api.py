@@ -32,6 +32,7 @@ from shared.models.schemas import (
     ConversationListResponse,
     ConversationMessage,
     ConversationMessageCreate,
+    ConversationMessageUpdate,
     ConversationScopeUpdate,
     ConversationSummaryResponse,
     ConversationSummaryUpdate,
@@ -196,6 +197,33 @@ async def append_message(
     try:
         return svc.append_message(
             conversation_id=conversation_id,
+            user_id=str(user.user_id),
+            payload=body,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+@router.put(
+    "/conversations/{conversation_id}/messages/{message_id}",
+    response_model=ConversationMessage,
+)
+async def update_message(
+    conversation_id: str,
+    message_id: str,
+    body: ConversationMessageUpdate,
+    request: Request,
+    user: CurrentUser = Depends(require_auth),
+) -> ConversationMessage:
+    """
+    Update an existing message turn (e.g. after continuation appends new
+    research to the same logical turn).
+    """
+    svc = _get_service(request)
+    try:
+        return svc.update_message(
+            conversation_id=conversation_id,
+            message_id=message_id,
             user_id=str(user.user_id),
             payload=body,
         )

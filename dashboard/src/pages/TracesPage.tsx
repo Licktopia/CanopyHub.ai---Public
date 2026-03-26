@@ -275,7 +275,7 @@ export function TracesPage({ days: _days, tier }: Props) {
                       </td>
                       <td className="py-2">
                         {t.turns_used}
-                        {t.forced_synthesis && <span className="ml-1 text-[10px] text-yellow-600">forced</span>}
+                        {t.forced_synthesis && <span className="ml-1 text-[10px] text-yellow-600">max turns</span>}
                       </td>
                       <td className="py-2">
                         {t.chunks_cited}/{t.chunks_retrieved}
@@ -563,7 +563,7 @@ function TraceDetailView({ trace }: { trace: TraceDetail }) {
         </div>
 
         <div className="flex gap-3 mt-3 text-xs text-gray-500">
-          {trace.forced_synthesis && <span className="px-2 py-0.5 bg-yellow-50 text-yellow-700 rounded">Forced synthesis</span>}
+          {trace.forced_synthesis && <span className="px-2 py-0.5 bg-yellow-50 text-yellow-700 rounded">Hit max turns</span>}
           {trace.nudge_injected && <span className="px-2 py-0.5 bg-blue-50 text-blue-700 rounded">Nudge injected</span>}
           {trace.synthesis_condensed && <span className="px-2 py-0.5 bg-purple-50 text-purple-700 rounded">Condensed synthesis</span>}
         </div>

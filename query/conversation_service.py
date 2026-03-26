@@ -39,6 +39,7 @@ from shared.models.schemas import (
     ConversationListResponse,
     ConversationMessage,
     ConversationMessageCreate,
+    ConversationMessageUpdate,
     ConversationSummary,
     ConversationSummaryResponse,
 )
@@ -444,6 +445,76 @@ class ConversationService:
             conn.close()
 
         return self._row_to_message(msg_row)
+
+    def update_message(
+        self,
+        conversation_id: str,
+        message_id: str,
+        user_id: str,
+        payload: ConversationMessageUpdate,
+    ) -> ConversationMessage:
+        """
+        Update an existing message turn (e.g. after a continuation round
+        appends new research to the same logical turn).
+
+        Only fields present in the payload are overwritten; None fields are
+        left unchanged.  Ownership is verified via the conversations table.
+        """
+        conn = self._connect()
+        try:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # Verify ownership.
+                cur.execute(
+                    "SELECT 1 FROM conversations WHERE conversation_id = %s AND user_id = %s",
+                    (conversation_id, user_id),
+                )
+                if cur.fetchone() is None:
+                    raise ValueError(f"Conversation {conversation_id} not found")
+
+                # Build SET clause from non-None fields.
+                fields: list[str] = []
+                values: list[Any] = []
+                for col in (
+                    "answer", "sources", "all_sources", "tool_steps",
+                    "usage", "quality_tier", "model", "warning",
+                ):
+                    val = getattr(payload, col)
+                    if val is None:
+                        continue
+                    if col in ("sources", "all_sources", "tool_steps", "usage"):
+                        fields.append(f"{col} = %s")
+                        values.append(json.dumps(val))
+                    else:
+                        fields.append(f"{col} = %s")
+                        values.append(val)
+
+                if not fields:
+                    raise ValueError("No fields to update")
+
+                values.extend([conversation_id, message_id])
+                cur.execute(
+                    f"""
+                    UPDATE conversation_messages
+                    SET {', '.join(fields)}
+                    WHERE conversation_id = %s AND message_id = %s
+                    RETURNING *
+                    """,
+                    values,
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise ValueError(f"Message {message_id} not found")
+
+                # Touch conversation timestamp.
+                cur.execute(
+                    "UPDATE conversations SET updated_at = now() WHERE conversation_id = %s",
+                    (conversation_id,),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+        return self._row_to_message(dict(row))
 
     # ── Title generation ───────────────────────────────────────────────────────
 

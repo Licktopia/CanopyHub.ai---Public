@@ -66,7 +66,7 @@ export function OverviewPage({ days, tier }: Props) {
         <StatCard
           label="Avg Turns"
           value={overview.avg_turns.toFixed(1)}
-          subtitle={`${overview.forced_synthesis_count} forced`}
+          subtitle={`${overview.forced_synthesis_count} hit max turns`}
         />
       </div>
 
