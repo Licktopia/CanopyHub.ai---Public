@@ -193,12 +193,15 @@ TOOL_DEFINITIONS: list[dict] = [
     {
         "type": "function",
         "function": {
-            "name": "get_page",
+            "name": "get_pages",
             "description": (
-                "Retrieve the full text of a page from a document. "
-                "Use this when a citation references a specific page and you need more "
-                "context than the retrieved excerpt provides, or when the user asks "
-                "directly about the contents of a particular page.\n\n"
+                "Retrieve the full text of one or more consecutive pages from a document. "
+                "Use this for small targeted reads (1–5 pages) such as a specific table, "
+                "a short letter, or a signature block.\n\n"
+                "Maximum range: 5 pages. For reading content across larger sections "
+                "(e.g. a multi-page letter with attachments), prefer query_section with "
+                "a targeted query — it returns relevant excerpts with citations at much "
+                "lower token cost than fetching every page.\n\n"
                 "IMPORTANT — page number ambiguity: documents have two page numbering "
                 "systems. The PDF page index starts at 1 for the first physical page. "
                 "The printed document page number is what appears in the document's "
@@ -219,17 +222,21 @@ TOOL_DEFINITIONS: list[dict] = [
                     "document_id": {
                         "type": "string",
                         "description": (
-                            "The document to retrieve the page from. "
+                            "The document to retrieve pages from. "
                             "Document IDs are provided in the scope context at the top of this session. "
                             "Required when multiple documents are in scope."
                         ),
                     },
-                    "page_number": {
+                    "start_page": {
                         "type": "integer",
-                        "description": "The page number to retrieve (used as both PDF page index and printed document page number).",
+                        "description": "First page number to retrieve.",
+                    },
+                    "end_page": {
+                        "type": "integer",
+                        "description": "Last page number to retrieve (inclusive). Use the same value as start_page for a single page.",
                     },
                 },
-                "required": ["document_id", "page_number"],
+                "required": ["document_id", "start_page", "end_page"],
             },
         },
     },

@@ -39,7 +39,7 @@ from query.tools.implementations import (
     format_query_log,
     tool_calculate,
     tool_get_document_sections,
-    tool_get_page,
+    tool_get_pages,
     tool_get_surrounding_context,
     tool_list_documents,
     tool_list_entities,
@@ -636,7 +636,7 @@ def test_tool_query_documents_includes_query_log_in_result():
 
 
 def test_build_result_summary_get_page():
-    result = build_result_summary("get_page", "some page text", 0)
+    result = build_result_summary("get_pages", "some page text", 0)
     assert result == "Retrieved page text"
 
 
@@ -653,7 +653,7 @@ def test_tool_get_page_returns_text_when_found(store):
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Page 10 content.", page_numbers=[10], doc_page_numbers=["5"])
     ])
-    result, _ = tool_get_page(document_id="doc-abc", page_number=10, vector_store=store)
+    result, _ = tool_get_pages(document_id="doc-abc", start_page=10, end_page=10, vector_store=store)
     assert "Page 10 content." in result
 
 
@@ -663,7 +663,7 @@ def test_tool_get_page_includes_page_number_in_header(store):
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0042", page_numbers=[42])
     ])
-    result, _ = tool_get_page(document_id="doc-abc", page_number=42, vector_store=store)
+    result, _ = tool_get_pages(document_id="doc-abc", start_page=42, end_page=42, vector_store=store)
     assert "PDF Page 42" in result
 
 
@@ -672,13 +672,13 @@ def test_tool_get_page_includes_document_name_in_header(store):
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", document_name="Hawaii SIP", page_numbers=[10])
     ])
-    result, _ = tool_get_page(document_id="doc-abc", page_number=10, vector_store=store)
+    result, _ = tool_get_pages(document_id="doc-abc", start_page=10, end_page=10, vector_store=store)
     assert "Hawaii SIP" in result
 
 
 def test_tool_get_page_not_found_returns_notice(store):
     store.register_document("doc-abc", "test.pdf", "Test",20, 0)
-    result, _ = tool_get_page(document_id="doc-abc", page_number=999, vector_store=store)
+    result, _ = tool_get_pages(document_id="doc-abc", start_page=999, end_page=999, vector_store=store)
     assert "No content found" in result
     assert "999" in result
 
@@ -689,7 +689,7 @@ def test_tool_get_page_deduplicates_chunks_with_same_id(store):
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Deduplicated text.", page_numbers=[10])
     ])
-    result, _ = tool_get_page(document_id="doc-abc", page_number=10, vector_store=store)
+    result, _ = tool_get_pages(document_id="doc-abc", start_page=10, end_page=10, vector_store=store)
     assert result.count("Deduplicated text.") == 1
 
 
@@ -699,7 +699,7 @@ def test_tool_get_page_concatenates_multiple_chunks(store):
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="First chunk.", page_numbers=[10]),
         make_embedded_chunk("doc-abc", "doc-abc_0011", text="Second chunk.", page_numbers=[10]),
     ])
-    result, _ = tool_get_page(document_id="doc-abc", page_number=10, vector_store=store)
+    result, _ = tool_get_pages(document_id="doc-abc", start_page=10, end_page=10, vector_store=store)
     assert "First chunk." in result
     assert "Second chunk." in result
 
@@ -712,7 +712,7 @@ def test_tool_get_page_same_page_shows_single_block(store):
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Same content.", page_numbers=[10], doc_page_numbers=["10"])
     ])
-    result, _ = tool_get_page(document_id="doc-abc", page_number=10, vector_store=store)
+    result, _ = tool_get_pages(document_id="doc-abc", start_page=10, end_page=10, vector_store=store)
     assert result.count("Same content.") == 1
     assert "---" not in result  # no separator between blocks
     assert "Page 10" in result
@@ -726,7 +726,7 @@ def test_tool_get_page_different_pages_shows_two_blocks(store):
         make_embedded_chunk("doc-abc", "pdf-chunk", text="PDF page content.", page_numbers=[43], doc_page_numbers=["50"]),
         make_embedded_chunk("doc-abc", "doc-chunk", text="Document page content.", page_numbers=[47], doc_page_numbers=["43"]),
     ])
-    result, _ = tool_get_page(document_id="doc-abc", page_number=43, vector_store=store)
+    result, _ = tool_get_pages(document_id="doc-abc", start_page=43, end_page=43, vector_store=store)
     assert "PDF page content." in result
     assert "Document page content." in result
     assert "PDF Page 43" in result
@@ -742,7 +742,7 @@ def test_tool_get_page_only_doc_page_match(store):
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-chunk", text="Doc page content.", page_numbers=[47], doc_page_numbers=["43"]),
     ])
-    result, _ = tool_get_page(document_id="doc-abc", page_number=43, vector_store=store)
+    result, _ = tool_get_pages(document_id="doc-abc", start_page=43, end_page=43, vector_store=store)
     assert "Doc page content." in result
     assert "Document Page 43" in result
     assert "[PDF Page 43" not in result  # no separate PDF-only block
@@ -758,7 +758,7 @@ def test_tool_get_page_returns_source_chunks(store):
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Chunk 1.", page_numbers=[10]),
         make_embedded_chunk("doc-abc", "doc-abc_0011", text="Chunk 2.", page_numbers=[10]),
     ])
-    _, source_chunks = tool_get_page(document_id="doc-abc", page_number=10, vector_store=store)
+    _, source_chunks = tool_get_pages(document_id="doc-abc", start_page=10, end_page=10, vector_store=store)
     chunk_ids = {c.chunk_id for c in source_chunks}
     assert "doc-abc_0010" in chunk_ids
     assert "doc-abc_0011" in chunk_ids
@@ -766,7 +766,7 @@ def test_tool_get_page_returns_source_chunks(store):
 
 def test_tool_get_page_returns_empty_chunks_when_not_found(store):
     store.register_document("doc-abc", "test.pdf", "Test",20, 0)
-    _, source_chunks = tool_get_page(document_id="doc-abc", page_number=999, vector_store=store)
+    _, source_chunks = tool_get_pages(document_id="doc-abc", start_page=999, end_page=999, vector_store=store)
     assert source_chunks == []
 
 
@@ -776,7 +776,7 @@ def test_tool_get_page_deduplicates_source_chunks_across_lookups(store):
     store.add_chunks([
         make_embedded_chunk("doc-abc", "doc-abc_0010", text="Same.", page_numbers=[10], doc_page_numbers=["10"])
     ])
-    _, source_chunks = tool_get_page(document_id="doc-abc", page_number=10, vector_store=store)
+    _, source_chunks = tool_get_pages(document_id="doc-abc", start_page=10, end_page=10, vector_store=store)
     assert len(source_chunks) == 1
 
 

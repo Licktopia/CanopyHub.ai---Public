@@ -64,7 +64,7 @@ from query.tools.implementations import (
     build_result_summary,
     tool_calculate,
     tool_get_document_sections,
-    tool_get_page,
+    tool_get_pages,
     tool_get_surrounding_context,
     tool_list_documents,
     tool_list_entities,
@@ -454,12 +454,15 @@ class AgentService:
                 bundle_id=resolved_bundle_id,
                 vector_store=self._vector_store,
             ), 0
-        elif name == "get_page":
+        elif name == "get_pages":
             # Resolve document_id: explicit tool arg takes priority over request scope.
             tool_document_id = arguments.get("document_id") or request_document_id
-            result_str, page_chunks = tool_get_page(
+            start_page = int(arguments.get("start_page", arguments.get("page_number", 0)))
+            end_page = int(arguments.get("end_page", start_page))
+            result_str, page_chunks = tool_get_pages(
                 document_id=tool_document_id or "",
-                page_number=int(arguments["page_number"]),
+                start_page=start_page,
+                end_page=end_page,
                 vector_store=self._vector_store,
             )
             # Append page chunks to _all_sources and label them with excerpt
@@ -810,7 +813,7 @@ class AgentService:
                 continue
 
             # Condense get_page results (start with "[Page " or "[PDF Page " or "[Document Page ")
-            if content.startswith("[Page ") or content.startswith("[PDF Page ") or content.startswith("[Document Page "):
+            if content.startswith("[Page ") or content.startswith("[Pages ") or content.startswith("[PDF Page ") or content.startswith("[PDF Pages ") or content.startswith("[Document Page ") or content.startswith("[Document Pages "):
                 # Extract just the header line(s) — drop the full text body
                 header_lines = [line for line in content.split("\n") if line.startswith("[")]
                 summary = "[Previously retrieved page — summary only, full text available at synthesis]\n" + "\n".join(header_lines)
@@ -1403,6 +1406,22 @@ class AgentService:
         self._langfuse_trace = self._start_trace(request, tier, program, user_id=user_id, account_id=account_id)
         trace = self._langfuse_trace
 
+        # ── Synthesize-only path: skip research, go straight to synthesis ────
+        # Triggered when the user clicks "Synthesize Now" after a max_turns_reached
+        # event. Sources are already restored from continuation_context above.
+        if request.synthesize_only and request.continuation_context:
+            self._forced_synthesis = True
+            logger.info(
+                "AgentService.stream_query: synthesize_only — %d sources, skipping research loop",
+                len(self._all_sources),
+            )
+            if trace:
+                trace.create_event(name="synthesize_only", metadata={"sources": len(self._all_sources)})
+            yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
+            synth_messages = self._build_condensed_synthesis_messages(system_prompt, request.query)
+            yield from self._sse_stream_final_answer(synth_messages, request, tier)
+            return
+
         scope_context = self._build_scope_context(request)
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
         if tier.include_conversation_history and request.conversation_history:
@@ -1583,26 +1602,77 @@ class AgentService:
             yield 'data: {"type": "done"}\n\n'
             return
 
-        # max_turns exhausted — force synthesis.
+        # max_turns exhausted.
         self._forced_synthesis = True
         logger.warning(
-            "AgentService.stream_query: max_turns=%d reached — forcing finish_research then synthesis",
+            "AgentService.stream_query: max_turns=%d reached",
             max_turns,
         )
         if trace:
             trace.create_event(name="forced_synthesis", metadata={"turns_used": turns_used, "max_turns": max_turns})
+
+        # ── Continuation-eligible tiers: pause and let the user choose ────────
+        # Emit max_turns_reached with accumulated state. The user can then either
+        # click "Synthesize Now" (synthesize_only request) or "Continue Researching"
+        # (continuation request with more research turns).
+        if tier.allow_continuation:
+            cumulative_turns = turns_used
+            if request.continuation_context:
+                cumulative_turns += request.continuation_context.turns_used_prior
+            max_turns_event = {
+                "type": "max_turns_reached",
+                "prior_source_chunk_ids": [s.chunk_id for s in self._all_sources],
+                "queries_run": [q for q, *_ in self._query_tool_ranges],
+                "turns_used": cumulative_turns,
+            }
+            # Emit usage before done so cost is tracked for the research phase
+            u = self._total_usage
+            usage_event: dict = {
+                "type": "usage",
+                "cost_usd": u.cost_usd,
+                "prompt_tokens": u.prompt_tokens,
+                "completion_tokens": u.completion_tokens,
+                "cache_read_tokens": u.cache_read_tokens,
+                "cache_write_1h_tokens": u.cache_write_1h_tokens,
+                "cache_write_5m_tokens": u.cache_write_5m_tokens,
+                "model": self._llm_client.get_model_name(tier.synthesis_model_tier),
+            }
+            trace_id = trace.id if trace and hasattr(trace, "id") else None
+            if trace_id:
+                usage_event["trace_id"] = trace_id
+
+            yield f"data: {json.dumps(max_turns_event)}\n\n"
+            yield f"data: {json.dumps(usage_event)}\n\n"
+
+            # Record analytics trace for the research phase
+            self._finalize_trace([], turns_used, "")
+            try:
+                log_retrieval_ranks(
+                    query_preview=request.query,
+                    document_id=request.document_id,
+                    bundle_id=request.bundle_id,
+                    tool_call_ranges=self._query_tool_ranges,
+                    all_sources=self._all_sources,
+                    used_sources=[],
+                    quality_tier=request.quality_tier.value,
+                )
+            except Exception as exc:
+                logger.error("retrieval_rank logging failed: %s", exc, exc_info=True)
+
+            logger.info(
+                "AgentService.stream_query: max_turns_reached emitted — %d sources, %d queries, awaiting user choice",
+                len(self._all_sources), len(self._query_tool_ranges),
+            )
+            yield 'data: {"type": "done"}\n\n'
+            return
+
+        # ── Non-continuation tiers: auto-synthesize ───────────────────────────
         # Quick tier always exhausts max_turns (1 turn by design) — no warning needed.
         if request.quality_tier != QualityTier.QUICK:
-            if tier.allow_continuation:
-                warning_msg = (
-                    "Agent reached the maximum number of reasoning steps — the answer below may be "
-                    "incomplete. You can continue researching below."
-                )
-            else:
-                warning_msg = (
-                    "Agent reached the maximum number of reasoning steps — the answer below may be "
-                    "incomplete. Consider switching to Deep mode for exhaustive research."
-                )
+            warning_msg = (
+                "Agent reached the maximum number of reasoning steps — the answer below may be "
+                "incomplete. Consider switching to Deep mode for exhaustive research."
+            )
             yield f"data: {json.dumps({'type': 'warning', 'message': warning_msg})}\n\n"
 
         yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
@@ -1622,13 +1692,12 @@ class AgentService:
             "role": "user",
             "content": "You have used all your research turns. Call finish_research now.",
         })
-        _skip_tool_cache = tier.max_turns == 1
         fr_result = self._llm_client.chat(
             messages=messages,
             tools=TOOL_DEFINITIONS,
             tool_choice={"type": "function", "function": {"name": "finish_research"}},
             model_tier="light",
-            system_only_cache=_skip_tool_cache,
+            system_only_cache=False,
             langfuse_parent=trace,
         )
         self._total_usage += fr_result.usage
