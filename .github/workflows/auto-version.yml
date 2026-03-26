@@ -1,0 +1,105 @@
+# =============================================================================
+# auto-version.yml -- Automatically bump version on merge to main.
+#
+# Reads the merged PR title (Conventional Commits format) to determine the
+# bump level:
+#   - feat  → minor (0.x.0)
+#   - fix, refactor, test, chore, docs, perf, ci, build, style → patch (0.0.x)
+#   - ! (breaking change marker) → major (x.0.0)
+#
+# Bumps version in pyproject.toml, updates uv.lock, commits, tags, and pushes.
+# The commit uses [skip ci] to avoid retriggering workflows.
+# =============================================================================
+
+name: Auto Version
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+
+jobs:
+  bump-version:
+    name: Bump version
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Determine bump level from PR title
+        id: bump
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [[ "$PR_TITLE" =~ ^[a-z]+(\([a-z0-9-]+\))?!: ]]; then
+            echo "level=major" >> "$GITHUB_OUTPUT"
+          elif [[ "$PR_TITLE" =~ ^feat ]]; then
+            echo "level=minor" >> "$GITHUB_OUTPUT"
+          else
+            echo "level=patch" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Bump level: $(cat "$GITHUB_OUTPUT" | grep level | cut -d= -f2)"
+
+      - name: Bump version in pyproject.toml
+        id: version
+        env:
+          BUMP_LEVEL: ${{ steps.bump.outputs.level }}
+        run: |
+          CURRENT=$(grep '^version = ' pyproject.toml | cut -d'"' -f2)
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
+
+          case "$BUMP_LEVEL" in
+            major)
+              MAJOR=$((MAJOR + 1))
+              MINOR=0
+              PATCH=0
+              ;;
+            minor)
+              MINOR=$((MINOR + 1))
+              PATCH=0
+              ;;
+            patch)
+              PATCH=$((PATCH + 1))
+              ;;
+          esac
+
+          NEW="${MAJOR}.${MINOR}.${PATCH}"
+          sed -i "s/^version = \"${CURRENT}\"/version = \"${NEW}\"/" pyproject.toml
+
+          echo "old=$CURRENT" >> "$GITHUB_OUTPUT"
+          echo "new=$NEW" >> "$GITHUB_OUTPUT"
+          echo "Bumped: $CURRENT → $NEW ($BUMP_LEVEL)"
+
+      - name: Update uv.lock
+        run: uv lock
+
+      - name: Commit and tag
+        env:
+          OLD_VERSION: ${{ steps.version.outputs.old }}
+          NEW_VERSION: ${{ steps.version.outputs.new }}
+          BUMP_LEVEL: ${{ steps.bump.outputs.level }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git add pyproject.toml uv.lock
+          git commit -m "chore: bump version ${OLD_VERSION} → ${NEW_VERSION} (${BUMP_LEVEL}) [skip ci]"
+          git tag "v${NEW_VERSION}"
+          git push origin main --tags

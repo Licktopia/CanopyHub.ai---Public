@@ -199,7 +199,12 @@ Scopes: `ingestion`, `query`, `worker`, `api`, `mcp`, `config`, `db`, `accounts`
 Rules: lowercase, imperative mood, no period, 72 char max subject line.
 
 ### Version Bumping
-**Every PR must bump `version` in `pyproject.toml`** — CI check (`version-check.yml`) blocks merge otherwise. Use semver: patch for fixes, minor for features, major for breaking changes.
+**Automatic** — `auto-version.yml` bumps `pyproject.toml` on merge to main based on the PR title:
+- `feat` → minor (0.x.0)
+- `fix`, `refactor`, `test`, `chore`, `docs`, `perf`, etc. → patch (0.0.x)
+- `!` breaking change marker (e.g., `feat!:`) → major (x.0.0)
+
+PR titles must follow Conventional Commits format — enforced by `pr-title-check.yml`. Do **not** manually bump the version.
 
 ### Pull Requests
-Before opening: bump version, ensure tests pass (`uv run pytest -m "not slow"`). PR template in `.github/PULL_REQUEST_TEMPLATE.md`.
+Before opening: ensure tests pass (`uv run pytest -m "not slow"`). PR template in `.github/PULL_REQUEST_TEMPLATE.md`.
