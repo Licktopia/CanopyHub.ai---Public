@@ -32,6 +32,8 @@ export default function MaxTurnsChoiceBanner({
 
       <p className="mb-3 text-xs text-amber-700">
         The agent used all available research steps. You can generate an answer from the evidence collected so far, or continue researching for more detail.
+        <br />
+        <strong>Refreshing the page will lose research progress.</strong>
       </p>
 
       <div className="flex items-center gap-2">

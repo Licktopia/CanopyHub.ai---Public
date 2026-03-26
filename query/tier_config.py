@@ -87,7 +87,7 @@ def resolve_tier(tier: QualityTier) -> TierConfig:
     elif tier == QualityTier.ANALYTICAL:
         return TierConfig(
             max_turns=settings.tier_analytical_max_turns,
-            nudge_turn=settings.tier_analytical_max_turns - 3,
+            nudge_turn=None,  # No nudge — user controls stopping via continuation choice
             default_n_results=settings.tier_analytical_default_n_results,
             top_k_rerank=settings.tier_analytical_top_k_rerank,
             include_conversation_history=True,

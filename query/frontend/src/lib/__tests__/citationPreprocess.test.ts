@@ -79,8 +79,13 @@ describe('buildExcerptLink', () => {
     expect(buildExcerptLink('1', sources)).toBe('[p. 376 · TSD for CSP](#source-1)')
   })
 
-  it('uses page only when section is missing', () => {
-    const sources = [makeSource({ page_numbers: [10], section_title: '' })]
+  it('falls back to document name when section title is empty', () => {
+    const sources = [makeSource({ page_numbers: [10], section_title: '', document_name: 'Hawaii SIP' })]
+    expect(buildExcerptLink('1', sources)).toBe('[p. 10 · Hawaii SIP](#source-1)')
+  })
+
+  it('uses page only when both section title and document name are empty', () => {
+    const sources = [makeSource({ page_numbers: [10], section_title: '', document_name: '' })]
     expect(buildExcerptLink('1', sources)).toBe('[p. 10](#source-1)')
   })
 
@@ -499,6 +504,42 @@ describe('preprocessAnswer — Pass 1 anchor-first (duplicated bracket removal)'
     expect(result).not.toContain('[p. 376–377 · TSD for CSP No. 0235-01-C] [')
     const linkCount = (result.match(/\(#source-\d+\)/g) ?? []).length
     expect(linkCount).toBe(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// preprocessAnswer — Pass 7: adjacent citation deduplication
+// ---------------------------------------------------------------------------
+
+describe('preprocessAnswer — Pass 7 (adjacent badge dedup)', () => {
+  const sources = makeSources(5)
+
+  it('collapses two identical adjacent badges into one', () => {
+    const input = 'text [Excerpt 1] [Excerpt 1] more'
+    const result = preprocessAnswer(input, sources)
+    const linkCount = (result.match(/\(#source-1\)/g) ?? []).length
+    expect(linkCount).toBe(1)
+  })
+
+  it('collapses three identical adjacent badges into one', () => {
+    const input = 'text [Excerpt 2] [Excerpt 2] [Excerpt 2] more'
+    const result = preprocessAnswer(input, sources)
+    const linkCount = (result.match(/\(#source-2\)/g) ?? []).length
+    expect(linkCount).toBe(1)
+  })
+
+  it('preserves different adjacent badges', () => {
+    const input = 'text [Excerpt 1] [Excerpt 2] more'
+    const result = preprocessAnswer(input, sources)
+    expect(result).toContain('](#source-1)')
+    expect(result).toContain('](#source-2)')
+  })
+
+  it('preserves same badge when separated by text', () => {
+    const input = 'text [Excerpt 1] and also [Excerpt 1] more'
+    const result = preprocessAnswer(input, sources)
+    const linkCount = (result.match(/\(#source-1\)/g) ?? []).length
+    expect(linkCount).toBe(2)
   })
 })
 

@@ -226,7 +226,12 @@ export function buildExcerptLink(numStr: string, allSources: SourceChunk[]): str
     sectionPart = extractTableNumber(source.text) ?? CHUNK_TYPE_LABEL[source.chunk_type]
   } else {
     const typeLabel = CHUNK_TYPE_LABEL[source.chunk_type]
-    sectionPart = typeLabel ?? truncate(source.section_title ?? '', 35)
+    // Prefer: chunk type label > section title > document name.
+    // When section_title is absent (no TOC, no in-page headers), fall back to
+    // the document name so the badge still tells the lawyer *which* document
+    // the excerpt comes from — especially important in multi-document bundles.
+    sectionPart = typeLabel
+      ?? truncate(source.section_title || source.document_name || '', 35)
   }
 
   let label: string
@@ -342,6 +347,16 @@ export function preprocessAnswer(answer: string, allSources: SourceChunk[]): str
   result = result.replace(
     /\]\]\s*\(#source-(\d+)\)/g,
     (_match, numStr: string) => `](#source-${numStr})`,
+  )
+
+  // Pass 7: Deduplicate adjacent citation badges.
+  // When the LLM cites the same excerpt multiple times in a row (e.g.
+  // "[Excerpt 3] [Excerpt 3]"), or preprocessing produces duplicate badges,
+  // collapse them into a single badge. Only removes exact duplicates that
+  // share the same #source-N target and are separated by whitespace only.
+  result = result.replace(
+    /(\[([^\]]+)\]\(#source-(\d+)\))(?:\s+\[([^\]]+)\]\(#source-(\3)\))+/g,
+    '$1',
   )
 
   return result

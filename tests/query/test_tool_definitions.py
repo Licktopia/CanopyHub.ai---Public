@@ -219,19 +219,21 @@ def test_cache_control_has_ephemeral_type():
     assert last_tool["cache_control"]["type"] == "ephemeral"
 
 
-def test_get_pages_requires_document_id_start_page_end_page():
+def test_get_pages_requires_document_id_start_page_page_count():
     tool = _get_tool("get_pages")
     required = tool["function"]["parameters"]["required"]
     assert "document_id" in required
     assert "start_page" in required
-    assert "end_page" in required
+    assert "page_count" in required
 
 
 def test_get_pages_page_params_are_integer():
     tool = _get_tool("get_pages")
     props = tool["function"]["parameters"]["properties"]
     assert props["start_page"]["type"] == "integer"
-    assert props["end_page"]["type"] == "integer"
+    assert props["page_count"]["type"] == "integer"
+    assert props["page_count"]["minimum"] == 1
+    assert props["page_count"]["maximum"] == 5
 
 
 def test_get_surrounding_context_requires_excerpt_number():

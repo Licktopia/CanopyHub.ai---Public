@@ -503,7 +503,7 @@ def _chunks_to_text(chunks: list) -> str:
 def tool_get_pages(
     document_id: str,
     start_page: int,
-    end_page: int,
+    page_count: int,
     vector_store: "PGVectorStore",
 ) -> tuple[str, list[SourceChunk]]:
     """
@@ -517,24 +517,16 @@ def tool_get_pages(
     Args:
         document_id:  The document to retrieve pages from.
         start_page:   First page number (inclusive).
-        end_page:     Last page number (inclusive). Same as start_page for single page.
+        page_count:   Number of consecutive pages to retrieve (1–5).
         vector_store: Repository for chunk lookups.
 
     Returns:
         (text, source_chunks) — text for the LLM tool result, and SourceChunks
         to append to _all_sources for citation tracking.
     """
-    if end_page < start_page:
-        start_page, end_page = end_page, start_page
     max_range = 5
-    if end_page - start_page >= max_range:
-        return (
-            f"Page range too large ({end_page - start_page + 1} pages). "
-            f"Maximum is {max_range} pages per call. "
-            "Use query_section with a targeted query for larger ranges — it returns "
-            "relevant excerpts without dumping all page text into context.",
-            [],
-        )
+    page_count = max(1, min(page_count, max_range))
+    end_page = start_page + page_count - 1
 
     # Gather chunks across all pages in the range, deduplicating by chunk_id
     all_pdf_chunks: list = []

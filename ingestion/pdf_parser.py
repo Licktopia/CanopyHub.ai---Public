@@ -1127,12 +1127,14 @@ class PDFParser:
                         pending_footnotes.append(text)
                     continue
 
-                # Detect section headers — update current section for subsequent blocks
+                # Detect section headers — update current section for subsequent blocks.
+                # When use_toc=True, in-page headers refine the section title to capture
+                # sub-sections not present in the TOC (e.g. "4.1.2 Control Measures"
+                # within TOC section "4.1 Four-Factor Analysis"). This gives chunks
+                # more granular section_title metadata for citation badges.
                 if self._is_header(raw_block, header_min_size):
                     new_section = re.sub(r"\s+", " ", text.strip())
-                    # Only update if not already covered by the TOC
-                    # (avoids clobbering a precise TOC title with a scanned header)
-                    if not use_toc:
+                    if new_section != current_section:
                         current_section = new_section
                         last_updated_section = new_section
                     continue  # Headers are structural — not content blocks themselves

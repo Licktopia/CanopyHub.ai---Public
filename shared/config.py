@@ -104,6 +104,9 @@ class Settings(BaseSettings):
     # Maximum tool-call iterations before the agent is forced to produce a final
     # answer. Raise this for complex multi-facility or multi-document queries.
     agent_max_turns: int = 20
+    # Hard cap on cumulative turns across all continuation rounds. Prevents
+    # runaway research loops when the user keeps clicking "Continue Researching."
+    agent_max_continuation_turns: int = 35
     # Token budget for conversation history passed to the agent on follow-up
     # queries. The backend trims the oldest Q&A pairs first to stay within this
     # limit. Keeps recent context while protecting the document retrieval budget.
