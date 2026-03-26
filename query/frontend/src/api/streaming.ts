@@ -12,7 +12,7 @@
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import { fetchAuthSession } from '@aws-amplify/auth'
 import { getAccessToken } from '@/auth/getAccessToken'
-import type { AgentRequest, ContinuationContext, QueryRequest, SourceChunk, SseEvent, UsageInfo } from '@/types/api'
+import type { AgentRequest, QueryRequest, SourceChunk, SseEvent, UsageInfo } from '@/types/api'
 
 /** Account ID accessor — mirrors the module-level value in client.ts. */
 let _activeAccountId: string | null = null
@@ -54,7 +54,6 @@ export interface StreamCallbacks {
   /** Follow-up research suggestions generated from document content the agent encountered. */
   onSuggestions?: (items: string[]) => void
   /** Fired when forced synthesis produced remaining research gaps — enables "Continue Researching?" UI. */
-  onContinuationContext?: (context: ContinuationContext) => void
   /** Fired when agent hits max_turns on a continuation-eligible tier — enables choice UI. */
   onMaxTurnsReached?: (context: { prior_source_chunk_ids: string[], queries_run: string[], turns_used: number, agent_messages?: Record<string, unknown>[], all_sources_json?: Record<string, unknown>[], trace_id?: string }) => void
 }
@@ -135,13 +134,6 @@ function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
     callbacks.onSynthesizing?.()
   } else if (payload.type === 'suggestions') {
     callbacks.onSuggestions?.(payload.items)
-  } else if (payload.type === 'continuation_context') {
-    callbacks.onContinuationContext?.({
-      research_gaps: payload.research_gaps,
-      prior_source_chunk_ids: payload.prior_source_chunk_ids,
-      queries_run: payload.queries_run,
-      turns_used_prior: payload.turns_used_prior,
-    })
   } else if (payload.type === 'max_turns_reached') {
     callbacks.onMaxTurnsReached?.({
       prior_source_chunk_ids: payload.prior_source_chunk_ids,

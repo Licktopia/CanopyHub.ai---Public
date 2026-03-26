@@ -603,7 +603,7 @@ class TestAgentQuery:
         assert response.answer == answer
 
     def test_loop_executes_one_tool_call_then_answers(self, store):
-        """One tool call turn, then Haiku returns no tool_calls → answer used directly (BUG-014)."""
+        """One tool call turn, then Haiku returns no tool_calls → rerouted through synthesis."""
         chunk = _make_source_chunk(chunk_id="c1")
         tool_call = ToolCall(
             id="tc-1",
@@ -616,14 +616,15 @@ class TestAgentQuery:
             store=store,
             chat_results=[
                 ChatResult(content=None, tool_calls=[tool_call]),  # Haiku: tool call
-                ChatResult(content=answer, tool_calls=[]),          # Haiku: direct answer
+                ChatResult(content=answer, tool_calls=[]),          # Haiku: direct answer (bypassed)
+                ChatResult(content=answer, tool_calls=[]),          # Synthesis via condensed path
             ]
         )
         mock_retriever.retrieve.return_value = [chunk]
         request = AgentRequest(query="Summarize BART")
         response = service.query(request)
 
-        assert mock_llm.chat.call_count == 2  # tool turn + Haiku direct answer (no Sonnet)
+        assert mock_llm.chat.call_count == 3  # tool turn + Haiku bypass + synthesis
         assert response.turns_used == 1
         assert response.answer == answer
         assert len(response.tool_calls) == 1

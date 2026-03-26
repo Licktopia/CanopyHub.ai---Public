@@ -273,7 +273,22 @@ class AnalyticsStore:
                             %s, %s, %s, %s, %s, %s,
                             %s
                         )
-                        ON CONFLICT (trace_id) DO NOTHING
+                        ON CONFLICT (trace_id) DO UPDATE SET
+                            turns_used = EXCLUDED.turns_used,
+                            forced_synthesis = EXCLUDED.forced_synthesis,
+                            nudge_injected = EXCLUDED.nudge_injected,
+                            total_cost_usd = EXCLUDED.total_cost_usd,
+                            prompt_tokens = EXCLUDED.prompt_tokens,
+                            completion_tokens = EXCLUDED.completion_tokens,
+                            cache_read_tokens = EXCLUDED.cache_read_tokens,
+                            cache_write_tokens = EXCLUDED.cache_write_tokens,
+                            chunks_retrieved = EXCLUDED.chunks_retrieved,
+                            chunks_cited = EXCLUDED.chunks_cited,
+                            citation_rate = EXCLUDED.citation_rate,
+                            synthesis_model = EXCLUDED.synthesis_model,
+                            synthesis_condensed = EXCLUDED.synthesis_condensed,
+                            answer_length = EXCLUDED.answer_length,
+                            answer_preview = EXCLUDED.answer_preview
                         """,
                         (
                             summary.trace_id, summary.quality_tier, summary.program,
