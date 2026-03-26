@@ -32,7 +32,6 @@ def _fake_document_manager() -> CurrentUser:
     )
 
 from shared.models.schemas import (
-    AgentResponse,
     ChunkType,
     SourceChunk,
 )
@@ -57,7 +56,7 @@ def _make_source_chunk(chunk_id: str = "c-1") -> SourceChunk:
 
 
 class TestAgentApi:
-    """Tests for POST /api/agent."""
+    """Tests for POST /api/agent (always streaming)."""
 
     @pytest.fixture
     def mock_service(self):
@@ -74,55 +73,32 @@ class TestAgentApi:
         app.dependency_overrides[require_auth] = _fake_document_manager
         return TestClient(app)
 
-    def _make_agent_response(self) -> AgentResponse:
-        return AgentResponse(
-            answer="BART for AES Hawaii requires SCR.",
-            sources=[_make_source_chunk()],
-            tool_calls=[],
-            model="anthropic/claude-sonnet-4-6",
-            query="What is BART for AES Hawaii?",
-            document_id=None,
-            turns_used=2,
-        )
-
-    def test_agent_happy_path_returns_200(self, client, mock_service):
-        mock_service.query.return_value = self._make_agent_response()
-        response = client.post("/api/agent", json={"query": "What is BART for AES Hawaii?"})
-        assert response.status_code == 200
-
-    def test_agent_returns_answer_and_sources(self, client, mock_service):
-        mock_service.query.return_value = self._make_agent_response()
-        response = client.post("/api/agent", json={"query": "q"})
-        body = response.json()
-        assert "answer" in body
-        assert "sources" in body
-
-    def test_agent_value_error_returns_422(self, client, mock_service):
-        mock_service.query.side_effect = ValueError("bad param")
-        response = client.post("/api/agent", json={"query": "q"})
-        assert response.status_code == 422
-
-    def test_agent_unexpected_exception_returns_500(self, client, mock_service):
-        mock_service.query.side_effect = RuntimeError("LLM failure")
-        response = client.post("/api/agent", json={"query": "q"})
-        assert response.status_code == 500
-
-    def test_agent_stream_returns_event_stream(self, client, mock_service):
+    def test_agent_returns_event_stream(self, client, mock_service):
         def _gen():
             yield 'data: {"type": "done"}\n\n'
 
         mock_service.stream_query.return_value = _gen()
-        response = client.post("/api/agent?stream=true", json={"query": "q"})
+        response = client.post("/api/agent", json={"query": "q"})
         assert response.status_code == 200
         assert "text/event-stream" in response.headers["content-type"]
 
-    def test_agent_stream_no_cache_control(self, client, mock_service):
+    def test_agent_no_cache_control(self, client, mock_service):
         def _gen():
             yield 'data: {"type": "done"}\n\n'
 
         mock_service.stream_query.return_value = _gen()
-        response = client.post("/api/agent?stream=true", json={"query": "q"})
+        response = client.post("/api/agent", json={"query": "q"})
         assert response.headers.get("cache-control") == "no-cache"
+
+    def test_agent_stream_emits_done_event(self, client, mock_service):
+        def _gen():
+            yield 'data: {"type": "token", "content": "Answer."}\n\n'
+            yield 'data: {"type": "done"}\n\n'
+
+        mock_service.stream_query.return_value = _gen()
+        response = client.post("/api/agent", json={"query": "q"})
+        text = response.text
+        assert '"type": "done"' in text
 
     def test_agent_missing_query_returns_422(self, client, mock_service):
         response = client.post("/api/agent", json={})
