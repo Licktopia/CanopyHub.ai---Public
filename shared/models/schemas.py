@@ -501,6 +501,7 @@ class AgentRequest(BaseModel):
     conversation_history: list[dict] | None = None  # [{role, content}] from prior turns
     quality_tier: QualityTier = QualityTier.FOCUSED
     continuation_context: ContinuationContext | None = None  # Resume from prior forced synthesis
+    synthesize_only: bool = False  # Skip research, go straight to synthesis from continuation sources
 
 
 class AgentToolCall(BaseModel):

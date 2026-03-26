@@ -81,6 +81,10 @@ export interface Message {
   continuationContext?: ContinuationContext
   /** True when the user can click "Continue Researching" on this message. */
   canContinue?: boolean
+  /** True when agent hit max_turns and awaits user choice (synthesize or continue). */
+  awaitingSynthesisChoice?: boolean
+  /** Accumulated state from max_turns_reached — needed for both Synthesize Now and Continue. */
+  maxTurnsContext?: { prior_source_chunk_ids: string[], queries_run: string[], turns_used: number }
 }
 
 export interface UseConversation {
@@ -110,6 +114,10 @@ export interface UseConversation {
   continueResearching: (messageId: string) => void
   /** Dismiss the continuation banner on a message (user is satisfied with partial answer). */
   dismissContinuation: (messageId: string) => void
+  /** Synthesize answer from collected evidence after max_turns_reached. */
+  synthesizeNow: (messageId: string) => void
+  /** Continue researching after max_turns_reached (new research round). */
+  continueFromChoice: (messageId: string) => void
 }
 
 const SESSION_KEY = 'sip-conversation'
@@ -175,6 +183,10 @@ export function useConversation(): UseConversation {
   // Stores the continuation context from the most recent forced synthesis — used
   // by continueResearching() to build the follow-up request.
   const continuationContextRef = useRef<ContinuationContext | null>(null)
+
+  // When true, the next sendMessage will add synthesize_only: true to the request.
+  // Set by synthesizeNow() and consumed (reset to false) in the agent request builder.
+  const synthesizeOnlyRef = useRef(false)
 
   // Persist messages and conversationId to sessionStorage.
   useEffect(() => {
@@ -449,6 +461,11 @@ export function useConversation(): UseConversation {
             prev.map((m) => (m.id === assistantId ? { ...m, continuationContext: context, canContinue: true } : m)),
           )
         },
+        onMaxTurnsReached(context: { prior_source_chunk_ids: string[], queries_run: string[], turns_used: number }) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, awaitingSynthesisChoice: true, maxTurnsContext: context } : m)),
+          )
+        },
       }
 
       if (agentMode) {
@@ -469,10 +486,15 @@ export function useConversation(): UseConversation {
             conversation_history: conversationHistory.length > 0 ? conversationHistory : undefined,
             quality_tier: qualityTier,
         }
-        // Attach continuation context if this is a "Continue Researching" call
+        // Attach continuation context if this is a "Continue Researching" or "Synthesize Now" call
         if (continuationContextRef.current) {
           agentRequest.continuation_context = continuationContextRef.current
           continuationContextRef.current = null  // consumed — reset for next call
+        }
+        // Attach synthesize_only flag if set by synthesizeNow()
+        if (synthesizeOnlyRef.current) {
+          agentRequest.synthesize_only = true
+          synthesizeOnlyRef.current = false  // consumed — reset for next call
         }
         streamAgentQuery(
           agentRequest,
@@ -614,6 +636,71 @@ export function useConversation(): UseConversation {
     )
   }, [])
 
+  /**
+   * Synthesize answer from collected evidence after max_turns_reached.
+   * Sends a synthesize_only request with the accumulated sources.
+   */
+  const synthesizeNow = useCallback((messageId: string) => {
+    const targetMsg = messagesRef.current.find((m) => m.id === messageId)
+    if (!targetMsg?.maxTurnsContext) return
+
+    const ctx = targetMsg.maxTurnsContext
+
+    // Build continuation_context from maxTurnsContext
+    continuationContextRef.current = {
+      research_gaps: [],
+      prior_source_chunk_ids: ctx.prior_source_chunk_ids,
+      queries_run: ctx.queries_run,
+      turns_used_prior: ctx.turns_used,
+    }
+
+    // Mark as no longer awaiting choice
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, awaitingSynthesisChoice: false } : m)),
+    )
+
+    // Send synthesize_only request — sendMessage will pick up continuationContextRef
+    // and we set a flag for the agent request builder to add synthesize_only: true
+    synthesizeOnlyRef.current = true
+    sendMessage(
+      targetMsg.query ?? '',
+      targetMsg.documentId,
+      targetMsg.bundleId,
+      true,  // agentMode
+    )
+  }, [sendMessage])
+
+  /**
+   * Continue researching after max_turns_reached (new research round).
+   */
+  const continueFromChoice = useCallback((messageId: string) => {
+    const targetMsg = messagesRef.current.find((m) => m.id === messageId)
+    if (!targetMsg?.maxTurnsContext) return
+
+    const ctx = targetMsg.maxTurnsContext
+
+    // Build continuation_context from maxTurnsContext
+    continuationContextRef.current = {
+      research_gaps: [],
+      prior_source_chunk_ids: ctx.prior_source_chunk_ids,
+      queries_run: ctx.queries_run,
+      turns_used_prior: ctx.turns_used,
+    }
+
+    // Mark as no longer awaiting choice
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, awaitingSynthesisChoice: false } : m)),
+    )
+
+    // Send continuation request
+    sendMessage(
+      targetMsg.query ?? '',
+      targetMsg.documentId,
+      targetMsg.bundleId,
+      true,  // agentMode
+    )
+  }, [sendMessage])
+
   return {
     messages,
     conversationId,
@@ -627,5 +714,7 @@ export function useConversation(): UseConversation {
     newConversation,
     continueResearching,
     dismissContinuation,
+    synthesizeNow,
+    continueFromChoice,
   }
 }

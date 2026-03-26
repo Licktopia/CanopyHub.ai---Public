@@ -113,7 +113,7 @@ def build_result_summary(tool_name: str, result_str: str, excerpt_count: int) ->
     elif tool_name == "calculate":
         # Show the result directly — it's short and informative
         return result_str if "=" in result_str else "Calculated"
-    elif tool_name == "get_page":
+    elif tool_name in ("get_pages", "get_page"):
         return "Retrieved page text"
     elif tool_name == "get_surrounding_context":
         return "Retrieved surrounding context"
@@ -500,77 +500,104 @@ def _chunks_to_text(chunks: list) -> str:
     return "\n\n".join(parts)
 
 
-def tool_get_page(
+def tool_get_pages(
     document_id: str,
-    page_number: int,
+    start_page: int,
+    end_page: int,
     vector_store: "PGVectorStore",
 ) -> tuple[str, list[SourceChunk]]:
     """
-    Return text for a page number interpreted two ways: as a PDF page index and
-    as the document's printed page number.
+    Return text for a page range interpreted two ways: as PDF page indices and
+    as the document's printed page numbers.
 
     Many documents have front matter (cover pages, TOC) that shifts printed page
-    numbers away from PDF page indices. "Page 43" in a cross-reference means the
-    document's printed page 43, which may be PDF page 47. But a user might also
-    mean PDF page 43 literally. Both lookups are returned when they differ so the
-    caller can choose the appropriate one.
+    numbers away from PDF page indices. Both lookups are returned when they differ
+    so the caller can choose the appropriate one.
 
     Args:
-        document_id:  The document to retrieve the page from.
-        page_number:  The page number to look up (used as both PDF page index and
-                      printed page number).
+        document_id:  The document to retrieve pages from.
+        start_page:   First page number (inclusive).
+        end_page:     Last page number (inclusive). Same as start_page for single page.
         vector_store: Repository for chunk lookups.
 
     Returns:
         (text, source_chunks) — text for the LLM tool result, and SourceChunks
         to append to _all_sources for citation tracking.
     """
-    pdf_chunks = vector_store.get_chunks_by_page(document_id, page_number)
-    doc_chunks = vector_store.get_chunks_by_doc_page(document_id, str(page_number))
-
-    pdf_ids = {c.metadata.chunk_id for c in pdf_chunks}
-    doc_ids = {c.metadata.chunk_id for c in doc_chunks}
-
-    if not pdf_chunks and not doc_chunks:
+    if end_page < start_page:
+        start_page, end_page = end_page, start_page
+    max_range = 5
+    if end_page - start_page >= max_range:
         return (
-            f"No content found for page {page_number} of document {document_id!r}. "
-            "The page may not exist or the document may not be indexed. "
-            "Check the document's page count via list_documents.",
+            f"Page range too large ({end_page - start_page + 1} pages). "
+            f"Maximum is {max_range} pages per call. "
+            "Use query_section with a targeted query for larger ranges — it returns "
+            "relevant excerpts without dumping all page text into context.",
             [],
         )
 
-    doc_name = (pdf_chunks or doc_chunks)[0].metadata.document_name
+    # Gather chunks across all pages in the range, deduplicating by chunk_id
+    all_pdf_chunks: list = []
+    all_doc_chunks_list: list = []
+    seen_pdf: set[str] = set()
+    seen_doc: set[str] = set()
+
+    for page_num in range(start_page, end_page + 1):
+        for c in vector_store.get_chunks_by_page(document_id, page_num):
+            if c.metadata.chunk_id not in seen_pdf:
+                seen_pdf.add(c.metadata.chunk_id)
+                all_pdf_chunks.append(c)
+        for c in vector_store.get_chunks_by_doc_page(document_id, str(page_num)):
+            if c.metadata.chunk_id not in seen_doc:
+                seen_doc.add(c.metadata.chunk_id)
+                all_doc_chunks_list.append(c)
+
+    if not all_pdf_chunks and not all_doc_chunks_list:
+        page_label = str(start_page) if start_page == end_page else f"{start_page}–{end_page}"
+        return (
+            f"No content found for page(s) {page_label} of document {document_id!r}. "
+            "The pages may not exist or the document may not be indexed.",
+            [],
+        )
+
+    doc_name = (all_pdf_chunks or all_doc_chunks_list)[0].metadata.document_name
+    is_single = start_page == end_page
+    page_label = str(start_page) if is_single else f"{start_page}–{end_page}"
+    page_word = "Page" if is_single else "Pages"
     sections: list[str] = []
 
-    # Collect all unique DocumentChunks for conversion to SourceChunks
-    all_doc_chunks: list = []
-    seen_chunk_ids: set[str] = set()
+    # Collect unique chunks for SourceChunk conversion
+    unique_chunks: list = []
+    seen_all: set[str] = set()
 
-    if pdf_ids == doc_ids:
-        header = f"[Page {page_number} — {doc_name}]"
-        sections.append(header + "\n" + _chunks_to_text(pdf_chunks))
-        for c in pdf_chunks:
-            if c.metadata.chunk_id not in seen_chunk_ids:
-                seen_chunk_ids.add(c.metadata.chunk_id)
-                all_doc_chunks.append(c)
+    if seen_pdf == seen_doc:
+        header = f"[{page_word} {page_label} — {doc_name}]"
+        sections.append(header + "\n" + _chunks_to_text(all_pdf_chunks))
+        for c in all_pdf_chunks:
+            if c.metadata.chunk_id not in seen_all:
+                seen_all.add(c.metadata.chunk_id)
+                unique_chunks.append(c)
     else:
-        if pdf_chunks:
-            header = f"[PDF Page {page_number} — {doc_name}]"
-            sections.append(header + "\n" + _chunks_to_text(pdf_chunks))
-            for c in pdf_chunks:
-                if c.metadata.chunk_id not in seen_chunk_ids:
-                    seen_chunk_ids.add(c.metadata.chunk_id)
-                    all_doc_chunks.append(c)
-        if doc_chunks:
-            pdf_page = doc_chunks[0].metadata.page_numbers[0] if doc_chunks[0].metadata.page_numbers else "?"
-            header = f"[Document Page {page_number} = PDF Page {pdf_page} — {doc_name}]"
-            sections.append(header + "\n" + _chunks_to_text(doc_chunks))
-            for c in doc_chunks:
-                if c.metadata.chunk_id not in seen_chunk_ids:
-                    seen_chunk_ids.add(c.metadata.chunk_id)
-                    all_doc_chunks.append(c)
+        if all_pdf_chunks:
+            header = f"[PDF {page_word} {page_label} — {doc_name}]"
+            sections.append(header + "\n" + _chunks_to_text(all_pdf_chunks))
+            for c in all_pdf_chunks:
+                if c.metadata.chunk_id not in seen_all:
+                    seen_all.add(c.metadata.chunk_id)
+                    unique_chunks.append(c)
+        if all_doc_chunks_list:
+            if is_single:
+                pdf_page = all_doc_chunks_list[0].metadata.page_numbers[0] if all_doc_chunks_list[0].metadata.page_numbers else "?"
+                header = f"[Document Page {page_label} = PDF Page {pdf_page} — {doc_name}]"
+            else:
+                header = f"[Document {page_word} {page_label} — {doc_name}]"
+            sections.append(header + "\n" + _chunks_to_text(all_doc_chunks_list))
+            for c in all_doc_chunks_list:
+                if c.metadata.chunk_id not in seen_all:
+                    seen_all.add(c.metadata.chunk_id)
+                    unique_chunks.append(c)
 
-    source_chunks = [_doc_chunk_to_source(c) for c in all_doc_chunks]
+    source_chunks = [_doc_chunk_to_source(c) for c in unique_chunks]
     return "\n\n---\n\n".join(sections), source_chunks
 
 

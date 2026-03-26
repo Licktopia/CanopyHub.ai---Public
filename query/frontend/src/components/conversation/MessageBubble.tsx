@@ -24,6 +24,7 @@ import { preprocessAnswer } from '@/lib/citationPreprocess'
 import { submitFeedback } from '@/api/feedback'
 import { formatBluebookCitation } from '@/lib/bluebookFormat'
 import ContinuationBanner from '@/components/conversation/ContinuationBanner'
+import MaxTurnsChoiceBanner from '@/components/conversation/MaxTurnsChoiceBanner'
 
 /** Truncate a string to maxLen, appending … if cut. */
 function truncate(s: string, maxLen: number): string {
@@ -53,6 +54,8 @@ interface MessageBubbleProps {
   message: Message
   onContinueResearching?: (messageId: string) => void
   onDismissContinuation?: (messageId: string) => void
+  onSynthesizeNow?: (messageId: string) => void
+  onContinueFromChoice?: (messageId: string) => void
 }
 
 /** Format a message timestamp: just time if today, date + time otherwise. */
@@ -492,6 +495,21 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
                       "{truncate(String(step.toolInput.query), 60)}"
                     </span>
                   )}
+                  {step.toolName === 'get_pages' && step.toolInput.start_page != null && (
+                    <span className="ml-1.5 text-slate-400">
+                      pp. {String(step.toolInput.start_page)}{step.toolInput.end_page != null && step.toolInput.end_page !== step.toolInput.start_page ? `–${String(step.toolInput.end_page)}` : ''}
+                    </span>
+                  )}
+                  {step.toolName === 'get_page' && step.toolInput.page_number != null && (
+                    <span className="ml-1.5 text-slate-400">
+                      p. {String(step.toolInput.page_number)}
+                    </span>
+                  )}
+                  {step.toolName === 'get_surrounding_context' && step.toolInput.excerpt_number != null && (
+                    <span className="ml-1.5 text-slate-400">
+                      around excerpt {String(step.toolInput.excerpt_number)}
+                    </span>
+                  )}
                 </div>
                 <div className="shrink-0 text-slate-400">
                   {step.done ? (
@@ -689,7 +707,7 @@ function FeedbackBar({
   )
 }
 
-export function MessageBubble({ message, onContinueResearching, onDismissContinuation }: MessageBubbleProps) {
+export function MessageBubble({ message, onContinueResearching, onDismissContinuation, onSynthesizeNow, onContinueFromChoice }: MessageBubbleProps) {
   const { openViewer } = usePdfViewer()
   const { feedbackEnabled, showCostInUi } = useConfig()
   const allSources = message.allSources ?? []
@@ -872,6 +890,15 @@ export function MessageBubble({ message, onContinueResearching, onDismissContinu
               <> · {message.usage.cache_read_tokens.toLocaleString()}r/{(message.usage.cache_write_1h_tokens + message.usage.cache_write_5m_tokens).toLocaleString()}w cached</>
             )}
           </p>
+        )}
+
+        {/* Max turns choice banner — shown when agent hits max_turns, before synthesis */}
+        {!message.isStreaming && message.awaitingSynthesisChoice && message.maxTurnsContext && (
+          <MaxTurnsChoiceBanner
+            turnsUsed={message.maxTurnsContext.turns_used}
+            onSynthesize={() => onSynthesizeNow?.(message.id)}
+            onContinue={() => onContinueFromChoice?.(message.id)}
+          />
         )}
 
         {/* Continuation banner — shown when forced synthesis produced research gaps */}

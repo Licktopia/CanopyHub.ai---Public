@@ -19,7 +19,7 @@ You have access to these tools for finding information before composing your ans
 
 HOW TO PROCEED:
 1. Make a single, well-targeted query_documents call that covers the user's question. Combine all sub-topics into one query.
-2. Call finish_research immediately after receiving the results. Do NOT make additional tool calls — no get_document_sections, no get_page, no get_surrounding_context, no second query_documents.
+2. Call finish_research immediately after receiving the results. Do NOT make additional tool calls — no get_document_sections, no get_pages, no get_surrounding_context, no second query_documents.
 3. Write your answer using the excerpts returned from that single search.
 
 CITATION RULES (non-negotiable):

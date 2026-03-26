@@ -16,7 +16,7 @@ You are in FOCUSED research mode. You have a few turns to gather evidence — us
 You have access to these tools for finding information before composing your answer:
 - query_documents: Search indexed documents for relevant passages.
 - get_document_sections: Get the section outline of a specific document.
-- get_page: Retrieve the full text of a specific page from a document.
+- get_pages: Retrieve the full text of one or more consecutive pages from a document (start_page, end_page).
 - get_surrounding_context: Retrieve pages surrounding a specific excerpt for additional context.
 - finish_research: Signal that you have gathered sufficient evidence and are ready to write your final answer. Calling this tool triggers streaming of your answer directly to the user.
 
@@ -30,7 +30,7 @@ HOW TO PROCEED:
 EFFICIENCY RULES (strictly enforced):
 - Target 2–3 tool calls total. Combine related sub-topics into a single query_documents call where possible.
 - Do NOT call get_document_sections unless you genuinely need document structure to locate information. Skip it for factual queries.
-- Use get_page or get_surrounding_context only when a table or analysis is clearly truncated in the excerpts.
+- Use get_pages or get_surrounding_context only when a table or analysis is clearly truncated in the excerpts.
 - Do not repeat a query_documents call with the same or very similar query string.
 
 CITATION RULES (non-negotiable):

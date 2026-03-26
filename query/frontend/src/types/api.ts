@@ -301,6 +301,14 @@ export interface SseContinuationContextEvent {
   turns_used_prior: number
 }
 
+/** Emitted when agent hits max_turns on a continuation-eligible tier (Deep/Analytical). */
+export interface SseMaxTurnsReachedEvent {
+  type: 'max_turns_reached'
+  prior_source_chunk_ids: string[]
+  queries_run: string[]
+  turns_used: number
+}
+
 /** Emitted after sources_filter, before done — always present. */
 export interface SseUsageEvent {
   type: 'usage'
@@ -325,6 +333,7 @@ export type SseEvent =
   | SseSynthesizingEvent
   | SseSuggestionsEvent
   | SseContinuationContextEvent
+  | SseMaxTurnsReachedEvent
   | SseUsageEvent
 
 // ── Agent ─────────────────────────────────────────────────────────────────────
@@ -358,6 +367,8 @@ export interface AgentRequest {
   quality_tier?: QualityTier
   /** Resume from a prior forced synthesis — carries forward accumulated research state. */
   continuation_context?: ContinuationContext
+  /** Skip research loop, go straight to synthesis from continuation sources. */
+  synthesize_only?: boolean
 }
 
 export interface AgentResponse {

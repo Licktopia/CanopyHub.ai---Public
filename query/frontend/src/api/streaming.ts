@@ -55,6 +55,8 @@ export interface StreamCallbacks {
   onSuggestions?: (items: string[]) => void
   /** Fired when forced synthesis produced remaining research gaps — enables "Continue Researching?" UI. */
   onContinuationContext?: (context: ContinuationContext) => void
+  /** Fired when agent hits max_turns on a continuation-eligible tier — enables choice UI. */
+  onMaxTurnsReached?: (context: { prior_source_chunk_ids: string[], queries_run: string[], turns_used: number }) => void
 }
 
 /**
@@ -139,6 +141,12 @@ function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
       prior_source_chunk_ids: payload.prior_source_chunk_ids,
       queries_run: payload.queries_run,
       turns_used_prior: payload.turns_used_prior,
+    })
+  } else if (payload.type === 'max_turns_reached') {
+    callbacks.onMaxTurnsReached?.({
+      prior_source_chunk_ids: payload.prior_source_chunk_ids,
+      queries_run: payload.queries_run,
+      turns_used: payload.turns_used,
     })
   } else if (payload.type === 'usage') {
     callbacks.onUsage?.({
