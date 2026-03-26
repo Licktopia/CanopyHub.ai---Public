@@ -26,7 +26,6 @@ import pytest
 
 from shared.models.schemas import (
     AgentRequest,
-    AgentResponse,
     BundleDocumentEntry,
     BundleRecord,
     ChunkType,
@@ -575,337 +574,6 @@ class TestExecuteToolScopeResolution:
         assert kwargs.get("bundle_id") is None
 
 
-# ── AgentService.query() ───────────────────────────────────────────────────────
-
-class TestAgentQuery:
-    def test_returns_agent_response(self, store):
-        service, _, _ = _make_service(store=store, answer="Answer with [Excerpt 1].")
-        request = AgentRequest(query="What is BART?")
-        response = service.query(request)
-        assert isinstance(response, AgentResponse)
-        assert response.query == "What is BART?"
-
-    def test_loop_terminates_on_final_answer_no_tool_calls(self, store):
-        """When Haiku returns no tool_calls, its answer is used directly (BUG-014)."""
-        answer = "Direct answer [Excerpt 1]."
-        service, _, mock_llm = _make_service(
-            store=store,
-            answer=answer,
-            chat_results=[
-                ChatResult(content=answer, tool_calls=[]),  # Haiku: no tools, direct answer
-            ],
-        )
-        service._all_sources = [_make_source_chunk()]
-        request = AgentRequest(query="Query")
-        response = service.query(request)
-        assert mock_llm.chat.call_count == 1  # Haiku only — no Sonnet synthesis call
-        assert response.turns_used == 0
-        assert response.answer == answer
-
-    def test_loop_executes_one_tool_call_then_answers(self, store):
-        """One tool call turn, then Haiku returns no tool_calls → rerouted through synthesis."""
-        chunk = _make_source_chunk(chunk_id="c1")
-        tool_call = ToolCall(
-            id="tc-1",
-            name="query_documents",
-            arguments={"query": "BART"},
-        )
-        answer = "Based on [Excerpt 1], BART applies."
-
-        service, mock_retriever, mock_llm = _make_service(
-            store=store,
-            chat_results=[
-                ChatResult(content=None, tool_calls=[tool_call]),  # Haiku: tool call
-                ChatResult(content=answer, tool_calls=[]),          # Haiku: direct answer (bypassed)
-                ChatResult(content=answer, tool_calls=[]),          # Synthesis via condensed path
-            ]
-        )
-        mock_retriever.retrieve.return_value = [chunk]
-        request = AgentRequest(query="Summarize BART")
-        response = service.query(request)
-
-        assert mock_llm.chat.call_count == 3  # tool turn + Haiku bypass + synthesis
-        assert response.turns_used == 1
-        assert response.answer == answer
-        assert len(response.tool_calls) == 1
-        assert response.tool_calls[0].tool_name == "query_documents"
-
-    def test_loop_terminates_at_max_turns(self, store):
-        """When max_turns is reached, a forced finish_research call is made then synthesis."""
-        chunk = _make_source_chunk()
-        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
-        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
-        always_tool = ChatResult(content=None, tool_calls=[tool_call])
-        forced_finish = ChatResult(content=None, tool_calls=[finish_call])
-        synth_answer = ChatResult(content="Forced answer.", tool_calls=[])
-
-        service, mock_retriever, mock_llm = _make_service(store=store)
-        mock_retriever.retrieve.return_value = [chunk]
-        # 2 research turns + 1 forced finish_research + 1 synthesis = 4 calls
-        mock_llm.chat.side_effect = [always_tool, always_tool, forced_finish, synth_answer]
-
-        request = AgentRequest(query="Query", max_turns=2)
-        response = service.query(request)
-
-        assert mock_llm.chat.call_count == 4
-        assert response.turns_used == 2
-        assert response.answer == "Forced answer."
-
-    def test_sources_filtered_to_cited_excerpts(self, store):
-        """Only cited sources appear in the response (answer comes from Sonnet)."""
-        chunk1 = _make_source_chunk(chunk_id="c1", text="Relevant content")
-        chunk2 = _make_source_chunk(chunk_id="c2", text="Irrelevant content")
-        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
-        answer = "The document says [Excerpt 1]."  # cites only excerpt 1
-
-        service, mock_retriever, mock_llm = _make_service(
-            store=store,
-            chat_results=[
-                ChatResult(content=None, tool_calls=[tool_call]),  # Haiku: tool call
-                ChatResult(content=answer, tool_calls=[]),          # Haiku: no more tools
-                ChatResult(content=answer, tool_calls=[]),          # Sonnet: synthesis
-            ]
-        )
-        mock_retriever.retrieve.return_value = [chunk1, chunk2]
-        response = service.query(AgentRequest(query="q"))
-
-        # Only chunk1 should be in cited sources
-        assert len(response.sources) == 1
-        assert response.sources[0].chunk_id == "c1"
-
-    def test_all_sources_reset_per_call(self, store):
-        """_all_sources is empty at the start of each query() call."""
-        answer = "Answer."
-        service, _, mock_llm = _make_service(
-            store=store,
-            chat_results=[
-                ChatResult(content=answer, tool_calls=[]),  # Haiku: no tools
-                ChatResult(content=answer, tool_calls=[]),  # Sonnet: synthesis
-            ],
-        )
-        # Pre-populate from a previous call
-        service._all_sources = [_make_source_chunk(chunk_id="leftover")]
-        service.query(AgentRequest(query="fresh query"))
-        # _all_sources should have been reset (no new chunks were added since no tools ran)
-        assert len(service._all_sources) == 0
-
-    def test_model_name_in_response(self, store):
-        service, _, mock_llm = _make_service(
-            store=store,
-            model_name="anthropic/claude-sonnet-4-6",
-            chat_results=[
-                ChatResult(content="Answer.", tool_calls=[]),  # Haiku: no tools
-                ChatResult(content="Answer.", tool_calls=[]),  # Sonnet: synthesis
-            ],
-        )
-        response = service.query(AgentRequest(query="q"))
-        assert response.model == "anthropic/claude-sonnet-4-6"
-
-    def test_request_scope_passed_to_retriever(self, store):
-        """document_id and bundle_id from the request reach the retriever."""
-        chunk = _make_source_chunk()
-        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
-        answer = "Answer [Excerpt 1]."
-
-        service, mock_retriever, mock_llm = _make_service(
-            store=store,
-            chat_results=[
-                ChatResult(content=None, tool_calls=[tool_call]),  # Haiku: tool call
-                ChatResult(content=answer, tool_calls=[]),          # Haiku: no more tools
-                ChatResult(content=answer, tool_calls=[]),          # Sonnet: synthesis
-            ]
-        )
-        mock_retriever.retrieve.return_value = [chunk]
-        service.query(AgentRequest(query="q", document_id="doc-123"))
-
-        call_kwargs = mock_retriever.retrieve.call_args.kwargs
-        assert call_kwargs["document_id"] == "doc-123"
-
-    def test_max_turns_override_from_request(self, store):
-        """AgentRequest.max_turns overrides settings.agent_max_turns."""
-        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
-        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
-        always_tool = ChatResult(content=None, tool_calls=[tool_call])
-        forced_finish = ChatResult(content=None, tool_calls=[finish_call])
-        synth = ChatResult(content="Forced.", tool_calls=[])
-
-        service, mock_retriever, mock_llm = _make_service(store=store)
-        mock_retriever.retrieve.return_value = [_make_source_chunk()]
-        # Request overrides tier max_turns to 1 → 1 research turn + forced finish + synthesis
-        mock_llm.chat.side_effect = [always_tool, forced_finish, synth]
-
-        response = service.query(AgentRequest(query="q", max_turns=1))
-        assert mock_llm.chat.call_count == 3
-        assert response.turns_used == 1
-
-
-# ── Utility tool turn counting ─────────────────────────────────────────────────
-
-class TestUtilityToolTurnCounting:
-    """Utility tools (calculate, get_document_sections, list_entities, list_documents)
-    should NOT count against max_turns. Research tools (query_documents, query_section,
-    get_page, get_surrounding_context) SHOULD count."""
-
-    def test_calculate_only_turn_does_not_count(self, store):
-        """A turn with only calculate should not increment turns_used."""
-        calc_call = ToolCall(id="tc-1", name="calculate", arguments={"expression": "2 + 3"})
-        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
-
-        service, _, mock_llm = _make_service(store=store)
-        mock_llm.chat.side_effect = [
-            ChatResult(content=None, tool_calls=[calc_call]),       # utility turn — free
-            ChatResult(content=None, tool_calls=[finish_call]),     # finish_research
-            ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # synthesis
-        ]
-        service._all_sources = [_make_source_chunk()]
-
-        response = service.query(AgentRequest(query="q"))
-        assert response.turns_used == 0  # calculate doesn't count, finish_research isn't a turn
-
-    def test_get_document_sections_only_turn_does_not_count(self, store):
-        """A turn with only get_document_sections should not increment turns_used."""
-        sections_call = ToolCall(
-            id="tc-1", name="get_document_sections",
-            arguments={"document_id": "doc-abc"},
-        )
-        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
-
-        service, _, mock_llm = _make_service(store=store)
-        mock_llm.chat.side_effect = [
-            ChatResult(content=None, tool_calls=[sections_call]),   # utility turn — free
-            ChatResult(content=None, tool_calls=[finish_call]),     # finish_research
-            ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # synthesis
-        ]
-        service._all_sources = [_make_source_chunk()]
-
-        response = service.query(AgentRequest(query="q"))
-        assert response.turns_used == 0
-
-    def test_list_entities_only_turn_does_not_count(self, store):
-        """A turn with only list_entities should not increment turns_used."""
-        entities_call = ToolCall(
-            id="tc-1", name="list_entities",
-            arguments={"entity_type": "facilities"},
-        )
-        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
-
-        service, _, mock_llm = _make_service(store=store)
-        mock_llm.chat.side_effect = [
-            ChatResult(content=None, tool_calls=[entities_call]),   # utility turn — free
-            ChatResult(content=None, tool_calls=[finish_call]),     # finish_research
-            ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # synthesis
-        ]
-        service._all_sources = [_make_source_chunk()]
-
-        response = service.query(AgentRequest(query="q"))
-        assert response.turns_used == 0
-
-    def test_query_documents_turn_counts(self, store):
-        """A turn with query_documents should count against turns_used."""
-        query_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "BART"})
-        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
-
-        service, mock_retriever, mock_llm = _make_service(store=store)
-        mock_retriever.retrieve.return_value = [_make_source_chunk()]
-        mock_llm.chat.side_effect = [
-            ChatResult(content=None, tool_calls=[query_call]),      # research turn — counts
-            ChatResult(content=None, tool_calls=[finish_call]),     # finish_research
-            ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # synthesis
-        ]
-
-        response = service.query(AgentRequest(query="q"))
-        assert response.turns_used == 1
-
-    def test_mixed_utility_and_research_turn_counts(self, store):
-        """A turn with both calculate and query_documents should count (not purely utility)."""
-        query_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
-        calc_call = ToolCall(id="tc-2", name="calculate", arguments={"expression": "1+1"})
-        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
-
-        service, mock_retriever, mock_llm = _make_service(store=store)
-        mock_retriever.retrieve.return_value = [_make_source_chunk()]
-        mock_llm.chat.side_effect = [
-            ChatResult(content=None, tool_calls=[query_call, calc_call]),  # mixed — counts
-            ChatResult(content=None, tool_calls=[finish_call]),
-            ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),
-        ]
-
-        response = service.query(AgentRequest(query="q"))
-        assert response.turns_used == 1
-
-    def test_utility_turn_followed_by_research_turn(self, store):
-        """Utility turn (free) + research turn = 1 turn used."""
-        sections_call = ToolCall(
-            id="tc-1", name="get_document_sections",
-            arguments={"document_id": "doc-abc"},
-        )
-        query_call = ToolCall(id="tc-2", name="query_documents", arguments={"query": "BART"})
-        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
-
-        service, mock_retriever, mock_llm = _make_service(store=store)
-        mock_retriever.retrieve.return_value = [_make_source_chunk()]
-        mock_llm.chat.side_effect = [
-            ChatResult(content=None, tool_calls=[sections_call]),    # utility — free
-            ChatResult(content=None, tool_calls=[query_call]),       # research — counts
-            ChatResult(content=None, tool_calls=[finish_call]),      # finish_research
-            ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # synthesis
-        ]
-
-        response = service.query(AgentRequest(query="q"))
-        assert response.turns_used == 1
-
-    def test_multiple_utility_turns_all_free(self, store):
-        """Multiple consecutive utility turns should all be free."""
-        sections_call = ToolCall(
-            id="tc-1", name="get_document_sections",
-            arguments={"document_id": "doc-abc"},
-        )
-        calc_call = ToolCall(id="tc-2", name="calculate", arguments={"expression": "2+3"})
-        entities_call = ToolCall(
-            id="tc-3", name="list_entities",
-            arguments={"entity_type": "facilities"},
-        )
-        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
-
-        service, _, mock_llm = _make_service(store=store)
-        mock_llm.chat.side_effect = [
-            ChatResult(content=None, tool_calls=[sections_call]),    # utility — free
-            ChatResult(content=None, tool_calls=[calc_call]),        # utility — free
-            ChatResult(content=None, tool_calls=[entities_call]),    # utility — free
-            ChatResult(content=None, tool_calls=[finish_call]),      # finish_research
-            ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # synthesis
-        ]
-        service._all_sources = [_make_source_chunk()]
-
-        response = service.query(AgentRequest(query="q"))
-        assert response.turns_used == 0
-
-    def test_utility_turns_dont_trigger_max_turns_exhaustion(self, store):
-        """Utility turns should not cause max_turns to be hit prematurely."""
-        sections_call = ToolCall(
-            id="tc-1", name="get_document_sections",
-            arguments={"document_id": "doc-abc"},
-        )
-        calc_call = ToolCall(id="tc-2", name="calculate", arguments={"expression": "1+1"})
-        query_call = ToolCall(id="tc-3", name="query_documents", arguments={"query": "x"})
-        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
-
-        service, mock_retriever, mock_llm = _make_service(store=store)
-        mock_retriever.retrieve.return_value = [_make_source_chunk()]
-        # max_turns=1: utility turns are free, so the agent gets sections + calc + 1 research turn
-        mock_llm.chat.side_effect = [
-            ChatResult(content=None, tool_calls=[sections_call]),    # utility — free
-            ChatResult(content=None, tool_calls=[calc_call]),        # utility — free
-            ChatResult(content=None, tool_calls=[query_call]),       # research — turns_used=1
-            ChatResult(content=None, tool_calls=[finish_call]),      # forced finish (max_turns hit)
-            ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # synthesis
-        ]
-
-        response = service.query(AgentRequest(query="q", max_turns=1))
-        # Agent got 2 free utility turns + 1 research turn before max_turns kicked in
-        assert response.turns_used == 1
-
-
 # ── AgentService.stream_query() ────────────────────────────────────────────────
 
 class TestAgentStreamQuery:
@@ -1121,6 +789,116 @@ class TestAgentStreamQuery:
         usage_event = next(e for e in events if e["type"] == "usage")
         assert "model" in usage_event
 
+    def test_stream_direct_answer_no_sources(self, store):
+        """When Haiku returns no tool_calls on turn 0 (no prior sources), the answer
+        goes through _sse_final_answer directly. Verify chat is called once and
+        events include sources + token + done."""
+        answer = "Direct answer with no tools."
+        service, _, mock_llm = _make_service(
+            store=store,
+            chat_results=[ChatResult(content=answer, tool_calls=[])],
+        )
+        events = self._collect_events(AgentRequest(query="q"), service)
+        types = [e["type"] for e in events]
+
+        # Only one chat() call (Haiku routing turn), no stream_chat
+        assert mock_llm.chat.call_count == 1
+        assert mock_llm.stream_chat.call_count == 0
+        assert "sources" in types
+        assert "token" in types
+        assert "done" in types
+
+    def test_stream_haiku_bypass_rerouted_through_synthesis(self, store):
+        """One tool call then Haiku returns no tool_calls. Since sources exist,
+        it reroutes through Sonnet synthesis (stream_chat is called)."""
+        chunk = _make_source_chunk(chunk_id="c1")
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "BART"})
+        answer = "Based on [Excerpt 1], BART applies."
+
+        service, mock_retriever, mock_llm = _make_service(
+            store=store,
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),   # Haiku: tool call
+                ChatResult(content=answer, tool_calls=[]),           # Haiku: direct answer → bypassed
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk]
+        mock_llm.stream_chat.return_value = [answer]
+
+        events = self._collect_events(AgentRequest(query="q"), service)
+        types = [e["type"] for e in events]
+
+        # stream_chat was called for Sonnet synthesis
+        assert mock_llm.stream_chat.call_count == 1
+        assert "tool_call" in types
+        assert "tool_result" in types
+        assert "synthesizing" in types
+        assert "sources" in types
+        assert "token" in types
+        assert "done" in types
+
+    def test_stream_request_scope_passed_to_retriever(self, store):
+        """document_id from the request reaches the retriever via stream_query."""
+        chunk = _make_source_chunk()
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "q"})
+        answer = "Answer [Excerpt 1]."
+
+        service, mock_retriever, mock_llm = _make_service(
+            store=store,
+            chat_results=[
+                ChatResult(content=None, tool_calls=[tool_call]),
+                ChatResult(content=answer, tool_calls=[]),
+            ]
+        )
+        mock_retriever.retrieve.return_value = [chunk]
+        mock_llm.stream_chat.return_value = [answer]
+
+        self._collect_events(AgentRequest(query="q", document_id="doc-123"), service)
+
+        call_kwargs = mock_retriever.retrieve.call_args.kwargs
+        assert call_kwargs["document_id"] == "doc-123"
+
+    def test_stream_max_turns_override(self, store):
+        """Set max_turns=1 on the request. After 1 research turn, focused tier
+        (allow_continuation=False) auto-synthesizes with a warning."""
+        tool_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
+        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
+        answer = "Forced synthesis answer."
+
+        service, mock_retriever, mock_llm = _make_service(store=store)
+        mock_retriever.retrieve.return_value = [_make_source_chunk()]
+        # 1 research turn hits max_turns → forced finish_research call; stream_chat for synthesis
+        mock_llm.chat.side_effect = [
+            ChatResult(content=None, tool_calls=[tool_call]),   # research turn
+            ChatResult(content=None, tool_calls=[finish_call]), # forced finish_research
+        ]
+        mock_llm.stream_chat.return_value = [answer]
+
+        events = self._collect_events(AgentRequest(query="q", max_turns=1), service)
+        types = [e["type"] for e in events]
+
+        # Warning emitted before synthesis (focused tier, not quick)
+        assert "warning" in types
+        # Synthesis happened via stream_chat
+        assert "sources" in types
+        token_events = [e for e in events if e["type"] == "token"]
+        full_answer = "".join(e["content"] for e in token_events)
+        assert answer in full_answer
+        assert "done" in types
+
+    def test_stream_all_sources_reset_per_call(self, store):
+        """_all_sources is reset at the start of each stream_query() call."""
+        answer = "Answer."
+        service, _, mock_llm = _make_service(
+            store=store,
+            chat_results=[ChatResult(content=answer, tool_calls=[])],
+        )
+        # Pre-populate from a previous call
+        service._all_sources = [_make_source_chunk(chunk_id="leftover")]
+        self._collect_events(AgentRequest(query="fresh query"), service)
+        # _all_sources should have been reset (no new chunks were added since no tools ran)
+        assert len(service._all_sources) == 0
+
 
 # ── Scope context ──────────────────────────────────────────────────────────────
 
@@ -1210,10 +988,10 @@ class TestBuildScopeContext:
             store=store,
             chat_results=[
                 ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # Haiku: no tools
-                ChatResult(content="Answer [Excerpt 1].", tool_calls=[]),  # Sonnet: synthesis
             ],
         )
-        service.query(AgentRequest(query="What is BART?", document_id="doc-abc"))
+        # Consume the stream to trigger the LLM call
+        list(service.stream_query(AgentRequest(query="What is BART?", document_id="doc-abc")))
         # Use call_args_list[0] — the first (Haiku) call — to inspect the initial messages.
         first_user_msg = mock_llm.chat.call_args_list[0][1]["messages"][1]["content"]
         assert first_user_msg.startswith("[Scope:")
@@ -1281,18 +1059,17 @@ class TestTrimConversationHistory:
             result = service._trim_conversation_history(history)
         assert result == pair
 
-    def test_trim_called_in_query_when_history_present(self, store):
-        """query() must pass trimmed history to the LLM, not the raw list."""
+    def test_trim_called_in_stream_query_when_history_present(self, store):
+        """stream_query() must pass trimmed history to the LLM, not the raw list."""
         service, _, mock_llm = _make_service(
             store=store,
             chat_results=[
-                ChatResult(content="Answer.", tool_calls=[]),
                 ChatResult(content="Answer.", tool_calls=[]),
             ]
         )
         history = self._make_pair(1) + self._make_pair(2)
         with patch.object(service, "_trim_conversation_history", return_value=self._make_pair(2)) as mock_trim:
-            service.query(AgentRequest(query="q", conversation_history=history))
+            list(service.stream_query(AgentRequest(query="q", conversation_history=history)))
         mock_trim.assert_called_once_with(history)
         # The trimmed pair should appear in the messages sent to the LLM
         sent_messages = mock_llm.chat.call_args_list[0][1]["messages"]
@@ -1376,11 +1153,22 @@ class TestExecuteToolNewTools:
 class TestHardCapMaxIterations:
     """Verify the _max_iterations hard cap terminates infinite utility-only loops."""
 
+    def _collect_events(self, request: AgentRequest, service: AgentService) -> list[dict]:
+        """Run stream_query and parse all SSE events into dicts."""
+        events = []
+        for sse_line in service.stream_query(request):
+            if sse_line.startswith("data: "):
+                data = sse_line[len("data: "):].strip()
+                if data:
+                    events.append(json.loads(data))
+        return events
+
     def test_hard_cap_terminates_infinite_utility_loop(self, store):
         """With max_turns=2, _max_iterations=6. Utility-only loops hit the hard cap
         and force synthesis rather than hanging forever."""
         calc_call = ToolCall(id="tc-calc", name="calculate", arguments={"expression": "1+1"})
         finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
+        answer = "Forced answer after hard cap."
 
         service, _, mock_llm = _make_service(store=store, max_turns=2)
         service._all_sources = [_make_source_chunk()]
@@ -1395,17 +1183,19 @@ class TestHardCapMaxIterations:
             ChatResult(content=None, tool_calls=[calc_call]),  # iter 4
             ChatResult(content=None, tool_calls=[calc_call]),  # iter 5
             ChatResult(content=None, tool_calls=[calc_call]),  # iter 6 → loop exits
-            # After loop: forced finish_research call + synthesis
+            # After loop: forced finish_research call
             ChatResult(content=None, tool_calls=[finish_call]),
-            ChatResult(content="Forced answer after hard cap.", tool_calls=[]),
         ]
+        mock_llm.stream_chat.return_value = [answer]
 
-        response = service.query(AgentRequest(query="q", max_turns=2))
+        events = self._collect_events(AgentRequest(query="q", max_turns=2), service)
 
-        # The response should complete without hanging
-        assert response.answer == "Forced answer after hard cap."
-        # turns_used should be 0 since all turns were utility-only
-        assert response.turns_used == 0
+        # The stream should complete with token events containing the answer
+        types = [e["type"] for e in events]
+        assert "done" in types
+        token_events = [e for e in events if e["type"] == "token"]
+        full_answer = "".join(e["content"] for e in token_events)
+        assert answer in full_answer
 
 
 # ── Suggestions SSE event ─────────────────────────────────────────────────────
@@ -1469,7 +1259,12 @@ class TestSuggestionsStreamEvent:
 # ── Streaming utility turn counting ──────────────────────────────────────────
 
 class TestStreamUtilityTurnCounting:
-    """Verify utility turns don't count in streaming mode."""
+    """Verify utility tools (calculate) don't count against max_turns in streaming mode.
+
+    In the streaming path, only 'calculate' is treated as a utility tool
+    (line 1788 of agent_service.py). Research tools like query_documents,
+    query_section, get_document_sections etc. all count as research turns.
+    """
 
     def _collect_events(self, request: AgentRequest, service: AgentService) -> list[dict]:
         """Run stream_query and parse all SSE events into dicts."""
@@ -1482,34 +1277,105 @@ class TestStreamUtilityTurnCounting:
         return events
 
     def test_stream_calculate_turn_is_free(self, store):
-        """In streaming mode, a calculate-only turn does not count against max_turns.
-        get_document_sections followed by query_documents followed by finish_research
-        should emit tool_call + tool_result events for each tool."""
+        """A calculate-only turn + finish_research with max_turns=1 should
+        complete without hitting max_turns (no warning event)."""
+        calc_call = ToolCall(id="tc-calc", name="calculate", arguments={"expression": "2+3"})
+        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
+        answer = "Answer [Excerpt 1]."
+
+        service, _, mock_llm = _make_service(store=store)
+        service._all_sources = [_make_source_chunk()]
+        mock_llm.chat.side_effect = [
+            ChatResult(content=None, tool_calls=[calc_call]),      # utility — free
+            ChatResult(content=None, tool_calls=[finish_call]),    # finish_research
+        ]
+        mock_llm.stream_chat.return_value = [answer]
+
+        events = self._collect_events(AgentRequest(query="q", max_turns=1), service)
+        types = [e["type"] for e in events]
+
+        # Calculate + finish_research should complete normally without warning
+        assert "warning" not in types
+        assert "done" in types
+        assert "sources" in types
+        assert "token" in types
+
+    def test_stream_utility_then_research_counts(self, store):
+        """A calculate turn (free) + query_documents turn (counts) with max_turns=1.
+        After 1 research turn, max_turns is hit and warning is emitted."""
         calc_call = ToolCall(id="tc-calc", name="calculate", arguments={"expression": "2+3"})
         query_call = ToolCall(id="tc-q", name="query_documents", arguments={"query": "BART"})
         finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
         answer = "Answer [Excerpt 1]."
 
-        service, mock_retriever, mock_llm = _make_service(
-            store=store,
-            chat_results=[
-                ChatResult(content=None, tool_calls=[calc_call]),    # utility — free
-                ChatResult(content=None, tool_calls=[query_call]),   # research — counts
-                ChatResult(content=None, tool_calls=[finish_call]),  # finish_research
-            ]
-        )
+        service, mock_retriever, mock_llm = _make_service(store=store)
         mock_retriever.retrieve.return_value = [_make_source_chunk()]
+        mock_llm.chat.side_effect = [
+            ChatResult(content=None, tool_calls=[calc_call]),      # utility — free
+            ChatResult(content=None, tool_calls=[query_call]),     # research — counts (turns_used=1)
+            # max_turns=1 hit → forced finish_research
+            ChatResult(content=None, tool_calls=[finish_call]),
+        ]
         mock_llm.stream_chat.return_value = [answer]
 
-        events = self._collect_events(AgentRequest(query="q"), service)
+        events = self._collect_events(AgentRequest(query="q", max_turns=1), service)
         types = [e["type"] for e in events]
 
-        # Both tool calls should emit tool_call + tool_result events
-        tool_call_events = [e for e in events if e["type"] == "tool_call"]
-        tool_result_events = [e for e in events if e["type"] == "tool_result"]
-        assert len(tool_call_events) == 2  # calculate + query_documents
-        assert len(tool_result_events) == 2
-
-        # Stream should complete successfully with done event
+        # Should emit warning because max_turns was hit
+        assert "warning" in types
         assert "done" in types
-        assert "sources" in types
+
+    def test_stream_multiple_utility_turns_all_free(self, store):
+        """3 calculate-only turns + finish_research with max_turns=1 should
+        complete without hitting max_turns."""
+        calc_call1 = ToolCall(id="tc-1", name="calculate", arguments={"expression": "1+1"})
+        calc_call2 = ToolCall(id="tc-2", name="calculate", arguments={"expression": "2+2"})
+        calc_call3 = ToolCall(id="tc-3", name="calculate", arguments={"expression": "3+3"})
+        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
+        answer = "Answer [Excerpt 1]."
+
+        service, _, mock_llm = _make_service(store=store)
+        service._all_sources = [_make_source_chunk()]
+        # max_turns=1, _max_iterations=3 — we have exactly 3 utility turns which
+        # hits the hard cap. After the loop exits, forced synthesis fires.
+        # With 3 utility turns, the hard cap (max_turns * 3 = 3) is reached,
+        # so synthesis is forced via the post-loop path.
+        mock_llm.chat.side_effect = [
+            ChatResult(content=None, tool_calls=[calc_call1]),    # utility — free
+            ChatResult(content=None, tool_calls=[calc_call2]),    # utility — free
+            ChatResult(content=None, tool_calls=[calc_call3]),    # utility — free → hard cap
+            # After hard cap: forced finish_research + synthesis
+            ChatResult(content=None, tool_calls=[finish_call]),
+        ]
+        mock_llm.stream_chat.return_value = [answer]
+
+        events = self._collect_events(AgentRequest(query="q", max_turns=1), service)
+        types = [e["type"] for e in events]
+
+        # Should complete with done event
+        assert "done" in types
+        assert "token" in types
+
+    def test_stream_mixed_utility_and_research_counts(self, store):
+        """A turn with both calculate and query_documents should count
+        (not purely utility) since it contains a non-utility tool."""
+        query_call = ToolCall(id="tc-1", name="query_documents", arguments={"query": "x"})
+        calc_call = ToolCall(id="tc-2", name="calculate", arguments={"expression": "1+1"})
+        finish_call = ToolCall(id="fr-1", name="finish_research", arguments={})
+        answer = "Answer [Excerpt 1]."
+
+        service, mock_retriever, mock_llm = _make_service(store=store)
+        mock_retriever.retrieve.return_value = [_make_source_chunk()]
+        mock_llm.chat.side_effect = [
+            ChatResult(content=None, tool_calls=[query_call, calc_call]),  # mixed — counts
+            # max_turns=1 hit → forced finish_research
+            ChatResult(content=None, tool_calls=[finish_call]),
+        ]
+        mock_llm.stream_chat.return_value = [answer]
+
+        events = self._collect_events(AgentRequest(query="q", max_turns=1), service)
+        types = [e["type"] for e in events]
+
+        # Mixed turn counts as research → max_turns hit → warning
+        assert "warning" in types
+        assert "done" in types
