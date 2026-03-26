@@ -24,7 +24,7 @@ def test_resolve_tier_deep():
 def test_resolve_tier_analytical():
     cfg = resolve_tier(QualityTier.ANALYTICAL)
     assert cfg.max_turns == 8
-    assert cfg.nudge_turn == 5
+    assert cfg.nudge_turn is None
     assert cfg.default_n_results == 8
     assert cfg.top_k_rerank == 12
     assert cfg.synthesis_model_tier == "heavy"

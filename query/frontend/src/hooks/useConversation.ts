@@ -84,7 +84,7 @@ export interface Message {
   /** True when agent hit max_turns and awaits user choice (synthesize or continue). */
   awaitingSynthesisChoice?: boolean
   /** Accumulated state from max_turns_reached — needed for both Synthesize Now and Continue. */
-  maxTurnsContext?: { prior_source_chunk_ids: string[], queries_run: string[], turns_used: number }
+  maxTurnsContext?: { prior_source_chunk_ids: string[], queries_run: string[], turns_used: number, agent_messages?: Record<string, unknown>[], all_sources_json?: Record<string, unknown>[], trace_id?: string }
 }
 
 export interface UseConversation {
@@ -679,27 +679,170 @@ export function useConversation(): UseConversation {
 
     const ctx = targetMsg.maxTurnsContext
 
-    // Build continuation_context from maxTurnsContext
-    continuationContextRef.current = {
-      research_gaps: [],
-      prior_source_chunk_ids: ctx.prior_source_chunk_ids,
-      queries_run: ctx.queries_run,
-      turns_used_prior: ctx.turns_used,
+    // Mark as no longer awaiting choice and resume streaming state
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, awaitingSynthesisChoice: false, isStreaming: true } : m)),
+    )
+    setIsQuerying(true)
+
+    // Abort any prior request
+    abortRef.current?.abort()
+    const abort = new AbortController()
+    abortRef.current = abort
+
+    // Build and send continuation request — stream directly into the existing
+    // assistant message so new tool calls appear as steps 9, 10, etc.
+    const tier = (localStorage.getItem('sip-quality-tier') as import('@/types/api').QualityTier) || undefined
+    const agentRequest: import('@/types/api').AgentRequest = {
+      query: targetMsg.query ?? '',
+      document_id: targetMsg.documentId ?? null,
+      bundle_id: targetMsg.bundleId ?? null,
+      quality_tier: tier,
+      continuation_context: {
+        research_gaps: [],
+        prior_source_chunk_ids: ctx.prior_source_chunk_ids,
+        queries_run: ctx.queries_run,
+        turns_used_prior: ctx.turns_used,
+        agent_messages: ctx.agent_messages,
+        all_sources_json: ctx.all_sources_json,
+        trace_id: ctx.trace_id,
+      },
     }
 
-    // Mark as no longer awaiting choice
-    setMessages((prev) =>
-      prev.map((m) => (m.id === messageId ? { ...m, awaitingSynthesisChoice: false } : m)),
-    )
+    // Accumulators for onDone persistence
+    let answerAccumulator = ''
+    let allSourcesAccumulator: import('@/types/api').SourceChunk[] = []
+    let usageAccumulator: import('@/types/api').UsageInfo | null = null
 
-    // Send continuation request
-    sendMessage(
-      targetMsg.query ?? '',
-      targetMsg.documentId,
-      targetMsg.bundleId,
-      true,  // agentMode
-    )
-  }, [sendMessage])
+    streamAgentQuery(agentRequest, {
+      onSources(sources: import('@/types/api').SourceChunk[]) {
+        // The backend sends the complete _all_sources list (both rounds combined).
+        // Replace rather than merge to avoid duplicate indices that break
+        // [Excerpt N] → badge conversion.
+        allSourcesAccumulator = sources
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== messageId) return m
+            return { ...m, sources, allSources: sources }
+          }),
+        )
+      },
+      onSourcesFilter(sources) {
+        // Merge quoted_text from cited sources into the full allSources list.
+        // Keep allSources intact — the preprocessor needs the full list to
+        // resolve [Excerpt N] badges by index.
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== messageId) return m
+            const quoteMap = new Map(
+              sources.filter((s) => s.quoted_text).map((s) => [s.chunk_id, s.quoted_text]),
+            )
+            const updatedAllSources = (m.allSources ?? []).map((s) =>
+              quoteMap.has(s.chunk_id) ? { ...s, quoted_text: quoteMap.get(s.chunk_id) } : s,
+            )
+            allSourcesAccumulator = updatedAllSources
+            return { ...m, sources, allSources: updatedAllSources, isLoadingCitations: false }
+          }),
+        )
+      },
+      onToken(content) {
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== messageId) return m
+            if (m.isLoadingCitations) return m
+            const newAnswer = (m.answer ?? '') + content
+            if (newAnswer.includes('<citations>') || newAnswer.includes('<suggestions>')) {
+              const cleanAnswer = newAnswer
+                .replace(/<citations>[\s\S]*$/gi, '')
+                .replace(/<suggestions>[\s\S]*$/gi, '')
+                .trimEnd()
+              answerAccumulator = cleanAnswer
+              return { ...m, answer: cleanAnswer, isStreaming: false, isSynthesizing: false, isLoadingCitations: true }
+            }
+            answerAccumulator = newAnswer
+            return { ...m, answer: newAnswer }
+          }),
+        )
+      },
+      onDone() {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, isStreaming: false, isLoadingCitations: false } : m)),
+        )
+        setIsQuerying(false)
+      },
+      onError(err) {
+        if (err.name === 'AbortError') return
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, isStreaming: false, error: err.message || 'Query failed' } : m)),
+        )
+        setIsQuerying(false)
+      },
+      onSynthesizing() {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, isSynthesizing: true } : m)),
+        )
+      },
+      onToolCall(toolName, toolInput) {
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== messageId) return m
+            const newStep: ToolStep = { toolName, toolInput, resultSummary: '', done: false }
+            return { ...m, isSynthesizing: false, toolSteps: [...(m.toolSteps ?? []), newStep] }
+          }),
+        )
+      },
+      onToolResult(_toolName, _excerptCount, resultSummary) {
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== messageId) return m
+            const steps = [...(m.toolSteps ?? [])]
+            const lastPendingIdx = steps.map((s) => s.done).lastIndexOf(false)
+            if (lastPendingIdx >= 0) {
+              steps[lastPendingIdx] = { ...steps[lastPendingIdx], resultSummary, done: true }
+            }
+            return { ...m, toolSteps: steps }
+          }),
+        )
+      },
+      onWarning(message) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, warning: message } : m)),
+        )
+      },
+      onUsage(usage) {
+        // Aggregate with prior round's usage so the total reflects all research
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== messageId) return m
+            const prior = m.usage
+            const merged = prior ? {
+              cost_usd: prior.cost_usd + usage.cost_usd,
+              prompt_tokens: prior.prompt_tokens + usage.prompt_tokens,
+              completion_tokens: prior.completion_tokens + usage.completion_tokens,
+              cache_read_tokens: prior.cache_read_tokens + usage.cache_read_tokens,
+              cache_write_1h_tokens: prior.cache_write_1h_tokens + usage.cache_write_1h_tokens,
+              cache_write_5m_tokens: prior.cache_write_5m_tokens + usage.cache_write_5m_tokens,
+              model: usage.model,
+            } : usage
+            usageAccumulator = merged
+            return { ...m, usage: merged }
+          }),
+        )
+      },
+      onSuggestions(items) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, suggestedFollowups: items } : m)),
+        )
+      },
+      onMaxTurnsReached(context) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, awaitingSynthesisChoice: true, maxTurnsContext: context } : m)),
+        )
+      },
+    }, abort.signal).catch((err: unknown) => {
+      if (err instanceof Error && err.name === 'AbortError') return
+    })
+  }, [])
 
   return {
     messages,

@@ -474,13 +474,22 @@ class ContinuationContext(BaseModel):
     Context for resuming an interrupted agent research loop.
 
     Passed from the frontend when the user clicks "Continue Researching" after
-    a forced synthesis. Contains the prior run's accumulated state so the new
-    agent loop can pick up where it left off.
+    hitting max_turns. Contains the prior run's accumulated state so the agent
+    loop can resume exactly where it left off.
+
+    Two modes:
+      - Full-state (agent_messages present): restores the exact LLM conversation
+        and resumes the loop. No preamble, no reconstruction.
+      - Synthesize-only (synthesize_only=True on AgentRequest): uses
+        prior_source_chunk_ids to re-fetch chunks and go straight to synthesis.
     """
-    research_gaps: list[str]                # Parsed from <research_status> block
-    prior_source_chunk_ids: list[str]       # chunk_ids to re-fetch and pre-populate
-    queries_run: list[str]                  # Query strings already executed
-    turns_used_prior: int                   # Cumulative turns across continuations
+    research_gaps: list[str] = []           # Legacy — kept for backward compat
+    prior_source_chunk_ids: list[str] = []  # chunk_ids for synthesize_only path
+    queries_run: list[str] = []             # Query strings already executed
+    turns_used_prior: int = 0               # Cumulative turns across continuations
+    agent_messages: list[dict] | None = None       # Full LLM messages array for seamless resume
+    all_sources_json: list[dict] | None = None     # SourceChunk.model_dump() list
+    trace_id: str | None = None             # Langfuse trace ID for unified tracing across rounds
 
 
 class AgentRequest(BaseModel):

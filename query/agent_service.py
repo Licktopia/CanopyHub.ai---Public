@@ -55,9 +55,9 @@ from query.prompts import (
     parse_research_status,
     strip_suggestions_block,
 )
-from query.prompts import _parse_cited_excerpts
+from query.prompts import _load_prompt, _parse_cited_excerpts
 from query.tier_config import TierConfig, resolve_tier
-from query.tools.definitions import TOOL_DEFINITIONS
+from query.tools.definitions import TOOL_DEFINITIONS, get_tool_definitions
 from query.eval.retrieval_rank_log import log_retrieval_ranks
 from query.tools.implementations import (
     _doc_chunk_to_source,
@@ -146,22 +146,30 @@ class AgentService:
         The trace is the top-level container for all spans and generations
         within a single query. It carries metadata (tier, program, scope)
         that enables filtering and aggregation in the Langfuse dashboard.
+
+        On continuation requests, reuses the original trace_id so all research
+        rounds appear as one unified trace in the dashboard.
         """
         from shared.observability import get_langfuse
 
         langfuse = get_langfuse()
 
-        # Always generate a trace_id — analytics DB needs it even without Langfuse
-        self._trace_id = uuid.uuid4().hex
+        # Reuse the original trace_id on continuation so all rounds are unified.
+        continuation_trace_id = (
+            request.continuation_context.trace_id
+            if request.continuation_context and request.continuation_context.trace_id
+            else None
+        )
+        self._trace_id = continuation_trace_id or uuid.uuid4().hex
 
         if langfuse is None:
             return None
 
-        trace = langfuse.start_observation(
-            name="agent_query",
-            as_type="span",
-            input={"query": request.query[:200]},
-            metadata={
+        obs_kwargs: dict = {
+            "name": "agent_query_continuation" if continuation_trace_id else "agent_query",
+            "as_type": "span",
+            "input": {"query": request.query[:200]},
+            "metadata": {
                 "quality_tier": request.quality_tier.value,
                 "program": program,
                 "environment": settings.environment,
@@ -171,10 +179,15 @@ class AgentService:
                 "document_id": str(request.document_id) if request.document_id else None,
                 "max_turns": tier.max_turns,
                 "synthesis_model_tier": tier.synthesis_model_tier,
+                "is_continuation": bool(continuation_trace_id),
             },
-        )
-        # Update trace_id to match what Langfuse assigned
-        self._trace_id = trace.trace_id
+        }
+        if continuation_trace_id:
+            obs_kwargs["trace_context"] = {"trace_id": continuation_trace_id}
+        trace = langfuse.start_observation(**obs_kwargs)
+        # Update trace_id to match what Langfuse assigned (for first round)
+        if not continuation_trace_id:
+            self._trace_id = trace.trace_id
         return trace
 
     def _finalize_trace(
@@ -458,11 +471,11 @@ class AgentService:
             # Resolve document_id: explicit tool arg takes priority over request scope.
             tool_document_id = arguments.get("document_id") or request_document_id
             start_page = int(arguments.get("start_page", arguments.get("page_number", 0)))
-            end_page = int(arguments.get("end_page", start_page))
+            page_count = int(arguments.get("page_count", arguments.get("end_page", start_page) - start_page + 1 if "end_page" in arguments else 1))
             result_str, page_chunks = tool_get_pages(
                 document_id=tool_document_id or "",
                 start_page=start_page,
-                end_page=end_page,
+                page_count=page_count,
                 vector_store=self._vector_store,
             )
             # Append page chunks to _all_sources and label them with excerpt
@@ -901,6 +914,50 @@ class AgentService:
             "content": content,
         }
 
+    def _check_research_completeness(
+        self,
+        query: str,
+        agent_reasoning: str,
+        trace: Any,
+    ) -> tuple[bool, str]:
+        """
+        Quick Haiku reflection: does the agent's reasoning suggest thorough coverage?
+
+        Called when the agent invokes finish_research on continuation-eligible tiers.
+        Evaluates the agent's own summary of its research against the user's question
+        to catch cases where the agent thinks it's done but has only shallow coverage
+        for some items (e.g., table row summaries instead of full source text).
+
+        Returns (is_complete, gaps_description). Fails open on any exception.
+        """
+        reflection_prompt = _load_prompt("reflection_check.txt")
+        try:
+            result = self._llm_client.chat(
+                messages=[
+                    {"role": "system", "content": reflection_prompt},
+                    {"role": "user", "content": (
+                        f"USER QUESTION:\n{query}\n\n"
+                        f"ASSISTANT'S RESEARCH ASSESSMENT:\n{agent_reasoning or '(no reasoning provided)'}"
+                    )},
+                ],
+                tools=[],
+                tool_choice="none",
+                model_tier="light",
+                langfuse_parent=trace,
+            )
+            self._total_usage += result.usage
+            verdict = (result.content or "").strip()
+            logger.info("Reflection check verdict: %s", verdict[:200])
+            if trace:
+                trace.create_event(name="reflection_check", metadata={"verdict": verdict[:200]})
+            if verdict.upper().startswith("COMPLETE"):
+                return True, ""
+            gaps = verdict.split(":", 1)[1].strip() if ":" in verdict else verdict
+            return False, gaps
+        except Exception:
+            logger.warning("Reflection check failed (accepting finish_research)", exc_info=True)
+            return True, ""
+
     # ── Non-streaming query ────────────────────────────────────────────────────
 
     def query(self, request: AgentRequest, user_id: str | None = None, account_id: str | None = None) -> AgentResponse:
@@ -970,7 +1027,7 @@ class AgentService:
             glossary_text, quality_tier=request.quality_tier, program_context=prog_context,
             program=program, suggested_followups=tier.suggested_followups,
         )
-        tools = TOOL_DEFINITIONS
+        tools = get_tool_definitions(thorough_finish=tier.allow_continuation)
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
 
         # ── Continuation: restore prior research state ──────────────────────
@@ -1359,6 +1416,8 @@ class AgentService:
         self._nudge_injected = False
         self._forced_synthesis = False
         self._is_continuation = False
+        self._prior_turns = 0  # Cumulative turns from prior continuation rounds
+        self._reflection_rejected = False  # True after reflection rejects finish_research once
         self._user_query = request.query
         self._user_id = user_id
         self._account_id = account_id
@@ -1378,29 +1437,33 @@ class AgentService:
             glossary_text, quality_tier=request.quality_tier, program_context=prog_context,
             program=program, suggested_followups=tier.suggested_followups,
         )
-        tools = TOOL_DEFINITIONS
+        tools = get_tool_definitions(thorough_finish=tier.allow_continuation)
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
 
         # ── Continuation: restore prior research state ──────────────────────
-        continuation_preamble = ""
+        _full_state_continuation = False
         if request.continuation_context and tier.allow_continuation:
             ctx = request.continuation_context
             self._is_continuation = True
-            logger.info(
-                "AgentService.stream_query: continuation — restoring %d prior sources, %d queries",
-                len(ctx.prior_source_chunk_ids), len(ctx.queries_run),
-            )
-            if ctx.prior_source_chunk_ids:
-                prior_chunks = self._vector_store.get_chunks_by_ids(ctx.prior_source_chunk_ids)
-                for chunk in prior_chunks:
-                    self._all_sources.append(_doc_chunk_to_source(chunk))
-            self._queries_run.extend(ctx.queries_run)
-            continuation_preamble = get_continuation_preamble(
-                turns_used_prior=ctx.turns_used_prior,
-                queries_run=ctx.queries_run,
-                research_gaps=ctx.research_gaps,
-                n_prior_sources=len(self._all_sources),
-            ) + "\n\n"
+
+            if ctx.agent_messages and ctx.all_sources_json:
+                # Full-state continuation: restore exact conversation and sources.
+                _full_state_continuation = True
+                self._all_sources = [SourceChunk(**s) for s in ctx.all_sources_json]
+                self._queries_run.extend(ctx.queries_run)
+                logger.info(
+                    "AgentService.stream_query: full-state continuation — "
+                    "restoring %d messages, %d sources, %d prior turns",
+                    len(ctx.agent_messages), len(ctx.all_sources_json), ctx.turns_used_prior,
+                )
+                self._prior_turns = ctx.turns_used_prior
+            else:
+                # Synthesize-only path uses prior_source_chunk_ids to re-fetch.
+                if ctx.prior_source_chunk_ids:
+                    prior_chunks = self._vector_store.get_chunks_by_ids(ctx.prior_source_chunk_ids)
+                    for chunk in prior_chunks:
+                        self._all_sources.append(_doc_chunk_to_source(chunk))
+                self._queries_run.extend(ctx.queries_run)
 
         # Langfuse trace for this streaming request
         self._langfuse_trace = self._start_trace(request, tier, program, user_id=user_id, account_id=account_id)
@@ -1422,11 +1485,31 @@ class AgentService:
             yield from self._sse_stream_final_answer(synth_messages, request, tier)
             return
 
-        scope_context = self._build_scope_context(request)
-        messages: list[dict] = [{"role": "system", "content": system_prompt}]
-        if tier.include_conversation_history and request.conversation_history:
-            messages.extend(self._trim_conversation_history(request.conversation_history))
-        messages.append({"role": "user", "content": scope_context + continuation_preamble + request.query})
+        # ── Safety cap: check cumulative turns across all continuation rounds ─
+        if request.continuation_context and request.continuation_context.turns_used_prior >= settings.agent_max_continuation_turns:
+            logger.warning(
+                "AgentService.stream_query: cumulative turns %d >= safety cap %d — forcing synthesis",
+                request.continuation_context.turns_used_prior, settings.agent_max_continuation_turns,
+            )
+            self._forced_synthesis = True
+            warning_msg = (
+                "Maximum total research steps reached — the answer below uses all evidence gathered so far."
+            )
+            yield f"data: {json.dumps({'type': 'warning', 'message': warning_msg})}\n\n"
+            yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
+            synth_messages = self._build_condensed_synthesis_messages(system_prompt, request.query)
+            yield from self._sse_stream_final_answer(synth_messages, request, tier)
+            return
+
+        # ── Build messages: either restore from full state or construct fresh ──
+        if _full_state_continuation:
+            messages: list[dict] = request.continuation_context.agent_messages
+        else:
+            scope_context = self._build_scope_context(request)
+            messages: list[dict] = [{"role": "system", "content": system_prompt}]
+            if tier.include_conversation_history and request.conversation_history:
+                messages.extend(self._trim_conversation_history(request.conversation_history))
+            messages.append({"role": "user", "content": scope_context + request.query})
 
         turns_used = 0
         _total_iterations = 0
@@ -1496,6 +1579,51 @@ class AgentService:
                 if any(tc.name == "finish_research" for tc in result.tool_calls):
                     if turn_span:
                         turn_span.update(output={"path": "finish_research"}).end()
+
+                    # On continuation tiers, if the agent calls finish_research
+                    # on the last turn, treat it as max_turns_reached so the user
+                    # gets the "Continue Researching" option. The agent may be
+                    # stopping because it ran out of turns, not because it's done.
+                    if tier.allow_continuation and turns_used >= max_turns - 1:
+                        logger.info(
+                            "AgentService.stream_query: finish_research on last turn (%d/%d) — "
+                            "treating as max_turns_reached for continuation (tier=%s)",
+                            turns_used, max_turns, request.quality_tier.value,
+                        )
+                        break  # fall through to max_turns_reached handling below
+
+                    # Reflection check: on continuation tiers, verify the agent's
+                    # research is actually complete before accepting finish_research.
+                    # Only reject once per round to prevent infinite loops.
+                    if tier.allow_continuation and not self._reflection_rejected:
+                        agent_reasoning = result.content or ""
+                        is_complete, gaps = self._check_research_completeness(
+                            request.query, agent_reasoning, trace,
+                        )
+                        if not is_complete:
+                            self._reflection_rejected = True
+                            finish_tc = next(tc for tc in result.tool_calls if tc.name == "finish_research")
+                            messages.append({
+                                "role": "assistant",
+                                "content": result.content,
+                                "tool_calls": [{
+                                    "id": finish_tc.id,
+                                    "type": "function",
+                                    "function": {"name": "finish_research", "arguments": "{}"},
+                                }],
+                            })
+                            messages.append({
+                                "role": "tool",
+                                "tool_call_id": finish_tc.id,
+                                "content": f"Research is not yet complete. {gaps} Retrieve the missing detail before finishing.",
+                            })
+                            logger.info(
+                                "AgentService.stream_query: reflection rejected finish_research — %s",
+                                gaps,
+                            )
+                            yield f'data: {json.dumps({"type": "tool_result", "tool_name": "finish_research", "excerpt_count": 0, "result_summary": "Checking completeness..."})}\n\n'
+                            continue  # back to the while loop for more research
+
                     finish_tc = next(tc for tc in result.tool_calls if tc.name == "finish_research")
                     messages.append({
                         "role": "assistant",
@@ -1612,59 +1740,76 @@ class AgentService:
             trace.create_event(name="forced_synthesis", metadata={"turns_used": turns_used, "max_turns": max_turns})
 
         # ── Continuation-eligible tiers: pause and let the user choose ────────
-        # Emit max_turns_reached with accumulated state. The user can then either
+        # Emit max_turns_reached with full agent state. The user can then either
         # click "Synthesize Now" (synthesize_only request) or "Continue Researching"
-        # (continuation request with more research turns).
+        # (full-state continuation that resumes the loop exactly where it left off).
         if tier.allow_continuation:
             cumulative_turns = turns_used
             if request.continuation_context:
                 cumulative_turns += request.continuation_context.turns_used_prior
-            max_turns_event = {
-                "type": "max_turns_reached",
-                "prior_source_chunk_ids": [s.chunk_id for s in self._all_sources],
-                "queries_run": [q for q, *_ in self._query_tool_ranges],
-                "turns_used": cumulative_turns,
-            }
-            # Emit usage before done so cost is tracked for the research phase
-            u = self._total_usage
-            usage_event: dict = {
-                "type": "usage",
-                "cost_usd": u.cost_usd,
-                "prompt_tokens": u.prompt_tokens,
-                "completion_tokens": u.completion_tokens,
-                "cache_read_tokens": u.cache_read_tokens,
-                "cache_write_1h_tokens": u.cache_write_1h_tokens,
-                "cache_write_5m_tokens": u.cache_write_5m_tokens,
-                "model": self._llm_client.get_model_name(tier.synthesis_model_tier),
-            }
-            trace_id = trace.id if trace and hasattr(trace, "id") else None
-            if trace_id:
-                usage_event["trace_id"] = trace_id
 
-            yield f"data: {json.dumps(max_turns_event)}\n\n"
-            yield f"data: {json.dumps(usage_event)}\n\n"
-
-            # Record analytics trace for the research phase
-            self._finalize_trace([], turns_used, "")
-            try:
-                log_retrieval_ranks(
-                    query_preview=request.query,
-                    document_id=request.document_id,
-                    bundle_id=request.bundle_id,
-                    tool_call_ranges=self._query_tool_ranges,
-                    all_sources=self._all_sources,
-                    used_sources=[],
-                    quality_tier=request.quality_tier.value,
+            # Safety cap: if cumulative turns hit the global limit, auto-synthesize
+            # instead of offering continuation.
+            if cumulative_turns >= settings.agent_max_continuation_turns:
+                logger.warning(
+                    "AgentService.stream_query: cumulative turns %d >= safety cap %d — auto-synthesizing",
+                    cumulative_turns, settings.agent_max_continuation_turns,
                 )
-            except Exception as exc:
-                logger.error("retrieval_rank logging failed: %s", exc, exc_info=True)
+                warning_msg = (
+                    "Maximum total research steps reached — the answer below uses all evidence gathered so far."
+                )
+                yield f"data: {json.dumps({'type': 'warning', 'message': warning_msg})}\n\n"
+                # Fall through to non-continuation auto-synthesis below
+            else:
+                max_turns_event = {
+                    "type": "max_turns_reached",
+                    "prior_source_chunk_ids": [s.chunk_id for s in self._all_sources],
+                    "queries_run": [q for q, *_ in self._query_tool_ranges],
+                    "turns_used": cumulative_turns,
+                    "agent_messages": messages,
+                    "all_sources_json": [s.model_dump() for s in self._all_sources],
+                    "trace_id": self._trace_id,
+                }
+                # Emit usage before done so cost is tracked for the research phase
+                u = self._total_usage
+                usage_event: dict = {
+                    "type": "usage",
+                    "cost_usd": u.cost_usd,
+                    "prompt_tokens": u.prompt_tokens,
+                    "completion_tokens": u.completion_tokens,
+                    "cache_read_tokens": u.cache_read_tokens,
+                    "cache_write_1h_tokens": u.cache_write_1h_tokens,
+                    "cache_write_5m_tokens": u.cache_write_5m_tokens,
+                    "model": self._llm_client.get_model_name(tier.synthesis_model_tier),
+                }
+                trace_id = trace.id if trace and hasattr(trace, "id") else None
+                if trace_id:
+                    usage_event["trace_id"] = trace_id
 
-            logger.info(
-                "AgentService.stream_query: max_turns_reached emitted — %d sources, %d queries, awaiting user choice",
-                len(self._all_sources), len(self._query_tool_ranges),
-            )
-            yield 'data: {"type": "done"}\n\n'
-            return
+                yield f"data: {json.dumps(max_turns_event)}\n\n"
+                yield f"data: {json.dumps(usage_event)}\n\n"
+
+                # Record analytics trace for the research phase
+                self._finalize_trace([], turns_used, "")
+                try:
+                    log_retrieval_ranks(
+                        query_preview=request.query,
+                        document_id=request.document_id,
+                        bundle_id=request.bundle_id,
+                        tool_call_ranges=self._query_tool_ranges,
+                        all_sources=self._all_sources,
+                        used_sources=[],
+                        quality_tier=request.quality_tier.value,
+                    )
+                except Exception as exc:
+                    logger.error("retrieval_rank logging failed: %s", exc, exc_info=True)
+
+                logger.info(
+                    "AgentService.stream_query: max_turns_reached emitted — %d sources, %d queries, awaiting user choice",
+                    len(self._all_sources), len(self._query_tool_ranges),
+                )
+                yield 'data: {"type": "done"}\n\n'
+                return
 
         # ── Non-continuation tiers: auto-synthesize ───────────────────────────
         # Quick tier always exhausts max_turns (1 turn by design) — no warning needed.
@@ -1828,8 +1973,8 @@ class AgentService:
             synth_span.update(output={"answer_length": len(answer), "cited_sources": len(used_sources)}).end()
 
         # Finalize Langfuse trace with citation scores
-        # turns_used is not available here — use total_sources as a proxy signal
-        self._finalize_trace(used_sources, len(self._query_tool_ranges), answer)
+        # Include prior continuation turns for accurate cumulative count in dashboard.
+        self._finalize_trace(used_sources, len(self._query_tool_ranges) + self._prior_turns, answer)
 
         used_data = [s.model_dump(mode="json") for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"

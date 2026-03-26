@@ -126,7 +126,7 @@ function ChunkTypeIcon({ type, isExcel }: { type: string; isExcel?: boolean }) {
 
 /** Icon for a given tool name in the Thinking section. */
 function ToolIcon({ toolName }: { toolName: string }) {
-  if (toolName === 'query_documents') {
+  if (toolName === 'query_documents' || toolName === 'query_section') {
     return (
       <svg className="h-3.5 w-3.5 shrink-0 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11A6 6 0 105 11a6 6 0 0012 0z" />
@@ -279,9 +279,10 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
   // Expanded while streaming (live progress), collapsed by default once done.
   const [open, setOpen] = useState(isStreaming)
 
-  // Sync open state when fully done (not streaming AND not loading citations)
+  // Sync open state: expand when streaming resumes (continuation), collapse when done.
   useMemo(() => {
-    if (!isStreaming && !isLoadingCitations) setOpen(false) // eslint-disable-line react-hooks/set-state-in-render
+    if (isStreaming) setOpen(true) // eslint-disable-line react-hooks/set-state-in-render
+    else if (!isLoadingCitations) setOpen(false) // eslint-disable-line react-hooks/set-state-in-render
   }, [isStreaming, isLoadingCitations])
 
   // Resolve pools based on viewport
@@ -497,7 +498,11 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
                   )}
                   {step.toolName === 'get_pages' && step.toolInput.start_page != null && (
                     <span className="ml-1.5 text-slate-400">
-                      pp. {String(step.toolInput.start_page)}{step.toolInput.end_page != null && step.toolInput.end_page !== step.toolInput.start_page ? `–${String(step.toolInput.end_page)}` : ''}
+                      pp. {String(step.toolInput.start_page)}{(() => {
+                        const count = step.toolInput.page_count ?? (step.toolInput.end_page != null ? step.toolInput.end_page - step.toolInput.start_page + 1 : 1)
+                        const endPage = step.toolInput.start_page + count - 1
+                        return count > 1 ? `–${String(endPage)}` : ''
+                      })()}
                     </span>
                   )}
                   {step.toolName === 'get_page' && step.toolInput.page_number != null && (
@@ -864,7 +869,7 @@ export function MessageBubble({ message, onContinueResearching, onDismissContinu
                     {processedAnswer}
                   </ReactMarkdown>
                 </div>
-              ) : message.isStreaming ? null : (
+              ) : (message.isStreaming || message.awaitingSynthesisChoice) ? null : (
                 <p className="text-sm text-slate-400">No response.</p>
               )}
               {message.isStreaming && (message.answer === '' || !message.answer) && (

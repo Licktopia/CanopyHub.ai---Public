@@ -20,6 +20,35 @@ list (finish_research). This caches all tool definitions together for 1 hour, sa
 via tiktoken cl100k_base on the serialised definitions JSON).
 """
 
+_FINISH_RESEARCH_DESC_THOROUGH = (
+    "Signal that research is complete and you are ready to write your final "
+    "cited answer. Only call this when every part of the user's question has "
+    "been thoroughly investigated — if items remain unexamined, keep "
+    "researching instead. "
+    "Do NOT call any other tools in the same turn as this one."
+)
+
+
+def get_tool_definitions(thorough_finish: bool = False) -> list[dict]:
+    """Return tool definitions, optionally with a stricter finish_research description.
+
+    Args:
+        thorough_finish: When True (Deep/Analytical), the finish_research
+            description discourages early stopping. When False (Focused/Quick),
+            uses the standard description that allows finishing when evidence
+            is sufficient.
+    """
+    if not thorough_finish:
+        return TOOL_DEFINITIONS
+    # Swap only the finish_research description; keep cache_control and everything else.
+    return [
+        {**t, "function": {**t["function"], "description": _FINISH_RESEARCH_DESC_THOROUGH}}
+        if t.get("function", {}).get("name") == "finish_research"
+        else t
+        for t in TOOL_DEFINITIONS
+    ]
+
+
 TOOL_DEFINITIONS: list[dict] = [
     {
         "type": "function",
@@ -231,12 +260,14 @@ TOOL_DEFINITIONS: list[dict] = [
                         "type": "integer",
                         "description": "First page number to retrieve.",
                     },
-                    "end_page": {
+                    "page_count": {
                         "type": "integer",
-                        "description": "Last page number to retrieve (inclusive). Use the same value as start_page for a single page.",
+                        "minimum": 1,
+                        "maximum": 5,
+                        "description": "Number of consecutive pages to retrieve (1–5).",
                     },
                 },
-                "required": ["document_id", "start_page", "end_page"],
+                "required": ["document_id", "start_page", "page_count"],
             },
         },
     },

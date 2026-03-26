@@ -124,6 +124,19 @@ class TestSectionTitles:
         multi_page_sections = {s: pages for s, pages in section_pages.items() if len(pages) > 1}
         assert len(multi_page_sections) > 0, "Expected some sections to span multiple pages"
 
+    def test_in_page_headers_refine_section_titles(self, parsed_doc):
+        """In-page headers should produce sub-section titles more granular than
+        the TOC alone. After the fix, unique section titles should exceed the
+        number of TOC entries because bold in-page headers (sub-sections) refine
+        the section_title even when the TOC is present."""
+        unique_titles = {b.section_title for b in parsed_doc.blocks if b.section_title}
+        # The Hawaii SIP TOC has ~20 entries; in-page headers should add more.
+        # A conservative threshold: at least 25 unique section titles.
+        assert len(unique_titles) >= 25, (
+            f"Expected ≥25 unique section titles (TOC + sub-sections), "
+            f"got {len(unique_titles)}: in-page header refinement may not be working"
+        )
+
 
 # ── Running header / footer filtering ────────────────────────────────────────
 

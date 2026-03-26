@@ -307,6 +307,9 @@ export interface SseMaxTurnsReachedEvent {
   prior_source_chunk_ids: string[]
   queries_run: string[]
   turns_used: number
+  agent_messages?: Record<string, unknown>[]
+  all_sources_json?: Record<string, unknown>[]
+  trace_id?: string
 }
 
 /** Emitted after sources_filter, before done — always present. */
@@ -351,6 +354,9 @@ export interface ContinuationContext {
   prior_source_chunk_ids: string[]
   queries_run: string[]
   turns_used_prior: number
+  agent_messages?: Record<string, unknown>[]
+  all_sources_json?: Record<string, unknown>[]
+  trace_id?: string
 }
 
 export interface AgentRequest {

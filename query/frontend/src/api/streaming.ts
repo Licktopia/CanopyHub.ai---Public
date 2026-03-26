@@ -56,7 +56,7 @@ export interface StreamCallbacks {
   /** Fired when forced synthesis produced remaining research gaps — enables "Continue Researching?" UI. */
   onContinuationContext?: (context: ContinuationContext) => void
   /** Fired when agent hits max_turns on a continuation-eligible tier — enables choice UI. */
-  onMaxTurnsReached?: (context: { prior_source_chunk_ids: string[], queries_run: string[], turns_used: number }) => void
+  onMaxTurnsReached?: (context: { prior_source_chunk_ids: string[], queries_run: string[], turns_used: number, agent_messages?: Record<string, unknown>[], all_sources_json?: Record<string, unknown>[], trace_id?: string }) => void
 }
 
 /**
@@ -147,6 +147,9 @@ function handleSseEvent(payload: SseEvent, callbacks: StreamCallbacks): void {
       prior_source_chunk_ids: payload.prior_source_chunk_ids,
       queries_run: payload.queries_run,
       turns_used: payload.turns_used,
+      agent_messages: payload.agent_messages,
+      all_sources_json: payload.all_sources_json,
+      trace_id: payload.trace_id,
     })
   } else if (payload.type === 'usage') {
     callbacks.onUsage?.({
@@ -223,6 +226,9 @@ async function streamWithRetry(
       onerror(err) {
         // AbortError is expected after done — stop quietly without surfacing an error.
         if ((err as Error).name === 'AbortError') throw err
+        // TokenExpiredError must propagate to streamWithRetry's catch block for
+        // silent refresh — don't surface it to the UI as an error.
+        if (err instanceof TokenExpiredError) throw err
         callbacks.onError(err instanceof Error ? err : new Error(String(err)))
         throw err
       },
