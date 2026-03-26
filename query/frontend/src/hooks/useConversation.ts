@@ -361,41 +361,49 @@ export function useConversation(): UseConversation {
           const finalUsage = usageAccumulator
           const finalWarning = warningAccumulator
           void convIdPromise.then(async (convId) => {
-            if (!convId || !finalAnswer) return
+            if (!convId) return
             // Read tool steps from the latest message state (ref is updated after React commit).
             const finalMsg = messagesRef.current.find((m) => m.id === assistantId)
+            const isAwaitingChoice = finalMsg?.awaitingSynthesisChoice ?? false
             const toolStepsForDb = finalMsg?.toolSteps?.map((s) => ({
               tool_name: s.toolName,
               tool_input: s.toolInput,
               result_summary: s.resultSummary,
             })) ?? null
-            try {
-              await appendMessage(convId, {
-                query: queryText,
-                answer: finalAnswer,
-                sources: finalSources,
-                all_sources: finalAllSources.length > 0 ? finalAllSources : null,
-                quality_tier: qualityTier ?? null,
-                model: finalUsage?.model ?? null,
-                is_agent_mode: agentMode,
-                tool_steps: toolStepsForDb,
-                usage: finalUsage,
-                warning: finalWarning,
-              })
-            } catch (err) {
-              // Non-fatal — conversation is still usable locally.
-              // Log so failures are visible in DevTools for debugging.
-              console.warn('Failed to save message to DB (non-fatal):', err)
+            // Save the message to DB unless it's a max_turns pause with no answer yet
+            // (the continuation round will save the full message with the answer).
+            if (finalAnswer || !isAwaitingChoice) {
+              try {
+                await appendMessage(convId, {
+                  query: queryText,
+                  answer: finalAnswer ?? '',
+                  sources: finalSources,
+                  all_sources: finalAllSources.length > 0 ? finalAllSources : null,
+                  quality_tier: qualityTier ?? null,
+                  model: finalUsage?.model ?? null,
+                  is_agent_mode: agentMode,
+                  tool_steps: toolStepsForDb,
+                  usage: finalUsage,
+                  warning: finalWarning,
+                })
+              } catch (err) {
+                // Non-fatal — conversation is still usable locally.
+                console.warn('Failed to save message to DB (non-fatal):', err)
+              }
             }
             // After the first turn: generate a title and an initial summary (background).
             // Refresh twice: once now (placeholder title), once after Haiku title arrives.
+            // Generate title even when paused at max_turns (no answer yet) so the
+            // conversation is identifiable in the sidebar.
             if (isFirstTurn) {
               void generateConversationTitle(convId)
                 .then(() => setRefreshTrigger((t) => t + 1))
                 .catch(() => {})
-              void generateSummary(convId)
-                .then(() => setRefreshTrigger((t) => t + 1))
-                .catch(() => {})
+              if (finalAnswer) {
+                void generateSummary(convId)
+                  .then(() => setRefreshTrigger((t) => t + 1))
+                  .catch(() => {})
+              }
             }
             setRefreshTrigger((t) => t + 1)
           })
