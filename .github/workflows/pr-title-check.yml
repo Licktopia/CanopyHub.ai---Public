@@ -1,0 +1,48 @@
+# =============================================================================
+# pr-title-check.yml -- Enforce Conventional Commits format on PR titles.
+#
+# PR titles must match: type(scope): description
+# or:                    type: description
+# or (breaking):         type(scope)!: description / type!: description
+#
+# Valid types: feat, fix, refactor, test, chore, docs, perf, ci, build, style
+# Scope is optional but must be lowercase alphanumeric + hyphens if present.
+# =============================================================================
+
+name: PR Title Check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches:
+      - main
+
+jobs:
+  check-title:
+    name: Validate PR title
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check PR title format
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          PATTERN='^(feat|fix|refactor|test|chore|docs|perf|ci|build|style)(\([a-z0-9-]+\))?!?: .+'
+
+          if [[ "$PR_TITLE" =~ $PATTERN ]]; then
+            echo "✅  PR title is valid: $PR_TITLE"
+          else
+            echo "❌  PR title does not match Conventional Commits format."
+            echo ""
+            echo "  Expected: type(scope): description"
+            echo "  Got:      $PR_TITLE"
+            echo ""
+            echo "  Valid types: feat, fix, refactor, test, chore, docs, perf, ci, build, style"
+            echo "  Scope is optional: feat(query): ..., fix: ..."
+            echo "  Breaking changes: feat!: ..., fix(api)!: ..."
+            echo ""
+            echo "  Examples:"
+            echo "    feat(query): add deep research mode"
+            echo "    fix(ingestion): handle empty PDF pages"
+            echo "    chore: update dependencies"
+            exit 1
+          fi
