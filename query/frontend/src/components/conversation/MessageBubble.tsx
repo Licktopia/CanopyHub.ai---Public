@@ -499,8 +499,9 @@ function ThinkingSection({ steps, isStreaming, hasAnswer, stopped, isLoadingCita
                   {step.toolName === 'get_pages' && step.toolInput.start_page != null && (
                     <span className="ml-1.5 text-slate-400">
                       pp. {String(step.toolInput.start_page)}{(() => {
-                        const count = step.toolInput.page_count ?? (step.toolInput.end_page != null ? step.toolInput.end_page - step.toolInput.start_page + 1 : 1)
-                        const endPage = step.toolInput.start_page + count - 1
+                        const sp = Number(step.toolInput.start_page)
+                        const count = Number(step.toolInput.page_count ?? (step.toolInput.end_page != null ? Number(step.toolInput.end_page) - sp + 1 : 1))
+                        const endPage = sp + count - 1
                         return count > 1 ? `–${String(endPage)}` : ''
                       })()}
                     </span>

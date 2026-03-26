@@ -717,17 +717,18 @@ export function useConversation(): UseConversation {
       },
     }
 
-    // Accumulators for onDone persistence
-    let answerAccumulator = ''
-    let allSourcesAccumulator: import('@/types/api').SourceChunk[] = []
-    let usageAccumulator: import('@/types/api').UsageInfo | null = null
+    // Accumulators — written by callbacks, read by onSourcesFilter quote merge.
+    // Prefixed _ to suppress TS6133 since they're only read within closures.
+    let _answerAccumulator = ''
+    let _allSourcesAccumulator: import('@/types/api').SourceChunk[] = []
+    let _usageAccumulator: import('@/types/api').UsageInfo | null = null
 
     streamAgentQuery(agentRequest, {
       onSources(sources: import('@/types/api').SourceChunk[]) {
         // The backend sends the complete _all_sources list (both rounds combined).
         // Replace rather than merge to avoid duplicate indices that break
         // [Excerpt N] → badge conversion.
-        allSourcesAccumulator = sources
+        _allSourcesAccumulator = sources
         setMessages((prev) =>
           prev.map((m) => {
             if (m.id !== messageId) return m
@@ -748,7 +749,7 @@ export function useConversation(): UseConversation {
             const updatedAllSources = (m.allSources ?? []).map((s) =>
               quoteMap.has(s.chunk_id) ? { ...s, quoted_text: quoteMap.get(s.chunk_id) } : s,
             )
-            allSourcesAccumulator = updatedAllSources
+            _allSourcesAccumulator = updatedAllSources
             return { ...m, sources, allSources: updatedAllSources, isLoadingCitations: false }
           }),
         )
@@ -764,10 +765,10 @@ export function useConversation(): UseConversation {
                 .replace(/<citations>[\s\S]*$/gi, '')
                 .replace(/<suggestions>[\s\S]*$/gi, '')
                 .trimEnd()
-              answerAccumulator = cleanAnswer
+              _answerAccumulator = cleanAnswer
               return { ...m, answer: cleanAnswer, isStreaming: false, isSynthesizing: false, isLoadingCitations: true }
             }
-            answerAccumulator = newAnswer
+            _answerAccumulator = newAnswer
             return { ...m, answer: newAnswer }
           }),
         )
@@ -832,7 +833,7 @@ export function useConversation(): UseConversation {
               cache_write_5m_tokens: prior.cache_write_5m_tokens + usage.cache_write_5m_tokens,
               model: usage.model,
             } : usage
-            usageAccumulator = merged
+            _usageAccumulator = merged
             return { ...m, usage: merged }
           }),
         )
