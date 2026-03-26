@@ -31,10 +31,6 @@ interface ConversationThreadProps {
   isReadOnly?: boolean
   /** Archived bundle fetched on-demand when the conversation references it. */
   activeArchivedBundle?: BundleRecord | null
-  /** Resume research on a message that was cut short by max turns. */
-  onContinueResearching?: (messageId: string) => void
-  /** Dismiss the continuation banner on a message. */
-  onDismissContinuation?: (messageId: string) => void
   /** Synthesize answer from collected evidence after max_turns_reached. */
   onSynthesizeNow?: (messageId: string) => void
   /** Continue researching after max_turns_reached. */
@@ -57,7 +53,7 @@ function formatExpiryDate(expiresAt: string): string {
 const isActivelyStreaming = (messages: Message[]) =>
   messages.some(m => m.isStreaming && (m.answer?.length ?? 0) > 0)
 
-export function ConversationThread({ messages, onNew, mobile = false, conversationTitle, bundleTitle, bundleExpiresAt, activeConversationBundleId, isReadOnly = false, activeArchivedBundle = null, onContinueResearching, onDismissContinuation, onSynthesizeNow, onContinueFromChoice }: ConversationThreadProps) {
+export function ConversationThread({ messages, onNew, mobile = false, conversationTitle, bundleTitle, bundleExpiresAt, activeConversationBundleId, isReadOnly = false, activeArchivedBundle = null, onSynthesizeNow, onContinueFromChoice }: ConversationThreadProps) {
   const streaming = isActivelyStreaming(messages)
   const bottomRef = useRef<HTMLDivElement>(null)
   const prevCountRef = useRef(0)
@@ -193,7 +189,7 @@ export function ConversationThread({ messages, onNew, mobile = false, conversati
           <div className="shrink-0" />
           {messages.map((message) => (
             <div key={message.id} className="animate-message-in">
-              <MessageBubble message={message} onContinueResearching={onContinueResearching} onDismissContinuation={onDismissContinuation} onSynthesizeNow={onSynthesizeNow} onContinueFromChoice={onContinueFromChoice} />
+              <MessageBubble message={message} onSynthesizeNow={onSynthesizeNow} onContinueFromChoice={onContinueFromChoice} />
             </div>
           ))}
           <div ref={bottomRef} />

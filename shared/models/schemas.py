@@ -483,7 +483,6 @@ class ContinuationContext(BaseModel):
       - Synthesize-only (synthesize_only=True on AgentRequest): uses
         prior_source_chunk_ids to re-fetch chunks and go straight to synthesis.
     """
-    research_gaps: list[str] = []           # Legacy — kept for backward compat
     prior_source_chunk_ids: list[str] = []  # chunk_ids for synthesize_only path
     queries_run: list[str] = []             # Query strings already executed
     turns_used_prior: int = 0               # Cumulative turns across continuations

@@ -247,72 +247,14 @@ def get_synthesis_condensed_instruction() -> str:
     return _load_prompt("synthesis_condensed_instruction.txt")
 
 
-def get_forced_synthesis_instruction() -> str:
-    """Return the instruction used when max_turns is exhausted."""
-    return _load_prompt("forced_synthesis.txt")
-
 
 def get_suggested_followups_instruction() -> str:
     """Return the follow-up suggestion instruction appended to system prompts."""
     return _load_prompt("suggested_followups.txt")
 
 
-def get_synthesis_condensed_forced_instruction() -> str:
-    """Return the condensed synthesis instruction variant for forced synthesis.
-
-    Includes the <research_status> block instruction so the model reports what
-    it would still investigate, enabling the "Continue Researching?" feature.
-    """
-    return _load_prompt("synthesis_condensed_forced.txt")
 
 
-# ── Research status parsing (for continuation feature) ─────────────────────────
-
-_RESEARCH_STATUS_BLOCK_RE = re.compile(
-    r'\s*<research_status>\s*(.*?)\s*</research_status>\s*',
-    re.DOTALL | re.IGNORECASE,
-)
-_RESEARCH_GAP_LINE_RE = re.compile(r'^\s*[-•]\s*(.+)', re.MULTILINE)
-
-
-def parse_research_status(answer: str) -> tuple[str, list[str]]:
-    """Strip the <research_status> block from the answer and extract gap items.
-
-    Returns (clean_answer, research_gaps) where research_gaps is a list of
-    bullet-point strings. Returns (answer, []) if the block says "none",
-    is empty, or is missing entirely.
-    """
-    m = _RESEARCH_STATUS_BLOCK_RE.search(answer)
-    if not m:
-        return answer, []
-    clean = answer[:m.start()] + answer[m.end():]
-    raw_block = m.group(1).strip()
-    if raw_block.lower() == "none":
-        return clean.rstrip(), []
-    gaps = [line_m.group(1).strip() for line_m in _RESEARCH_GAP_LINE_RE.finditer(raw_block)]
-    gaps = [g for g in gaps if g]  # drop empties
-    logger.info("parse_research_status: extracted %d research gaps", len(gaps))
-    return clean.rstrip(), gaps
-
-
-def get_continuation_preamble(
-    turns_used_prior: int,
-    queries_run: list[str],
-    research_gaps: list[str],
-    n_prior_sources: int,
-) -> str:
-    """Return the formatted continuation preamble injected into the user message.
-
-    Tells the agent what was already done and what gaps to focus on.
-    """
-    queries_list = "\n".join(f"- {q}" for q in queries_run) if queries_run else "- (none)"
-    gaps_list = "\n".join(f"- {g}" for g in research_gaps) if research_gaps else "- (none identified)"
-    return _load_prompt("continuation_preamble.txt").format(
-        turns_used_prior=turns_used_prior,
-        n_prior_sources=n_prior_sources,
-        queries_run_list=queries_list,
-        research_gaps=gaps_list,
-    )
 
 
 # ── Citation parsing ───────────────────────────────────────────────────────────

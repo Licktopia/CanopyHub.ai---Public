@@ -35,7 +35,6 @@ from shared.models.schemas import (
     AgentRequest,
     AgentResponse,
     AgentToolCall,
-    ContinuationContext,
     QualityTier,
     SourceChunk,
     UsageInfo,
@@ -46,13 +45,9 @@ from query.guardrail import OFF_TOPIC_REPLY, is_query_relevant
 from query.prompts import (
     build_agent_system_prompt,
     format_chunks_for_prompt,
-    get_continuation_preamble,
     get_final_nudge_prompt,
-    get_forced_synthesis_instruction,
     get_nudge_prompt,
-    get_synthesis_condensed_forced_instruction,
     get_synthesis_condensed_instruction,
-    parse_research_status,
     strip_suggestions_block,
 )
 from query.prompts import _load_prompt, _parse_cited_excerpts
@@ -842,6 +837,40 @@ class AgentService:
 
         return messages
 
+    @staticmethod
+    def _dedup_and_reorder_sources(sources: list[SourceChunk]) -> list[SourceChunk]:
+        """
+        Deduplicate and reorder sources for synthesis.
+
+        When the agent calls get_pages on overlapping page ranges (e.g. pages
+        95-99 then 100-104), the same chunk may appear twice via the chunking
+        overlap window. Adjacent chunks from the same document but retrieved in
+        different tool calls are also interleaved with unrelated excerpts.
+
+        This method:
+          1. Deduplicates by chunk_id (keeps first occurrence).
+          2. Sorts by (document_name, first page number) so Sonnet processes
+             each document's content in page order — reducing attention decay
+             on long source lists.
+
+        Args:
+            sources: Accumulated SourceChunk list (may contain duplicates).
+
+        Returns:
+            Deduplicated, page-ordered list. Excerpt numbering in
+            format_chunks_for_prompt will be reassigned sequentially.
+        """
+        seen: set[str] = set()
+        deduped: list[SourceChunk] = []
+        for s in sources:
+            if s.chunk_id not in seen:
+                seen.add(s.chunk_id)
+                deduped.append(s)
+
+        # Sort by document name then first page number for coherent reading order.
+        deduped.sort(key=lambda s: (s.document_name, s.page_numbers[0] if s.page_numbers else 0))
+        return deduped
+
     def _build_condensed_synthesis_messages(
         self,
         system_prompt: str,
@@ -859,8 +888,8 @@ class AgentService:
         entity lists, and section outlines — none of which Sonnet needs for
         citation-accurate synthesis.
 
-        The format matches what build_user_message() produces for simple queries,
-        ensuring Sonnet sees the same excerpt format it's optimised for.
+        Before formatting, deduplicates overlapping chunks and reorders by
+        document + page number so Sonnet processes content coherently.
 
         Args:
             system_prompt:  The full system prompt (with glossary, abbreviations).
@@ -869,14 +898,18 @@ class AgentService:
         Returns:
             Two-element message list: [system_message, user_message].
         """
+        synthesis_sources = self._dedup_and_reorder_sources(self._all_sources)
+        n_before = len(self._all_sources)
+        if len(synthesis_sources) < n_before:
+            logger.info(
+                "Synthesis source dedup: %d → %d chunks (removed %d duplicates)",
+                n_before, len(synthesis_sources), n_before - len(synthesis_sources),
+            )
+        # Update _all_sources so citation parsing uses the same deduped order.
+        self._all_sources = synthesis_sources
+
         chunks_block = format_chunks_for_prompt(self._all_sources)
-        # Use the forced variant when synthesis was triggered by max_turns exhaustion
-        # and the tier supports continuation — includes <research_status> instruction.
-        tier = self._tier
-        if self._forced_synthesis and tier and tier.allow_continuation:
-            instruction = get_synthesis_condensed_forced_instruction()
-        else:
-            instruction = get_synthesis_condensed_instruction()
+        instruction = get_synthesis_condensed_instruction()
         user_content = (
             f"DOCUMENT EXCERPTS:\n{chunks_block}\n\n"
             f"USER QUERY:\n{original_query}\n\n"
@@ -1030,30 +1063,6 @@ class AgentService:
         tools = get_tool_definitions(thorough_finish=tier.allow_continuation)
         max_turns = request.max_turns if request.max_turns is not None else tier.max_turns
 
-        # ── Continuation: restore prior research state ──────────────────────
-        continuation_preamble = ""
-        if request.continuation_context and tier.allow_continuation:
-            ctx = request.continuation_context
-            self._is_continuation = True
-            logger.info(
-                "AgentService.query: continuation — restoring %d prior sources, %d queries",
-                len(ctx.prior_source_chunk_ids), len(ctx.queries_run),
-            )
-            # Re-fetch prior sources from DB and pre-populate _all_sources
-            if ctx.prior_source_chunk_ids:
-                prior_chunks = self._vector_store.get_chunks_by_ids(ctx.prior_source_chunk_ids)
-                for chunk in prior_chunks:
-                    self._all_sources.append(_doc_chunk_to_source(chunk))
-            # Pre-populate queries_run to avoid duplicate searches
-            self._queries_run.extend(ctx.queries_run)
-            # Build the preamble to inject into the user message
-            continuation_preamble = get_continuation_preamble(
-                turns_used_prior=ctx.turns_used_prior,
-                queries_run=ctx.queries_run,
-                research_gaps=ctx.research_gaps,
-                n_prior_sources=len(self._all_sources),
-            ) + "\n\n"
-
         # Langfuse trace for this request
         self._langfuse_trace = self._start_trace(request, tier, program, user_id=user_id, account_id=account_id)
         trace = self._langfuse_trace
@@ -1062,7 +1071,7 @@ class AgentService:
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
         if tier.include_conversation_history and request.conversation_history:
             messages.extend(self._trim_conversation_history(request.conversation_history))
-        messages.append({"role": "user", "content": scope_context + continuation_preamble + request.query})
+        messages.append({"role": "user", "content": scope_context + request.query})
 
         turns_used = 0
         _total_iterations = 0
@@ -1123,6 +1132,68 @@ class AgentService:
             if not result.tool_calls:
                 if turn_span:
                     turn_span.update(output={"path": "direct_answer"}).end()
+
+                # If the agent has accumulated sources from prior tool calls,
+                # Haiku answered directly instead of calling finish_research
+                # (e.g. after reflection rejected it). Route through proper
+                # synthesis for better quality and citation formatting.
+                # Uses condensed synthesis when the tier supports it; otherwise
+                # falls back to the full conversation history (Deep tier).
+                if self._all_sources:
+                    logger.warning(
+                        "AgentService.query: Haiku direct answer on turn %d with %d sources — "
+                        "rerouting through synthesis (condensed=%s)",
+                        _total_iterations - 1, len(self._all_sources), tier.synthesis_condensing,
+                    )
+                    if trace:
+                        trace.create_event(name="haiku_bypass_rerouted", metadata={
+                            "turn": _total_iterations - 1,
+                            "sources": len(self._all_sources),
+                            "condensed": tier.synthesis_condensing,
+                        })
+                    if tier.synthesis_condensing:
+                        synth_messages = self._build_condensed_synthesis_messages(
+                            system_prompt, request.query,
+                        )
+                    else:
+                        # Deep tier: use full conversation but append synthesis instruction
+                        messages.append({"role": "user", "content": get_synthesis_condensed_instruction()})
+                        synth_messages = messages
+                    final_result = self._llm_client.chat(
+                        messages=synth_messages,
+                        tools=TOOL_DEFINITIONS,
+                        tool_choice="none",
+                        model_tier=tier.synthesis_model_tier,
+                        system_only_cache=True,
+                        langfuse_parent=trace,
+                    )
+                    self._total_usage += final_result.usage
+                    answer = final_result.content or ""
+                    answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
+                    answer, suggestions = strip_suggestions_block(answer)
+                    log_retrieval_ranks(
+                        query_preview=request.query,
+                        document_id=request.document_id,
+                        bundle_id=request.bundle_id,
+                        tool_call_ranges=self._query_tool_ranges,
+                        all_sources=self._all_sources,
+                        used_sources=used_sources,
+                        quality_tier=request.quality_tier.value,
+                    )
+                    self._finalize_trace(used_sources, turns_used, answer)
+                    return AgentResponse(
+                        answer=answer,
+                        sources=used_sources,
+                        tool_calls=tool_call_log,
+                        model=self._llm_client.get_model_name(tier.synthesis_model_tier),
+                        query=request.query,
+                        document_id=request.document_id,
+                        bundle_id=request.bundle_id,
+                        turns_used=turns_used,
+                        usage=self._build_usage_info(),
+                        suggested_followups=suggestions or None,
+                    )
+
                 answer = result.content or ""
                 answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
                 log_retrieval_ranks(
@@ -1296,7 +1367,7 @@ class AgentService:
                 })
             else:
                 logger.error("AgentService.query: finish_research not called after forced turn — falling back")
-                messages.append({"role": "user", "content": get_forced_synthesis_instruction()})
+                messages.append({"role": "user", "content": get_synthesis_condensed_instruction()})
 
             if tier.synthesis_condensing:
                 synth_messages = self._build_condensed_synthesis_messages(
@@ -1320,29 +1391,8 @@ class AgentService:
             synth_span.end()
         self._total_usage += final_result.usage
         answer = final_result.content or ""
-        # Parse <research_status> block (if present) before citation parsing
-        answer, research_gaps = parse_research_status(answer)
         answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
         answer, suggestions = strip_suggestions_block(answer)
-
-        # Build continuation context when forced synthesis produced research gaps
-        cont_ctx: ContinuationContext | None = None
-        can_continue = False
-        if research_gaps and tier.allow_continuation:
-            cumulative_turns = turns_used
-            if request.continuation_context:
-                cumulative_turns += request.continuation_context.turns_used_prior
-            cont_ctx = ContinuationContext(
-                research_gaps=research_gaps,
-                prior_source_chunk_ids=[s.chunk_id for s in self._all_sources],
-                queries_run=[q for q, *_ in self._query_tool_ranges],
-                turns_used_prior=cumulative_turns,
-            )
-            can_continue = True
-            logger.info(
-                "AgentService.query: continuation available — %d gaps, %d prior sources",
-                len(research_gaps), len(cont_ctx.prior_source_chunk_ids),
-            )
 
         log_retrieval_ranks(
             query_preview=request.query,
@@ -1369,8 +1419,6 @@ class AgentService:
             turns_used=turns_used,
             usage=self._build_usage_info(),
             suggested_followups=suggestions or None,
-            continuation_context=cont_ctx,
-            can_continue=can_continue,
         )
 
     # ── Streaming query ────────────────────────────────────────────────────────
@@ -1568,6 +1616,34 @@ class AgentService:
                 if not result.tool_calls:
                     if turn_span:
                         turn_span.update(output={"path": "direct_answer"}).end()
+
+                    # If the agent has accumulated sources, Haiku answered directly
+                    # instead of calling finish_research (e.g. after reflection
+                    # rejected it). Route through proper synthesis for better quality.
+                    if self._all_sources:
+                        logger.warning(
+                            "AgentService.stream_query: Haiku direct answer on turn %d with %d sources — "
+                            "rerouting through synthesis (condensed=%s)",
+                            _total_iterations - 1, len(self._all_sources), tier.synthesis_condensing,
+                        )
+                        if trace:
+                            trace.create_event(name="haiku_bypass_rerouted", metadata={
+                                "turn": _total_iterations - 1,
+                                "sources": len(self._all_sources),
+                                "condensed": tier.synthesis_condensing,
+                            })
+                        if tier.synthesis_condensing:
+                            synth_messages = self._build_condensed_synthesis_messages(
+                                system_prompt, request.query,
+                            )
+                        else:
+                            # Deep tier: use full conversation but append synthesis instruction
+                            messages.append({"role": "user", "content": get_synthesis_condensed_instruction()})
+                            synth_messages = messages
+                        yield f"data: {json.dumps({'type': 'synthesizing'})}\n\n"
+                        yield from self._sse_stream_final_answer(synth_messages, request, tier)
+                        return
+
                     logger.info(
                         "AgentService.stream_query: no tool calls on turn %d — direct answer",
                         _total_iterations - 1,
@@ -1865,7 +1941,7 @@ class AgentService:
             })
         else:
             logger.error("AgentService.stream_query: finish_research not called after forced turn — falling back")
-            messages.append({"role": "user", "content": get_forced_synthesis_instruction()})
+            messages.append({"role": "user", "content": get_synthesis_condensed_instruction()})
 
         if tier.synthesis_condensing:
             synth_messages = self._build_condensed_synthesis_messages(
@@ -1942,9 +2018,6 @@ class AgentService:
 
         answer = "".join(answer_parts)
 
-        # Parse <research_status> block before citation parsing (only present on forced synthesis)
-        answer, research_gaps = parse_research_status(answer)
-
         # Filter to only the excerpts Claude actually cited
         answer, used_sources = _parse_cited_excerpts(answer, self._all_sources)
         answer, suggestions = strip_suggestions_block(answer)
@@ -1981,24 +2054,6 @@ class AgentService:
 
         if suggestions:
             yield f"data: {json.dumps({'type': 'suggestions', 'items': suggestions})}\n\n"
-
-        # Emit continuation_context when forced synthesis produced research gaps
-        _tier = self._tier
-        if research_gaps and self._forced_synthesis and _tier and _tier.allow_continuation:
-            cumulative_turns = len(self._query_tool_ranges)
-            if request.continuation_context:
-                cumulative_turns += request.continuation_context.turns_used_prior
-            cont_ctx = ContinuationContext(
-                research_gaps=research_gaps,
-                prior_source_chunk_ids=[s.chunk_id for s in self._all_sources],
-                queries_run=[q for q, *_ in self._query_tool_ranges],
-                turns_used_prior=cumulative_turns,
-            )
-            yield f"data: {json.dumps({'type': 'continuation_context', **cont_ctx.model_dump(mode='json')})}\n\n"
-            logger.info(
-                "AgentService._sse_stream_final_answer: continuation available — %d gaps, %d prior sources",
-                len(research_gaps), len(cont_ctx.prior_source_chunk_ids),
-            )
 
         u = self._total_usage
         trace_id = trace.id if trace and hasattr(trace, "id") else None

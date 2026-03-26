@@ -292,15 +292,6 @@ export interface SseSuggestionsEvent {
   items: string[]
 }
 
-/** Emitted after sources_filter when forced synthesis has remaining research gaps. */
-export interface SseContinuationContextEvent {
-  type: 'continuation_context'
-  research_gaps: string[]
-  prior_source_chunk_ids: string[]
-  queries_run: string[]
-  turns_used_prior: number
-}
-
 /** Emitted when agent hits max_turns on a continuation-eligible tier (Deep/Analytical). */
 export interface SseMaxTurnsReachedEvent {
   type: 'max_turns_reached'
@@ -335,7 +326,6 @@ export type SseEvent =
   | SseWarningEvent
   | SseSynthesizingEvent
   | SseSuggestionsEvent
-  | SseContinuationContextEvent
   | SseMaxTurnsReachedEvent
   | SseUsageEvent
 
@@ -350,7 +340,6 @@ export interface AgentToolCall {
 
 /** Context for resuming an interrupted agent research loop. */
 export interface ContinuationContext {
-  research_gaps: string[]
   prior_source_chunk_ids: string[]
   queries_run: string[]
   turns_used_prior: number

@@ -104,8 +104,6 @@ interface LayoutProps {
   sidebarTab: 'chats' | 'documents'
   onSidebarTabChange: (tab: 'chats' | 'documents') => void
   onOpenGuide: () => void
-  onContinueResearching: (messageId: string) => void
-  onDismissContinuation: (messageId: string) => void
   onSynthesizeNow: (messageId: string) => void
   onContinueFromChoice: (messageId: string) => void
 }
@@ -154,8 +152,6 @@ function AuthenticatedAppInner() {
     stopQuery,
     loadConversation,
     newConversation,
-    continueResearching,
-    dismissContinuation,
     synthesizeNow,
     continueFromChoice,
   } = useConversation()
@@ -407,8 +403,6 @@ function AuthenticatedAppInner() {
     sidebarTab,
     onSidebarTabChange: setSidebarTab,
     onOpenGuide: () => setShowResearchGuide(true),
-    onContinueResearching: continueResearching,
-    onDismissContinuation: dismissContinuation,
     onSynthesizeNow: synthesizeNow,
     onContinueFromChoice: continueFromChoice,
   }
@@ -466,8 +460,6 @@ function DesktopLayout({
   sidebarTab,
   onSidebarTabChange,
   onOpenGuide,
-  onContinueResearching,
-  onDismissContinuation,
   onSynthesizeNow,
   onContinueFromChoice,
 }: LayoutProps) {
@@ -564,8 +556,6 @@ function DesktopLayout({
             activeArchivedBundle={activeArchivedBundle}
             voiceEnabled={voiceInputEnabled}
             hasWorkingGroup={hasWorkingGroup}
-            onContinueResearching={onContinueResearching}
-            onDismissContinuation={onDismissContinuation}
             onSynthesizeNow={onSynthesizeNow}
             onContinueFromChoice={onContinueFromChoice}
           />
@@ -621,8 +611,6 @@ function MobileLayout({
   sidebarTab,
   onSidebarTabChange,
   onOpenGuide,
-  onContinueResearching,
-  onDismissContinuation,
   onSynthesizeNow,
   onContinueFromChoice,
 }: LayoutProps) {
@@ -710,8 +698,6 @@ function MobileLayout({
           activeConversationBundleId={activeConversationBundleId}
           activeArchivedBundle={activeArchivedBundle}
           isReadOnly={messages.length > 0 && scope === null && !activeArchivedBundle}
-          onContinueResearching={onContinueResearching}
-          onDismissContinuation={onDismissContinuation}
           onSynthesizeNow={onSynthesizeNow}
           onContinueFromChoice={onContinueFromChoice}
         />

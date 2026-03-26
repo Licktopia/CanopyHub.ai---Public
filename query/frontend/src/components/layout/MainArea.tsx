@@ -35,8 +35,6 @@ interface MainAreaProps {
   activeArchivedBundle?: BundleRecord | null
   voiceEnabled?: boolean
   hasWorkingGroup?: boolean
-  onContinueResearching?: (messageId: string) => void
-  onDismissContinuation?: (messageId: string) => void
   onSynthesizeNow?: (messageId: string) => void
   onContinueFromChoice?: (messageId: string) => void
 }
@@ -58,8 +56,6 @@ export function MainArea({
   activeArchivedBundle,
   voiceEnabled = false,
   hasWorkingGroup,
-  onContinueResearching,
-  onDismissContinuation,
   onSynthesizeNow,
   onContinueFromChoice,
 }: MainAreaProps) {
@@ -84,8 +80,6 @@ export function MainArea({
           activeConversationBundleId={activeConversationBundleId}
           activeArchivedBundle={activeArchivedBundle}
           isReadOnly={isReadOnly}
-          onContinueResearching={onContinueResearching}
-          onDismissContinuation={onDismissContinuation}
           onSynthesizeNow={onSynthesizeNow}
           onContinueFromChoice={onContinueFromChoice}
         />
