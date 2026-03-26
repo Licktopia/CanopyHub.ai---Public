@@ -53,11 +53,12 @@ export interface AppendMessagePayload {
   warning?: string | null
 }
 
+/** Returns the server-assigned message_id for the new row. */
 export async function appendMessage(
   conversationId: string,
   payload: AppendMessagePayload,
-): Promise<void> {
-  await client.post(`/conversations/${conversationId}/messages`, {
+): Promise<string> {
+  const res = await client.post<{ message_id: string }>(`/conversations/${conversationId}/messages`, {
     query: payload.query,
     answer: payload.answer,
     sources: payload.sources ?? [],
@@ -65,6 +66,25 @@ export async function appendMessage(
     quality_tier: payload.quality_tier ?? null,
     model: payload.model ?? null,
     is_agent_mode: payload.is_agent_mode ?? true,
+    tool_steps: payload.tool_steps ?? null,
+    usage: payload.usage ?? null,
+    warning: payload.warning ?? null,
+  })
+  return res.data.message_id
+}
+
+/** Update an existing message turn (e.g. after continuation). */
+export async function updateMessage(
+  conversationId: string,
+  messageId: string,
+  payload: Omit<AppendMessagePayload, 'query' | 'is_agent_mode'>,
+): Promise<void> {
+  await client.put(`/conversations/${conversationId}/messages/${messageId}`, {
+    answer: payload.answer,
+    sources: payload.sources ?? null,
+    all_sources: payload.all_sources ?? null,
+    quality_tier: payload.quality_tier ?? null,
+    model: payload.model ?? null,
     tool_steps: payload.tool_steps ?? null,
     usage: payload.usage ?? null,
     warning: payload.warning ?? null,

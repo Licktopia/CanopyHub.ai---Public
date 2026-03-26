@@ -1266,7 +1266,7 @@ class AgentService:
                                 "AgentService.stream_query: reflection rejected finish_research — %s",
                                 gaps,
                             )
-                            yield f'data: {json.dumps({"type": "tool_result", "tool_name": "finish_research", "excerpt_count": 0, "result_summary": "Checking completeness..."})}\n\n'
+                            yield f'data: {json.dumps({"type": "tool_result", "tool_name": "finish_research", "excerpt_count": 0, "result_summary": "Reviewing data for completeness..."})}\n\n'
                             continue  # back to the while loop for more research
 
                     finish_tc = next(tc for tc in result.tool_calls if tc.name == "finish_research")
@@ -1382,7 +1382,7 @@ class AgentService:
             max_turns,
         )
         if trace:
-            trace.create_event(name="forced_synthesis", metadata={"turns_used": turns_used, "max_turns": max_turns})
+            trace.create_event(name="max_turns_reached", metadata={"turns_used": turns_used, "max_turns": max_turns})
 
         # ── Continuation-eligible tiers: pause and let the user choose ────────
         # Emit max_turns_reached with full agent state. The user can then either
@@ -1435,7 +1435,7 @@ class AgentService:
                 yield f"data: {json.dumps(usage_event)}\n\n"
 
                 # Record analytics trace for the research phase
-                self._finalize_trace([], turns_used, "")
+                self._finalize_trace([], cumulative_turns, "")
                 try:
                     log_retrieval_ranks(
                         query_preview=request.query,
@@ -1680,7 +1680,8 @@ class AgentService:
         logger.info("DIAG _sse_final_answer retrieval_rank post-call: complete")
 
         # Finalize Langfuse trace
-        self._finalize_trace(used_sources, len(self._query_tool_ranges), answer)
+        # Include prior continuation turns for accurate cumulative count in dashboard.
+        self._finalize_trace(used_sources, len(self._query_tool_ranges) + self._prior_turns, answer)
 
         used_data = [s.model_dump(mode="json") for s in used_sources]
         yield f"data: {json.dumps({'type': 'sources_filter', 'sources': used_data})}\n\n"
