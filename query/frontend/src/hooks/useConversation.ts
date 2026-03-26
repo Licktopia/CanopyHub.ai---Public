@@ -717,18 +717,11 @@ export function useConversation(): UseConversation {
       },
     }
 
-    // Accumulators — written by callbacks, read by onSourcesFilter quote merge.
-    // Prefixed _ to suppress TS6133 since they're only read within closures.
-    let _answerAccumulator = ''
-    let _allSourcesAccumulator: import('@/types/api').SourceChunk[] = []
-    let _usageAccumulator: import('@/types/api').UsageInfo | null = null
-
     streamAgentQuery(agentRequest, {
       onSources(sources: import('@/types/api').SourceChunk[]) {
         // The backend sends the complete _all_sources list (both rounds combined).
         // Replace rather than merge to avoid duplicate indices that break
         // [Excerpt N] → badge conversion.
-        _allSourcesAccumulator = sources
         setMessages((prev) =>
           prev.map((m) => {
             if (m.id !== messageId) return m
@@ -749,7 +742,6 @@ export function useConversation(): UseConversation {
             const updatedAllSources = (m.allSources ?? []).map((s) =>
               quoteMap.has(s.chunk_id) ? { ...s, quoted_text: quoteMap.get(s.chunk_id) } : s,
             )
-            _allSourcesAccumulator = updatedAllSources
             return { ...m, sources, allSources: updatedAllSources, isLoadingCitations: false }
           }),
         )
@@ -765,10 +757,8 @@ export function useConversation(): UseConversation {
                 .replace(/<citations>[\s\S]*$/gi, '')
                 .replace(/<suggestions>[\s\S]*$/gi, '')
                 .trimEnd()
-              _answerAccumulator = cleanAnswer
               return { ...m, answer: cleanAnswer, isStreaming: false, isSynthesizing: false, isLoadingCitations: true }
             }
-            _answerAccumulator = newAnswer
             return { ...m, answer: newAnswer }
           }),
         )
@@ -778,6 +768,33 @@ export function useConversation(): UseConversation {
           prev.map((m) => (m.id === messageId ? { ...m, isStreaming: false, isLoadingCitations: false } : m)),
         )
         setIsQuerying(false)
+
+        // Save the continuation answer to DB and generate summary.
+        const convId = conversationIdRef.current
+        const finalMsg = messagesRef.current.find((m) => m.id === messageId)
+        if (convId && finalMsg?.answer) {
+          const toolStepsForDb = finalMsg.toolSteps?.map((s) => ({
+            tool_name: s.toolName,
+            tool_input: s.toolInput,
+            result_summary: s.resultSummary,
+          })) ?? null
+          void appendMessage(convId, {
+            query: targetMsg.query ?? '',
+            answer: finalMsg.answer,
+            sources: finalMsg.sources ?? [],
+            all_sources: (finalMsg.allSources?.length ?? 0) > 0 ? finalMsg.allSources! : null,
+            quality_tier: tier ?? null,
+            model: finalMsg.usage?.model ?? null,
+            is_agent_mode: true,
+            tool_steps: toolStepsForDb,
+            usage: finalMsg.usage ?? null,
+            warning: finalMsg.warning ?? null,
+          }).then(() =>
+            generateSummary(convId)
+              .then(() => setRefreshTrigger((t) => t + 1))
+              .catch(() => {}),
+          ).catch((err) => console.warn('Failed to save continuation message (non-fatal):', err))
+        }
       },
       onError(err) {
         if (err.name === 'AbortError') return
@@ -833,7 +850,6 @@ export function useConversation(): UseConversation {
               cache_write_5m_tokens: prior.cache_write_5m_tokens + usage.cache_write_5m_tokens,
               model: usage.model,
             } : usage
-            _usageAccumulator = merged
             return { ...m, usage: merged }
           }),
         )
