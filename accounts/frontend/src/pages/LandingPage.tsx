@@ -532,7 +532,7 @@ function SipSquirrelIntroSection() {
 const COMPARISON_ROWS = [
   { label: 'Documents per query',  chatbot: 'One file at a time',        squirrel: 'Your entire library at once' },
   { label: 'Page limits',          chatbot: 'Hard cap on document size',  squirrel: 'No page limits' },
-  { label: 'Domain knowledge',     chatbot: 'None — you explain the context', squirrel: 'Pre-loaded regulatory vocabulary' },
+  { label: 'Domain knowledge',     chatbot: 'None — you explain the context', squirrel: 'Regulatory language, already understood' },
   { label: 'Citations',            chatbot: 'Approximate or hallucinated', squirrel: 'Exact page + quoted source text' },
   { label: 'Figures & tables',     chatbot: 'Often missed or misread',    squirrel: 'Vision pipeline reads every element' },
 ]
@@ -639,7 +639,7 @@ const FEATURES = [
   {
     title: 'Domain-Aware Research',
     description:
-      'Pre-loaded with deep knowledge of the relevant regulatory frameworks and terminology. Ask questions in the language you use every day — no need to explain the domain context.',
+      'The domain knowledge is already there. Ask questions in the language you use every day — no need to explain the domain context.',
     icon: (
       <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3" />
