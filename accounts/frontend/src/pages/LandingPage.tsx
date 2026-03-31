@@ -20,6 +20,7 @@ export function LandingPage({ navigate }: LandingPageProps) {
       <HeroSection navigate={navigate} />
       <NothingMissedSection />
       <SipSquirrelIntroSection />
+      <ComparisonSection />
       <HowItWorksSection />
       <FeaturesSection />
       <CtaBanner navigate={navigate} />
@@ -86,7 +87,7 @@ function HeroSection({ navigate }: { navigate: (to: Route) => void }) {
             </h1>
 
             <p className="mt-5 sm:mt-6 text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl lg:mx-0 mx-auto">
-              Built specifically for regulatory work, with deep domain knowledge at its core. Ask complex questions, dig deeper with follow-ups, and click any citation to jump straight to the highlighted passage — every answer grounded in your actual documents and ready to verify.
+              Built specifically for regulatory work, with deep domain knowledge at its core. Ask complex questions, dig deeper with follow-ups, and click any citation to jump straight to the highlighted passage — every answer grounded in your actual documents and ready to verify. Unlike general-purpose AI, SIP Squirrel searches your entire document library at once — no page limits, no one-file-at-a-time constraints.
             </p>
 
             <div className="mt-8 flex items-center justify-center lg:justify-start">
@@ -526,6 +527,60 @@ function SipSquirrelIntroSection() {
   )
 }
 
+// ─── Comparison ───────────────────────────────────────────────────────────────
+
+const COMPARISON_ROWS = [
+  { label: 'Documents per query',  chatbot: 'One file at a time',        squirrel: 'Your entire library at once' },
+  { label: 'Page limits',          chatbot: 'Hard cap on document size',  squirrel: 'No page limits' },
+  { label: 'Domain knowledge',     chatbot: 'None — you explain the context', squirrel: 'Pre-loaded regulatory vocabulary' },
+  { label: 'Citations',            chatbot: 'Approximate or hallucinated', squirrel: 'Exact page + quoted source text' },
+  { label: 'Figures & tables',     chatbot: 'Often missed or misread',    squirrel: 'Vision pipeline reads every element' },
+]
+
+function ComparisonSection() {
+  return (
+    <section className="bg-white border-b border-[#2B6B2B]/10">
+      <div className="mx-auto max-w-4xl px-4 sm:px-6 py-16 sm:py-20">
+        <div className="text-center mb-10">
+          <h2 className="font-lora text-2xl sm:text-3xl font-bold text-[#1a2e1a]">
+            Why not just use a general AI tool?
+          </h2>
+          <p className="mt-3 text-slate-500 max-w-xl mx-auto">
+            General-purpose AI is impressive — but it wasn't built for this work.
+          </p>
+        </div>
+
+        <div className="overflow-hidden rounded-xl border border-[#2B6B2B]/15 shadow-sm">
+          {/* Header row */}
+          <div className="grid grid-cols-3 bg-[#1a2e1a] text-white text-sm font-semibold">
+            <div className="px-5 py-3.5 text-white/50 text-xs uppercase tracking-wide" />
+            <div className="px-5 py-3.5 border-l border-white/10">General AI</div>
+            <div className="px-5 py-3.5 border-l border-white/10 text-[#C9A227]">SIP Squirrel</div>
+          </div>
+
+          {/* Data rows */}
+          {COMPARISON_ROWS.map((row, i) => (
+            <div
+              key={row.label}
+              className={`grid grid-cols-3 text-sm ${i % 2 === 0 ? 'bg-white' : 'bg-[#f4f8f4]'}`}
+            >
+              <div className="px-5 py-4 font-medium text-[#1a2e1a]">{row.label}</div>
+              <div className="px-5 py-4 border-l border-[#2B6B2B]/10 text-slate-400 flex items-center gap-2">
+                <span className="flex-shrink-0 text-slate-300">✗</span>
+                {row.chatbot}
+              </div>
+              <div className="px-5 py-4 border-l border-[#2B6B2B]/10 text-[#2B6B2B] font-medium flex items-center gap-2">
+                <span className="flex-shrink-0 text-[#2B6B2B]">✓</span>
+                {row.squirrel}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 // ─── How It Works ─────────────────────────────────────────────────────────────
 
 function HowItWorksSection() {
@@ -592,9 +647,9 @@ const FEATURES = [
     ),
   },
   {
-    title: 'Cross-Document Queries',
+    title: 'Entire Corpus, One Query',
     description:
-      'Ask comparison questions across specific documents — "How does EPA\'s proposed NOx limit differ from what the state required?" Each answer is attributed to its source document.',
+      'Search across your entire library simultaneously — a full docket\'s worth of SIPs, proposals, and response-to-comments, all indexed and ready. No page limits, no one-file-at-a-time constraints. Each answer is attributed to its exact source document.',
     icon: (
       <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
